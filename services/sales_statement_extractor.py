@@ -1143,6 +1143,9 @@ def _sanitize_statement_financials(result: Dict[str, Any]) -> Dict[str, Any]:
     if _is_product_stock_report_result(result):
         result = _psr_fill_missing_sales(result)
 
+    # Gemini sometimes maps Sl.Qnt into receipts_qty (Pur.Qnt) when Pur is blank.
+    result = _fix_swapped_receipts_and_sales(result)
+
     items = result.get("line_items") or []
     if not isinstance(items, list):
         items = []
@@ -4558,6 +4561,82 @@ def _stock_row_identity_ok(item: Dict[str, Any], kind: str, tol: float = 0.05) -
     return abs(closing - expected_close) <= tol
 
 
+def _fix_swapped_receipts_and_sales(
+    result: Dict[str, Any], *, tol: float = 0.05
+) -> Dict[str, Any]:
+    """Swap receipts_qty ↔ sales_qty when Gemini puts Sl.Qnt into Pur.Qnt.
+
+    Vikash-style Stock Report: Op.Qnt | Pur.Qnt | Sl.Qnt | Sl.Value | Cl.Qnt.
+    Pur is often blank; vision may drop the blank and shift Sl into receipts_qty.
+    Correct when closing = opening + sales - receipts (swap) but not the normal
+    closing = opening + receipts - sales, especially when sales_value > 0 with
+    sales_qty == 0 and receipts_qty > 0.
+    """
+    if not isinstance(result, dict):
+        return result
+    if result.get("multi_statement") and isinstance(result.get("statements"), list):
+        result["statements"] = [
+            _fix_swapped_receipts_and_sales(stmt, tol=tol)
+            for stmt in result["statements"]
+            if isinstance(stmt, dict)
+        ]
+        return result
+
+    items = result.get("line_items") or []
+    if not isinstance(items, list) or not items:
+        return result
+
+    swapped = 0
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        opening = _to_float(item.get("opening_qty"))
+        receipts = _to_float(item.get("receipts_qty"))
+        sales_qty = _to_float(item.get("sales_qty"))
+        closing = _to_float(item.get("closing_qty"))
+        sales_value = _to_float(item.get("sales_value"))
+
+        # Nothing to correct if receipts already empty / sales already populated
+        # in a way that already satisfies stock identity.
+        normal_close = round(opening + receipts - sales_qty, 2)
+        swapped_close = round(opening + sales_qty - receipts, 2)
+        normal_ok = abs(closing - normal_close) <= tol
+        swapped_ok = abs(closing - swapped_close) <= tol
+
+        if normal_ok or not swapped_ok:
+            continue
+        if abs(receipts - sales_qty) <= tol:
+            continue
+
+        # Prefer swap when money says there were sales but sales_qty is empty,
+        # or when receipts look like the only movement column.
+        looks_like_shifted_sales = (
+            (sales_value > tol and sales_qty <= tol and receipts > tol)
+            or (sales_qty <= tol and receipts > tol)
+        )
+        if not looks_like_shifted_sales:
+            continue
+
+        item["receipts_qty"] = sales_qty
+        item["sales_qty"] = receipts
+        extra = item.setdefault("extra", {})
+        if isinstance(extra, dict):
+            extra["receipts_sales_swapped"] = True
+            extra["receipts_qty_before_swap"] = receipts
+            extra["sales_qty_before_swap"] = sales_qty
+        swapped += 1
+
+    if swapped:
+        totals = result.setdefault(
+            "totals", {"sales_value": None, "closing_value": None, "extra": {}}
+        )
+        if not isinstance(totals.get("extra"), dict):
+            totals["extra"] = {}
+        totals["extra"]["receipts_sales_swap_count"] = swapped
+
+    return result
+
+
 def _product_stock_report_values_missing(result: Dict[str, Any]) -> bool:
     """Gemini often returns this format with qty only and Cls Amt dropped."""
     if not _is_product_stock_report_result(result):
@@ -5759,6 +5838,12 @@ Rules:
 - Map Sl.Qnt / Sales qty / Issue / S Qty -> sales_qty; Sl.Value / S Val -> sales_value
 - Map Cl.Qnt / Closing / Cl Stk -> closing_qty; Cl.Value / Cl Val -> closing_value
 - Map Op.Qnt / Opening / OpBal / Op Stk -> opening_qty
+- NEW VIKASH / Stock Report Between … columns are:
+  Product Name | Op.Qnt. | Pur.Qnt. | Sl.Qnt. | Sl.Value | Cl.Qnt. | Cl.Value.
+  Pur.Qnt is often completely blank — that means receipts_qty=0. NEVER put Sl.Qnt
+  into receipts_qty. Example: Op=139, Pur blank, Sl=20, Sl.Value=2759.04, Cl=119
+  → opening_qty=139, receipts_qty=0, sales_qty=20, sales_value=2759.04, closing_qty=119.
+  Stock check: closing_qty = opening_qty + receipts_qty - sales_qty.
 - For OpBal|Receipt|Total|Issue|Closing: sales_qty=Issue (NOT Total); Dump is not closing_value.
 - "Stock and Sale Statement" grid (Item Cd, Item Name, Op Stk, P Qty, P S Qty, P Val, S Qty, S S Qty, S Val, Cl Stk, Cl Val):
   opening_qty=Op Stk, receipts_qty=P Qty, sales_qty=S Qty (NOT S S Qty),

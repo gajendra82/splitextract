@@ -27072,6 +27072,18 @@ def _sales_statement_to_flat_invoices(
     if method == "pod_hospital_wise_sales_xlsx":
         return _group_pod_hospital_sales_into_invoices(sales_result)
 
+    # Multi-stockist PDFs (e.g. P S Pharmaceuticals + Mahajan…) return
+    # {multi_statement: true, statements: [...] } with no top-level line_items.
+    if sales_result.get("multi_statement") and isinstance(
+        sales_result.get("statements"), list
+    ):
+        invoices: List[Dict[str, Any]] = []
+        for stmt in sales_result["statements"]:
+            if not isinstance(stmt, dict):
+                continue
+            invoices.extend(_sales_statement_to_flat_invoices(stmt))
+        return invoices
+
     # Generic statement → one logical document (Laravel still gets invoices[] shape)
     lines = [
         _sales_line_to_invoice_item(line)
@@ -27081,6 +27093,12 @@ def _sales_statement_to_flat_invoices(
     total = (sales_result.get("totals") or {}).get("sales_value")
     if total is None:
         total = (sales_result.get("totals") or {}).get("closing_value")
+    # Qty-only stock statements often have null money totals — fall back to
+    # sales qty from totals.extra so the invoice is not left blank.
+    if total in (None, "", 0, 0.0):
+        extra_total = ((sales_result.get("totals") or {}).get("extra") or {})
+        if extra_total.get("sales_qty") not in (None, ""):
+            total = extra_total.get("sales_qty")
     stockist = str(sales_result.get("stockist_name") or "").strip()
     period = str(
         sales_result.get("period_from") or sales_result.get("period_to") or ""
@@ -27243,6 +27261,21 @@ def build_split_extract_response_from_sales_statement(
     total_time = (datetime.now() - started).total_seconds()
     totals_extra = ((sales_result.get("totals") or {}).get("extra") or {})
 
+    # Native statement payloads for Laravel (avoids POD remapping loss).
+    if sales_result.get("multi_statement") and isinstance(
+        sales_result.get("statements"), list
+    ):
+        native_statements = [
+            stmt for stmt in sales_result["statements"] if isinstance(stmt, dict)
+        ]
+        meta_source = native_statements[0] if native_statements else sales_result
+    else:
+        native_statements = [sales_result]
+        meta_source = sales_result
+    meta_extra = ((meta_source.get("totals") or {}).get("extra") or {})
+    if not meta_extra and totals_extra:
+        meta_extra = totals_extra
+
     invoices_filled = []
     for inv in all_invoices:
         storage = inv.get("storage", {})
@@ -27275,24 +27308,27 @@ def build_split_extract_response_from_sales_statement(
             "was_image_converted": False,
             "source": "sales_statement",
             "document_type": "pod",
+            "sales_statements": native_statements,
             "sales_statement_metadata": {
-                "report_title": sales_result.get("report_title"),
-                "stockist_name": sales_result.get("stockist_name"),
-                "company_name": sales_result.get("company_name"),
-                "period_from": sales_result.get("period_from"),
-                "period_to": sales_result.get("period_to"),
-                "sales_value": (sales_result.get("totals") or {}).get("sales_value"),
-                "closing_value": (sales_result.get("totals") or {}).get("closing_value"),
-                "extraction_method": totals_extra.get("extraction_method"),
-                "hospital_count": totals_extra.get("hospital_count"),
-                "invoice_count": totals_extra.get("invoice_count"),
-                "hospital_sales_summary": totals_extra.get("hospital_sales_summary"),
-                "stock_statement": totals_extra.get("stock_statement"),
-                "stock_statement_line_count": totals_extra.get("stock_statement_line_count"),
-                "stock_opening_qty": totals_extra.get("stock_opening_qty"),
-                "stock_purchases_qty": totals_extra.get("stock_purchases_qty"),
-                "stock_sales_qty": totals_extra.get("stock_sales_qty"),
-                "stock_closing_qty": totals_extra.get("stock_closing_qty"),
+                "report_title": meta_source.get("report_title"),
+                "stockist_name": meta_source.get("stockist_name"),
+                "company_name": meta_source.get("company_name"),
+                "period_from": meta_source.get("period_from"),
+                "period_to": meta_source.get("period_to"),
+                "sales_value": (meta_source.get("totals") or {}).get("sales_value"),
+                "closing_value": (meta_source.get("totals") or {}).get("closing_value"),
+                "extraction_method": meta_extra.get("extraction_method"),
+                "hospital_count": meta_extra.get("hospital_count"),
+                "invoice_count": meta_extra.get("invoice_count"),
+                "hospital_sales_summary": meta_extra.get("hospital_sales_summary"),
+                "stock_statement": meta_extra.get("stock_statement"),
+                "stock_statement_line_count": meta_extra.get("stock_statement_line_count"),
+                "stock_opening_qty": meta_extra.get("stock_opening_qty"),
+                "stock_purchases_qty": meta_extra.get("stock_purchases_qty"),
+                "stock_sales_qty": meta_extra.get("stock_sales_qty"),
+                "stock_closing_qty": meta_extra.get("stock_closing_qty"),
+                "statement_count": len(native_statements),
+                "multi_statement": bool(sales_result.get("multi_statement")),
             },
         },
         "cost_optimization": {
