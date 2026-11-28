@@ -438,16 +438,27 @@ def _score_financial_extraction(result: Dict[str, Any], extra: Dict[str, Any]) -
             "source": extra.get("footer_financial_source") or footer.get("source"),
         }
 
+    fv = extra.get("financial_validation")
+    mismatch_n = 0
+    if isinstance(fv, dict):
+        try:
+            mismatch_n = int(fv.get("mismatch_count") or 0)
+        except (TypeError, ValueError):
+            mismatch_n = 0
+
     if not detected:
         # Qty-only sheets without a Values footer: financial N/A, not a fail.
         score = 100 if qty_only else 50
+        if mismatch_n > 0 and fv.get("is_valid") is False:
+            score = min(score, 40)
         return {
             "score": score,
             "detected_columns": [],
             "present_columns": present,
             "missing_columns": missing,
-            "complete": qty_only,
+            "complete": qty_only and mismatch_n == 0,
             "qty_only": qty_only,
+            "footer_mismatch_count": mismatch_n,
         }
 
     score = int(round(100.0 * present / max(len(detected), 1)))
@@ -455,10 +466,15 @@ def _score_financial_extraction(result: Dict[str, Any], extra: Dict[str, Any]) -
         score = min(score, max(0, 100 - 20 * len(missing)))
     if extra.get("footer_financial_complete") is False:
         score = min(score, 70)
+    # Printed footer vs line-sum mismatch: never claim a perfect financial score.
+    if isinstance(fv, dict) and fv.get("is_valid") is False and mismatch_n > 0:
+        score = min(score, 40)
     complete = bool(
         (not missing and present >= len(detected))
         or extra.get("footer_financial_complete") is True
     )
+    if mismatch_n > 0:
+        complete = False
     return {
         "score": max(0, min(100, score)),
         "detected_columns": detected,
@@ -467,6 +483,7 @@ def _score_financial_extraction(result: Dict[str, Any], extra: Dict[str, Any]) -
         "complete": complete,
         "qty_only": qty_only,
         "source": extra.get("footer_financial_source") or footer.get("source"),
+        "footer_mismatch_count": mismatch_n,
     }
 
 
@@ -859,6 +876,15 @@ def evaluate_extraction_quality(
             reasons.append("missing_footer_financials")
     elif footer_complete_flag is True and "missing_footer_financials" in reasons:
         reasons = [r for r in reasons if r != "missing_footer_financials"]
+    fv_extra = extra.get("financial_validation") if isinstance(extra, dict) else None
+    if isinstance(fv_extra, dict):
+        try:
+            _mm = int(fv_extra.get("mismatch_count") or 0)
+        except (TypeError, ValueError):
+            _mm = 0
+        if fv_extra.get("is_valid") is False and _mm > 0:
+            if "footer_totals_mismatch" not in reasons:
+                reasons.append("footer_totals_mismatch")
 
     try:
         _fail_n = int(fail_count) if fail_count is not None else 0
