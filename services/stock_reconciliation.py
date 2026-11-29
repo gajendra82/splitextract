@@ -619,9 +619,9 @@ def _printed_money_layout_skips_value_identity(item: Dict[str, Any]) -> bool:
     extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
     layout = str(extra.get("layout") or "")
     method = str(extra.get("extraction_method") or "")
-    if layout in {"company_summary_op_in_out"}:
+    if layout in {"company_summary_op_in_out", "marg_qty_value_dump"}:
         return True
-    if method in {"company_summary_op_in_out_xls"}:
+    if method in {"company_summary_op_in_out_xls", "marg_qty_value_dump_xls"}:
         return True
     return False
 
@@ -782,6 +782,16 @@ def apply_printed_financial_validation(result: Dict[str, Any]) -> Dict[str, Any]
             for it in items
         )
     )
+    # Marg OPENING/RECEIPT/ISSUE/CLOSING × QTY|VALUE: printed CL AMT is
+    # rate/cost based — do not treat OP+IN−OUT money identity as applicable.
+    printed_money_layout = company_summary or (
+        layout == "marg_qty_value_dump"
+        or method == "marg_qty_value_dump_xls"
+        or any(
+            str((it.get("extra") or {}).get("layout") or "") == "marg_qty_value_dump"
+            for it in items
+        )
+    )
     # Qty-only Op.Bal / Issue / Closing sheets have no money columns — never
     # treat Issue/Closing qty (or null money) as a passed financial validation.
     _qty_only_unresolved = bool(extra.get("qty_only") or extra.get("no_sales_value")) and (
@@ -833,7 +843,7 @@ def apply_printed_financial_validation(result: Dict[str, Any]) -> Dict[str, Any]
         or (field == "closing_value" and totals.get("closing_value") not in (None, ""))
         for field in _FINANCIAL_FOOTER_FIELDS
     )
-    if not items or not (company_summary or has_printed_money) or _qty_secondary_money:
+    if not items or not (printed_money_layout or has_printed_money) or _qty_secondary_money:
         if _qty_secondary_money:
             extra["financial_validation"] = {
                 "kind": "printed_footer_vs_line_sums",
@@ -908,7 +918,7 @@ def apply_printed_financial_validation(result: Dict[str, Any]) -> Dict[str, Any]
         "kind": "printed_footer_vs_line_sums",
         "printed_values_authoritative": True,
         "value_identity_enforced": False,
-        "value_identity_applicable": not company_summary,
+        "value_identity_applicable": not printed_money_layout,
         "line_sums": line_sums,
         "printed_totals": printed_totals,
         "mismatches": mismatches,
