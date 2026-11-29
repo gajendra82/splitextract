@@ -1367,6 +1367,40 @@ def classify_result(result: Dict[str, Any]) -> Dict[str, Any]:
                         ]
                 except Exception:
                     pass
+            # Marg Open|Purchase|SaleReturn|TotalReceived|Sale|Closing: never
+            # mark VALID when Sale Return is parked as sales or Total Received
+            # as closing (structurally wrong column map).
+            if status == RowStatus.VALID:
+                ex = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+                try:
+                    sales = fields.get("sales")
+                    closing = fields.get("closing")
+                    sret = fields.get("sales_return")
+                    if sret is None and ex.get("sale_return") not in (None, ""):
+                        sret = float(ex.get("sale_return"))
+                    total_recv = None
+                    for key in ("total_receive_qty", "total_stock", "total_qty"):
+                        if ex.get(key) not in (None, ""):
+                            total_recv = float(ex.get(key))
+                            break
+                    if (
+                        sales is not None
+                        and sret is not None
+                        and abs(float(sales) - float(sret)) < 0.01
+                        and abs(float(sales)) > 0.001
+                    ):
+                        status = RowStatus.COLUMN_ASSIGNMENT_SUSPECTED
+                        info["reason"] = "sales_qty_equals_sale_return"
+                    elif (
+                        closing is not None
+                        and total_recv is not None
+                        and abs(float(closing) - float(total_recv)) < 0.01
+                        and abs(float(closing)) > 0.001
+                    ):
+                        status = RowStatus.COLUMN_ASSIGNMENT_SUSPECTED
+                        info["reason"] = "closing_qty_equals_total_receive"
+                except (TypeError, ValueError):
+                    pass
         counts[status.value] = counts.get(status.value, 0) + 1
         row_details.append(
             {

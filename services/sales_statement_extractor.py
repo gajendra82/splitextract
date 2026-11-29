@@ -2659,6 +2659,31 @@ def _ssa_oric_qty_only_ocr_enabled() -> bool:
     }
 
 
+def _is_marg_os_pur_sret_recv_sale_text(text: str) -> bool:
+    """Opening|Purchase|Sale Return|Total Received|Sale|Closing (+ dual TOTAL footers).
+
+    Layout family for Marg STOCK & SALES STATEMENT photos that must NOT use the
+    qty-only OPENING|RECEIPT|ISSUE|CLOSING reader (that path drops TOTAL VALUE).
+    """
+    if not text:
+        return False
+    has_purchase = bool(re.search(r"(?i)\bpurchase\b", text))
+    has_sret = bool(re.search(r"(?i)sale\s*returns?|sales\s*returns?", text))
+    has_recv = bool(re.search(r"(?i)total\s*receiv", text))
+    has_replace = bool(re.search(r"(?i)\breplace\b|\brepl\.?\s*/?\s*other", text))
+    has_dual = bool(
+        re.search(r"(?i)\btotal\s*(?:qty|quantity|qnty)\b", text)
+        and re.search(r"(?i)\btotal\s*(?:value|values|amount|amt)\b", text)
+    )
+    if has_purchase and has_sret and (has_recv or has_replace or has_dual):
+        return True
+    if has_dual and has_purchase and re.search(
+        r"(?i)stock\s*&\s*sales\s+statement", text
+    ):
+        return True
+    return False
+
+
 def _is_ssa_oric_qty_only_text(text: str) -> bool:
     """Qty-only STOCK & SALES ANALYSIS: OPENING/RECEIPT/ISSUE/CLOSING, no VALUE/M.EXP.
 
@@ -2667,6 +2692,9 @@ def _is_ssa_oric_qty_only_text(text: str) -> bool:
     left header while still reading OPENING RECEIPT ISSUE CLOSING cleanly.
     """
     if not text:
+        return False
+    # Marg Opening|Purchase|SaleReturn|…|TOTAL QTY/VALUE is a different family.
+    if _is_marg_os_pur_sret_recv_sale_text(text):
         return False
     if not re.search(r"STOCK\s*&\s*SALES\s+ANALYSIS", text, re.I):
         return False
@@ -2688,6 +2716,10 @@ def _is_ssa_oric_qty_only_text_fuzzy(text: str) -> bool:
     whose VALUE header failed OCR.
     """
     if not text:
+        return False
+    # "Total Received" / "Purchase" / dual TOTAL QTY+VALUE look like ORIC to
+    # fuzzy OPENING/RECEIPT/ISSUE/CLOSING hits — reject before that matching.
+    if _is_marg_os_pur_sret_recv_sale_text(text):
         return False
     if re.search(r"\bM\.?\s*EXP\b|\bDUMP\b|\bRATE\b", text, re.I):
         return False
@@ -8094,8 +8126,8 @@ def _apply_total_row_to_result(result: Dict[str, Any], text: str) -> Dict[str, A
             totals["extra"][f"line_{key}_sum"] = line_sums.get(key)
         totals["extra"]["line_sales_qty_sum"] = line_sums.get("sales_qty")
         totals["extra"]["line_closing_qty_sum"] = line_sums.get("closing_qty")
-        # This invoice type: sales_value total = printed footer sales_qty
-        # (Issue), never the line-sum figure.
+        # Qty-only Op.Bal: printed footer ISSUE → sales_qty AND secondary UI
+        # sales_value / line_sales_value_sum (never replace with line sums).
         _fs = parsed.get("sales_qty")
         _fc = parsed.get("closing_qty")
         if _fs is not None:
@@ -8185,7 +8217,8 @@ def _apply_total_row_to_result(result: Dict[str, Any], text: str) -> Dict[str, A
             totals["extra"][f"line_{key}_sum"] = line_sums.get(key)
         totals["extra"]["line_sales_qty_sum"] = line_sums.get("sales_qty")
         totals["extra"]["line_closing_qty_sum"] = line_sums.get("closing_qty")
-        # Op.Bal / Near Expiry: sales_value total = printed footer sales_qty.
+        # Op.Bal / Near Expiry: secondary qty-as-total for UI — printed footer
+        # ISSUE → sales_value + line_sales_value_sum (never line-sum figure).
         _opbal_qty_fmt = str(parsed.get("total_row_format") or "").startswith(
             "opbal_"
         )
@@ -8417,12 +8450,16 @@ def _sanitize_compute_totals(result: Dict[str, Any]) -> Dict[str, Any]:
     if not isinstance(totals.get("extra"), dict):
         totals["extra"] = {}
 
-    totals["extra"]["line_sales_value_sum"] = (
-        sum_sales_value if _has_line_sales_value else None
-    )
-    totals["extra"]["line_closing_value_sum"] = (
-        sum_closing_value if _has_line_closing_value else None
-    )
+    # Keep already-peeled TOTAL VALUE UI mirrors; only fill from line sums
+    # when product rows actually print money.
+    if _has_line_sales_value:
+        totals["extra"]["line_sales_value_sum"] = sum_sales_value
+    elif totals["extra"].get("line_sales_value_sum") in (None, ""):
+        totals["extra"]["line_sales_value_sum"] = None
+    if _has_line_closing_value:
+        totals["extra"]["line_closing_value_sum"] = sum_closing_value
+    elif totals["extra"].get("line_closing_value_sum") in (None, ""):
+        totals["extra"]["line_closing_value_sum"] = None
     # Qty-only product rows have no money cells, so line sums stay 0 even when
     # the printed TOTAL ISSUE/CLOSING money was mapped to totals.sales_value /
     # closing_value. UI often reads line_*_value_sum — mirror after sanitize
@@ -8435,12 +8472,15 @@ def _sanitize_compute_totals(result: Dict[str, Any]) -> Dict[str, Any]:
             "xls_grand_total_amt",
             "xls_total_amt",
             "printed_total",
+            "marg_erp_total_value",
         }
         or str(totals["extra"].get("sales_value_source") or "")
         in {
             "footer_total_as_value",
             "xls_grand_total_amt",
             "xls_total_amt",
+            "marg_erp_total_value",
+            "sales_total_value_recovery",
         }
     )
 
@@ -8684,6 +8724,8 @@ def _sanitize_compute_totals(result: Dict[str, Any]) -> Dict[str, Any]:
         "opening_received_issued_grouptotal",
         # Sales Total Value Recovery Fallback (TOTAL VALUE / GRAND TOTAL / ...).
         "sales_total_value_recovery",
+        # Marg Opening|Purchase|SaleReturn|…|TOTAL VALUE sale-column money.
+        "marg_erp_total_value",
         # PRODUCT|OPEN|PUR.|RETURN|PUR.RET|SALES|CLOSE printed SALES/CLOSE money.
         "open_pur_ret_sales_close_footer",
         # XLSX OP/PI/Sale/SI Value/CLQty grand Total Value row.
@@ -8891,7 +8933,12 @@ def _sanitize_compute_totals(result: Dict[str, Any]) -> Dict[str, Any]:
                     totals["extra"].get("sales_value_source") or "totals_sales_value"
                 )
             )
-        elif not _has_line_sales_value:
+        elif (
+            not _has_line_sales_value
+            and totals["extra"].get("line_sales_value_sum") in (None, "")
+            and not _footer_money
+        ):
+            # Keep TOTAL VALUE / marg_erp stamped UI sums; only null when absent.
             totals["extra"]["line_sales_value_sum"] = None
         if not _has_line_closing_value and _cv is not None:
             totals["extra"]["line_closing_value_sum"] = _cv
@@ -8903,7 +8950,11 @@ def _sanitize_compute_totals(result: Dict[str, Any]) -> Dict[str, Any]:
                     or "totals_closing_value"
                 )
             )
-        elif not _has_line_closing_value:
+        elif (
+            not _has_line_closing_value
+            and totals["extra"].get("line_closing_value_sum") in (None, "")
+            and not _footer_money
+        ):
             totals["extra"]["line_closing_value_sum"] = None
         if (not _has_line_sales_value and _sv is not None) or (
             not _has_line_closing_value and _cv is not None
@@ -11355,10 +11406,35 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
             result = apply_direct_stock_image_gemini(result, file_bytes, name, ext)
     from services.gemini_extraction_fallback import maybe_apply_gemini_fallback
 
-    decided = ((result.get("totals") or {}).get("extra") or {}).get(
-        "stock_image_vision_decided"
+    _tex = ((result.get("totals") or {}).get("extra") or {})
+    decided = _tex.get("stock_image_vision_decided")
+    # Vision footer mismatch (TOTAL QTY vs TOTAL VALUE / Sale Return→sale /
+    # Total Received→closing) must not skip recovery fallback.
+    vision_footer_mismatch = bool(_tex.get("vision_footer_mismatch"))
+    _opbal_keep_printed = bool(
+        str(_tex.get("layout") or "") == "opbal_issue_closing"
+        or str(_tex.get("total_row_format") or "").startswith("opbal_")
+        or str(_tex.get("extraction_method") or "")
+        in {
+            "swilerp_page_split_vision",
+            "swilerp_opbal_ocr_pages",
+            "opbal_issue_closing_parser",
+            "opbal_issue_closing_photo",
+        }
     )
-    if not decided and not vision_table_final:
+    if vision_footer_mismatch and not _opbal_keep_printed:
+        decided = False
+        if isinstance(_tex, dict):
+            _tex["stock_image_vision_decided"] = False
+        logger.info(
+            "VISION_FOOTER_MISMATCH_FORCE_FALLBACK file=%s vision_table_final=%s",
+            name,
+            vision_table_final,
+        )
+    if not decided and (
+        not vision_table_final
+        or (vision_footer_mismatch and not _opbal_keep_printed)
+    ):
         result = maybe_apply_gemini_fallback(result, file_bytes, name, ext)
 
     # Final Op.Bal guard AFTER structured/gemini selection so later stages cannot
@@ -11497,6 +11573,7 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
                 apply_universal_stock_footer_financials,
                 apply_sales_total_value_recovery_fallback,
                 apply_universal_sales_qty_value_fallback,
+                force_total_value_into_line_sales_sum,
             )
 
             result = apply_universal_stock_footer_financials(
@@ -11508,6 +11585,8 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
             result = apply_universal_sales_qty_value_fallback(
                 result, file_bytes=file_bytes
             )
+            # Strict: ISSUE/SALE qty present → last TOTAL VALUE → line_sales_value_sum.
+            result = force_total_value_into_line_sales_sum(result)
         except Exception:
             logger.exception(
                 "STOCK_FOOTER_FINANCIALS failed file=%s", name
@@ -11521,6 +11600,7 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
                 apply_universal_stock_footer_financials,
                 apply_sales_total_value_recovery_fallback,
                 apply_universal_sales_qty_value_fallback,
+                force_total_value_into_line_sales_sum,
             )
 
             # Pass image bytes so Total Values / standalone footer OCR can run
@@ -11534,6 +11614,8 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
             result = apply_universal_sales_qty_value_fallback(
                 result, file_bytes=file_bytes
             )
+            # Strict: ISSUE/SALE qty present → last TOTAL VALUE → line_sales_value_sum.
+            result = force_total_value_into_line_sales_sum(result)
         except Exception:
             logger.exception(
                 "STOCK_SALES_TOTAL_VALUE_RECOVERY failed file=%s", name
@@ -11551,6 +11633,14 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
             logger.exception(
                 "FREE_RETURN_TOTAL_VALUE_RECOVER failed file=%s", name
             )
+        try:
+            from services.stock_native_resolver import (
+                force_total_value_into_line_sales_sum as _force_tv_line_sum,
+            )
+
+            result = _force_tv_line_sum(result)
+        except Exception:
+            pass
     return _group_statements_by_stockist_month(result)
 
 
@@ -18795,9 +18885,23 @@ def _find_marg_erp_xls_header(
                 roles["receive_qty"] = ci
             elif lab == "RECEIVE VALUE":
                 roles["receive_value"] = ci
-            elif lab in {"SALE QUANTITY", "SALE QTY", "SALES QUANTITY", "SALES QTY", "SALE", "SALES"}:
+            elif lab in {
+                "SALE QUANTITY",
+                "SALE QTY",
+                "SALES QUANTITY",
+                "SALES QTY",
+                "SALE",
+                "SALES",
+            }:
                 roles["sales_qty"] = ci
-            elif lab in {"P/R QUANTITY", "P/R QTY", "PR QUANTITY", "PR QTY"}:
+            elif lab in {
+                "P/R QUANTITY",
+                "P/R QTY",
+                "PR QUANTITY",
+                "PR QTY",
+                "P/R",
+                "PR",
+            }:
                 roles["pr_qty"] = ci
             elif lab in {"ISSUE QUANTITY", "ISSUE QTY"}:
                 roles["issue_qty"] = ci
@@ -18809,6 +18913,15 @@ def _find_marg_erp_xls_header(
                 roles["closing_value"] = ci
             elif lab == "RATE":
                 roles["rate"] = ci
+            elif lab in {
+                "ORDER QUANTITY",
+                "ORDER QTY",
+                "ORD QTY",
+                "RE-ORDER",
+                "REORDER",
+                "RE ORDER",
+            }:
+                roles["order_qty"] = ci
             elif lab in {"LAST MONTH SALE", "LAST MONTH SALES"}:
                 roles["last_month_sale"] = ci
             elif "REPLACE" in lab:
@@ -18958,6 +19071,7 @@ def _parse_marg_erp_xls(
 
             if is_value_total or is_combined_total:
                 # TOTAL VALUE / combined TOTAL: money sits under matching columns.
+                # Sales value often prints under the SALE QUANTITY column.
                 if variant == "purchase_sale_rate":
                     if "sales_qty" in nums_by_role:
                         result["totals"]["sales_value"] = nums_by_role["sales_qty"]
@@ -18979,6 +19093,33 @@ def _parse_marg_erp_xls(
                         result["totals"]["extra"]["last_month_sale_value"] = (
                             nums_by_role["last_month_sale"]
                         )
+                    if is_value_total:
+                        result["totals"]["extra"][
+                            "total_value_row_source"
+                        ] = "marg_erp_total_value"
+                        result["totals"]["extra"]["has_printed_sales_value"] = True
+                        # Strict UI rule: last TOTAL VALUE sale money →
+                        # line_sales_value_sum (never leave null when ISSUE/SALE
+                        # qty is present on this layout family).
+                        _sv = result["totals"].get("sales_value")
+                        _cv = result["totals"].get("closing_value")
+                        if _sv not in (None, ""):
+                            result["totals"]["extra"]["line_sales_value_sum"] = _sv
+                            result["totals"]["extra"][
+                                "line_sales_value_sum_source"
+                            ] = "marg_erp_total_value"
+                        if _cv not in (None, ""):
+                            result["totals"]["extra"]["line_closing_value_sum"] = _cv
+                            result["totals"]["extra"][
+                                "line_closing_value_sum_source"
+                            ] = "marg_erp_total_value"
+                        logger.info(
+                            "MARG_ERP_TOTAL_VALUE sales_value=%s closing_value=%s "
+                            "line_sales_value_sum=%s",
+                            result["totals"].get("sales_value"),
+                            result["totals"].get("closing_value"),
+                            result["totals"]["extra"].get("line_sales_value_sum"),
+                        )
                 else:
                     if "issue_value" in nums_by_role:
                         result["totals"]["sales_value"] = nums_by_role["issue_value"]
@@ -18996,6 +19137,20 @@ def _parse_marg_erp_xls(
                         result["totals"]["extra"]["purchase_value"] = nums_by_role[
                             "receive_value"
                         ]
+                    if is_value_total or is_combined_total:
+                        result["totals"]["extra"]["has_printed_sales_value"] = True
+                        _sv2 = result["totals"].get("sales_value")
+                        _cv2 = result["totals"].get("closing_value")
+                        if _sv2 not in (None, ""):
+                            result["totals"]["extra"]["line_sales_value_sum"] = _sv2
+                            result["totals"]["extra"][
+                                "line_sales_value_sum_source"
+                            ] = "marg_erp_total_value"
+                        if _cv2 not in (None, ""):
+                            result["totals"]["extra"]["line_closing_value_sum"] = _cv2
+                            result["totals"]["extra"][
+                                "line_closing_value_sum_source"
+                            ] = "marg_erp_total_value"
 
             if is_qty_total or is_combined_total:
                 for key in (
@@ -19013,6 +19168,36 @@ def _parse_marg_erp_xls(
                     result["totals"]["extra"]["last_month_sale_qty"] = nums_by_role[
                         "last_month_sale"
                     ]
+                # Explicit TOTAL QTY / TOTAL QUANTITY → statement qty totals.
+                # Never invent; never copy these into sales_value.
+                if is_qty_total:
+                    sale_q = nums_by_role.get("sales_qty")
+                    if sale_q is None:
+                        sale_q = nums_by_role.get("issue_qty")
+                    if sale_q is not None:
+                        result["totals"]["sales_qty"] = sale_q
+                    if nums_by_role.get("closing_qty") is not None:
+                        result["totals"]["closing_qty"] = nums_by_role["closing_qty"]
+                    if nums_by_role.get("opening_qty") is not None:
+                        result["totals"]["opening_qty"] = nums_by_role["opening_qty"]
+                    if nums_by_role.get("purchase_qty") is not None:
+                        result["totals"]["purchase_qty"] = nums_by_role[
+                            "purchase_qty"
+                        ]
+                    if nums_by_role.get("total_receive_qty") is not None:
+                        result["totals"]["extra"]["total_receive_qty"] = (
+                            nums_by_role["total_receive_qty"]
+                        )
+                    result["totals"]["extra"][
+                        "total_row_source"
+                    ] = "marg_erp_total_quantity"
+                    logger.info(
+                        "MARG_ERP_TOTAL_QTY sales_qty=%s closing_qty=%s "
+                        "total_receive_qty=%s",
+                        result["totals"].get("sales_qty"),
+                        result["totals"].get("closing_qty"),
+                        result["totals"]["extra"].get("total_receive_qty"),
+                    )
             continue
 
         if re.search(
@@ -19069,6 +19254,12 @@ def _parse_marg_erp_xls(
                 last_month = _to_float(_row_cell_at(row, roles.get("last_month_sale")))
                 if last_month:
                     item["extra"]["last_month_sale"] = last_month
+            if "order_qty" in roles:
+                order_qty = _to_nullable_float(
+                    _row_cell_at(row, roles.get("order_qty"))
+                )
+                if order_qty is not None:
+                    item["extra"]["order_qty"] = order_qty
         else:
             receive_qty = _to_float(_row_cell_at(row, roles.get("receive_qty")))
             issue_qty = _to_float(_row_cell_at(row, roles.get("issue_qty")))
@@ -84039,6 +84230,8 @@ def _opbal_issue_closing_photo_usable(result: Optional[Dict[str, Any]]) -> bool:
         return False
     moving = 0
     balanced = 0
+    nonzero_issue = 0
+    moved_without_issue = 0
     for item in items:
         opening = _to_float(item.get("opening_qty"))
         receipts = _to_float(item.get("receipts_qty"))
@@ -84046,9 +84239,27 @@ def _opbal_issue_closing_photo_usable(result: Optional[Dict[str, Any]]) -> bool:
         closing = _to_float(item.get("closing_qty"))
         if any(value != 0 for value in (opening, receipts, sales, closing)):
             moving += 1
+        if abs(sales or 0.0) > 0.001:
+            nonzero_issue += 1
+        # Opening≠Closing with Issue=0 usually means Total Qty was parked in
+        # closing and ISSUE was dropped (Total must not become sales_qty either).
+        if (
+            abs(sales or 0.0) < 0.001
+            and abs((opening or 0.0) - (closing or 0.0)) > 0.51
+        ):
+            moved_without_issue += 1
         if abs(opening + receipts - sales - closing) <= 0.05:
             balanced += 1
-    return moving >= 8 and balanced / len(items) >= 0.7
+    if moving < 8 or balanced / len(items) < 0.7:
+        return False
+    # Reject Total→Closing / Issue-lost extracts that still "balance" with sales=0.
+    totals = result.get("totals") if isinstance(result.get("totals"), dict) else {}
+    footer_sales = _to_float(totals.get("sales_qty")) if isinstance(totals, dict) else None
+    if footer_sales is not None and abs(footer_sales) > 0.001:
+        return True
+    if nonzero_issue == 0 and moved_without_issue >= max(3, len(items) // 5):
+        return False
+    return True
 
 
 def _enlarge_stock_photo(file_bytes: bytes) -> bytes:
@@ -84434,13 +84645,25 @@ Return ONLY valid JSON (no markdown) with this exact shape:
       "opening_qty": number,
       "receipts_qty": number,
       "sales_qty": number,
-      "sales_value": 0,
+      "sales_value": null,
       "closing_qty": number,
-      "closing_value": 0,
-      "extra": {"dump_qty": number|null, "near_expiry_qty": number|null, "remain_day_stock": number|null}
+      "closing_value": null,
+      "extra": {"total_stock_qty": number|null, "dump_qty": number|null, "near_expiry_qty": number|null, "remain_day_stock": number|null}
     }
   ],
-  "totals": {"sales_value": null, "closing_value": null, "extra": {}}
+  "totals": {
+    "opening_qty": number|null,
+    "receipts_qty": number|null,
+    "sales_qty": number|null,
+    "closing_qty": number|null,
+    "sales_value": null,
+    "closing_value": null,
+    "extra": {
+      "total_stock_qty": number|null,
+      "dump_qty": number|null,
+      "near_expiry_qty": number|null
+    }
+  }
 }
 
 CRITICAL column mapping (left → right; PACKING may be absent — packing can sit in the name):
@@ -84455,9 +84678,13 @@ CRITICAL column mapping (left → right; PACKING may be absent — packing can s
 9) MSR Price -> ignore for qty fields (money only; often 0.00)
 
 Rules:
-- Qty-only statement: sales_value=0 and closing_value=0 on every line; totals money null.
-  Never put Issue Qty digits into sales_value. A blank money cell stays null/0 — do not
-  invent money, and do not move a quantity into a monetary field because qty is missing.
+- Qty-only statement: sales_value=null and closing_value=null on every line and in totals.
+  Never put Issue Qty / Closing qty / line sums into sales_value or closing_value.
+- Footer TOTAL / GRAND TOTAL: use ONLY the last GRAND TOTAL when both print; else last TOTAL.
+  Map the seven footer numbers by column position into totals.opening_qty,
+  totals.receipts_qty, totals.extra.total_stock_qty, totals.sales_qty (ISSUE),
+  totals.closing_qty, totals.extra.dump_qty, totals.extra.near_expiry_qty.
+  Never replace totals.sales_qty with a line-item sum.
 - Never put Issue Qty into receipts_qty. Never put Opening Qty into receipts_qty.
   A printed Receipt=0 (dash/blank) stays receipts_qty=0 — do not fill it from Issue.
   Example: Op.Bal=66, Receipt=0, Total=66, Issue=11, Closing=55, Near=0
@@ -84512,11 +84739,20 @@ def _stacked_statement_split_min_ratio() -> float:
 def _split_stacked_statement_image_pages(file_bytes: bytes) -> List[bytes]:
     """Split a tall multi-page statement scan into approx equal vertical pages."""
     try:
-        from PIL import Image
+        from PIL import Image, ImageOps
     except ImportError:
         return [file_bytes]
 
     image = Image.open(io.BytesIO(file_bytes))
+    # Phone JPEGs often store sideways pixels with EXIF Orientation=6/8.
+    # Re-encoding without transpose strips EXIF and leaves Vision/OCR reading
+    # landscape garbage — footer ISSUE (e.g. 429851) and column order are lost.
+    try:
+        oriented = ImageOps.exif_transpose(image)
+        if oriented is not None:
+            image = oriented
+    except Exception:
+        pass
     if image.mode not in ("RGB", "L"):
         image = image.convert("RGB")
     width, height = image.size
@@ -84726,12 +84962,24 @@ def _merge_opbal_ocr_issue_closing_into_vision(
         o_cl = _to_float(src.get("closing_qty"))
         if o_sl is None or o_cl is None:
             continue
-        if not _opbal_qty_close(v_op, o_op) or abs(v_rec - o_rec) > 0.51:
+        src_extra = src.get("extra") if isinstance(src.get("extra"), dict) else {}
+        o_tot = _to_float(src_extra.get("total_stock_qty"))
+        if o_tot is None:
+            o_tot = _to_float(src_extra.get("total_stock"))
+        open_rec_match = _opbal_qty_close(v_op, o_op) and abs(v_rec - o_rec) <= 0.51
+        # Total parked in closing / Issue lost: Op+Rec may still match as a sum.
+        total_parked = (
+            o_tot is not None
+            and _opbal_qty_close(v_cl, o_tot)
+            and abs((v_op or 0.0) + v_rec - float(o_tot)) <= 0.51
+        )
+        if not open_rec_match and not total_parked:
             continue
 
         # Case A: Vision Issue/Closing are a pure swap of OCR's positional pair.
         swapped = (
-            v_sl is not None
+            open_rec_match
+            and v_sl is not None
             and v_cl is not None
             and _opbal_qty_close(v_sl, o_cl)
             and _opbal_qty_close(v_cl, o_sl)
@@ -84739,12 +84987,22 @@ def _merge_opbal_ocr_issue_closing_into_vision(
         )
         # Case B: Issue parked in sales_value; sales_qty blank/zero.
         parked = (
-            (v_sl is None or abs(v_sl) < 0.001)
+            open_rec_match
+            and (v_sl is None or abs(v_sl) < 0.001)
             and v_sv is not None
             and _opbal_qty_close(v_sv, o_sl)
             and _opbal_qty_close(v_cl, o_cl)
         )
-        src_extra = src.get("extra") if isinstance(src.get("extra"), dict) else {}
+        # Case C: Vision dropped Issue (sales=0) while OCR printed it, and
+        # either Closing matches OCR Closing or Vision Closing holds Total Qty.
+        missing_issue = (
+            (v_sl is None or abs(v_sl) < 0.001)
+            and abs(o_sl or 0.0) > 0.001
+            and (
+                _opbal_qty_close(v_cl, o_cl)
+                or (o_tot is not None and _opbal_qty_close(v_cl, o_tot))
+            )
+        )
         extra = item.setdefault("extra", {})
         if not isinstance(extra, dict):
             extra = {}
@@ -84774,22 +85032,33 @@ def _merge_opbal_ocr_issue_closing_into_vision(
             ):
                 extra.pop("dump_qty", None)
 
-        if not (swapped or parked):
+        if not (swapped or parked or missing_issue):
             if near_synced:
                 patched += 1
             continue
 
         item["sales_qty"] = float(o_sl)
         item["closing_qty"] = float(o_cl)
-        if parked or (v_sv is not None and _opbal_qty_close(v_sv, o_sl)):
+        if missing_issue and not open_rec_match and o_op is not None:
+            # Restore Op/Receipt when Vision shifted Total into Closing.
+            item["opening_qty"] = float(o_op)
+            item["receipts_qty"] = float(o_rec)
+        if parked or missing_issue or (
+            v_sv is not None and _opbal_qty_close(v_sv, o_sl)
+        ):
             item["sales_value"] = None
         for ek in ("total_stock_qty", "total_stock", "dump_qty", "near_expiry_qty"):
-            if src_extra.get(ek) is not None and extra.get(ek) in (None, ""):
+            if src_extra.get(ek) is not None and (
+                extra.get(ek) in (None, "") or missing_issue
+            ):
                 extra[ek] = src_extra.get(ek)
         fs = extra.setdefault("field_source", {})
         if isinstance(fs, dict):
             fs["sales_qty"] = "opbal_ocr_positional"
             fs["closing_qty"] = "opbal_ocr_positional"
+            if missing_issue and not open_rec_match:
+                fs["opening_qty"] = "opbal_ocr_positional"
+                fs["receipts_qty"] = "opbal_ocr_positional"
             if item.get("sales_value") is None:
                 fs["sales_value"] = "missing"
         flags = list(extra.get("flags") or [])
@@ -84910,23 +85179,37 @@ def _parse_swilerp_sales_stock_image(
                 _repair_issue_qty_parked_in_sales_value(it)
                 _repair_issue_closing_swap_by_rate(it)
                 _repair_swilerp_vision_item(it)
-                it["sales_value"] = 0.0
-                it["closing_value"] = 0.0
+                it["sales_value"] = None
+                it["closing_value"] = None
         except Exception:
             for it in merged_items:
                 _repair_swilerp_vision_item(it)
-                it["sales_value"] = 0.0
-                it["closing_value"] = 0.0
+                it["sales_value"] = None
+                it["closing_value"] = None
         merged["line_items"] = merged_items
         merged["totals"]["sales_value"] = None
         merged["totals"]["closing_value"] = None
         merged["totals"]["extra"]["extraction_method"] = "swilerp_page_split_vision"
         merged["totals"]["extra"]["layout"] = "opbal_issue_closing"
         merged["totals"]["extra"]["qty_only"] = True
+        merged["totals"]["extra"]["no_sales_value"] = True
         merged["totals"]["extra"]["split_pages"] = len(page_bytes_list)
         try:
             ocr_bits = [_ocr_image_to_text(pb) for pb in page_bytes_list]
             combined_ocr = "\n".join(ocr_bits)
+            # Prefer upright original-bytes OCR when page re-encode lost the
+            # TOTAL / GRAND TOTAL ISSUE footer (printed sales_qty).
+            try:
+                original_ocr = _ocr_image_to_text(file_bytes)
+            except Exception:
+                original_ocr = ""
+            _page_tot = _parse_statement_total_row(combined_ocr or "")
+            _orig_tot = _parse_statement_total_row(original_ocr or "")
+            if _orig_tot and not _page_tot:
+                combined_ocr = original_ocr
+            elif original_ocr and len(original_ocr) > len(combined_ocr or ""):
+                # Merge both so footer + row tokens both survive.
+                combined_ocr = f"{combined_ocr}\n{original_ocr}"
             merged = _apply_total_row_to_result(merged, combined_ocr)
             if _is_opbal_issue_closing_format(combined_ocr) or _is_swilerp_sales_stock_statement(
                 combined_ocr
@@ -84940,15 +85223,38 @@ def _parse_swilerp_sales_stock_image(
                     for it in merged.get("line_items") or []:
                         if not isinstance(it, dict):
                             continue
-                        sv = _to_float(it.get("sales_value"))
-                        sq = _to_float(it.get("sales_qty"))
-                        if sv is not None and abs(sv) > 0.001 and (
-                            sq is None or abs(sv - (sq or 0.0)) < 0.001
-                        ):
-                            it["sales_value"] = 0.0
+                        it["sales_value"] = None
+                        it["closing_value"] = None
             _remap_dump_qty_to_near_expiry(merged, combined_ocr)
         except Exception:
             pass
+        # Vision that still lacks ISSUE / footer must not beat OCR OpBal parse.
+        if not _opbal_issue_closing_photo_usable(merged):
+            try:
+                ocr_fallback = _parse_opbal_receipt_issue_statement(
+                    _ocr_image_to_text(file_bytes),
+                    filename,
+                    (ext or ".jpg").lstrip(".") or "jpg",
+                )
+            except Exception:
+                ocr_fallback = None
+            if ocr_fallback and ocr_fallback.get("line_items"):
+                ocr_fallback["totals"]["extra"]["extraction_method"] = (
+                    "swilerp_opbal_ocr_pages"
+                )
+                ocr_fallback["totals"]["extra"]["qty_only"] = True
+                ocr_fallback["totals"]["extra"]["no_sales_value"] = True
+                ocr_fallback["totals"]["sales_value"] = None
+                ocr_fallback["totals"]["closing_value"] = None
+                logger.info(
+                    "STOCK_SWILERP_VISION_REJECTED_USE_OCR file=%s "
+                    "vision_rows=%s ocr_rows=%s footer_sales=%s",
+                    filename,
+                    len(merged.get("line_items") or []),
+                    len(ocr_fallback.get("line_items") or []),
+                    (ocr_fallback.get("totals") or {}).get("sales_qty"),
+                )
+                merged = ocr_fallback
         try:
             from services.stock_native_resolver import apply_universal_sales_qty_value_guard
 

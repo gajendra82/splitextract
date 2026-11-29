@@ -11827,6 +11827,228 @@ def _money_from_total_raw_cells(
     return found
 
 
+def _is_printed_qty_total_row_name(name: Any) -> bool:
+    """TOTAL QTY / TOTAL QUANTITY — never treat as TOTAL VALUE money."""
+    text = str(name or "").strip()
+    return bool(
+        re.search(
+            r"(?i)\btotal\s*(?:quantity|qty|qnty)\b",
+            text,
+        )
+        and not re.search(r"(?i)\bvalue\b|\bamount\b|\bamt\b", text)
+    )
+
+
+def _is_printed_value_total_row_name(name: Any) -> bool:
+    """TOTAL VALUE / Value in Rs. money footers."""
+    text = str(name or "").strip()
+    return bool(
+        re.search(
+            r"(?i)\btotal\s*(?:value|values|amount|amt)\b|\bvalue\s+in\s+rs\.?\b",
+            text,
+        )
+    )
+
+
+def _marg_os_pur_sret_recv_sale_footer_roles(
+    headers: Sequence[Any],
+) -> Optional[Dict[str, int]]:
+    """Opening|Purchase|Sale Return|…|Total Received|Sale|…|Closing|Order roles.
+
+    Distinct from 4-col Open|Receipts|Sales|Closing — Sale Return and Total
+    Received must not land in sales_qty / closing_qty.
+    """
+    roles: Dict[str, int] = {}
+    for i, raw in enumerate(headers or []):
+        lab = re.sub(r"\s+", " ", str(raw or "").replace("\n", " ")).strip().upper()
+        if not lab:
+            continue
+        if re.search(r"OPENING", lab) and not re.search(r"VALUE|AMT", lab):
+            roles.setdefault("opening", i)
+        elif (
+            lab in {"PURCHASE", "PURCHASE QUANTITY", "PURCHASE QTY", "PRIMARY"}
+            or (
+                "PURCHASE" in lab
+                and "RETURN" not in lab
+                and "VALUE" not in lab
+                and "RATE" not in lab
+            )
+        ):
+            roles.setdefault("purchase", i)
+        elif re.search(r"SALE\s*RETURN|SALES\s*RETURN", lab):
+            roles.setdefault("sale_return", i)
+        elif re.search(r"REPLACE|REPL\.?\s*/?\s*OTHER", lab):
+            roles.setdefault("replace", i)
+        elif re.search(r"TOTAL\s+RECEIV", lab):
+            roles.setdefault("total_receive", i)
+        elif lab in {
+            "SALE QUANTITY",
+            "SALE QTY",
+            "SALES QUANTITY",
+            "SALES QTY",
+            "SALE",
+            "SALES",
+        } or re.fullmatch(r"SALES?", lab):
+            roles.setdefault("sale", i)
+        elif lab in {"P/R", "P/R QUANTITY", "P/R QTY", "PR QUANTITY", "PR QTY", "PR"}:
+            roles.setdefault("pr", i)
+        elif re.search(r"CLOSING", lab) and not re.search(r"VALUE|AMT", lab):
+            roles.setdefault("closing", i)
+        elif re.search(r"\bORDER\b|\bRE-?ORDER\b", lab):
+            roles.setdefault("order", i)
+    needed = {"opening", "purchase", "sale_return", "total_receive", "sale", "closing"}
+    if not needed.issubset(roles):
+        return None
+    # Sale Return / Total Received must not share the Sale / Closing slots.
+    if roles["sale_return"] == roles["sale"] or roles["total_receive"] == roles["closing"]:
+        return None
+    return roles
+
+
+def _footer_cell_number(cells: Sequence[Any], idx: Optional[int]) -> Optional[float]:
+    if idx is None or idx < 0 or idx >= len(cells):
+        return None
+    raw = cells[idx]
+    if raw in (None, ""):
+        return None
+    text = str(raw).strip()
+    if text in {"-", "—", "–", "--"}:
+        return 0.0
+    return parse_number(text, allow_internal_spaces=True)
+
+
+def _repair_marg_dual_footer_column_map(
+    totals_rows: Sequence[Dict[str, Any]],
+) -> int:
+    """Remap TOTAL QTY / TOTAL VALUE cells by Marg header columns.
+
+    Fixes the Open|Rec|Sale|Close collapse that parks Sale Return → sales_qty
+    and Total Received → closing_qty. Never invents digits.
+    """
+    repaired = 0
+    for row in totals_rows or []:
+        if not isinstance(row, dict):
+            continue
+        name = str(row.get("product_name") or "")
+        is_qty = _is_printed_qty_total_row_name(name)
+        is_val = _is_printed_value_total_row_name(name)
+        if not is_qty and not is_val:
+            continue
+        extra = row.setdefault("extra", {})
+        if not isinstance(extra, dict):
+            continue
+        headers = extra.get("vision_column_headers") or []
+        if not isinstance(headers, (list, tuple)) or not headers:
+            continue
+        roles = _marg_os_pur_sret_recv_sale_footer_roles(headers)
+        if not roles:
+            continue
+        cells = extra.get("vision_raw_cells")
+        if not isinstance(cells, (list, tuple)) or len(cells) < 6:
+            physical = extra.get("physical_cells")
+            if isinstance(physical, dict):
+                try:
+                    keys = sorted(int(k) for k in physical.keys())
+                except (TypeError, ValueError):
+                    keys = []
+                cells = [physical.get(str(k), physical.get(k)) for k in keys]
+            else:
+                continue
+        if not isinstance(cells, (list, tuple)) or len(cells) < 6:
+            continue
+
+        opening = _footer_cell_number(cells, roles.get("opening"))
+        purchase = _footer_cell_number(cells, roles.get("purchase"))
+        sale_ret = _footer_cell_number(cells, roles.get("sale_return"))
+        total_recv = _footer_cell_number(cells, roles.get("total_receive"))
+        sale = _footer_cell_number(cells, roles.get("sale"))
+        closing = _footer_cell_number(cells, roles.get("closing"))
+        order = _footer_cell_number(cells, roles.get("order"))
+        pr_qty = _footer_cell_number(cells, roles.get("pr"))
+
+        if is_qty:
+            if opening is not None:
+                row["opening_qty"] = float(opening)
+            if purchase is not None:
+                row["purchase_qty"] = float(purchase)
+                # Keep receipts as Purchase only — Total Received is separate.
+                row["receipts_qty"] = float(purchase)
+                extra["purchase_qty"] = float(purchase)
+            if sale_ret is not None:
+                extra["sale_return"] = float(sale_ret)
+            if total_recv is not None:
+                extra["total_receive_qty"] = float(total_recv)
+                extra["total_stock"] = float(total_recv)
+            if sale is not None:
+                row["sales_qty"] = float(sale)
+                row["sales_value"] = None
+            if closing is not None:
+                row["closing_qty"] = float(closing)
+                row["closing_value"] = None
+            if order is not None:
+                extra["order_qty"] = float(order)
+            if pr_qty is not None:
+                extra["purchase_return"] = float(pr_qty)
+            extra["marg_footer_qty_remap"] = True
+            repaired += 1
+            logger.info(
+                "VISION_TABLE MARG_FOOTER_QTY_REMAP sales_qty=%s closing_qty=%s "
+                "total_receive=%s sale_return=%s order=%s",
+                row.get("sales_qty"),
+                row.get("closing_qty"),
+                extra.get("total_receive_qty"),
+                extra.get("sale_return"),
+                extra.get("order_qty"),
+            )
+        else:
+            # TOTAL VALUE: money under qty headers. Sale Return value ≠ sales.
+            if sale is not None:
+                row["sales_value"] = float(sale)
+                row["sales_qty"] = None
+            if closing is not None:
+                row["closing_value"] = float(closing)
+                row["closing_qty"] = None
+            if opening is not None:
+                row["opening_value"] = float(opening)
+                row["opening_qty"] = None
+                extra["opening_value"] = float(opening)
+            if purchase is not None:
+                extra["purchase_value"] = float(purchase)
+                row["receipts_qty"] = None
+            if sale_ret is not None:
+                extra["sale_return_value"] = float(sale_ret)
+                # Clear any mistaken sales_qty == sale-return value.
+                try:
+                    if (
+                        row.get("sales_qty") is not None
+                        and abs(float(row.get("sales_qty")) - float(sale_ret)) < 0.01
+                    ):
+                        row["sales_qty"] = None
+                except (TypeError, ValueError):
+                    pass
+            if total_recv is not None:
+                extra["total_receive_value"] = float(total_recv)
+                try:
+                    if (
+                        row.get("closing_qty") is not None
+                        and abs(float(row.get("closing_qty")) - float(total_recv))
+                        < 0.01
+                    ):
+                        row["closing_qty"] = None
+                except (TypeError, ValueError):
+                    pass
+            extra["marg_footer_value_remap"] = True
+            repaired += 1
+            logger.info(
+                "VISION_TABLE MARG_FOOTER_VALUE_REMAP sales_value=%s "
+                "closing_value=%s sale_return_value=%s",
+                row.get("sales_value"),
+                row.get("closing_value"),
+                extra.get("sale_return_value"),
+            )
+    return repaired
+
+
 def _bare_total_is_qty_identity(printed: Dict[str, Any]) -> bool:
     """Bare TOTAL whose four whole numbers already balance as quantities.
 
@@ -11836,6 +12058,9 @@ def _bare_total_is_qty_identity(printed: Dict[str, Any]) -> bool:
     if not isinstance(printed, dict):
         return False
     name = str(printed.get("product_name") or "").strip()
+    # Explicit TOTAL QTY / TOTAL QUANTITY is always a qty footer.
+    if _is_printed_qty_total_row_name(name):
+        return True
     if not re.fullmatch(r"(?i)total", name):
         return False
     keys = (
@@ -11867,10 +12092,18 @@ def _remap_total_values_money_parked_in_qty(printed: Dict[str, Any]) -> None:
     When a TOTAL / Total Values row has money-shaped opening/sales/closing qty
     and empty paired value fields, move those printed amounts into *_value.
     Never invents digits — only re-slots already-mapped cells.
+    Never remaps TOTAL QTY / TOTAL QUANTITY (those stay quantities).
     """
     if not isinstance(printed, dict):
         return
     name = str(printed.get("product_name") or "")
+    if _is_printed_qty_total_row_name(name):
+        logger.info(
+            "VISION_TABLE TOTAL_QTY_KEEP name=%s sales_qty=%s",
+            name[:60],
+            printed.get("sales_qty"),
+        )
+        return
     looks_values_footer = bool(
         re.search(r"(?i)total\s+values?\b|based\s+on\s+prate|\bvalues?\b", name)
     )
@@ -11938,6 +12171,10 @@ def _promote_printed_total_row_money(
     (or from TOTAL raw cells when Rate omission shifted mapped slots).
     Prefers the last TOTAL / GRAND TOTAL when multipage sheets reprint footers.
 
+    When both TOTAL QTY and TOTAL VALUE print, promote them independently:
+    qty totals → sales_qty / closing_qty; value totals → sales_value / …
+    Never assign a quantity total to sales_value.
+
     FREE/P.RETURN qty-only sheets print plain ``Total Value`` once per division
     (no grand). Those independent money rows are summed when the last row is
     not a cumulative reprint; ``Total Value (…)`` division banners stay ignored.
@@ -11962,6 +12199,17 @@ def _promote_printed_total_row_money(
         for t in named
         if re.search(r"(?i)grand\s+total", str(t.get("product_name") or ""))
     ]
+    # Explicit TOTAL QTY vs TOTAL VALUE (Marg STOCK & SALES STATEMENT).
+    qty_total_rows = [
+        t
+        for t in named
+        if _is_printed_qty_total_row_name(str(t.get("product_name") or ""))
+    ]
+    value_named = [
+        t
+        for t in named
+        if _is_printed_value_total_row_name(str(t.get("product_name") or ""))
+    ]
     # Plain Total Value / TOTAL: rows (no parenthetical division) on
     # FREE/P.RETURN ANALYSIS grids (phone photos print TOTAL: money footers).
     # Bare TOTAL is not included: a later dashed cumulative total must still win.
@@ -11973,6 +12221,130 @@ def _promote_printed_total_row_money(
             str(t.get("product_name") or "").strip(),
         )
     ]
+    # Promote TOTAL QTY first so later money promotion cannot steal qty slots.
+    promoted_qty: List[str] = []
+    if qty_total_rows:
+        qty_printed = qty_total_rows[-1]
+        extra_q = totals.setdefault("extra", {})
+        if not isinstance(extra_q, dict):
+            extra_q = {}
+            totals["extra"] = extra_q
+        q_extra = (
+            qty_printed.get("extra")
+            if isinstance(qty_printed.get("extra"), dict)
+            else {}
+        )
+        force_qty = bool(q_extra.get("marg_footer_qty_remap"))
+        # Sale Return must never become sales_qty; Total Received ≠ closing.
+        sale_ret_block = None
+        try:
+            if q_extra.get("sale_return") not in (None, ""):
+                sale_ret_block = float(q_extra.get("sale_return"))
+        except (TypeError, ValueError):
+            sale_ret_block = None
+        recv_block = None
+        for cand in (
+            q_extra.get("total_receive_qty"),
+            q_extra.get("total_stock"),
+        ):
+            try:
+                if cand not in (None, ""):
+                    recv_block = float(cand)
+                    break
+            except (TypeError, ValueError):
+                continue
+
+        for key in ("opening_qty", "sales_qty", "closing_qty", "purchase_qty"):
+            raw = qty_printed.get(key)
+            try:
+                val = float(raw) if raw not in (None, "") else None
+            except (TypeError, ValueError):
+                val = None
+            if val is None:
+                continue
+            if (
+                key == "sales_qty"
+                and sale_ret_block is not None
+                and abs(val - sale_ret_block) < 0.01
+            ):
+                logger.info(
+                    "VISION_TABLE TOTAL_QTY_SKIP sales_qty=sale_return=%s",
+                    val,
+                )
+                continue
+            if (
+                key == "closing_qty"
+                and recv_block is not None
+                and abs(val - recv_block) < 0.01
+            ):
+                logger.info(
+                    "VISION_TABLE TOTAL_QTY_SKIP closing_qty=total_receive=%s",
+                    val,
+                )
+                continue
+            if force_qty or totals.get(key) is None:
+                totals[key] = val
+                if key not in promoted_qty:
+                    promoted_qty.append(key)
+            if key == "sales_qty":
+                extra_q["sales_qty"] = val
+            if key == "closing_qty":
+                extra_q["closing_qty"] = val
+        # Total Received is its own band — never alias it as purchase_qty.
+        recv = None
+        for cand in (
+            q_extra.get("total_receive_qty"),
+            qty_printed.get("total_qty"),
+            qty_printed.get("subtotal_qty"),
+            q_extra.get("total_stock"),
+        ):
+            if cand not in (None, ""):
+                recv = cand
+                break
+        try:
+            recv_f = float(recv) if recv not in (None, "") else None
+        except (TypeError, ValueError):
+            recv_f = None
+        if recv_f is not None and (
+            force_qty or extra_q.get("total_receive_qty") in (None, "")
+        ):
+            # Never copy Total Received into closing_qty.
+            try:
+                close_cur = (
+                    float(totals["closing_qty"])
+                    if totals.get("closing_qty") not in (None, "")
+                    else None
+                )
+            except (TypeError, ValueError):
+                close_cur = None
+            if close_cur is not None and abs(close_cur - recv_f) < 0.01:
+                totals["closing_qty"] = None
+            extra_q["total_receive_qty"] = recv_f
+            if "total_receive_qty" not in promoted_qty:
+                promoted_qty.append("total_receive_qty")
+        order_raw = q_extra.get("order_qty")
+        try:
+            order_f = float(order_raw) if order_raw not in (None, "") else None
+        except (TypeError, ValueError):
+            order_f = None
+        if order_f is not None and (
+            force_qty or extra_q.get("order_qty") in (None, "")
+        ):
+            extra_q["order_qty"] = order_f
+            if "order_qty" not in promoted_qty:
+                promoted_qty.append("order_qty")
+        if promoted_qty:
+            extra_q["total_qty_row_source"] = "vision_table_total_qty"
+            logger.info(
+                "VISION_TABLE TOTAL_QTY_PROMOTE keys=%s sales_qty=%s closing_qty=%s "
+                "total_receive=%s order=%s",
+                sorted(promoted_qty),
+                totals.get("sales_qty"),
+                totals.get("closing_qty"),
+                extra_q.get("total_receive_qty"),
+                extra_q.get("order_qty"),
+            )
+
     if not grand and len(plain_total_value) >= 2:
         for row in plain_total_value:
             _remap_total_values_money_parked_in_qty(row)
@@ -12042,13 +12414,21 @@ def _promote_printed_total_row_money(
             printed = plain_total_value[-1]
     elif grand:
         printed = grand[-1]
+    elif value_named:
+        printed = value_named[-1]
     elif plain_total_value:
         # Prefer exact Total Value / TOTAL VALUE over ``Total Value (div)``.
         printed = plain_total_value[-1]
     else:
-        printed = named[-1] if named else (usable[-1] if usable else None)
+        # Never fall back to TOTAL QTY for money promotion.
+        non_qty = [
+            t
+            for t in named
+            if not _is_printed_qty_total_row_name(str(t.get("product_name") or ""))
+        ]
+        printed = non_qty[-1] if non_qty else None
     if not isinstance(printed, dict):
-        return []
+        return promoted_qty
     _remap_total_values_money_parked_in_qty(printed)
     candidates: Dict[str, float] = {}
     for key in ("sales_value", "closing_value", "opening_value", "receipts_value"):
@@ -12100,9 +12480,30 @@ def _promote_printed_total_row_money(
     if not isinstance(extra, dict):
         extra = {}
         totals["extra"] = extra
+    printed_extra = (
+        printed.get("extra") if isinstance(printed.get("extra"), dict) else {}
+    )
+    force_value = bool(printed_extra.get("marg_footer_value_remap"))
+    sale_ret_val = None
+    try:
+        if printed_extra.get("sale_return_value") not in (None, ""):
+            sale_ret_val = float(printed_extra.get("sale_return_value"))
+    except (TypeError, ValueError):
+        sale_ret_val = None
     for key, val in candidates.items():
+        # Sale Return Value (e.g. 442) must never become sales_value / sales_qty.
+        if (
+            key == "sales_value"
+            and sale_ret_val is not None
+            and abs(float(val) - sale_ret_val) < 0.01
+        ):
+            logger.info(
+                "VISION_TABLE TOTAL_VALUE_SKIP sales_value=sale_return_value=%s",
+                val,
+            )
+            continue
         cur = totals.get(key)
-        if cur is not None:
+        if cur is not None and not force_value:
             # Pack|Rate: Closing sometimes mirrored from Sale Value; replace
             # when TOTAL raw/absorbed cells offer a distinct printed closing.
             try:
@@ -12130,20 +12531,32 @@ def _promote_printed_total_row_money(
         # Mirror opening/receipts/sales/closing into extras for UI / Laravel.
         # Qty-only Sale*|Approx Sale Free grids print money only on TOTAL;
         # consumers often read totals.extra.sales_value (same as opening_value).
-        if key == "opening_value" and extra.get("opening_value") in (None, ""):
+        if key == "opening_value" and (
+            force_value or extra.get("opening_value") in (None, "")
+        ):
             extra["opening_value"] = float(val)
-        if key == "sales_value" and extra.get("sales_value") in (None, ""):
+        if key == "sales_value" and (
+            force_value or extra.get("sales_value") in (None, "")
+        ):
             extra["sales_value"] = float(val)
             extra["has_printed_sales_value"] = True
-        if key == "closing_value" and extra.get("closing_value") in (None, ""):
+        if key == "closing_value" and (
+            force_value or extra.get("closing_value") in (None, "")
+        ):
             extra["closing_value"] = float(val)
         if key == "receipts_value":
-            if extra.get("receipts_value") in (None, ""):
+            if force_value or extra.get("receipts_value") in (None, ""):
                 extra["receipts_value"] = float(val)
-            if extra.get("purchase_value") in (None, ""):
+            if force_value or extra.get("purchase_value") in (None, ""):
                 extra["purchase_value"] = float(val)
-            if extra.get("inward_value") in (None, ""):
+            if force_value or extra.get("inward_value") in (None, ""):
                 extra["inward_value"] = float(val)
+    if sale_ret_val is not None and extra.get("sale_return_value") in (None, ""):
+        extra["sale_return_value"] = sale_ret_val
+    if promoted_qty:
+        for key in promoted_qty:
+            if key not in promoted:
+                promoted.append(key)
     return promoted
 
 
@@ -12183,6 +12596,8 @@ def _compare_line_sums_to_printed_total(
 
     # Prefer a real TOTAL row — never treat LstSL footer money labels as TOTAL.
     # Prefer last GRAND TOTAL when several TOTAL rows exist.
+    # When TOTAL QTY + TOTAL VALUE both print, merge qty from QTY and money
+    # from VALUE — never compare line qty sums against the value footer.
     usable = [
         t
         for t in (totals_rows or [])
@@ -12199,13 +12614,29 @@ def _compare_line_sums_to_printed_total(
         for t in named
         if re.search(r"(?i)grand\s+total", str(t.get("product_name") or ""))
     ]
+    qty_named = [
+        t
+        for t in named
+        if _is_printed_qty_total_row_name(str(t.get("product_name") or ""))
+    ]
+    value_named = [
+        t
+        for t in named
+        if _is_printed_value_total_row_name(str(t.get("product_name") or ""))
+    ]
     printed = (
         grand[-1]
         if grand
-        else (named[-1] if named else (usable[-1] if usable else None))
+        else (
+            value_named[-1]
+            if value_named
+            else (named[-1] if named else (usable[-1] if usable else None))
+        )
     )
     if not isinstance(printed, dict):
         return {"compared": False, "reason": "no_printed_total"}
+    # Snapshot qty footer before any money remap of the value row.
+    qty_printed = qty_named[-1] if qty_named else None
     _remap_total_values_money_parked_in_qty(printed)
 
     line_sums = {
@@ -12213,6 +12644,16 @@ def _compare_line_sums_to_printed_total(
         for k, _ in fields
     }
     printed_vals = {k: round(_num(printed, k), 2) for k, _ in fields}
+    if isinstance(qty_printed, dict):
+        for qty_k in (
+            "opening_qty",
+            "receipts_qty",
+            "sales_qty",
+            "closing_qty",
+        ):
+            qv = _num(qty_printed, qty_k)
+            if abs(qv) >= 0.001:
+                printed_vals[qty_k] = round(qv, 2)
     # Footer-only remap: money parked in a TOTAL qty cell (e.g. OP.STK total
     # holding opening stock value) — move into the paired value for compare.
     # Skip when Cl Value already has paisa money: Pack|Rate|…|Cl Value totals
@@ -16410,6 +16851,17 @@ def _stamp_vision_result(
                 sorted(footer_money.keys()),
             )
         if kept_totals:
+            # Marg Opening|Purchase|SaleReturn|TotalReceived|Sale|Closing|Order:
+            # remap TOTAL QTY / TOTAL VALUE by header columns before promote.
+            try:
+                n_fix = _repair_marg_dual_footer_column_map(kept_totals)
+                if n_fix:
+                    extra["marg_dual_footer_remap"] = n_fix
+            except Exception as exc:
+                logger.info(
+                    "VISION_TABLE MARG_FOOTER_REMAP_SKIP err=%s",
+                    type(exc).__name__,
+                )
             extra["vision_table_total_rows"] = kept_totals
             # Promote printed TOTAL-row money when top-level totals are still null.
             # Never invent — only copy values already mapped from the TOTAL row.
@@ -16445,8 +16897,85 @@ def _stamp_vision_result(
                 "compared": False,
                 "reason": "lstsl_footer_only",
             }
-    # Skip post-pipeline Gemini gates.
-    extra["stock_image_vision_decided"] = True
+    # TOTAL VALUE present → never claim qty_only (blocks sales-value recovery).
+    has_total_value = False
+    for row in (totals_rows or []):
+        if not isinstance(row, dict):
+            continue
+        if _is_printed_value_total_row_name(row.get("product_name")):
+            has_total_value = True
+            break
+        if row.get("sales_value") not in (None, "") or row.get("closing_value") not in (
+            None,
+            "",
+        ):
+            has_total_value = True
+            break
+    if has_total_value:
+        extra["has_printed_sales_value"] = True
+        extra.pop("qty_only", None)
+        extra.pop("no_sales_value", None)
+        extra["total_value_row_source"] = (
+            extra.get("total_value_row_source") or "vision_table_total_value"
+        )
+    validation = extra.get("printed_total_validation")
+    footer_mismatch = bool(
+        isinstance(validation, dict)
+        and validation.get("compared")
+        and validation.get("ok") is False
+    ) or bool(extra.get("marg_dual_footer_remap") and not (
+        result.get("totals", {}).get("sales_value") not in (None, "")
+        and result.get("totals", {}).get("sales_qty") not in (None, "")
+    ))
+    # Also mismatch when Sale Return / Total Received parked in sale/closing.
+    try:
+        sq = result.get("totals", {}).get("sales_qty")
+        sv = result.get("totals", {}).get("sales_value")
+        cq = result.get("totals", {}).get("closing_qty")
+        recv = extra.get("total_receive_qty")
+        sret = None
+        for tr in (totals_rows or []):
+            if isinstance(tr, dict) and isinstance(tr.get("extra"), dict):
+                if tr["extra"].get("sale_return") not in (None, ""):
+                    sret = tr["extra"].get("sale_return")
+                if tr["extra"].get("sale_return_value") not in (None, ""):
+                    sret = tr["extra"].get("sale_return_value")
+                if tr["extra"].get("total_receive_qty") not in (None, ""):
+                    recv = tr["extra"].get("total_receive_qty")
+        if (
+            sret is not None
+            and sq is not None
+            and abs(float(sq) - float(sret)) < 0.01
+        ):
+            footer_mismatch = True
+        if (
+            sret is not None
+            and sv is not None
+            and abs(float(sv) - float(sret)) < 0.01
+        ):
+            footer_mismatch = True
+        if (
+            recv is not None
+            and cq is not None
+            and abs(float(cq) - float(recv)) < 0.01
+        ):
+            footer_mismatch = True
+    except (TypeError, ValueError):
+        pass
+    if footer_mismatch:
+        extra["vision_footer_mismatch"] = True
+        # Allow post-pipeline recovery / Gemini when footers disagree.
+        extra["stock_image_vision_decided"] = False
+        logger.info(
+            "VISION_TABLE FOOTER_MISMATCH stock_image_vision_decided=false "
+            "sales_qty=%s sales_value=%s closing_qty=%s",
+            result.get("totals", {}).get("sales_qty"),
+            result.get("totals", {}).get("sales_value"),
+            result.get("totals", {}).get("closing_qty"),
+        )
+    else:
+        # Skip post-pipeline Gemini gates only when footers look consistent.
+        extra["stock_image_vision_decided"] = True
     extra["final_selected_extraction"] = "vision_table"
     return result
 

@@ -936,9 +936,59 @@ def maybe_apply_gemini_fallback(
     }
     force_veto = bool(veto_on and veto_info.get("veto"))
 
-    decided = ((result.get("totals") or {}).get("extra") or {}).get(
-        "stock_image_vision_decided"
+    _extra0 = ((result.get("totals") or {}).get("extra") or {})
+    decided = _extra0.get("stock_image_vision_decided")
+    _opbal_keep = bool(
+        str(_extra0.get("layout") or "") == "opbal_issue_closing"
+        or str(_extra0.get("total_row_format") or "").startswith("opbal_")
+        or str(_extra0.get("extraction_method") or "")
+        in {
+            "swilerp_page_split_vision",
+            "swilerp_opbal_ocr_pages",
+            "opbal_issue_closing_parser",
+            "opbal_issue_closing_photo",
+        }
     )
+    # Printed TOTAL QTY/VALUE conflicts must never skip fallback as not_needed.
+    # Exception: Op.Bal qty-only company GRAND TOTAL vs page line sums — keep
+    # printed ISSUE as sales_qty; do not force Gemini (line-sum replacement).
+    if _extra0.get("vision_footer_mismatch") and not _opbal_keep:
+        decided = False
+        force_veto = True
+        if isinstance(_extra0, dict):
+            _extra0["stock_image_vision_decided"] = False
+    # Qty-only ORIC preferred path that left sales_value empty while a printed
+    # TOTAL VALUE / dual-footer validation failed — reopen full vision table.
+    _method0 = str(_extra0.get("extraction_method") or "")
+    _ptv = _extra0.get("printed_total_validation")
+    _ptv_failed = isinstance(_ptv, dict) and _ptv.get("compared") and _ptv.get("ok") is False
+    _sv_missing = result.get("totals", {}).get("sales_value") in (None, "") if isinstance(
+        result.get("totals"), dict
+    ) else True
+    if (
+        decided
+        and _sv_missing
+        and (
+            _method0.startswith("ssa_oric_qty_only")
+            or _extra0.get("stock_image_gemini_status") == "ssa_oric_qty_only_preferred"
+        )
+        and (
+            _ptv_failed
+            or _extra0.get("has_printed_sales_value") is False
+            or _extra0.get("line_sales_value_sum_source")
+            == "unavailable_no_line_values"
+        )
+    ):
+        decided = False
+        force_veto = True
+        if isinstance(_extra0, dict):
+            _extra0["stock_image_vision_decided"] = False
+        logger.info(
+            "[SalesStatement] file=%s GEMINI_FALLBACK reopen "
+            "reason=oric_qty_only_missing_total_value method=%s",
+            filename,
+            _method0 or "ssa_oric_qty_only",
+        )
     if decided and not force_veto:
         _log_fallback_decision_current(
             filename, "stock_image_vision_decided", "SKIP_FALLBACK", result=result
@@ -1169,8 +1219,15 @@ def maybe_apply_gemini_fallback(
 
     if _allowlist_skip(
         "opbal_issue_closing_photo",
-        str(extra.get("extraction_method") or "") == "opbal_issue_closing_photo"
-        or str(extra.get("layout") or "") == "opbal_issue_closing",
+        str(extra.get("extraction_method") or "")
+        in {
+            "opbal_issue_closing_photo",
+            "swilerp_page_split_vision",
+            "swilerp_opbal_ocr_pages",
+            "opbal_issue_closing_parser",
+        }
+        or str(extra.get("layout") or "") == "opbal_issue_closing"
+        or str(extra.get("total_row_format") or "").startswith("opbal_"),
     ):
         return result
 

@@ -38145,11 +38145,14 @@ async def extract_sales_statement_endpoint(
         try:
             from services.stock_native_resolver import (
                 apply_universal_stock_footer_financials,
+                force_total_value_into_line_sales_sum,
             )
 
             sales_result = apply_universal_stock_footer_financials(
                 sales_result, file_bytes=file_bytes
             )
+            # Strict: ISSUE/SALE qty + last TOTAL VALUE → line_sales_value_sum.
+            sales_result = force_total_value_into_line_sales_sum(sales_result)
             extra = ((sales_result.get("totals") or {}).get("extra") or {})
         except Exception:
             logger.exception(
