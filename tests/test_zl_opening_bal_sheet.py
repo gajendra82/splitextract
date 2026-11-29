@@ -50,9 +50,14 @@ class TestZlOpeningBalSheet(unittest.TestCase):
         done = _finalize_zl_opening_bal_sheet(result)
         row = done["line_items"][0]
         self.assertIsNone(row["sales_qty"])
-        self.assertEqual(row["sales_value"], round((100 - 85) * 255, 2))
-        self.assertEqual(row["extra"]["field_source"]["sales_qty"], "missing")
-        self.assertEqual(row["extra"]["field_source"]["sales_value"], "derived")
+        self.assertIsNone(row["sales_value"])
+        self.assertEqual(row["extra"]["field_source"]["sales_value"], "missing")
+        cand = next(
+            c
+            for c in row["extra"]["candidates"]
+            if c.get("source") == "zl_opening_bal_mrp_gap"
+        )
+        self.assertEqual(cand["fields"]["sales_value"], round((100 - 85) * 255, 2))
         self.assertEqual(row["opening_qty"], 100)
         self.assertEqual(row["closing_qty"], 85)
         self.assertEqual(row["extra"]["mrp"], 255.0)

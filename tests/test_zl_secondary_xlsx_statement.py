@@ -131,7 +131,7 @@ class TestZlSecondaryParse(unittest.TestCase):
         self.assertEqual(result["period_to"], "2026-08-31")
         self.assertEqual(result["totals"]["extra"].get("customer_code"), "0000700210")
         self.assertEqual(result["totals"]["extra"].get("division"), "ZL")
-        self.assertEqual(result["totals"]["sales_value"], round((60 - 0) * 115, 2))
+        self.assertIsNone(result["totals"]["sales_value"])
         self.assertIsNone(result["totals"]["closing_value"])
         self.assertEqual(len(result["line_items"]), 2)
 
@@ -142,9 +142,8 @@ class TestZlSecondaryParse(unittest.TestCase):
         self.assertEqual(first["receipts_qty"], 0.0)
         self.assertEqual(first["closing_qty"], 0.0)
         self.assertIsNone(first["sales_qty"])
-        self.assertEqual(first["sales_value"], round((60 - 0) * 115, 2))
+        self.assertIsNone(first["sales_value"])
         self.assertEqual(first["extra"]["field_source"]["sales_qty"], "missing")
-        self.assertEqual(first["extra"]["field_source"]["sales_value"], "derived")
         cand = next(
             c
             for c in first["extra"]["candidates"]
@@ -216,15 +215,8 @@ class TestZlSecondaryParse(unittest.TestCase):
         self.assertEqual(
             result["totals"]["extra"].get("extraction_method"), "zl_secondary_xlsx"
         )
+        self.assertIsNone(result["totals"]["sales_value"])
         confido = result["line_items"][0]
-        self.assertEqual(confido["sales_value"], round((132 - 126) * 255, 2))
-        self.assertEqual(
-            result["line_items"][1]["sales_value"], round((1 - 124) * 234, 2)
-        )
-        self.assertEqual(
-            result["totals"]["sales_value"],
-            round((132 - 126) * 255 + (1 - 124) * 234, 2),
-        )
         self.assertEqual(confido["opening_qty"], 132.0)
         self.assertEqual(confido["receipts_qty"], 0.0)
         self.assertEqual(confido["closing_qty"], 126.0)
@@ -265,14 +257,7 @@ class TestZlSecondarySampleFile(unittest.TestCase):
         self.assertEqual(aact["opening_qty"], 60.0)
         self.assertEqual(aact["receipts_qty"], 0.0)
         self.assertIsNone(aact["sales_qty"])
-        self.assertEqual(
-            aact["sales_value"],
-            round(
-                (aact["opening_qty"] - aact["closing_qty"]) * aact["extra"]["mrp"],
-                2,
-            ),
-        )
-        self.assertEqual(aact["extra"]["field_source"]["sales_value"], "derived")
+        self.assertIsNone(aact["sales_value"])
         self.assertIsNone(aact["closing_value"])
 
 
