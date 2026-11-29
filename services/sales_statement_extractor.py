@@ -8112,32 +8112,11 @@ def _apply_total_row_to_result(result: Dict[str, Any], text: str) -> Dict[str, A
             totals["extra"][f"line_{key}_sum"] = line_sums.get(key)
         totals["extra"]["line_sales_qty_sum"] = line_sums.get("sales_qty")
         totals["extra"]["line_closing_qty_sum"] = line_sums.get("closing_qty")
-        # Qty-only Op.Bal: printed footer ISSUE → sales_qty AND secondary UI
-        # sales_value / line_sales_value_sum (never replace with line sums).
-        # Incoming also marks no money column via qty_only / no_sales_value below.
-        _fs = parsed.get("sales_qty")
-        _fc = parsed.get("closing_qty")
-        if _fs is not None:
-            totals["sales_value"] = _fs
-            totals["extra"]["line_sales_value_sum"] = _fs
-            totals["extra"]["sales_value_source"] = "qty_only_secondary_sales_qty"
-            totals["extra"]["line_sales_value_sum_source"] = (
-                "qty_only_secondary_sales_qty"
-            )
-        else:
-            # Printed footer qty stays in the qty columns when ISSUE absent.
-            totals["sales_value"] = None
-            totals["extra"]["line_sales_value_sum"] = None
-        if _fc is not None:
-            totals["closing_value"] = _fc
-            totals["extra"]["line_closing_value_sum"] = _fc
-            totals["extra"]["closing_value_source"] = "qty_only_secondary_closing_qty"
-            totals["extra"]["line_closing_value_sum_source"] = (
-                "qty_only_secondary_closing_qty"
-            )
-        else:
-            totals["closing_value"] = None
-            totals["extra"]["line_closing_value_sum"] = None
+        # Printed footer qty stays in the qty columns. No money column.
+        totals["sales_value"] = None
+        totals["closing_value"] = None
+        totals["extra"]["line_sales_value_sum"] = None
+        totals["extra"]["line_closing_value_sum"] = None
 
         totals["extra"]["total_row_raw"] = parsed.get("total_row_raw")
         totals["extra"]["total_row_numbers"] = parsed.get("total_row_numbers")

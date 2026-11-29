@@ -5069,34 +5069,10 @@ def apply_universal_stock_footer_financials(
     ):
         totals0 = result.get("totals") if isinstance(result.get("totals"), dict) else {}
         if isinstance(totals0, dict):
-            try:
-                sq = (
-                    float(totals0["sales_qty"])
-                    if totals0.get("sales_qty") not in (None, "")
-                    else None
-                )
-            except (TypeError, ValueError):
-                sq = None
-            try:
-                cq = (
-                    float(totals0["closing_qty"])
-                    if totals0.get("closing_qty") not in (None, "")
-                    else None
-                )
-            except (TypeError, ValueError):
-                cq = None
-            if sq is not None:
-                totals0["sales_value"] = sq
-                extra0["sales_value_source"] = "qty_only_secondary_sales_qty"
-                extra0["line_sales_value_sum"] = sq
-                extra0["line_sales_value_sum_source"] = "qty_only_secondary_sales_qty"
-            if cq is not None:
-                totals0["closing_value"] = cq
-                extra0["closing_value_source"] = "qty_only_secondary_closing_qty"
-                extra0["line_closing_value_sum"] = cq
-                extra0["line_closing_value_sum_source"] = (
-                    "qty_only_secondary_closing_qty"
-                )
+            totals0["sales_value"] = None
+            totals0["closing_value"] = None
+            extra0["line_sales_value_sum"] = None
+            extra0["line_closing_value_sum"] = None
         return result
 
     blob = str(text or "").strip()
@@ -6713,19 +6689,11 @@ def apply_sales_total_value_recovery_fallback(
             if sq is not None:
                 totals["sales_qty"] = sq
                 extra["sales_qty"] = sq
-                totals["sales_value"] = sq
-                extra["sales_value_source"] = "qty_only_secondary_sales_qty"
-                extra["line_sales_value_sum"] = sq
-                extra["line_sales_value_sum_source"] = "qty_only_secondary_sales_qty"
             if cq is not None:
                 totals["closing_qty"] = cq
                 extra["closing_qty"] = cq
-                totals["closing_value"] = cq
-                extra["closing_value_source"] = "qty_only_secondary_closing_qty"
-                extra["line_closing_value_sum"] = cq
-                extra["line_closing_value_sum_source"] = (
-                    "qty_only_secondary_closing_qty"
-                )
+            totals["sales_value"] = None
+            totals["closing_value"] = None
             extra["sales_total_value_recovery"] = {
                 "status": "secondary_qty_as_total",
                 "reason": "qty_only_opbal",
@@ -6837,23 +6805,9 @@ def apply_sales_total_value_recovery_fallback(
             )
             # Do NOT map ISSUE qty → sales_value; continue to peel TOTAL VALUE.
         else:
-            # Legacy Op.Bal / ORIC: secondary qty-as-total for UI only.
-            if sq is not None:
-                totals["sales_value"] = sq
-                extra["sales_value_source"] = "qty_only_secondary_sales_qty"
-                extra["line_sales_value_sum"] = sq
-                extra["line_sales_value_sum_source"] = "qty_only_secondary_sales_qty"
-            else:
-                totals["sales_value"] = None
-                extra.setdefault("line_sales_value_sum", None)
-            if cq is not None:
-                totals["closing_value"] = cq
-                extra["closing_value_source"] = "qty_only_secondary_closing_qty"
-                extra["line_closing_value_sum"] = cq
-                extra["line_closing_value_sum_source"] = "qty_only_secondary_closing_qty"
-            else:
-                totals["closing_value"] = None
-                extra.setdefault("line_closing_value_sum", None)
+            # No money column. Printed qty stays in the qty fields.
+            totals["sales_value"] = None
+            totals["closing_value"] = None
             extra["sales_total_value_recovery"] = {
                 "status": "secondary_qty_as_total",
                 "reason": "qty_only_oric" if oric_qty_sheet else "qty_only_opbal",
@@ -8881,26 +8835,6 @@ def apply_universal_sales_qty_value_fallback(
                 )
                 log_base["status"] = "recovered_sales_qty"
                 log_base["label"] = printed_qty_hit.get("label")
-                # Qty-only secondary: keep UI sales_value mirror when no money.
-                # Never overwrite printed TOTAL VALUE money with ISSUE qty.
-                if (
-                    (extra.get("qty_only") or extra.get("no_sales_value"))
-                    and not extra.get("has_printed_sales_value")
-                    and not str(extra.get("total_value_row_source") or "").strip()
-                ):
-                    if _stvr_missing(totals.get("sales_value")) or not _stvr_money_like(
-                        totals.get("sales_value")
-                    ):
-                        totals["sales_value"] = float(recovered_sq)
-                        extra["sales_value_source"] = "qty_only_secondary_sales_qty"
-                        extra["line_sales_value_sum"] = float(recovered_sq)
-                        extra["line_sales_value_sum_source"] = (
-                            "qty_only_secondary_sales_qty"
-                        )
-                        log_base["recovered_sales_value"] = float(recovered_sq)
-                        log_base["recovery_methods"].append(
-                            "qty_only_secondary_sales_qty"
-                        )
 
     # 3) Independent validation vs printed footers (flag, do not invent).
     printed_sq = _guard_as_float(

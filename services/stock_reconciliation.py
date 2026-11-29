@@ -1744,20 +1744,8 @@ def apply_stock_reconciliation(
                     totals["closing_value"] = None
                     extra_t.pop("sales_value_source", None)
             else:
-                if footer_sales_f is not None:
-                    totals["sales_value"] = footer_sales_f
-                    extra_t["line_sales_value_sum"] = footer_sales_f
-                    extra_t["sales_value_source"] = "qty_only_secondary_sales_qty"
-                    extra_t["line_sales_value_sum_source"] = (
-                        "qty_only_secondary_sales_qty"
-                    )
-                if footer_closing_f is not None:
-                    totals["closing_value"] = footer_closing_f
-                    extra_t["line_closing_value_sum"] = footer_closing_f
-                    extra_t["closing_value_source"] = "qty_only_secondary_closing_qty"
-                    extra_t["line_closing_value_sum_source"] = (
-                        "qty_only_secondary_closing_qty"
-                    )
+                totals["sales_value"] = None
+                totals["closing_value"] = None
 
             if _demote_implausible_opbal_footer_qty_enabled() and _total_row_src in {
                 "footer_total",
@@ -1989,21 +1977,38 @@ def apply_stock_reconciliation(
             elif (
                 extra_t.get("qty_only") or extra_t.get("no_sales_value")
             ) and not _himalaya_qty_issue_footer:
-                # Legacy Op.Bal UI mirror only (not Himalaya TOTAL VALUE grids).
-                if footer_sales_f is not None:
-                    totals["sales_value"] = footer_sales_f
-                    extra_t["line_sales_value_sum"] = footer_sales_f
-                    extra_t["line_sales_value_sum_source"] = (
-                        "qty_only_secondary_sales_qty"
+                # Printed qty stays in the qty columns. A different printed
+                # money total stays on sales_value / closing_value.
+                try:
+                    _sv_keep = (
+                        float(totals["sales_value"])
+                        if totals.get("sales_value") not in (None, "")
+                        else None
                     )
-                    extra_t["sales_value_source"] = "qty_only_secondary_sales_qty"
-                if footer_closing_f is not None:
-                    totals["closing_value"] = footer_closing_f
-                    extra_t["line_closing_value_sum"] = footer_closing_f
-                    extra_t["line_closing_value_sum_source"] = (
-                        "qty_only_secondary_closing_qty"
+                except (TypeError, ValueError):
+                    _sv_keep = None
+                try:
+                    _cv_keep = (
+                        float(totals["closing_value"])
+                        if totals.get("closing_value") not in (None, "")
+                        else None
                     )
-                    extra_t["closing_value_source"] = "qty_only_secondary_closing_qty"
+                except (TypeError, ValueError):
+                    _cv_keep = None
+                if (
+                    _sv_keep is not None
+                    and footer_sales_f is not None
+                    and abs(_sv_keep - footer_sales_f) < 0.51
+                ):
+                    totals["sales_value"] = None
+                    extra_t["line_sales_value_sum"] = None
+                if (
+                    _cv_keep is not None
+                    and footer_closing_f is not None
+                    and abs(_cv_keep - footer_closing_f) < 0.51
+                ):
+                    totals["closing_value"] = None
+                    extra_t["line_closing_value_sum"] = None
             elif extra_t.get("qty_only") or extra_t.get("no_sales_value"):
                 # Himalaya / qty-only with money absent: keep qty columns only.
                 totals["sales_value"] = None
