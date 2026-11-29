@@ -6276,28 +6276,69 @@ def apply_sales_total_value_recovery_fallback(
         or str(extra.get("total_value_row_source") or "") == "footer_total_as_value"
         or bool(extra.get("oric_footer_qty_remapped"))
     )
+    # SwilERP Op.Bal/Expiry/Closing/Near sheets print qty TOTAL only — never
+    # promote Closing Balance / Near Expiry into sales_value / closing_value.
+    opbal_qty_only = bool(extra.get("qty_only")) or bool(
+        extra.get("no_sales_value")
+    ) or _method in {
+        "swil_stacked_opbal_expiry_near",
+        "opbal_issue_closing_parser",
+    } or str(extra.get("opbal_layout") or "") in {
+        "issue_expiry_closing",
+        "issue_closing_near",
+        "issue_closing_dump",
+    }
     oric_qty_sheet = _method.startswith("ssa_oric_qty_only") or (
         "opening_receipt_issue_closing" in _layout
     )
-    if not _value_scale_footer and oric_qty_sheet:
-        totals["sales_value"] = None
-        if (
-            _method.startswith("ssa_oric_qty_only")
-            or "opening_receipt_issue_closing" in _layout
-        ):
-            # Keep closing_value only when a money layout stamped it earlier.
-            if str(extra.get("total_row_format") or "") == (
-                "opening_receipt_issue_closing"
-            ) or _method.startswith("ssa_oric_qty_only"):
-                totals["closing_value"] = None
+    if not _value_scale_footer and (oric_qty_sheet or opbal_qty_only):
+        # Qty-only sheets have no money columns.
+        # Op.Bal / Near Expiry: never invent sales_value/closing_value from qty.
+        # ORIC qty-only: keep secondary qty-as-total for UI (unchanged).
+        def _as_f(v: Any) -> Optional[float]:
+            try:
+                if v in (None, ""):
+                    return None
+                return float(v)
+            except (TypeError, ValueError):
+                return None
+
+        # Op.Bal + ORIC qty-only: sales_value total = printed footer sales_qty
+        # (Issue). Never substitute line-item qty sums.
+        sq = _as_f(totals.get("sales_qty"))
+        if sq is None:
+            sq = _as_f(extra.get("sales_qty"))
+        cq = _as_f(totals.get("closing_qty"))
+        if cq is None:
+            cq = _as_f(extra.get("closing_qty"))
+        if sq is not None:
+            totals["sales_value"] = sq
+            extra["sales_value_source"] = "qty_only_secondary_sales_qty"
+            extra["line_sales_value_sum"] = sq
+            extra["line_sales_value_sum_source"] = "qty_only_secondary_sales_qty"
+        else:
+            totals["sales_value"] = None
+            extra.setdefault("line_sales_value_sum", None)
+        if cq is not None:
+            totals["closing_value"] = cq
+            extra["closing_value_source"] = "qty_only_secondary_closing_qty"
+            extra["line_closing_value_sum"] = cq
+            extra["line_closing_value_sum_source"] = "qty_only_secondary_closing_qty"
+        else:
+            totals["closing_value"] = None
+            extra.setdefault("line_closing_value_sum", None)
         extra["sales_total_value_recovery"] = {
-            "status": "skipped",
-            "reason": "qty_only_oric",
+            "status": "secondary_qty_as_total",
+            "reason": "qty_only_oric" if oric_qty_sheet else "qty_only_opbal",
+            "sales_value": totals.get("sales_value"),
+            "closing_value": totals.get("closing_value"),
         }
         logger.info(
-            "STOCK_SALES_TOTAL_VALUE_RECOVERY status=skipped reason=qty_only "
-            "method=%s",
+            "STOCK_SALES_TOTAL_VALUE_RECOVERY status=secondary_qty_as_total "
+            "method=%s sales_value=%s closing_value=%s",
             _method or _layout or "qty_only",
+            totals.get("sales_value"),
+            totals.get("closing_value"),
         )
         return result
 
@@ -7536,6 +7577,578 @@ def apply_universal_sales_qty_value_guard(result: Dict[str, Any]) -> Dict[str, A
             fixed,
             int(bool(totals_fixed)),
         )
+    return result
+
+
+def _universal_sales_qty_value_fallback_enabled() -> bool:
+    """STOCK_UNIVERSAL_SALES_QTY_VALUE_FALLBACK — shared sales qty/value recovery.
+
+    Default ON. Orchestrates column-shift repair, footer qty/value recovery,
+    and mismatch flags. Kill switch: false.
+    """
+    return os.getenv(
+        "STOCK_UNIVERSAL_SALES_QTY_VALUE_FALLBACK", "true"
+    ).strip().lower() not in {"0", "false", "no", "off"}
+
+
+def _pdf_last_pages_footer_ocr_text(
+    file_bytes: Optional[bytes], *, max_pages: int = 2
+) -> str:
+    """OCR bottom bands of the last PDF pages (scanned chrome / TOTAL rows)."""
+    if not file_bytes or not bytes(file_bytes[:5]).startswith(b"%PDF"):
+        return ""
+    try:
+        import fitz
+        from services.sales_statement_extractor import _ocr_image_footer_text
+
+        doc = fitz.open(stream=file_bytes, filetype="pdf")
+        n = int(getattr(doc, "page_count", 0) or 0)
+        if n <= 0:
+            doc.close()
+            return ""
+        start = max(0, n - max(1, int(max_pages or 1)))
+        parts: List[str] = []
+        for i in range(start, n):
+            pix = doc[i].get_pixmap(matrix=fitz.Matrix(2.0, 2.0), alpha=False)
+            png = pix.tobytes("png")
+            band = _ocr_image_footer_text(png, top_ratio=0.70) or ""
+            if band.strip():
+                parts.append(band)
+        doc.close()
+        text = "\n".join(parts)
+        if text.strip():
+            logger.info(
+                "STOCK_UNIVERSAL_SALES_QTY_VALUE_FALLBACK "
+                "source=pdf_footer_ocr chars=%s pages=%s",
+                len(text),
+                n - start,
+            )
+        return text
+    except Exception:
+        logger.info(
+            "STOCK_UNIVERSAL_SALES_QTY_VALUE_FALLBACK pdf_footer_ocr_failed"
+        )
+        return ""
+
+
+def _usq_header_sales_qty_index(header_parts: List[str]) -> Optional[int]:
+    """Index of Issue/Sales qty among qty header cells (incl. Total Qty)."""
+    qty_n = 0
+    sales_idx: Optional[int] = None
+    for raw in header_parts or []:
+        text = str(raw or "").replace("\n", " ").strip()
+        if not text:
+            continue
+        if re.search(
+            r"(?i)\b(?:product|item|name|packing|pack|code|hsn|mrp|rate)\b",
+            text,
+        ) and not re.search(r"(?i)\b(?:qty|quantity|issue|sale|sales)\b", text):
+            continue
+        # Footer word "Totals" is not a column; bare "Total" is Total Qty.
+        if re.fullmatch(r"(?i)totals?", text):
+            continue
+        is_qty = bool(
+            re.search(
+                r"(?i)\b(?:opening|op\.?\s*bal|receipt|purchase|total|"
+                r"issue|sale|sales|closing|near|dump|expiry|"
+                r"qty|quantity|qnt)\b",
+                text,
+            )
+        )
+        if not is_qty:
+            continue
+        if re.search(r"(?i)\bissue\b", text):
+            sales_idx = qty_n
+        elif sales_idx is None and (
+            re.search(
+                r"(?i)\b(?:sales?\s*(?:qty|quantity|qnt)|sale\s*qty)\b",
+                text,
+            )
+            or re.fullmatch(r"(?i)(?:sales?|sale)", text)
+        ):
+            sales_idx = qty_n
+        qty_n += 1
+    if sales_idx is not None and sales_idx >= 0:
+        return sales_idx
+    return None
+
+
+def extract_sales_qty_total_from_text(text: str) -> Dict[str, Any]:
+    """Find printed TOTAL / GRAND TOTAL Issue/Sales Qty (never money).
+
+    Layout-aware: uses Issue/Sales header index when present; else Op.Bal
+    Receipt/Total/Issue/Closing(/Near) geometry. Never invents amounts.
+    """
+    out: Dict[str, Any] = {
+        "sales_qty": None,
+        "closing_qty": None,
+        "source": None,
+        "label": None,
+        "method": None,
+        "raw_amounts": [],
+    }
+    if not (text or "").strip():
+        return out
+    lines = [
+        ln.strip()
+        for ln in str(text).replace("\r", "\n").split("\n")
+        if ln.strip()
+    ]
+    sale_idx: Optional[int] = None
+    close_idx: Optional[int] = None
+    for ln in lines:
+        if not re.search(
+            r"(?i)\b(?:product|item|op\.?\s*bal|opening|receipt|issue|"
+            r"sale|sales|closing)\b",
+            ln,
+        ):
+            continue
+        parts = re.split(r"[\t|]+|\s{2,}", ln)
+        if len(parts) < 3:
+            parts = ln.split()
+        idx = _usq_header_sales_qty_index(parts)
+        if idx is not None:
+            sale_idx = idx
+        # Closing among qty headers.
+        qty_headers = [
+            p
+            for p in parts
+            if re.search(
+                r"(?i)\b(?:opening|op\.?\s*bal|receipt|purchase|total|"
+                r"issue|sale|sales|closing|near|dump|expiry|qty)\b",
+                str(p or ""),
+            )
+        ]
+        for j, p in enumerate(qty_headers):
+            if re.search(r"(?i)\bclosing\b", str(p or "")):
+                close_idx = j
+                break
+
+    def _parse_qty_nums(raw_parts: List[str]) -> List[float]:
+        nums: List[float] = []
+        for tok in raw_parts:
+            n = _guard_as_float(str(tok).replace(",", ""))
+            if n is None:
+                continue
+            # Keep whole qty tokens; skip clear money (paise).
+            if abs(n - round(n)) > 0.001:
+                continue
+            nums.append(float(n))
+        return nums
+
+    candidates: List[Tuple[int, int, Dict[str, Any]]] = []
+    for order, ln in enumerate(lines):
+        label_m = re.match(
+            r"(?ix)^\s*(?:grand\s+totals?|g\.?\s*totals?|totals?)\b",
+            ln,
+        )
+        if not label_m:
+            continue
+        label = label_m.group(0).strip()
+        # Skip explicit VALUE / AMT money footers — those belong to value recovery.
+        if re.search(r"(?i)\b(?:value|amt|amount|rs\.?|inr|prate)\b", ln):
+            continue
+        rest = re.sub(
+            r"(?ix)^\s*(?:grand\s+totals?|g\.?\s*totals?|totals?)\b[\s:.\-]*",
+            "",
+            ln,
+            count=1,
+        )
+        amounts = _parse_qty_nums(re.split(r"[\t|]+|\s+", rest))
+        # Amounts often continue on following numeric-only lines.
+        j = order + 1
+        while j < len(lines) and len(amounts) < 12:
+            nxt = lines[j]
+            if re.match(
+                r"(?ix)^\s*(?:grand\s+totals?|g\.?\s*totals?|totals?)\b",
+                nxt,
+            ):
+                break
+            if re.search(r"[A-Za-z]{3,}", nxt):
+                break
+            more = _parse_qty_nums(re.split(r"[\t|]+|\s+", nxt))
+            if not more:
+                break
+            amounts.extend(more)
+            j += 1
+        if len(amounts) < 2:
+            continue
+        sales: Optional[float] = None
+        closing: Optional[float] = None
+        if sale_idx is not None and sale_idx < len(amounts):
+            sales = amounts[sale_idx]
+        if close_idx is not None and close_idx < len(amounts):
+            closing = amounts[close_idx]
+        n = len(amounts)
+        # Prefer Op.Bal geometry when Op+Rec≈Total — OCR fragments
+        # "Total Qty"/"Issue Qty" headers and shifts the sale index.
+        op_rec_is_total = (
+            n >= 5
+            and abs((amounts[0] + amounts[1]) - amounts[2])
+            <= max(1.0, 0.001 * max(abs(amounts[2]), 1.0))
+        )
+        if op_rec_is_total:
+            sales = amounts[3]
+            closing = amounts[4] if n > 4 else closing
+        elif sales is None:
+            if n >= 6:
+                sales = amounts[3]
+                closing = amounts[4] if closing is None else closing
+            elif n == 5:
+                sales = amounts[2]
+                closing = amounts[3] if closing is None else closing
+            elif n == 4:
+                sales = amounts[2]
+                closing = amounts[3] if closing is None else closing
+            elif n == 3:
+                sales = amounts[1]
+                closing = amounts[2] if closing is None else closing
+        if sales is None:
+            continue
+        # Never promote Total Qty (Op+Rec) or money into sales_qty.
+        if (
+            n >= 3
+            and abs((amounts[0] + amounts[1]) - float(sales)) <= 0.51
+            and abs(float(sales)) > 0.001
+        ):
+            continue
+        if _guard_money_like(sales) and abs(sales - round(sales)) > 0.001:
+            continue
+        priority = 2 if re.search(r"(?i)grand", label) else 1
+        candidates.append(
+            (
+                priority,
+                order,
+                {
+                    "sales_qty": float(sales),
+                    "closing_qty": float(closing) if closing is not None else None,
+                    "label": label,
+                    "raw_amounts": amounts,
+                    "method": "labeled_total_qty_row",
+                },
+            )
+        )
+    if not candidates:
+        return out
+    candidates.sort(key=lambda c: (c[0], c[1]))
+    best = candidates[-1][2]
+    out.update(best)
+    out["source"] = "universal_sales_qty_value_fallback"
+    return out
+
+
+def _repair_sales_qty_parked_in_receipt(item: Dict[str, Any]) -> bool:
+    """Move Receipt→Sales when Op−Receipt≈Closing and Op+Receipt≠Closing.
+
+    Shared layout-family repair (not pack-rate specific). Never invents digits.
+    Never copies Total Qty: skip when receipts equals opening (Op parked in Rec).
+    """
+    if not isinstance(item, dict):
+        return False
+    sq = _guard_as_float(item.get("sales_qty"))
+    if sq is not None and abs(sq) > 0.001:
+        return False
+    receipt = _item_receipt_qty(item)
+    if receipt is None or abs(receipt) < 0.001:
+        return False
+    if not _guard_whole_qty(receipt):
+        return False
+    opening = _guard_as_float(item.get("opening_qty"))
+    closing = _guard_as_float(item.get("closing_qty"))
+    if opening is None or closing is None:
+        return False
+    # Op parked in Receipt (opening blank, receipt≈closing): not sales.
+    if abs(float(opening)) < 0.001 and abs(receipt - float(closing)) <= 0.51:
+        return False
+    as_sales_err = abs(float(opening) - receipt - float(closing))
+    as_receipt_err = abs(float(opening) + receipt - float(closing))
+    if as_sales_err > 0.51 or as_receipt_err <= 0.51:
+        return False
+    item["sales_qty"] = float(receipt)
+    item["receipts_qty"] = 0.0
+    if "purchase_qty" in item:
+        item["purchase_qty"] = 0.0
+    extra = item.setdefault("extra", {})
+    if not isinstance(extra, dict):
+        item["extra"] = {}
+        extra = item["extra"]
+    fs = extra.setdefault("field_source", {})
+    if isinstance(fs, dict):
+        fs["sales_qty"] = "printed"
+        fs["receipts_qty"] = "printed"
+        fs["purchase_qty"] = "printed"
+    flags = list(extra.get("flags") or [])
+    if "SALES_QTY_PARKED_IN_RECEIPT" not in flags:
+        flags.append("SALES_QTY_PARKED_IN_RECEIPT")
+    extra["flags"] = flags
+    logger.info(
+        "STOCK_UNIVERSAL_SALES_QTY_VALUE_FALLBACK action=receipt_to_sales "
+        "product=%s sales_qty=%s",
+        str(item.get("product_name") or "")[:60],
+        item["sales_qty"],
+    )
+    return True
+
+
+def _usq_missing_qty(val: Any) -> bool:
+    num = _guard_as_float(val)
+    return num is None or abs(num) < 0.001
+
+
+def _validate_sales_qty_value_against_footer(
+    result: Dict[str, Any],
+    *,
+    printed_sales_qty: Optional[float] = None,
+    printed_sales_value: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Compare line/totals sales against printed footer; flag mismatches."""
+    totals = result.get("totals") if isinstance(result.get("totals"), dict) else {}
+    extra = totals.get("extra") if isinstance(totals.get("extra"), dict) else {}
+    items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+    line_qty = 0.0
+    line_val = 0.0
+    money_rows = 0
+    for it in items:
+        sq = _guard_as_float(it.get("sales_qty"))
+        sv = _guard_as_float(it.get("sales_value"))
+        if sq is not None:
+            line_qty += sq
+        if sv is not None and _guard_money_like(sv):
+            line_val += sv
+            money_rows += 1
+    totals_qty = _guard_as_float(totals.get("sales_qty"))
+    if totals_qty is None:
+        totals_qty = _guard_as_float(extra.get("sales_qty"))
+    totals_val = _guard_as_float(totals.get("sales_value"))
+    report: Dict[str, Any] = {
+        "line_sales_qty_sum": round(line_qty, 2),
+        "line_sales_value_sum": round(line_val, 2) if money_rows else None,
+        "totals_sales_qty": totals_qty,
+        "totals_sales_value": totals_val,
+        "printed_sales_qty": printed_sales_qty,
+        "printed_sales_value": printed_sales_value,
+        "sales_qty_mismatch": False,
+        "sales_value_mismatch": False,
+        "unresolved": False,
+    }
+    if printed_sales_qty is not None:
+        cmp_qty = totals_qty if totals_qty is not None else line_qty
+        if abs(float(cmp_qty) - float(printed_sales_qty)) > 0.51:
+            report["sales_qty_mismatch"] = True
+    if printed_sales_value is not None and _guard_money_like(printed_sales_value):
+        cmp_val = totals_val
+        if cmp_val is None and money_rows:
+            cmp_val = line_val
+        if cmp_val is None or abs(float(cmp_val) - float(printed_sales_value)) > 0.51:
+            report["sales_value_mismatch"] = True
+    report["unresolved"] = bool(
+        report["sales_qty_mismatch"] or report["sales_value_mismatch"]
+    )
+    return report
+
+
+def apply_universal_sales_qty_value_fallback(
+    result: Dict[str, Any],
+    *,
+    file_bytes: Optional[bytes] = None,
+    text: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Reusable multi-condition Sales Qty / Sales Value recovery for all formats.
+
+    Priority: primary extract → qty↔value / receipt-shift repair → footer qty
+    recovery → (caller) footer value recovery. Never invents money from qty.
+    Records recovery method and flags unresolved footer mismatches.
+    """
+    if not _universal_sales_qty_value_fallback_enabled():
+        return result
+    if not isinstance(result, dict):
+        return result
+    if result.get("multi_statement") and isinstance(result.get("statements"), list):
+        result["statements"] = [
+            apply_universal_sales_qty_value_fallback(
+                stmt, file_bytes=file_bytes, text=text
+            )
+            if isinstance(stmt, dict)
+            else stmt
+            for stmt in result["statements"]
+        ]
+        return result
+
+    # 1) Layout-aware line repairs (printed digits only).
+    apply_universal_sales_qty_value_guard(result)
+    receipt_fixed = 0
+    for item in result.get("line_items") or []:
+        if isinstance(item, dict) and _repair_sales_qty_parked_in_receipt(item):
+            receipt_fixed += 1
+
+    totals = result.setdefault("totals", {})
+    if not isinstance(totals, dict):
+        totals = {}
+        result["totals"] = totals
+    extra = totals.setdefault("extra", {})
+    if not isinstance(extra, dict):
+        extra = {}
+        totals["extra"] = extra
+
+    log_base: Dict[str, Any] = {
+        "status": "not_needed",
+        "recovery_methods": [],
+        "original_sales_qty": totals.get("sales_qty"),
+        "original_sales_value": totals.get("sales_value"),
+        "recovered_sales_qty": None,
+        "recovered_sales_value": None,
+        "receipt_rows_fixed": receipt_fixed,
+        "validation": None,
+    }
+    if receipt_fixed:
+        log_base["recovery_methods"].append("sales_qty_parked_in_receipt")
+        log_base["status"] = "repaired_lines"
+
+    # 2) Footer Sales Qty recovery when totals/lines miss Issue/Sales qty.
+    items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+    line_qty_sum = 0.0
+    for it in items:
+        sq = _guard_as_float(it.get("sales_qty"))
+        if sq is not None:
+            line_qty_sum += sq
+    totals_qty = _guard_as_float(totals.get("sales_qty"))
+    if totals_qty is None:
+        totals_qty = _guard_as_float(extra.get("sales_qty"))
+    need_qty = (
+        _usq_missing_qty(totals_qty)
+        or (
+            line_qty_sum <= 0.001
+            and len(items) >= 3
+            and any(
+                not _usq_missing_qty(it.get("opening_qty"))
+                or not _usq_missing_qty(it.get("closing_qty"))
+                or _item_receipt_qty(it) > 0
+                for it in items
+            )
+        )
+        or (
+            totals_qty is not None
+            and line_qty_sum > 0
+            and abs(float(totals_qty) - line_qty_sum) > 0.51
+        )
+    )
+
+    printed_qty_hit: Dict[str, Any] = {}
+    blob = str(text or "").strip()
+    if not blob:
+        blob = _pdf_text_from_bytes(file_bytes, max_pages=20)
+    if not blob:
+        for key in ("ocr_text", "page_text", "footer_text", "content_text"):
+            val = extra.get(key)
+            if isinstance(val, str) and val.strip():
+                blob = val
+                break
+    if not blob.strip() and file_bytes:
+        if bytes(file_bytes[:5]).startswith(b"%PDF"):
+            blob = _pdf_last_pages_footer_ocr_text(file_bytes)
+        else:
+            blob = _image_footer_ocr_text(file_bytes)
+
+    if need_qty and blob.strip():
+        printed_qty_hit = extract_sales_qty_total_from_text(blob)
+        recovered_sq = _guard_as_float(printed_qty_hit.get("sales_qty"))
+        if recovered_sq is not None and abs(recovered_sq) > 0.001:
+            # Do not overwrite a healthy line-sum that already matches.
+            if (
+                _usq_missing_qty(totals_qty)
+                or abs(float(totals_qty or 0) - float(recovered_sq)) > 0.51
+            ):
+                totals["sales_qty"] = float(recovered_sq)
+                extra["sales_qty"] = float(recovered_sq)
+                extra["sales_qty_source"] = "universal_sales_qty_value_fallback"
+                if printed_qty_hit.get("closing_qty") is not None and _usq_missing_qty(
+                    totals.get("closing_qty")
+                ):
+                    totals["closing_qty"] = float(printed_qty_hit["closing_qty"])
+                    extra.setdefault(
+                        "closing_qty", float(printed_qty_hit["closing_qty"])
+                    )
+                log_base["recovered_sales_qty"] = float(recovered_sq)
+                log_base["recovery_methods"].append(
+                    str(printed_qty_hit.get("method") or "footer_sales_qty")
+                )
+                log_base["status"] = "recovered_sales_qty"
+                log_base["label"] = printed_qty_hit.get("label")
+                # Qty-only secondary: keep UI sales_value mirror when no money.
+                if extra.get("qty_only") or extra.get("no_sales_value"):
+                    if _stvr_missing(totals.get("sales_value")) or not _stvr_money_like(
+                        totals.get("sales_value")
+                    ):
+                        totals["sales_value"] = float(recovered_sq)
+                        extra["sales_value_source"] = "qty_only_secondary_sales_qty"
+                        extra["line_sales_value_sum"] = float(recovered_sq)
+                        extra["line_sales_value_sum_source"] = (
+                            "qty_only_secondary_sales_qty"
+                        )
+                        log_base["recovered_sales_value"] = float(recovered_sq)
+                        log_base["recovery_methods"].append(
+                            "qty_only_secondary_sales_qty"
+                        )
+
+    # 3) Independent validation vs printed footers (flag, do not invent).
+    printed_sq = _guard_as_float(
+        (printed_qty_hit or {}).get("sales_qty")
+    )
+    if printed_sq is None:
+        printed_sq = _guard_as_float(extra.get("printed_sales_qty"))
+    printed_sv = None
+    for key in (
+        "printed_sales_value",
+        "printed_amount_total_sales_value",
+        "footer_sales_value",
+        "has_printed_sales_value",
+    ):
+        if key == "has_printed_sales_value":
+            continue
+        printed_sv = _guard_as_float(extra.get(key))
+        if printed_sv is not None:
+            break
+    stvr = extra.get("sales_total_value_recovery")
+    if isinstance(stvr, dict) and printed_sv is None:
+        printed_sv = _guard_as_float(stvr.get("recovered_sales_value"))
+    validation = _validate_sales_qty_value_against_footer(
+        result,
+        printed_sales_qty=printed_sq,
+        printed_sales_value=printed_sv if _guard_money_like(printed_sv or 0) else None,
+    )
+    log_base["validation"] = validation
+    if validation.get("unresolved"):
+        log_base["status"] = "unresolved_mismatch"
+        extra["sales_qty_value_mismatch"] = True
+        flags = list(extra.get("flags") or [])
+        if "SALES_QTY_VALUE_FOOTER_MISMATCH" not in flags:
+            flags.append("SALES_QTY_VALUE_FOOTER_MISMATCH")
+        extra["flags"] = flags
+        logger.warning(
+            "STOCK_UNIVERSAL_SALES_QTY_VALUE_FALLBACK status=unresolved_mismatch "
+            "qty_mismatch=%s value_mismatch=%s printed_qty=%s totals_qty=%s "
+            "line_qty=%s",
+            validation.get("sales_qty_mismatch"),
+            validation.get("sales_value_mismatch"),
+            validation.get("printed_sales_qty"),
+            validation.get("totals_sales_qty"),
+            validation.get("line_sales_qty_sum"),
+        )
+    elif log_base["status"] == "not_needed" and (
+        receipt_fixed or log_base.get("recovered_sales_qty") is not None
+    ):
+        log_base["status"] = "ok"
+
+    extra["universal_sales_qty_value_fallback"] = log_base
+    logger.info(
+        "STOCK_UNIVERSAL_SALES_QTY_VALUE_FALLBACK status=%s methods=%s "
+        "receipt_fixed=%s recovered_qty=%s validation_unresolved=%s",
+        log_base.get("status"),
+        ",".join(log_base.get("recovery_methods") or []) or "-",
+        receipt_fixed,
+        log_base.get("recovered_sales_qty"),
+        bool((validation or {}).get("unresolved")),
+    )
     return result
 
 
