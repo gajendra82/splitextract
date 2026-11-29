@@ -19212,11 +19212,47 @@ def _norm_tabular_col_key(value: Any) -> str:
 def _zl_secondary_derive_sales_enabled() -> bool:
     """Record a sales candidate on Opening_bal|Primary|Closing sheets.
 
-    These exports print no Sale qty/value column. Sales stay null with
+    These exports print no Sale qty/value column. Sales qty stays null with
     field_source=missing. Opening + Primary − Closing is stored on the row
     candidate list only. Default ON.
     """
     return True
+
+
+def _apply_opening_bal_mrp_sales_value(item: Dict[str, Any]) -> None:
+    """Show sales_value as (opening_qty − closing_qty) × MRP.
+
+    This layout prints no sales column. Primary is not in the formula.
+    Sales qty stays missing. A missing opening, closing, or MRP leaves
+    sales_value missing. A larger closing than opening is a negative value.
+    """
+    extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+    if not isinstance(extra, dict):
+        extra = {}
+        item["extra"] = extra
+    fs = extra.get("field_source")
+    if not isinstance(fs, dict):
+        fs = {}
+        extra["field_source"] = fs
+    item["sales_qty"] = None
+    fs["sales_qty"] = "missing"
+    mrp_n = _to_nullable_float(extra.get("mrp"))
+    opening_n = _to_nullable_float(item.get("opening_qty"))
+    closing_n = _to_nullable_float(item.get("closing_qty"))
+    if mrp_n is None or opening_n is None or closing_n is None:
+        item["sales_value"] = None
+        fs["sales_value"] = "missing"
+        return
+    item["sales_value"] = round((opening_n - closing_n) * mrp_n, 2)
+    fs["sales_value"] = "derived"
+    logger.info(
+        "ZL_OPENING_BAL_SALES_VALUE name=%s opening=%s closing=%s mrp=%s sales_value=%s",
+        str(item.get("product_name") or "")[:60],
+        opening_n,
+        closing_n,
+        mrp_n,
+        item["sales_value"],
+    )
 
 
 def _find_zl_secondary_xlsx_header(
@@ -19430,6 +19466,7 @@ def _parse_zl_secondary_xlsx(
                 fs["sales_value"] = "missing"
                 derived_sales_rows += 1
 
+        _apply_opening_bal_mrp_sales_value(item)
         items.append(item)
 
     result["line_items"] = items
@@ -19437,7 +19474,19 @@ def _parse_zl_secondary_xlsx(
         sum(_to_float(i.get("closing_value")) for i in items if i.get("closing_value")),
         2,
     )
-    result["totals"]["sales_value"] = None
+    sales_values = [
+        float(i["sales_value"])
+        for i in items
+        if isinstance(i, dict) and i.get("sales_value") is not None
+    ]
+    result["totals"]["sales_value"] = (
+        round(sum(sales_values), 2) if sales_values else None
+    )
+    if sales_values:
+        result["totals"]["extra"]["sales_value"] = result["totals"]["sales_value"]
+        result["totals"]["extra"]["sales_value_source"] = (
+            "opening_minus_closing_times_mrp"
+        )
     result["totals"]["closing_value"] = closing_sum or None
     result["totals"]["extra"]["layout"] = "zl_opening_primary_closing"
     result["totals"]["extra"]["qty_only"] = False
@@ -33227,31 +33276,8 @@ def _finalize_zl_opening_bal_sheet(
             item["sales_value"] = None
             fs["sales_qty"] = "missing"
             fs["sales_value"] = "missing"
-        # No sales column is printed. (Opening − Closing) × Mrp is a candidate only.
-        mrp_n = _to_nullable_float(extra.get("mrp"))
-        opening_n = _to_nullable_float(item.get("opening_qty"))
-        closing_n = _to_nullable_float(item.get("closing_qty"))
-        if mrp_n is not None and opening_n is not None and closing_n is not None:
-            from services.stock_row_classifier import record_candidate
-
-            record_candidate(
-                item,
-                {"sales_value": round((opening_n - closing_n) * mrp_n, 2)},
-                "zl_opening_bal_mrp_gap",
-                "opening_minus_closing_times_mrp",
-            )
-            item["sales_qty"] = None
-            item["sales_value"] = None
-            fs["sales_qty"] = "missing"
-            fs["sales_value"] = "missing"
-            logger.info(
-                "ZL_OPENING_BAL_SALES_VALUE_CANDIDATE name=%s opening=%s "
-                "closing=%s mrp=%s",
-                name[:60],
-                opening_n,
-                closing_n,
-                mrp_n,
-            )
+        # No sales column is printed. Show (Opening − Closing) × Mrp.
+        _apply_opening_bal_mrp_sales_value(item)
         if rate not in (None, "", 0, 0.0) and item.get("closing_qty"):
             item["closing_value"] = round(_to_float(item.get("closing_qty")) * rate, 2)
             if isinstance(fs, dict):
@@ -33262,6 +33288,17 @@ def _finalize_zl_opening_bal_sheet(
     result["line_items"] = items
     result["report_title"] = result.get("report_title") or "Sheet1"
     result.setdefault("totals", {}).setdefault("extra", {})
+    sales_values = [
+        float(i["sales_value"])
+        for i in items
+        if isinstance(i, dict) and i.get("sales_value") is not None
+    ]
+    if sales_values:
+        result["totals"]["sales_value"] = round(sum(sales_values), 2)
+        result["totals"]["extra"]["sales_value"] = result["totals"]["sales_value"]
+        result["totals"]["extra"]["sales_value_source"] = (
+            "opening_minus_closing_times_mrp"
+        )
     result["totals"]["extra"]["extraction_method"] = extraction_method
     result["totals"]["extra"]["layout"] = "zl_opening_primary_closing"
     result["totals"]["extra"]["no_sales_value"] = True
@@ -41563,6 +41600,12 @@ def _saleable_nt_pur_sale_column_map(text: str) -> Optional[List[str]]:
         re.search(r"\bOpn\b", text, re.I) and re.search(r"\bBal\b", text, re.I)
     ):
         return None
+    # Opn | N.T.Pur | N.T.Sale | Bal (Q+F) plus a separate Amt=> row is qty
+    # on the product lines. Do not force the Qnty/FQnty/Amt pair map.
+    if not re.search(r"\b(?:Qnty|FQnty)\b", text, re.I) and not (
+        _saleable_header_has_amt_column(text)
+    ):
+        return None
     fields = [
         "opening_qty",
         "opening_value",
@@ -41957,12 +42000,243 @@ def _saleable_store_pair_totals(
     return True
 
 
+def _saleable_header_has_amt_column(text: str) -> bool:
+    """True when a header cell is an amount column, not the Amt=> footer label."""
+    for line in text.splitlines():
+        if "|" not in line:
+            continue
+        if not re.search(r"\b(?:Opn|Pur|Sale|Bal|Issue|Rec)\b", line, re.I):
+            continue
+        for part in line.split("|"):
+            if re.search(r"Amt\s*=>", part, re.I):
+                continue
+            if re.search(r"\bAmt\b", part, re.I):
+                return True
+    return False
+
+
+# Qty-only Saleable bands (Opn / N.T.Pur / N.T.Sale / Bal (Q+F)) keep product
+# money empty. The printed Amt=> row is the statement sales value. Default ON.
+_SALEABLE_QF_AMT_FOOTER = True
+
+
+def _saleable_qf_header_roles(parts: Sequence[str]) -> Optional[Dict[str, int]]:
+    """Column indexes for a (Q+F) Saleable header. None when Amt is a column."""
+    roles: Dict[str, int] = {}
+    for idx, cell in enumerate(parts):
+        text = re.sub(r"\s+", " ", cell or "").strip()
+        if not text:
+            continue
+        low = text.lower()
+        if re.search(r"\bamt\b", low) and "=>" not in low:
+            return None
+        if low in {"particular", "product", "item", "name"}:
+            roles["name"] = idx
+        elif "pack" in low:
+            roles["pack"] = idx
+        elif "bill" in low or low == "date" or low.startswith("last p"):
+            roles["date"] = idx
+        elif re.search(r"\bopn\b", low):
+            roles["opening"] = idx
+        elif re.search(r"n\.?\s*t\.?\s*pur", low):
+            roles["receipts"] = idx
+        elif re.search(r"n\.?\s*t\.?\s*sale", low):
+            roles["sales"] = idx
+        elif re.search(r"\bbal\b", low):
+            roles["closing"] = idx
+        elif re.search(r"\bord\b", low):
+            roles["order"] = idx
+    needed = {"opening", "receipts", "sales", "closing"}
+    if not needed.issubset(roles):
+        return None
+    return roles
+
+
+def _saleable_qf_cell(
+    parts: Sequence[str], index: Optional[int]
+) -> Tuple[Optional[float], str]:
+    if index is None or index >= len(parts):
+        return None, "missing"
+    return _saleable_parse_qty_cell(parts[index])
+
+
+def _parse_saleable_qf_amt_footer(
+    text: str, filename: str, source_format: str
+) -> Optional[Dict[str, Any]]:
+    """Particular | Packing | Last P.Bill | Opn/N.T.Pur/N.T.Sale/Bal (Q+F) | Ord.
+
+    Product rows are quantities. Company Total is the qty footer. Amt=> under
+    the same columns is opening / purchase / sales / closing value. Ord is
+    neither sales nor closing. Last P.Bill Date is not packing.
+    """
+    if not _SALEABLE_QF_AMT_FOOTER or not text:
+        return None
+    if not re.search(r"Amt\s*=>", text, re.I):
+        return None
+    roles: Optional[Dict[str, int]] = None
+    for line in text.splitlines():
+        if "|" not in line:
+            continue
+        found = _saleable_qf_header_roles([part.strip() for part in line.split("|")])
+        if found:
+            roles = found
+            break
+    if not roles:
+        return None
+
+    result = empty_result(filename, source_format)
+    result["report_title"] = "Saleable Stock Report"
+    items: List[Dict[str, Any]] = []
+    qty_footer: Dict[str, float] = {}
+    value_footer: Dict[str, float] = {}
+    seen_header = False
+
+    def _take(parts: Sequence[str], key: str) -> Tuple[Optional[float], str]:
+        return _saleable_qf_cell(parts, roles.get(key))
+
+    for raw_line in text.splitlines():
+        raw = raw_line.strip()
+        if not raw:
+            continue
+        if "|" not in raw:
+            if not result.get("period_from"):
+                m_period = re.search(
+                    r"\(From\s+(\d{1,2}[./-]\d{1,2}[./-]\d{2,4})\s+To\s+"
+                    r"(\d{1,2}[./-]\d{1,2}[./-]\d{2,4})\)",
+                    raw,
+                    re.I,
+                )
+                if m_period:
+                    result["period_from"] = _normalize_date(m_period.group(1))
+                    result["period_to"] = _normalize_date(m_period.group(2))
+                    continue
+            m_co = re.search(r"^COMPANY\s*:\s*(.+)$", raw, re.I)
+            if m_co:
+                company = re.sub(r"\s+\d+\s*$", "", m_co.group(1)).strip()
+                result["company_name"] = _clean_name(company)
+                continue
+            if re.search(r"Saleable\s+Stock\s+Report", raw, re.I):
+                continue
+            if re.search(
+                r"ROAD|COMPLEX|NAGAR|BRIDGE|PLOT|HOUSE|SUBURB", raw, re.I
+            ):
+                if not result.get("stockist_address"):
+                    result["stockist_address"] = _clean_name(raw)
+                continue
+            if (
+                not seen_header
+                and not result.get("stockist_name")
+                and re.search(r"[A-Za-z]", raw)
+                and not re.search(r"Page\s+No", raw, re.I)
+            ):
+                result["stockist_name"] = _clean_name(raw)
+            continue
+
+        parts = [part.strip() for part in raw.split("|")]
+        if _saleable_qf_header_roles(parts):
+            seen_header = True
+            continue
+        name = parts[0].strip() if parts else ""
+        if not name or re.fullmatch(r"\(Q\s*\+\s*F\)", name, re.I):
+            continue
+        if re.search(r"^(?:Company|Firm|Grand)\s+Total\b", name, re.I):
+            for src, dest in (
+                ("opening", "opening_qty"),
+                ("receipts", "receipts_qty"),
+                ("sales", "sales_qty"),
+                ("closing", "closing_qty"),
+            ):
+                value, status = _take(parts, src)
+                if status == "printed" and value is not None:
+                    qty_footer[dest] = value
+            continue
+        if re.search(r"^Amt\s*=>", name, re.I):
+            for src, dest in (
+                ("opening", "opening_value"),
+                ("receipts", "receipts_value"),
+                ("sales", "sales_value"),
+                ("closing", "closing_value"),
+            ):
+                value, status = _take(parts, src)
+                if status == "printed" and value is not None:
+                    value_footer[dest] = value
+            continue
+        if _SALEABLE_SKIP_NAME_RE.search(name):
+            continue
+
+        item = empty_line_item()
+        item["product_name"] = _clean_name(name)
+        pack_i = roles.get("pack")
+        pack = parts[pack_i].strip() if pack_i is not None and pack_i < len(parts) else ""
+        item["packing"] = _clean_name(pack) or None
+        extra = item.setdefault("extra", {})
+        fs = extra.setdefault("field_source", {})
+        for src, dest in (
+            ("opening", "opening_qty"),
+            ("receipts", "receipts_qty"),
+            ("sales", "sales_qty"),
+            ("closing", "closing_qty"),
+        ):
+            value, status = _take(parts, src)
+            if status == "printed":
+                item[dest] = value
+                fs[dest] = "printed"
+            else:
+                item[dest] = None
+                fs[dest] = "missing"
+        for money_key in (
+            "opening_value",
+            "receipts_value",
+            "sales_value",
+            "closing_value",
+        ):
+            item[money_key] = None
+            fs[money_key] = "missing"
+        if item["product_name"]:
+            items.append(item)
+
+    sales_value = value_footer.get("sales_value")
+    if len(items) < 3 or sales_value is None:
+        return None
+    result["line_items"] = items
+    totals = result["totals"]
+    extra = totals["extra"]
+    for key, value in qty_footer.items():
+        totals[key] = value
+        extra[key] = value
+    for key, value in value_footer.items():
+        totals[key] = value
+        extra[key] = value
+    extra["printed_sales_value"] = sales_value
+    if value_footer.get("closing_value") is not None:
+        extra["printed_closing_value"] = value_footer["closing_value"]
+    extra["has_printed_sales_value"] = True
+    extra["qty_only"] = True
+    extra["total_row_source"] = "saleable_company_total"
+    extra["extraction_method"] = "saleable_stock_report"
+    extra["layout"] = "saleable_qf_amt_footer"
+    extra["rows_detected"] = len(items)
+    extra["fallback_used"] = False
+    logger.info(
+        "SALEABLE_QF_AMT_FOOTER file=%s rows=%s sales_qty=%s sales_value=%s",
+        filename,
+        len(items),
+        qty_footer.get("sales_qty"),
+        sales_value,
+    )
+    return result
+
+
 def _parse_saleable_stock_report(
     text: str, filename: str, source_format: str = "pdf"
 ) -> Optional[Dict[str, Any]]:
     """Parse Saleable Stock Report (Particular | Opn | Rec | Issue | Bal)."""
     if not _is_saleable_stock_report_text(text):
         return None
+
+    qf_footer = _parse_saleable_qf_amt_footer(text, filename, source_format)
+    if qf_footer and qf_footer.get("line_items"):
+        return qf_footer
 
     amt_pairs = _saleable_amt_pair_layout(text)
     if amt_pairs:

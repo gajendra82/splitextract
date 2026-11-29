@@ -10,6 +10,10 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 
+from services.sales_statement_extractor import (
+    _parse_saleable_stock_report,
+    _saleable_nt_pur_sale_column_map,
+)
 from services.stock_header_resolver import resolve_columns
 from services.stock_native_resolver import (
     _footer_totals_from_page_results,
@@ -132,6 +136,67 @@ class AmtBandFooterTests(unittest.TestCase):
         self.assertNotEqual(footer.get("sales_value"), 32917.41)
 
 
+_QF_TEXT = (
+    "NARESH TRADERS\n"
+    "2A, MEDICINE COMPLEX\n"
+    "(From 01/10/2026 To 31/10/2026)\n"
+    "Saleable Stock Report\n"
+    "Particular|Packing|Last P.Bill|Opn|N.T.Pur|N.T.Sale|Bal|Ord\n"
+    "||Date|(Q+F)|(Q+F)|(Q+F)|(Q+F)|(Q+F)\n"
+    "Company : HIMALAYA ZEAL 9893360811\n"
+    "AACTARIL SOAP 75 G HIMALAYA|75 G|08/Jul/2026|55.00|\u2014\u2014|13.00|42.00|\u2014\u2014\n"
+    "CLARINA face wash ANTI ACNE|60 ML|21/Oct/2026|\u2014\u2014|50.00|12.00|38.00|\u2014\u2014\n"
+    "ABANA TAB (SC) HIMALAYA|60'S||\u2014\u2014|\u2014\u2014|\u2014\u2014|\u2014\u2014|\u2014\u2014\n"
+    "Company Total|||186.00|310.00|258.00|238.00|290.50\n"
+    "Amt=>|||25431.74|39334.50|30492.06|34274.18|32917.41\n"
+)
+
+
+class SaleableQfAmtFooterTests(unittest.TestCase):
+    def test_qty_bands_keep_amt_footer_sales_value(self):
+        result = _parse_saleable_stock_report(_QF_TEXT, "saleable.pdf", "pdf")
+        self.assertIsNotNone(result)
+        extra = result["totals"]["extra"]
+        self.assertEqual(extra.get("layout"), "saleable_qf_amt_footer")
+        self.assertEqual(result["totals"].get("sales_qty"), 258.0)
+        self.assertEqual(result["totals"].get("sales_value"), 30492.06)
+        self.assertEqual(extra.get("sales_value"), 30492.06)
+        self.assertEqual(extra.get("printed_sales_value"), 30492.06)
+        self.assertEqual(result["totals"].get("closing_qty"), 238.0)
+        self.assertEqual(result["totals"].get("closing_value"), 34274.18)
+        self.assertEqual(result["totals"].get("opening_value"), 25431.74)
+        self.assertNotEqual(result["totals"].get("closing_qty"), 290.50)
+        self.assertNotEqual(result["totals"].get("sales_value"), 32917.41)
+        by_name = {
+            str(it.get("product_name") or ""): it for it in result["line_items"]
+        }
+        self.assertNotIn("Amt=>", by_name)
+        self.assertNotIn("Company Total", by_name)
+        aact = by_name["AACTARIL SOAP 75 G HIMALAYA"]
+        self.assertEqual(aact.get("packing"), "75 G")
+        self.assertEqual(aact.get("sales_qty"), 13.0)
+        self.assertEqual(aact.get("opening_qty"), 55.0)
+        self.assertEqual(aact.get("closing_qty"), 42.0)
+        self.assertIsNone(aact.get("sales_value"))
+        clarina = by_name["CLARINA face wash ANTI ACNE"]
+        self.assertEqual(clarina.get("packing"), "60 ML")
+        self.assertEqual(clarina.get("opening_qty"), 0.0)
+        self.assertEqual(clarina.get("sales_qty"), 12.0)
+        self.assertIsNone(clarina.get("sales_value"))
+        self.assertIsNone(_saleable_nt_pur_sale_column_map(_QF_TEXT))
+
+    def test_qnty_amt_header_keeps_pair_map(self):
+        text = (
+            "Saleable Stock Report\n"
+            "Opn(Q+F)|Opn Amt|N.T.Pur Qnty|N.T.Pur FQnty|N.T.Pur Amt|"
+            "N.T.Sale Qnty|N.T.Sale FQnty|N.T.Sale Amt|Bal(Q+F)|Bal Amt\n"
+        )
+        fields = _saleable_nt_pur_sale_column_map(text)
+        self.assertIsNotNone(fields)
+        self.assertIn("sales_value", fields)
+        self.assertIn("sales_qty", fields)
+
+
 class LiveSaleableNtSalePdfTests(unittest.TestCase):
     @unittest.skipUnless(PDF.is_file(), "ZEAL saleable stock PDF not on disk")
     def test_nt_sale_qty_and_amt_sales_value(self):
@@ -165,6 +230,30 @@ class LiveSaleableNtSalePdfTests(unittest.TestCase):
         totals = result["totals"]
         self.assertEqual(totals.get("sales_qty"), 258.0)
         self.assertEqual(totals.get("sales_value"), 30492.06)
+
+    @unittest.skipUnless(PDF.is_file(), "ZEAL saleable stock PDF not on disk")
+    def test_pdf_text_amt_footer_sales_value(self):
+        import fitz
+
+        from services.sales_statement_extractor import _parse_saleable_stock_report
+
+        doc = fitz.open(str(PDF))
+        try:
+            text = doc[0].get_text("text") or ""
+        finally:
+            doc.close()
+        parsed = _parse_saleable_stock_report(text, PDF.name, "pdf")
+        self.assertIsNotNone(parsed)
+        self.assertEqual(parsed["totals"].get("sales_value"), 30492.06)
+        self.assertEqual(parsed["totals"]["extra"].get("sales_value"), 30492.06)
+        self.assertEqual(parsed["totals"].get("sales_qty"), 258.0)
+        names = [
+            str(it.get("product_name") or "")
+            for it in parsed["line_items"]
+            if isinstance(it, dict)
+        ]
+        self.assertTrue(any(name.startswith("AACTARIL") for name in names))
+        self.assertFalse(any("Amt" in name for name in names))
 
 
 if __name__ == "__main__":
