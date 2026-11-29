@@ -23469,13 +23469,38 @@ def _marg_printed_number(value: Any) -> float:
     return _to_float(text)
 
 
-def _marg_dump_qty(value: Any) -> float:
-    """First token of a squeezed DUMP cell. A dash is 0. The second token is not a value."""
+def _marg_dump_expiry_token(token: str) -> bool:
+    """True for M.EXP-style second tokens (1/27, 03/29, 6/27)."""
+    return bool(re.fullmatch(r"\d{1,2}[./-]\d{2,4}", str(token or "").strip()))
+
+
+def _marg_dump_qty(
+    value: Any,
+    *,
+    dump_sub_label: str = "",
+) -> float:
+    """Parse the DUMP column only — never take closing/opening/sales qty.
+
+    - ``-`` / blank / 0 → 0.0 (printed zero; do not invent).
+    - ``QTY. M.EXP`` / ``41 1/27`` style → first token is dump qty.
+    - Bare number under plain DUMP/QTY → 0.0. Marg often echoes Cl.Qty into
+      the DUMP cell on RATE/QTY|VALUE sheets while the TOTAL DUMP prints 0;
+      that echo is not a dump quantity.
+    """
     text = str(value or "").strip()
     if not text:
         return 0.0
-    token = text.split()[0]
+    tokens = text.split()
+    token = tokens[0]
     if re.fullmatch(r"-+", token):
+        return 0.0
+    label = _marg_qty_value_label(dump_sub_label)
+    has_mexp_header = label == "qtymexp"
+    has_mexp_cell = len(tokens) >= 2 and _marg_dump_expiry_token(tokens[1])
+    if has_mexp_header or has_mexp_cell:
+        return _to_float(token)
+    # Plain DUMP/QTY with only a bare number: Cl.Qty echo, not dump.
+    if len(tokens) == 1:
         return 0.0
     return _to_float(token)
 
@@ -23486,6 +23511,53 @@ def _marg_qty_value_dump_name_col(header_row: List[Any]) -> int:
     if labels and labels[0] == "code":
         return 1
     return 0
+
+
+def _marg_qty_value_dump_rate_offset(header_row: List[Any]) -> int:
+    """1 when RATE sits between ITEM DESCRIPTION and OPENING (HIMALYA-9 family)."""
+    labels = [_marg_qty_value_label(cell) for cell in (header_row or [])]
+    name_col = _marg_qty_value_dump_name_col(header_row)
+    if len(labels) > name_col + 1 and labels[name_col + 1] == "rate":
+        return 1
+    return 0
+
+
+def _marg_qty_value_dump_product_band_start(
+    header_row: List[Any], name_col: int
+) -> int:
+    """First OPENING QTY column for product rows (skips optional RATE)."""
+    return name_col + 1 + _marg_qty_value_dump_rate_offset(header_row)
+
+
+def _marg_qty_value_dump_total_band_start(
+    header_row: List[Any],
+    total_row: List[Any],
+    name_col: int,
+) -> int:
+    """TOTAL / GRAND TOTAL qty|value band start.
+
+    Product rows may carry RATE after the name. TOTAL rows either:
+      - keep a blank RATE cell then OPENING QTY (page subtotal), or
+      - omit RATE and pack OPENING QTY into the next cell (final cumulative).
+    Detect from printed cells — never hardcode workbook geometry.
+    """
+    rate_off = _marg_qty_value_dump_rate_offset(header_row)
+    product_q0 = name_col + 1 + rate_off
+    if rate_off <= 0:
+        return product_q0
+    c1 = total_row[name_col + 1] if len(total_row) > name_col + 1 else None
+    c2 = total_row[name_col + 2] if len(total_row) > name_col + 2 else None
+    # Explicit blank RATE slot under TOTAL → same band as product rows.
+    if c1 in (None, "") or (isinstance(c1, str) and not str(c1).strip()):
+        return product_q0
+    n1 = _marg_printed_number(c1)
+    n2 = _marg_printed_number(c2) if c2 not in (None, "") else None
+    # Omitted RATE: next cell is opening qty, following cell is opening value.
+    if n2 is not None and abs(n2) >= max(abs(n1), 1.0) and (
+        abs(n2 - n1) > 0.51 or abs(n2) >= 100
+    ):
+        return name_col + 1
+    return product_q0
 
 
 def _marg_qty_value_dump_single_column_enabled() -> bool:
@@ -23693,11 +23765,28 @@ def _find_marg_qty_value_dump_xls_header(rows: List[List[Any]]) -> Optional[int]
     Some Marg exports insert a leading CODE column before ITEM DESCRIPTION; the
     OPENING…DUMP qty|value band is otherwise identical (ISSUE = sales).
 
+    Some exports also insert RATE between ITEM DESCRIPTION and OPENING
+    (HIMALYA-9 / Pharma Traders family). Without recognizing RATE, the sheet
+    falls through to generic marg_erp and maps CLOSING QTY into closing_value.
+
     Fixed-width single-column dumps often clip the DUMP parent label and print a
     month token (SEP) beside the trailing DUMP/LMS QTY child — still this family.
     """
     expected = [
         "itemdescription",
+        "opening",
+        "",
+        "receipt",
+        "",
+        "issue",
+        "",
+        "closing",
+        "",
+        "dump",
+    ]
+    expected_with_rate = [
+        "itemdescription",
+        "rate",
         "opening",
         "",
         "receipt",
@@ -23718,8 +23807,32 @@ def _find_marg_qty_value_dump_xls_header(rows: List[List[Any]]) -> Optional[int]
         "",
         "closing",
     ]
+    expected_no_dump_with_rate = [
+        "itemdescription",
+        "rate",
+        "opening",
+        "",
+        "receipt",
+        "",
+        "issue",
+        "",
+        "closing",
+    ]
     # DUMP child is usually QTY; some Marg exports glue expiry as "QTY. M.EXP".
     sub_expected_prefix = [
+        "",
+        "qty",
+        "value",
+        "qty",
+        "value",
+        "qty",
+        "value",
+        "qty",
+        "value",
+    ]
+    # RATE column shifts the QTY|VALUE children one cell right.
+    sub_expected_prefix_with_rate = [
+        "",
         "",
         "qty",
         "value",
@@ -23734,22 +23847,39 @@ def _find_marg_qty_value_dump_xls_header(rows: List[List[Any]]) -> Optional[int]
     for index, row in enumerate(rows[:40]):
         labels = [_marg_qty_value_label(cell) for cell in (row or [])]
         name_col = 1 if labels and labels[0] == "code" else 0
-        need = name_col + 10
-        labels += [""] * max(0, need - len(labels))
-        parent_band = labels[name_col : name_col + 10]
-        parent_ok = parent_band == expected or (
-            labels[name_col : name_col + 8] == expected_no_dump
-            and parent_band[8:] == ["", ""]
+        rate_off = (
+            1
+            if len(labels) > name_col + 1 and labels[name_col + 1] == "rate"
+            else 0
         )
+        need = name_col + 10 + rate_off
+        labels += [""] * max(0, need - len(labels))
+        if rate_off:
+            parent_band = labels[name_col : name_col + 11]
+            parent_ok = parent_band == expected_with_rate or (
+                labels[name_col : name_col + 9] == expected_no_dump_with_rate
+                and parent_band[9:] == ["", ""]
+            )
+            sub_prefix = sub_expected_prefix_with_rate
+            dump_idx = name_col + 10
+        else:
+            parent_band = labels[name_col : name_col + 10]
+            parent_ok = parent_band == expected or (
+                labels[name_col : name_col + 8] == expected_no_dump
+                and parent_band[8:] == ["", ""]
+            )
+            sub_prefix = sub_expected_prefix
+            dump_idx = name_col + 9
         if not parent_ok:
             continue
         if index + 1 >= len(rows):
             continue
         sub = [_marg_qty_value_label(cell) for cell in (rows[index + 1] or [])]
-        sub += [""] * max(0, need + 1 - len(sub))
-        if sub[name_col : name_col + 9] != sub_expected_prefix:
+        sub += [""] * max(0, dump_idx + 1 - len(sub))
+        prefix_len = len(sub_prefix)
+        if sub[name_col : name_col + prefix_len] != sub_prefix:
             continue
-        dump_label = sub[name_col + 9]
+        dump_label = sub[dump_idx]
         if dump_label in dump_qty_labels:
             return index
         # Child row sometimes parks a month abbr in the DUMP slot when the
@@ -23765,13 +23895,18 @@ def _is_marg_qty_value_dump_chrome_row(raw_name: str) -> bool:
     if not text:
         return True
     if re.match(
-        r"^(?:ITEM\s+DESCRIPTION|MARG\s+ERP|Continued|Page\s*No\.?|"
-        r"Digital\s+Signature|QTY\.?|VALUE)\b",
+        r"^(?:ITEM\s+DESCRIPTION|RATE|MARG\s+ERP|Continued|Page\s*No\.?|"
+        r"Digital\s+Signature|QTY\.?|VALUE|OPENING|RECEIPT|ISSUE|CLOSING|"
+        r"DUMP)\b",
         text,
         re.I,
     ):
         return True
+    if re.search(r"Continued\s*\.\.|Page\s*No\.?\s*\.\.", text, re.I):
+        return True
     if re.search(r"STOCK\s*&\s*SALES\s*ANALYSIS", text, re.I):
+        return True
+    if re.search(r"Phone\s*:|E-?\s*Mail\s*:", text, re.I):
         return True
     return False
 
@@ -23790,9 +23925,18 @@ def _parse_marg_qty_value_dump_xls(
     header_idx = _find_marg_qty_value_dump_xls_header(rows)
     if header_idx is None:
         return None
-    name_col = _marg_qty_value_dump_name_col(rows[header_idx] if rows else [])
-    # Qty|value band starts immediately after ITEM DESCRIPTION.
-    q0 = name_col + 1
+    header_row = rows[header_idx] if rows else []
+    name_col = _marg_qty_value_dump_name_col(header_row)
+    rate_off = _marg_qty_value_dump_rate_offset(header_row)
+    # Qty|value band starts after ITEM DESCRIPTION (+ optional RATE).
+    q0 = _marg_qty_value_dump_product_band_start(header_row, name_col)
+    dump_col = q0 + 8
+    sub_row = rows[header_idx + 1] if header_idx + 1 < len(rows) else []
+    dump_sub_label = (
+        str(sub_row[dump_col] or "")
+        if isinstance(sub_row, list) and len(sub_row) > dump_col
+        else ""
+    )
 
     result = empty_result(filename, ext.lstrip(".") or "xlsx")
     result["report_title"] = "STOCK & SALES ANALYSIS"
@@ -23885,6 +24029,8 @@ def _parse_marg_qty_value_dump_xls(
         if name_key and (
             (stockist_key and name_key == stockist_key)
             or (company_key and name_key == company_key)
+            or (company_key and company_key in name_key)
+            or (stockist_key and stockist_key in name_key and len(name_key) <= len(stockist_key) + 2)
         ):
             continue
         opening = _marg_printed_number(row[q0] if len(row) > q0 else None)
@@ -23895,15 +24041,23 @@ def _parse_marg_qty_value_dump_xls(
         issue_value = _marg_printed_number(row[q0 + 5] if len(row) > q0 + 5 else None)
         closing = _marg_printed_number(row[q0 + 6] if len(row) > q0 + 6 else None)
         closing_value = _marg_printed_number(row[q0 + 7] if len(row) > q0 + 7 else None)
-        dump_qty = _marg_dump_qty(row[q0 + 8] if len(row) > q0 + 8 else None)
+        # DUMP column only — never closing_qty / opening / sales.
+        dump_cell = row[dump_col] if len(row) > dump_col else None
+        dump_qty = _marg_dump_qty(dump_cell, dump_sub_label=dump_sub_label)
         # Optional trailing LMS qty (month-labeled SEP/OCT column after DUMP).
         lms_qty = None
-        if len(row) > q0 + 9:
-            lms_cell = row[q0 + 9]
+        if len(row) > dump_col + 1:
+            lms_cell = row[dump_col + 1]
             if str(lms_cell or "").strip():
                 lms_qty = _marg_printed_number(lms_cell)
+        rate_val = None
+        if rate_off:
+            rate_cell = row[name_col + 1] if len(row) > name_col + 1 else None
+            if rate_cell not in (None, ""):
+                rate_val = _to_nullable_float(rate_cell)
         # Excel grids print every SKU including all-zero / dash rows. Keep them —
         # dropping pack-less zeros omitted real items (e.g. glued "30's" / "6 s").
+        # Printed 0 / "-" stay 0.0 — never promote to null.
         item = empty_line_item()
         item["product_name"] = name
         item["packing"] = packing
@@ -23921,6 +24075,20 @@ def _parse_marg_qty_value_dump_xls(
         extra_item["receipts_value"] = receipt_value
         extra_item["purchase_value"] = receipt_value
         extra_item["dump_qty"] = dump_qty
+        extra_item["field_source"] = {
+            "opening_qty": "printed",
+            "opening_value": "printed",
+            "receipts_qty": "printed",
+            "receipts_value": "printed",
+            "purchase_value": "printed",
+            "sales_qty": "printed",
+            "sales_value": "printed",
+            "closing_qty": "printed",
+            "closing_value": "printed",
+            "dump_qty": "printed",
+        }
+        if rate_val is not None:
+            extra_item["unit_rate"] = rate_val
         if lms_qty is not None:
             extra_item["lms_qty"] = lms_qty
         if name_col == 1 and code_cell:
@@ -23937,53 +24105,96 @@ def _parse_marg_qty_value_dump_xls(
     extra["extraction_method"] = "marg_qty_value_dump_xls"
     extra["layout"] = "marg_qty_value_dump"
     extra["sheet"] = sheet_name
+    extra["printed_values_authoritative"] = True
     if name_col:
         extra["name_col"] = name_col
+    if rate_off:
+        extra["rate_column"] = True
     grand = [c for c in total_candidates if re.match(r"^GRAND\s+TOTAL\b", c[0], re.I)]
     total_label, total_row = (grand[-1] if grand else total_candidates[-1]) if total_candidates else (None, None)
+    # Prefer the last TOTAL / GRAND TOTAL (final cumulative), never an earlier page subtotal.
     extra["total_row_source"] = "marg_qty_value_dump_total"
     if total_label and re.match(r"^GRAND\s+TOTAL\b", total_label, re.I):
         extra["total_row_source"] = "marg_qty_value_dump_grand_total"
     if total_row:
+        tq0 = _marg_qty_value_dump_total_band_start(header_row, total_row, name_col)
         result["totals"]["sales_value"] = _marg_printed_number(
-            total_row[q0 + 5] if len(total_row) > q0 + 5 else None
+            total_row[tq0 + 5] if len(total_row) > tq0 + 5 else None
         )
         result["totals"]["closing_value"] = _marg_printed_number(
-            total_row[q0 + 7] if len(total_row) > q0 + 7 else None
+            total_row[tq0 + 7] if len(total_row) > tq0 + 7 else None
         )
         extra["opening_qty"] = _marg_printed_number(
-            total_row[q0] if len(total_row) > q0 else None
+            total_row[tq0] if len(total_row) > tq0 else None
         )
         extra["opening_value"] = _marg_printed_number(
-            total_row[q0 + 1] if len(total_row) > q0 + 1 else None
+            total_row[tq0 + 1] if len(total_row) > tq0 + 1 else None
         )
         extra["receipts_qty"] = _marg_printed_number(
-            total_row[q0 + 2] if len(total_row) > q0 + 2 else None
+            total_row[tq0 + 2] if len(total_row) > tq0 + 2 else None
         )
         extra["receipts_value"] = _marg_printed_number(
-            total_row[q0 + 3] if len(total_row) > q0 + 3 else None
+            total_row[tq0 + 3] if len(total_row) > tq0 + 3 else None
         )
+        extra["purchase_value"] = extra["receipts_value"]
         extra["sales_qty"] = _marg_printed_number(
-            total_row[q0 + 4] if len(total_row) > q0 + 4 else None
+            total_row[tq0 + 4] if len(total_row) > tq0 + 4 else None
         )
         extra["closing_qty"] = _marg_printed_number(
-            total_row[q0 + 6] if len(total_row) > q0 + 6 else None
+            total_row[tq0 + 6] if len(total_row) > tq0 + 6 else None
         )
-        # Printed DUMP QTY on TOTAL / GRAND TOTAL (often 0 while line dumps sum higher).
+        # Printed DUMP QTY on TOTAL / GRAND TOTAL (authoritative dump total).
         extra["dump_qty"] = _marg_dump_qty(
-            total_row[q0 + 8] if len(total_row) > q0 + 8 else None
+            total_row[tq0 + 8] if len(total_row) > tq0 + 8 else None,
+            dump_sub_label=dump_sub_label,
         )
+        extra["printed_total_row"] = {
+            "label": total_label,
+            "opening_qty": extra.get("opening_qty"),
+            "opening_value": extra.get("opening_value"),
+            "receipts_qty": extra.get("receipts_qty"),
+            "purchase_value": extra.get("purchase_value"),
+            "sales_qty": extra.get("sales_qty"),
+            "sales_value": result["totals"].get("sales_value"),
+            "closing_qty": extra.get("closing_qty"),
+            "closing_value": result["totals"].get("closing_value"),
+            "dump_qty": extra.get("dump_qty"),
+        }
+    # Reconcile line dump sums vs printed footer — never rewrite dump cells.
+    line_dump_sum = round(
+        sum(_to_float((it.get("extra") or {}).get("dump_qty")) for it in items),
+        2,
+    )
+    footer_dump = extra.get("dump_qty")
+    if footer_dump is None:
+        footer_dump = 0.0
+    else:
+        footer_dump = float(footer_dump)
+    dump_delta = round(line_dump_sum - footer_dump, 2)
+    extra["dump_validation"] = {
+        "line_item_sum": line_dump_sum,
+        "printed_total": footer_dump,
+        "difference": dump_delta,
+        "is_valid": abs(dump_delta) <= 0.05,
+        "corrected_values": False,
+        "source_column": "dump_qty",
+    }
     logger.info(
-        "MARG_QTY_VALUE_DUMP_XLS file=%s sheet=%s items=%s name_col=%s "
-        "total_source=%s receipts_qty=%s sales_qty=%s closing_value=%s",
+        "MARG_QTY_VALUE_DUMP_XLS file=%s sheet=%s items=%s name_col=%s rate_col=%s "
+        "total_source=%s receipts_qty=%s sales_qty=%s closing_value=%s "
+        "dump_line_sum=%s dump_footer=%s dump_ok=%s",
         filename,
         sheet_name,
         len(items),
         name_col,
+        bool(rate_off),
         extra.get("total_row_source"),
         extra.get("receipts_qty"),
         extra.get("sales_qty"),
         result["totals"].get("closing_value"),
+        line_dump_sum,
+        footer_dump,
+        extra["dump_validation"]["is_valid"],
     )
     return result
 
