@@ -49,7 +49,9 @@ class TestZlOpeningBalSheet(unittest.TestCase):
         result["line_items"] = [item]
         done = _finalize_zl_opening_bal_sheet(result)
         row = done["line_items"][0]
-        self.assertEqual(row["sales_qty"], 0.0)
+        self.assertIsNone(row["sales_qty"])
+        self.assertEqual(row["sales_value"], round((100 - 85) * 255, 2))
+        self.assertEqual(row["extra"]["field_source"]["sales_value"], "derived")
         self.assertEqual(row["opening_qty"], 100)
         self.assertEqual(row["closing_qty"], 85)
         self.assertEqual(row["extra"]["mrp"], 255.0)
