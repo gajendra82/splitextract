@@ -437,6 +437,8 @@ ALIASES: Dict[str, List[str]] = {
         "isuue qty",
         "sales qty",
         "sale qty",
+        "sale quantity",
+        "sales quantity",
         # Stock and Sales Detail Report: S.Qty.
         "s qty",
         "sqty",
@@ -779,6 +781,8 @@ ALIASES: Dict[str, List[str]] = {
         "order",
         "ord qty",
         "order qty",
+        "order quantity",
+        "ord quantity",
         "orderqty",
         "ordqty",
         "reorder",
