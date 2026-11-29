@@ -36,6 +36,50 @@ def stock_reconciliation_enforce_enabled() -> bool:
     return str(value).strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _demote_implausible_opbal_footer_qty_enabled() -> bool:
+    """Default ON. Flag an Op.Bal GRAND TOTAL qty that dwarfs the line sums.
+
+    The printed footer qty stays in the qty columns. Default ON in code.
+    """
+    return True
+
+
+def _opbal_footer_qty_far_from_lines(
+    footer_sales: Optional[float],
+    footer_closing: Optional[float],
+    line_sales: float,
+    line_closing: float,
+    *,
+    opening_footer: Any = None,
+    opening_line: float = 0.0,
+) -> bool:
+    """True when printed TOTAL/GRAND TOTAL qty cannot belong to these product rows.
+
+    Firm-wide last GRAND TOTAL on a single-division Op.Bal sheet is typically
+    10×–100× the on-page line sums — never trust it for statement totals.
+    """
+
+    def _far(footer: Any, line: float) -> bool:
+        if footer is None:
+            return False
+        try:
+            f = float(footer)
+        except (TypeError, ValueError):
+            return True
+        if line <= 0:
+            return abs(f) >= 1000.0
+        tol = max(100.0, 0.35 * abs(line))
+        return abs(f - line) > tol
+
+    if _far(footer_closing, float(line_closing or 0.0)):
+        return True
+    if _far(footer_sales, float(line_sales or 0.0)):
+        return True
+    if _far(opening_footer, float(opening_line or 0.0)):
+        return True
+    return False
+
+
 def _f(value: Any) -> float:
     try:
         if value is None or value == "":
@@ -570,11 +614,49 @@ def expected_closing_qty(item: Dict[str, Any]) -> float:
     return expected
 
 
+def _printed_money_layout_skips_value_identity(item: Dict[str, Any]) -> bool:
+    """Layouts where closing money is rate/cost based, not OP+IN−OUT identity."""
+    extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+    layout = str(extra.get("layout") or "")
+    method = str(extra.get("extraction_method") or "")
+    if layout in {"company_summary_op_in_out", "marg_qty_value_dump"}:
+        return True
+    if method in {"company_summary_op_in_out_xls", "marg_qty_value_dump_xls"}:
+        return True
+    return False
+
+
+def _item_money_field(item: Dict[str, Any], field: str) -> Optional[float]:
+    """Read a printed money field from the item or its extra block."""
+    extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+    fs = extra.get("field_source") if isinstance(extra.get("field_source"), dict) else {}
+    if fs.get(field) == "missing":
+        return None
+    if field == "purchase_value":
+        for key in ("purchase_value", "receipts_value"):
+            if extra.get(key) not in (None, ""):
+                return _f(extra.get(key))
+        if item.get("receipts_value") not in (None, ""):
+            return _f(item.get("receipts_value"))
+        return None
+    if field in {"total_value", "profit", "total_stock_qty"}:
+        if extra.get(field) not in (None, ""):
+            return _f(extra.get(field))
+        return None
+    if item.get(field) not in (None, ""):
+        return _f(item.get(field))
+    if extra.get(field) not in (None, ""):
+        return _f(extra.get(field))
+    return None
+
+
 def _value_reconciliation_diagnostic(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """Diagnostic-only value check when related value columns are all printed.
 
     Never rejects the qty result. Only records metadata when the layout
     clearly exposes opening/purchase/sales/closing values.
+    Never rewrites printed money. Company [Summary] / rate-based closing
+    money does not use opening+purchase−sales as a validity rule.
     """
     extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
     fs = extra.get("field_source") if isinstance(extra.get("field_source"), dict) else {}
@@ -595,6 +677,25 @@ def _value_reconciliation_diagnostic(item: Dict[str, Any]) -> Optional[Dict[str,
     closing_v = _val("closing_value")
     if None in (opening_v, purchase_v, sales_v, closing_v):
         return None
+
+    # Company [Summary] OP/IN/OUT/CL AMT: printed CL AMT is authoritative.
+    # Do not mark rows invalid when CL ≠ OP+IN−OUT (cost/profit grids).
+    if _printed_money_layout_skips_value_identity(item):
+        identity_expected = round(opening_v + purchase_v - sales_v, 4)
+        identity_diff = round(closing_v - identity_expected, 4)
+        return {
+            "basis": "printed_excel_values",
+            "enforced": False,
+            "identity_applicable": False,
+            "identity_basis": "opening_value+purchase_value-sales_value",
+            "identity_expected_closing_value": identity_expected,
+            "identity_difference": identity_diff,
+            "identity_holds": abs(identity_diff) <= max(_TOL, 1.0),
+            "expected_closing_value": closing_v,
+            "actual_closing_value": closing_v,
+            "value_difference": 0.0,
+            "valid": True,
+        }
 
     expected = round(opening_v + purchase_v - sales_v, 4)
     diff = round(closing_v - expected, 4)
@@ -620,6 +721,7 @@ def _value_reconciliation_diagnostic(item: Dict[str, Any]) -> Optional[Dict[str,
     out = {
         "basis": basis,
         "enforced": False,
+        "identity_applicable": True,
         "expected_closing_value": expected,
         "actual_closing_value": closing_v,
         "value_difference": diff,
@@ -628,6 +730,213 @@ def _value_reconciliation_diagnostic(item: Dict[str, Any]) -> Optional[Dict[str,
     if rate_valued is not None:
         out["rate_valued_closing"] = rate_valued
     return out
+
+
+_FINANCIAL_FOOTER_FIELDS = (
+    "opening_value",
+    "purchase_value",
+    "total_value",
+    "sales_value",
+    "closing_value",
+    "profit",
+)
+
+
+def apply_printed_financial_validation(result: Dict[str, Any]) -> Dict[str, Any]:
+    """Compare printed footer money to line-item sums; never rewrite values.
+
+    Quantity reconciliation stays in ``stock_validation``. This block only
+    flags financial mismatches (footer vs line sums). Value identity
+    OP+PUR−SALE=CL is informational and never used to correct cells.
+    """
+    if not isinstance(result, dict):
+        return result
+    totals = result.setdefault("totals", {})
+    if not isinstance(totals, dict):
+        return result
+    extra = totals.setdefault("extra", {})
+    if not isinstance(extra, dict):
+        return result
+
+    items = [
+        it
+        for it in (result.get("line_items") or [])
+        if isinstance(it, dict)
+        and str(it.get("product_name") or "").strip()
+        and not str(it.get("product_name") or "")
+        .strip()
+        .upper()
+        .startswith(("TOTAL", "GRAND"))
+    ]
+    layout = str(extra.get("layout") or "")
+    method = str(extra.get("extraction_method") or "")
+    printed_row = extra.get("printed_total_row")
+    if not isinstance(printed_row, dict):
+        printed_row = {}
+    company_summary = (
+        layout == "company_summary_op_in_out"
+        or method == "company_summary_op_in_out_xls"
+        or any(
+            str((it.get("extra") or {}).get("layout") or "")
+            == "company_summary_op_in_out"
+            for it in items
+        )
+    )
+    # Marg OPENING/RECEIPT/ISSUE/CLOSING × QTY|VALUE: printed CL AMT is
+    # rate/cost based — do not treat OP+IN−OUT money identity as applicable.
+    printed_money_layout = company_summary or (
+        layout == "marg_qty_value_dump"
+        or method == "marg_qty_value_dump_xls"
+        or any(
+            str((it.get("extra") or {}).get("layout") or "") == "marg_qty_value_dump"
+            for it in items
+        )
+    )
+    # Qty-only Op.Bal / Issue / Closing sheets have no money columns — never
+    # treat Issue/Closing qty (or null money) as a passed financial validation.
+    _qty_only_unresolved = bool(extra.get("qty_only") or extra.get("no_sales_value")) and (
+        str(extra.get("total_row_format") or "").startswith("opbal_")
+        or str(extra.get("opbal_layout") or "")
+        or method
+        in {
+            "swil_stacked_opbal_expiry_near",
+            "opbal_issue_closing_parser",
+            "swil_stacked_opbal_rcpt_oth",
+        }
+        or "opbal" in method
+    )
+    if _qty_only_unresolved:
+        extra["financial_validation"] = {
+            "kind": "printed_footer_vs_line_sums",
+            "printed_values_authoritative": False,
+            "value_identity_enforced": False,
+            "value_identity_applicable": False,
+            "line_sums": {},
+            "printed_totals": {},
+            "mismatches": [],
+            "mismatch_count": 0,
+            "row_value_identity_break_count": 0,
+            "is_valid": False,
+            "corrected_values": False,
+            "unresolved_reason": "qty_only_opbal_no_money_columns",
+        }
+        logger.info(
+            "STOCK_FINANCIAL_VALIDATION valid=False unresolved=qty_only_opbal "
+            "method=%s",
+            method or layout or "-",
+        )
+        return result
+
+    _money_src = str(extra.get("sales_value_source") or "")
+    _closing_src = str(extra.get("closing_value_source") or "")
+    _qty_secondary_money = (
+        "qty_only_secondary" in _money_src
+        or "line_sales_qty_secondary" in _money_src
+        or "qty_only_secondary" in _closing_src
+        or "line_closing_qty_secondary" in _closing_src
+    )
+
+    has_printed_money = any(
+        printed_row.get(field) not in (None, "")
+        or extra.get(field) not in (None, "")
+        or (field == "sales_value" and totals.get("sales_value") not in (None, ""))
+        or (field == "closing_value" and totals.get("closing_value") not in (None, ""))
+        for field in _FINANCIAL_FOOTER_FIELDS
+    )
+    if not items or not (printed_money_layout or has_printed_money) or _qty_secondary_money:
+        if _qty_secondary_money:
+            extra["financial_validation"] = {
+                "kind": "printed_footer_vs_line_sums",
+                "printed_values_authoritative": False,
+                "value_identity_enforced": False,
+                "value_identity_applicable": False,
+                "line_sums": {},
+                "printed_totals": {},
+                "mismatches": [],
+                "mismatch_count": 0,
+                "row_value_identity_break_count": 0,
+                "is_valid": False,
+                "corrected_values": False,
+                "unresolved_reason": "qty_secondary_not_money",
+            }
+            logger.info(
+                "STOCK_FINANCIAL_VALIDATION valid=False unresolved=qty_secondary "
+                "method=%s",
+                method or layout or "-",
+            )
+        return result
+
+    line_sums: Dict[str, Optional[float]] = {}
+    for field in _FINANCIAL_FOOTER_FIELDS:
+        vals = [_item_money_field(it, field) for it in items]
+        if all(v is None for v in vals):
+            line_sums[field] = None
+        else:
+            line_sums[field] = round(sum(v or 0.0 for v in vals), 2)
+
+    printed_totals: Dict[str, Optional[float]] = {}
+    for field in _FINANCIAL_FOOTER_FIELDS:
+        raw = printed_row.get(field)
+        if raw in (None, ""):
+            if field == "sales_value":
+                raw = totals.get("sales_value")
+            elif field == "closing_value":
+                raw = totals.get("closing_value")
+            else:
+                raw = extra.get(field)
+        printed_totals[field] = None if raw in (None, "") else round(_f(raw), 2)
+
+    mismatches: List[Dict[str, Any]] = []
+    for field in _FINANCIAL_FOOTER_FIELDS:
+        line_v = line_sums.get(field)
+        print_v = printed_totals.get(field)
+        if line_v is None or print_v is None:
+            continue
+        delta = round(float(line_v) - float(print_v), 2)
+        if abs(delta) > 0.05:
+            mismatches.append(
+                {
+                    "field": field,
+                    "line_item_sum": line_v,
+                    "printed_total": print_v,
+                    "difference": delta,
+                }
+            )
+
+    identity_break_n = 0
+    for it in items:
+        ov = _item_money_field(it, "opening_value")
+        pv = _item_money_field(it, "purchase_value")
+        sv = _item_money_field(it, "sales_value")
+        cv = _item_money_field(it, "closing_value")
+        if None in (ov, pv, sv, cv):
+            continue
+        if abs((ov + pv - sv) - cv) > max(_TOL, 1.0):
+            identity_break_n += 1
+
+    financial = {
+        "kind": "printed_footer_vs_line_sums",
+        "printed_values_authoritative": True,
+        "value_identity_enforced": False,
+        "value_identity_applicable": not printed_money_layout,
+        "line_sums": line_sums,
+        "printed_totals": printed_totals,
+        "mismatches": mismatches,
+        "mismatch_count": len(mismatches),
+        "row_value_identity_break_count": identity_break_n,
+        "is_valid": len(mismatches) == 0 and len(items) > 0,
+        "corrected_values": False,
+    }
+    extra["financial_validation"] = financial
+    logger.info(
+        "STOCK_FINANCIAL_VALIDATION valid=%s mismatches=%s identity_breaks=%s "
+        "method=%s",
+        financial["is_valid"],
+        len(mismatches),
+        identity_break_n,
+        method or layout or "-",
+    )
+    return result
 
 
 def _sale_closing_only_row(item: Dict[str, Any], fs: Dict[str, Any]) -> bool:
@@ -1340,7 +1649,11 @@ def apply_stock_reconciliation(
         # do not replace it with a line sum (blank-Bal derived closings inflate it).
         # Same for Excel Saleable Opn/Rec/Issue/Bal grids (xls_total / xls_grand_total):
         # Firm Total can exceed company line sums on the sheet.
-        preserve_saleable_footer_qty = str(extra_t.get("total_row_source") or "") in {
+        # Printed TOTAL/GRAND TOTAL qty that *matches* the product rows must stay.
+        # Op.Bal qty-only sheets often print a firm-wide last GRAND TOTAL that
+        # dwarfs the on-page division rows — never preserve that as statement qty.
+        _total_row_src = str(extra_t.get("total_row_source") or "")
+        preserve_saleable_footer_qty = _total_row_src in {
             "saleable_grand_total",
             "saleable_firm_total",
             "saleable_company_total",
@@ -1348,9 +1661,17 @@ def apply_stock_reconciliation(
             "xls_total",
             "xls_company_total",
             "xls_firm_total",
-        }
-        footer_closing = extra_t.get("closing_qty")
-        footer_sales = extra_t.get("sales_qty")
+            "footer_total",
+            # Op.Bal qty-only: line sums used when printed TOTAL mismatches.
+            "line_sum_secondary",
+        } or bool(extra_t.get("qty_only") and _total_row_src == "footer_total")
+        # Prefer totals.* stamped from the footer; fall back to extra mirrors.
+        footer_closing = totals.get("closing_qty")
+        if footer_closing in (None, ""):
+            footer_closing = extra_t.get("closing_qty")
+        footer_sales = totals.get("sales_qty")
+        if footer_sales in (None, ""):
+            footer_sales = extra_t.get("sales_qty")
         try:
             footer_closing_f = (
                 float(footer_closing) if footer_closing is not None else None
@@ -1361,14 +1682,132 @@ def apply_stock_reconciliation(
             footer_sales_f = float(footer_sales) if footer_sales is not None else None
         except (TypeError, ValueError):
             footer_sales_f = None
+
+        # Op.Bal qty-only: keep printed last GRAND TOTAL in qty columns, but
+        # never leave Issue/Closing qty parked as sales_value / closing_value.
+        _method = str(extra_t.get("extraction_method") or "")
+        _fmt = str(extra_t.get("total_row_format") or "")
+        _opbal_layout = str(extra_t.get("opbal_layout") or "")
+        _is_opbal_qty = bool(extra_t.get("qty_only") or extra_t.get("no_sales_value")) and (
+            _fmt.startswith("opbal_")
+            or _opbal_layout
+            in {
+                "issue_expiry_closing",
+                "issue_closing_near",
+                "issue_closing_dump",
+            }
+            or _method
+            in {
+                "swil_stacked_opbal_expiry_near",
+                "opbal_issue_closing_parser",
+                "swil_stacked_opbal_rcpt_oth",
+            }
+            or "opbal" in _method
+            or _method.startswith("swil_stacked_opbal")
+        )
+        # Himalaya / Marg qty grids print Opening|Purchase|SaleReturn|TotalReceived|
+        # Sale(ISSUE)|Closing — never treat first-four as open/receipt/sales/closing
+        # money, and never copy ISSUE qty into sales_value.
+        _himalaya_qty_issue_footer = bool(
+            extra_t.get("sale_return") is not None
+            or extra_t.get("total_receive_qty") is not None
+            or extra_t.get("marg_dual_footer_remap")
+            or extra_t.get("total_qty_row_source")
+            in {
+                "vision_table_total_qty",
+                "marg_erp_total_quantity",
+            }
+            or str(extra_t.get("extraction_method") or "").startswith("marg_erp")
+            or (
+                str(extra_t.get("extraction_method") or "") == "vision_table"
+                and not extra_t.get("has_printed_sales_value")
+            )
+        )
+        if _is_opbal_qty:
+            extra_t["line_opening_qty_sum"] = round(opening_sum, 2)
+            extra_t["line_receipts_qty_sum"] = round(receipt_sum, 2)
+            extra_t["line_sales_qty_sum"] = round(sales_sum, 2)
+            extra_t["line_closing_qty_sum"] = round(closing_sum, 2)
+            # Op.Bal qty-only UI: printed footer ISSUE → sales_value /
+            # line_sales_value_sum (secondary). Keep TOTAL VALUE money when
+            # already recovered. Marg Himalaya with TOTAL VALUE must not copy ISSUE.
+            # Incoming: printed footer qty stays in qty columns (no money) for
+            # Himalaya TOTAL VALUE grids — handled by the branches below.
+            if _himalaya_qty_issue_footer and extra_t.get("has_printed_sales_value"):
+                pass
+            elif _himalaya_qty_issue_footer:
+                try:
+                    _sv = (
+                        float(totals["sales_value"])
+                        if totals.get("sales_value") not in (None, "")
+                        else None
+                    )
+                except (TypeError, ValueError):
+                    _sv = None
+                if (
+                    _sv is not None
+                    and footer_sales_f is not None
+                    and abs(_sv - footer_sales_f) < 0.01
+                ):
+                    # No money column: do not leave ISSUE qty mirrored as value.
+                    totals["sales_value"] = None
+                    totals["closing_value"] = None
+                    extra_t.pop("sales_value_source", None)
+            else:
+                totals["sales_value"] = None
+                totals["closing_value"] = None
+
+            if _demote_implausible_opbal_footer_qty_enabled() and _total_row_src in {
+                "footer_total",
+                "footer_grand_total",
+            } and _opbal_footer_qty_far_from_lines(
+                footer_sales_f,
+                footer_closing_f,
+                sales_sum,
+                closing_sum,
+                opening_footer=totals.get("opening_qty"),
+                opening_line=opening_sum,
+            ):
+                extra_t["total_mismatch"] = True
+                extra_t["TOTAL_MISMATCH"] = True
+                extra_t["total_mismatch_reason"] = "footer_vs_line_mismatch"
+                logger.info(
+                    "STOCK_RECON_OPBAL_FOOTER_QTY_MISMATCH "
+                    "footer_sales=%s line_sales=%s footer_closing=%s "
+                    "line_closing=%s method=%s",
+                    footer_sales_f,
+                    sales_sum,
+                    footer_closing_f,
+                    closing_sum,
+                    _method,
+                )
+
+        # Printed footer ISSUE / sales_qty is authoritative — never replace with
+        # line-item sums. Line sums stay diagnostic for mismatch flags only.
+        _preserve_printed_issue = bool(
+            preserve_saleable_footer_qty
+            or _himalaya_qty_issue_footer
+            or (
+                footer_sales_f is not None
+                and (
+                    extra_t.get("qty_only")
+                    or _total_row_src
+                    in {
+                        "footer_total",
+                        "vision_table_total_qty",
+                        "marg_erp_total_quantity",
+                    }
+                )
+            )
+        )
         extracted_closing = (
             footer_closing_f
-            if preserve_saleable_footer_qty and footer_closing_f is not None
+            if _preserve_printed_issue and footer_closing_f is not None
             else closing_sum
         )
         extracted_sales = (
             footer_sales_f
-            if preserve_saleable_footer_qty and footer_sales_f is not None
+            if _preserve_printed_issue and footer_sales_f is not None
             else sales_sum
         )
         qty_variance = round(
@@ -1387,6 +1826,16 @@ def apply_stock_reconciliation(
             or str(extra_t.get("layout") or "") == "item_pack_free_return"
             or str(extra_t.get("total_row_source") or "") == "free_return_total_value"
         )
+        product_rows = sum(
+            1
+            for it in items
+            if isinstance(it, dict)
+            and str(it.get("product_name") or "").strip()
+            and not str(it.get("product_name") or "")
+            .strip()
+            .upper()
+            .startswith(("TOTAL", "GRAND"))
+        )
         prev.update(
             {
                 "opening_plus_purchase": expected_total,
@@ -1401,39 +1850,195 @@ def apply_stock_reconciliation(
                 "row_discrepancy_count": discrepancy_n,
                 "row_reconciled_count": reconciled_n,
                 "row_skipped_count": skip_n,
-                # Short OP/PI: printed document values win — formula variance is
-                # informational only (do not invalidate / trigger remapping).
-                "is_valid": True
-                if short_op_pi_sheet
+                # Empty extracts must never look "valid" — that surfaces as a
+                # corrupted / successful reprocess with zero products.
+                "is_valid": False
+                if product_rows == 0
                 else (
-                    fail == 0
-                    and skip_n == 0
-                    and abs(calculated_closing - float(extracted_closing)) < 0.05
-                    and abs(aggregate_variance) < 0.05
+                    True
+                    if short_op_pi_sheet
+                    else (
+                        fail == 0
+                        and skip_n == 0
+                        and abs(calculated_closing - float(extracted_closing)) < 0.05
+                        and abs(aggregate_variance) < 0.05
+                    )
                 ),
                 "printed_values_authoritative": bool(short_op_pi_sheet)
-                or bool(prev.get("printed_values_authoritative")),
+                or bool(prev.get("printed_values_authoritative"))
+                or str(extra_t.get("total_row_source") or "")
+                in {
+                    "xls_grand_total",
+                    "xls_total",
+                    "footer_total",
+                }
+                or bool(extra_t.get("printed_values_authoritative")),
             }
         )
         extra_t["stock_validation"] = prev
         extra_t["line_sales_qty_sum"] = round(sales_sum, 2)
         extra_t["line_closing_qty_sum"] = round(closing_sum, 2)
-        if preserve_saleable_footer_qty:
+        extra_t["line_opening_qty_sum"] = round(opening_sum, 2)
+        extra_t["line_receipts_qty_sum"] = round(receipt_sum, 2)
+        # Independent footer-vs-line reconcile for all four qty columns.
+        _qty_mismatches: List[str] = []
+        for _label, _foot, _line in (
+            ("opening_qty", totals.get("opening_qty"), opening_sum),
+            (
+                "receipts_qty",
+                totals.get("purchase_qty")
+                if totals.get("purchase_qty") not in (None, "")
+                else totals.get("receipts_qty"),
+                receipt_sum,
+            ),
+            ("sales_qty", footer_sales_f, sales_sum),
+            ("closing_qty", footer_closing_f, closing_sum),
+        ):
+            try:
+                _ff = float(_foot) if _foot not in (None, "") else None
+            except (TypeError, ValueError):
+                _ff = None
+            if _ff is None:
+                continue
+            if abs(_ff - float(_line)) > 0.51:
+                _qty_mismatches.append(_label)
+        if _qty_mismatches:
+            extra_t["footer_line_qty_mismatch_fields"] = _qty_mismatches
+            extra_t["total_mismatch"] = True
+            extra_t["TOTAL_MISMATCH"] = True
+            extra_t["total_mismatch_reason"] = "footer_vs_line_qty_mismatch"
+            # Op.Bal qty-only GRAND TOTAL is company-wide; page line sums often
+            # disagree. Keep printed ISSUE as sales_qty — do NOT force Gemini
+            # fallback (that replaces 429851-style footers with line sums).
+            _opbal_printed_footer = bool(
+                _is_opbal_qty
+                or str(extra_t.get("layout") or "") == "opbal_issue_closing"
+                or str(extra_t.get("total_row_format") or "").startswith("opbal_")
+                or _method
+                in {
+                    "swilerp_page_split_vision",
+                    "swilerp_opbal_ocr_pages",
+                    "opbal_issue_closing_parser",
+                }
+            )
+            if not _opbal_printed_footer:
+                extra_t["vision_footer_mismatch"] = True
+                extra_t["stock_image_vision_decided"] = False
             logger.info(
-                "STOCK_RECON_PRESERVE_SALEABLE_FOOTER_QTY sales=%s closing=%s "
+                "STOCK_RECON_FOOTER_LINE_QTY_MISMATCH fields=%s "
+                "footer_sales=%s line_sales=%s footer_closing=%s line_closing=%s "
+                "opbal_keep_printed=%s",
+                _qty_mismatches,
+                footer_sales_f,
+                sales_sum,
+                footer_closing_f,
+                closing_sum,
+                _opbal_printed_footer,
+            )
+        if _preserve_printed_issue:
+            logger.info(
+                "STOCK_RECON_PRESERVE_PRINTED_ISSUE_QTY sales=%s closing=%s "
                 "line_sales=%s line_closing=%s",
                 footer_sales_f,
                 footer_closing_f,
                 sales_sum,
                 closing_sum,
             )
+            # Keep printed ISSUE / closing footer on totals; never overwrite
+            # with line-item sums.
+            if footer_sales_f is not None:
+                totals["sales_qty"] = footer_sales_f
+                extra_t["sales_qty"] = footer_sales_f
+            if footer_closing_f is not None:
+                totals["closing_qty"] = footer_closing_f
+                extra_t["closing_qty"] = footer_closing_f
+            # Mirror recovered TOTAL VALUE money into line_*_value_sum for UI.
+            # Never map ISSUE quantity → sales_value.
+            if extra_t.get("has_printed_sales_value") and totals.get(
+                "sales_value"
+            ) not in (None, ""):
+                try:
+                    _sv_m = float(totals["sales_value"])
+                    if footer_sales_f is None or abs(_sv_m - footer_sales_f) > 0.01:
+                        extra_t["line_sales_value_sum"] = _sv_m
+                        extra_t.setdefault(
+                            "line_sales_value_sum_source",
+                            str(extra_t.get("sales_value_source") or "total_value_footer"),
+                        )
+                except (TypeError, ValueError):
+                    pass
+                if totals.get("closing_value") not in (None, ""):
+                    try:
+                        _cv_m = float(totals["closing_value"])
+                        if (
+                            footer_closing_f is None
+                            or abs(_cv_m - footer_closing_f) > 0.01
+                        ):
+                            extra_t["line_closing_value_sum"] = _cv_m
+                            extra_t.setdefault(
+                                "line_closing_value_sum_source",
+                                str(
+                                    extra_t.get("closing_value_source")
+                                    or "total_value_footer"
+                                ),
+                            )
+                    except (TypeError, ValueError):
+                        pass
+            elif (
+                extra_t.get("qty_only") or extra_t.get("no_sales_value")
+            ) and not _himalaya_qty_issue_footer:
+                # Printed qty stays in the qty columns. A different printed
+                # money total stays on sales_value / closing_value.
+                try:
+                    _sv_keep = (
+                        float(totals["sales_value"])
+                        if totals.get("sales_value") not in (None, "")
+                        else None
+                    )
+                except (TypeError, ValueError):
+                    _sv_keep = None
+                try:
+                    _cv_keep = (
+                        float(totals["closing_value"])
+                        if totals.get("closing_value") not in (None, "")
+                        else None
+                    )
+                except (TypeError, ValueError):
+                    _cv_keep = None
+                if (
+                    _sv_keep is not None
+                    and footer_sales_f is not None
+                    and abs(_sv_keep - footer_sales_f) < 0.51
+                ):
+                    totals["sales_value"] = None
+                    extra_t["line_sales_value_sum"] = None
+                if (
+                    _cv_keep is not None
+                    and footer_closing_f is not None
+                    and abs(_cv_keep - footer_closing_f) < 0.51
+                ):
+                    totals["closing_value"] = None
+                    extra_t["line_closing_value_sum"] = None
+            elif extra_t.get("qty_only") or extra_t.get("no_sales_value"):
+                # Himalaya / qty-only with money absent: keep qty columns only.
+                totals["sales_value"] = None
+                totals["closing_value"] = None
+
         else:
+            # No printed ISSUE footer — diagnostic line sums only on extra.
             if extra_t.get("sales_qty") is not None or sales_sum:
                 extra_t["sales_qty"] = round(sales_sum, 2)
             if extra_t.get("closing_qty") is not None or closing_sum:
                 extra_t["closing_qty"] = round(closing_sum, 2)
     except Exception:
         logger.exception("STOCK_RECONCILIATION_VALIDATION_SYNC_FAILED")
+
+    # Financial footer vs line sums — separate from qty stock_validation.
+    # Never rewrites printed money; only flags mismatches.
+    try:
+        apply_printed_financial_validation(result)
+    except Exception:
+        logger.exception("STOCK_FINANCIAL_VALIDATION_FAILED")
     return result
 
 

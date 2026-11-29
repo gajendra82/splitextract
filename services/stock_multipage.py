@@ -1807,6 +1807,8 @@ def build_statement_from_page_group(
         _printed_method = str(printed_totals.get("extraction_method") or "")
         if _printed_method.startswith("ssa_"):
             extra["layout"] = "ssa_opening_receipt_issue_value"
+        elif "rate_qty_value" in _printed_method:
+            extra["layout"] = "rate_qty_value"
         elif printed_totals.get("extra", {}).get("layout"):
             extra["layout"] = printed_totals["extra"]["layout"]
 
@@ -2542,13 +2544,69 @@ def parse_camera_multipage_stock_pdf(
         vision_pages_ok = 0
         vision_pages_failed = 0
         all_items: List[Dict[str, Any]] = []
+        # RATE|OPENING|RECEIPT|ISSUE|CLOSING qty+value: page-2 often reprints
+        # rows without headers — keep that layout instead of generic vision.
+        prior_rate_qty_value = False
+
+        def _page_is_rate_qty_value(result: Optional[Dict[str, Any]]) -> bool:
+            if not isinstance(result, dict):
+                return False
+            extra = (result.get("totals") or {}).get("extra") or {}
+            method = str(extra.get("extraction_method") or "")
+            layout = str(extra.get("layout") or "")
+            return "rate_qty_value" in method or layout == "rate_qty_value"
+
+        def _try_rate_qty_value_continuation(
+            file_bytes: bytes, page_name: str
+        ) -> Optional[Dict[str, Any]]:
+            try:
+                from services.sales_statement_extractor import (
+                    _extract_rate_qty_value_vision,
+                    _parse_rate_qty_value_image,
+                )
+
+                ocr = _parse_rate_qty_value_image(
+                    file_bytes, page_name, ".png", skip_ocr_gate=True
+                )
+                if ocr and len(ocr.get("line_items") or []) >= 3:
+                    tex = ocr.setdefault("totals", {}).setdefault("extra", {})
+                    if isinstance(tex, dict):
+                        tex["multipage_rate_qty_value_continuation"] = True
+                    return ocr
+                vision = _extract_rate_qty_value_vision(
+                    file_bytes, page_name, ".png", skip_ocr_gate=True
+                )
+                if vision and len(vision.get("line_items") or []) >= 3:
+                    tex = vision.setdefault("totals", {}).setdefault("extra", {})
+                    if isinstance(tex, dict):
+                        tex["multipage_rate_qty_value_continuation"] = True
+                    return vision
+            except Exception as exc:
+                logger.info(
+                    "STOCK_MULTIPAGE rate_qty_value continuation skipped "
+                    "page=%s err=%s",
+                    page_name,
+                    type(exc).__name__,
+                )
+            return None
 
         for page_index in range(page_count):
             page_no = page_index + 1
             png = render_pdf_page_png(doc, page_index, zoom=zoom)
             page_name = f"{filename}#page{page_no}"
             try:
-                page_result = parse_image_fn(png, page_name, ".png")
+                page_result = None
+                if prior_rate_qty_value:
+                    page_result = _try_rate_qty_value_continuation(png, page_name)
+                    if page_result is not None:
+                        logger.info(
+                            "STOCK_MULTIPAGE rate_qty_value continuation "
+                            "page=%s rows=%s",
+                            page_no,
+                            len(page_result.get("line_items") or []),
+                        )
+                if page_result is None:
+                    page_result = parse_image_fn(png, page_name, ".png")
             except Exception as exc:
                 logger.info(
                     "STOCK_MULTIPAGE page=%s extract_failed err=%s",
@@ -2588,6 +2646,8 @@ def parse_camera_multipage_stock_pdf(
             elif "vision" in method or extra.get("vision_called"):
                 vision_pages += 1
             gemini_calls += int(extra.get("gemini_calls") or 0)
+            if _page_is_rate_qty_value(page_result):
+                prior_rate_qty_value = True
 
             for it in page_result.get("line_items") or []:
                 if not isinstance(it, dict):
@@ -2641,11 +2701,33 @@ def parse_camera_multipage_stock_pdf(
             bool(((pr.get("totals") or {}).get("extra") or {}).get("vision_table_final"))
             for pr in page_results
         )
+        any_rate_qty = any(
+            "rate_qty_value" in str(pr.get("extraction_method") or "")
+            or str(
+                ((pr.get("totals") or {}).get("extra") or {}).get("layout") or ""
+            )
+            == "rate_qty_value"
+            for pr in page_results
+        )
+        rate_method = next(
+            (
+                str(pr.get("extraction_method") or "")
+                for pr in page_results
+                if "rate_qty_value" in str(pr.get("extraction_method") or "")
+            ),
+            "rate_qty_value_columns",
+        )
         shared_extra = {
             "extraction_method": (
-                "geometry_cell_ocr"
-                if any_geo_final
-                else ("vision_table" if any_vision_final else "camera_multipage_pdf")
+                rate_method
+                if any_rate_qty
+                else (
+                    "geometry_cell_ocr"
+                    if any_geo_final
+                    else (
+                        "vision_table" if any_vision_final else "camera_multipage_pdf"
+                    )
+                )
             ),
             "extraction_engine": "camera_multipage_pdf",
             "multi_page": True,
@@ -2668,6 +2750,8 @@ def parse_camera_multipage_stock_pdf(
             "vision_first": _vision_first_enabled(),
             "render_zoom": zoom,
         }
+        if any_rate_qty:
+            shared_extra["layout"] = "rate_qty_value"
         if vision_pages_failed > 0:
             shared_extra["vision_incomplete"] = True
             logger.info(
@@ -2716,9 +2800,23 @@ def parse_camera_multipage_stock_pdf(
 
         primary = group_statements[0]
         resolved = list(primary.get("line_items") or [])
-        dedup_diag = ((primary.get("totals") or {}).get("extra") or {}).get(
-            "cross_page_dedup"
-        ) or {}
+        primary_totals = (
+            primary.get("totals") if isinstance(primary.get("totals"), dict) else {}
+        )
+        primary_extra = (
+            primary_totals.get("extra")
+            if isinstance(primary_totals.get("extra"), dict)
+            else {}
+        )
+        dedup_diag = primary_extra.get("cross_page_dedup") or {}
+        # Keep printed footer money/qty from page groups; shared_extra only
+        # adds multipage diagnostics (do not wipe sales_value/closing_value).
+        merged_extra = {
+            **primary_extra,
+            **shared_extra,
+            "statement_count": 1,
+            "cross_page_dedup": dedup_diag,
+        }
         merged: Dict[str, Any] = {
             "source_file": filename,
             "source_format": "pdf",
@@ -2730,13 +2828,9 @@ def parse_camera_multipage_stock_pdf(
             "report_title": primary.get("report_title"),
             "line_items": resolved,
             "totals": {
-                "sales_value": None,
-                "closing_value": None,
-                "extra": {
-                    **shared_extra,
-                    "statement_count": 1,
-                    "cross_page_dedup": dedup_diag,
-                },
+                "sales_value": primary_totals.get("sales_value"),
+                "closing_value": primary_totals.get("closing_value"),
+                "extra": merged_extra,
             },
         }
         logger.info(
