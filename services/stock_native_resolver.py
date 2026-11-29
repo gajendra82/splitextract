@@ -8727,18 +8727,20 @@ def parse_pdf_free_column_statement(
                 }:
                     result["totals"][key] = footer[key]
                 extra[key] = footer[key]
-        if (
-            footer.get("sales_value") is not None
-            and not keep_mfr_band
-            and result["totals"].get("sales_value") in (None, "")
-        ):
-            result["totals"]["sales_value"] = footer["sales_value"]
-        if (
-            footer.get("closing_value") is not None
-            and not keep_mfr_band
-            and result["totals"].get("closing_value") in (None, "")
-        ):
-            result["totals"]["closing_value"] = footer["closing_value"]
+        if footer.get("sales_value") is not None and not keep_mfr_band:
+            if result["totals"].get("sales_value") in (None, ""):
+                result["totals"]["sales_value"] = footer["sales_value"]
+            if extra.get("sales_value") in (None, ""):
+                extra["sales_value"] = footer["sales_value"]
+            if extra.get("printed_sales_value") in (None, ""):
+                extra["printed_sales_value"] = footer["sales_value"]
+        if footer.get("closing_value") is not None and not keep_mfr_band:
+            if result["totals"].get("closing_value") in (None, ""):
+                result["totals"]["closing_value"] = footer["closing_value"]
+            if extra.get("closing_value") in (None, ""):
+                extra["closing_value"] = footer["closing_value"]
+            if extra.get("printed_closing_value") in (None, ""):
+                extra["printed_closing_value"] = footer["closing_value"]
     # Ensure period from peek survives the content-only finalize late pass.
     try:
         from services.sales_statement_extractor import (
