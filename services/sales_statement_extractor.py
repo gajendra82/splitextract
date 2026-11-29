@@ -19020,11 +19020,47 @@ def _norm_tabular_col_key(value: Any) -> str:
 def _zl_secondary_derive_sales_enabled() -> bool:
     """Record a sales candidate on Opening_bal|Primary|Closing sheets.
 
-    These exports print no Sale qty/value column. Sales stay null with
+    These exports print no Sale qty/value column. Sales qty stays null with
     field_source=missing. Opening + Primary − Closing is stored on the row
     candidate list only. Default ON.
     """
     return True
+
+
+def _apply_opening_bal_mrp_sales_value(item: Dict[str, Any]) -> None:
+    """Show sales_value as (opening_qty − closing_qty) × MRP.
+
+    This layout prints no sales column. Primary is not in the formula.
+    Sales qty stays missing. A missing opening, closing, or MRP leaves
+    sales_value missing. A larger closing than opening is a negative value.
+    """
+    extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+    if not isinstance(extra, dict):
+        extra = {}
+        item["extra"] = extra
+    fs = extra.get("field_source")
+    if not isinstance(fs, dict):
+        fs = {}
+        extra["field_source"] = fs
+    item["sales_qty"] = None
+    fs["sales_qty"] = "missing"
+    mrp_n = _to_nullable_float(extra.get("mrp"))
+    opening_n = _to_nullable_float(item.get("opening_qty"))
+    closing_n = _to_nullable_float(item.get("closing_qty"))
+    if mrp_n is None or opening_n is None or closing_n is None:
+        item["sales_value"] = None
+        fs["sales_value"] = "missing"
+        return
+    item["sales_value"] = round((opening_n - closing_n) * mrp_n, 2)
+    fs["sales_value"] = "derived"
+    logger.info(
+        "ZL_OPENING_BAL_SALES_VALUE name=%s opening=%s closing=%s mrp=%s sales_value=%s",
+        str(item.get("product_name") or "")[:60],
+        opening_n,
+        closing_n,
+        mrp_n,
+        item["sales_value"],
+    )
 
 
 def _find_zl_secondary_xlsx_header(
@@ -19238,6 +19274,7 @@ def _parse_zl_secondary_xlsx(
                 fs["sales_value"] = "missing"
                 derived_sales_rows += 1
 
+        _apply_opening_bal_mrp_sales_value(item)
         items.append(item)
 
     result["line_items"] = items
@@ -19245,7 +19282,19 @@ def _parse_zl_secondary_xlsx(
         sum(_to_float(i.get("closing_value")) for i in items if i.get("closing_value")),
         2,
     )
-    result["totals"]["sales_value"] = None
+    sales_values = [
+        float(i["sales_value"])
+        for i in items
+        if isinstance(i, dict) and i.get("sales_value") is not None
+    ]
+    result["totals"]["sales_value"] = (
+        round(sum(sales_values), 2) if sales_values else None
+    )
+    if sales_values:
+        result["totals"]["extra"]["sales_value"] = result["totals"]["sales_value"]
+        result["totals"]["extra"]["sales_value_source"] = (
+            "opening_minus_closing_times_mrp"
+        )
     result["totals"]["closing_value"] = closing_sum or None
     result["totals"]["extra"]["layout"] = "zl_opening_primary_closing"
     result["totals"]["extra"]["qty_only"] = False
@@ -32824,31 +32873,8 @@ def _finalize_zl_opening_bal_sheet(
             item["sales_value"] = None
             fs["sales_qty"] = "missing"
             fs["sales_value"] = "missing"
-        # No sales column is printed. (Opening − Closing) × Mrp is a candidate only.
-        mrp_n = _to_nullable_float(extra.get("mrp"))
-        opening_n = _to_nullable_float(item.get("opening_qty"))
-        closing_n = _to_nullable_float(item.get("closing_qty"))
-        if mrp_n is not None and opening_n is not None and closing_n is not None:
-            from services.stock_row_classifier import record_candidate
-
-            record_candidate(
-                item,
-                {"sales_value": round((opening_n - closing_n) * mrp_n, 2)},
-                "zl_opening_bal_mrp_gap",
-                "opening_minus_closing_times_mrp",
-            )
-            item["sales_qty"] = None
-            item["sales_value"] = None
-            fs["sales_qty"] = "missing"
-            fs["sales_value"] = "missing"
-            logger.info(
-                "ZL_OPENING_BAL_SALES_VALUE_CANDIDATE name=%s opening=%s "
-                "closing=%s mrp=%s",
-                name[:60],
-                opening_n,
-                closing_n,
-                mrp_n,
-            )
+        # No sales column is printed. Show (Opening − Closing) × Mrp.
+        _apply_opening_bal_mrp_sales_value(item)
         if rate not in (None, "", 0, 0.0) and item.get("closing_qty"):
             item["closing_value"] = round(_to_float(item.get("closing_qty")) * rate, 2)
             if isinstance(fs, dict):
@@ -32859,6 +32885,17 @@ def _finalize_zl_opening_bal_sheet(
     result["line_items"] = items
     result["report_title"] = result.get("report_title") or "Sheet1"
     result.setdefault("totals", {}).setdefault("extra", {})
+    sales_values = [
+        float(i["sales_value"])
+        for i in items
+        if isinstance(i, dict) and i.get("sales_value") is not None
+    ]
+    if sales_values:
+        result["totals"]["sales_value"] = round(sum(sales_values), 2)
+        result["totals"]["extra"]["sales_value"] = result["totals"]["sales_value"]
+        result["totals"]["extra"]["sales_value_source"] = (
+            "opening_minus_closing_times_mrp"
+        )
     result["totals"]["extra"]["extraction_method"] = extraction_method
     result["totals"]["extra"]["layout"] = "zl_opening_primary_closing"
     result["totals"]["extra"]["no_sales_value"] = True
