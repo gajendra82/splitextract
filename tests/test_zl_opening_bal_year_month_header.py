@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import unittest
 
-from services.sales_statement_extractor import _finalize_zl_opening_bal_sheet
+from services.sales_statement_extractor import (
+    _finalize_zl_opening_bal_sheet,
+    _op_stk_result_has_no_sales_column,
+)
 from services.stock_vision_table import (
     _vision_header_cells_look_like_zl_opening_bal_year_month,
     map_vision_table,
@@ -251,6 +254,28 @@ class TestZlOpeningBalYearMonthHeader(unittest.TestCase):
         )
         self.assertEqual(karela_cand["fields"]["sales_qty"], 5.0)
         self.assertEqual(karela_cand["fields"]["sales_value"], round(5 * 203.66, 2))
+
+
+class TestOpeningBalNotOpStkSales(unittest.TestCase):
+    def test_no_sales_column_is_not_an_op_stk_grid(self):
+        items = [
+            {"product_name": f"P{i}", "opening_qty": 1, "sales_qty": 0, "closing_qty": 2}
+            for i in range(6)
+        ]
+        self.assertTrue(_op_stk_result_has_no_sales_column({"line_items": items}))
+
+    def test_sales_movement_stays_on_op_stk_retry(self):
+        items = [
+            {
+                "product_name": f"P{i}",
+                "opening_qty": 10,
+                "sales_qty": 4,
+                "closing_qty": 6,
+                "extra": {"lms": 3},
+            }
+            for i in range(6)
+        ]
+        self.assertFalse(_op_stk_result_has_no_sales_column({"line_items": items}))
 
 
 if __name__ == "__main__":

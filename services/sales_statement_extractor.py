@@ -31868,8 +31868,10 @@ Column mapping (by header name, not position guess):
 - Mrp -> extra.mrp
 - Secondaryrate -> extra.unit_rate ONLY (rate, not money stock value)
 - Opening_bal_qty -> opening_qty
-- Primary_qty -> receipts_qty (printed 0.00 is 0)
+- Primary_qty -> receipts_qty (printed 0.00 is 0; printed -1.00 stays -1)
 - Closing_bal_qty -> closing_qty
+Secondaryrate and Opening_bal_qty sit side by side. "220.63 50" is unit_rate 220.63 and opening_qty 50. Opening_bal_qty is the whole number in that column (50, 20, 2500, 0), not the Primary_qty decimal (-1.00, 0.00, 28.00).
+Do not set closing_qty to opening_qty + receipts_qty. Copy Closing_bal_qty.
 - sales_qty = null
 - sales_value = null
 - opening_value = null
@@ -31989,6 +31991,23 @@ def _finalize_zl_opening_bal_sheet(
             item["sales_value"] = None
             fs["sales_qty"] = "missing"
             fs["sales_value"] = "missing"
+        # No sales column is printed. Show sales value as
+        # (Opening_bal_qty − Closing_bal_qty) × Mrp. Sales qty stays missing.
+        mrp_n = _to_nullable_float(extra.get("mrp"))
+        opening_n = _to_nullable_float(item.get("opening_qty"))
+        closing_n = _to_nullable_float(item.get("closing_qty"))
+        if mrp_n is not None and opening_n is not None and closing_n is not None:
+            item["sales_value"] = round((opening_n - closing_n) * mrp_n, 2)
+            fs["sales_value"] = "derived"
+            logger.info(
+                "ZL_OPENING_BAL_SALES_VALUE name=%s opening=%s closing=%s "
+                "mrp=%s sales_value=%s",
+                name[:60],
+                opening_n,
+                closing_n,
+                mrp_n,
+                item["sales_value"],
+            )
         if rate not in (None, "", 0, 0.0) and item.get("closing_qty"):
             item["closing_value"] = round(_to_float(item.get("closing_qty")) * rate, 2)
             if isinstance(fs, dict):
@@ -32028,6 +32047,7 @@ def _extract_zl_opening_bal_sheet_vision(
     *,
     prompt_extra: Optional[str] = None,
     extraction_method: str = "zl_opening_bal_sheet_vision",
+    max_attempts: int = 3,
 ) -> Optional[Dict[str, Any]]:
     """Re-read a ZL Opening_bal_qty screenshot with a column-locked prompt."""
     import os
@@ -32054,7 +32074,7 @@ def _extract_zl_opening_bal_sheet_vision(
     }
     parsed = None
     last_err: Optional[Exception] = None
-    for attempt in range(3):
+    for attempt in range(max(1, int(max_attempts))):
         try:
             response = generate_content_via_vertex(
                 model=model, payload=payload, timeout=120
@@ -33014,6 +33034,39 @@ def _op_stk_lms1_identity_fail_rate(result: Optional[Dict[str, Any]]) -> float:
     return fails / checked
 
 
+def _op_stk_result_has_no_sales_column(result: Optional[Dict[str, Any]]) -> bool:
+    """True when the grid has no sales movement — not Op_Stk|Rcpts|Sales.
+
+    Opening_bal_qty | Primary_qty | Closing_bal_qty sheets have no sales
+    column. The LMS1 retry prompt then invents receipts and closing so
+    opening + receipts − sales equals closing.
+    """
+    if not isinstance(result, dict):
+        return False
+    items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+    if len(items) < 5:
+        return False
+    quiet = 0
+    lms_rows = 0
+    for item in items:
+        sales = item.get("sales_qty")
+        try:
+            if sales in (None, "", 0, 0.0) or abs(float(sales)) < 0.001:
+                quiet += 1
+        except (TypeError, ValueError):
+            quiet += 1
+        extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+        lms = extra.get("lms", extra.get("lms_qty"))
+        try:
+            if lms not in (None, "", 0, 0.0) and abs(float(lms)) > 0.001:
+                lms_rows += 1
+        except (TypeError, ValueError):
+            pass
+    if lms_rows >= 3:
+        return False
+    return quiet / len(items) >= 0.85
+
+
 def _op_stk_lms1_strict_retry_enabled() -> bool:
     """STOCK_OP_STK_LMS1_STRICT_RETRY — second Vision pass when LMS1 stole OP.STK.
 
@@ -33772,6 +33825,24 @@ def _extract_op_stk_rcpts_stock_sale_vision(
         and fail_rate >= 0.35
         and len(result.get("line_items") or []) >= 5
     ):
+        if _op_stk_result_has_no_sales_column(result):
+            # No SALES column: identity retry would invent receipts/closing.
+            # Second call reads Opening_bal_qty | Primary_qty | Closing_bal_qty.
+            logger.info(
+                "OP_STK_DEFER_OPENING_BAL_SHEET file=%s fail_rate=%.2f rows=%s",
+                filename,
+                fail_rate,
+                len(result.get("line_items") or []),
+            )
+            zl_sheet = _extract_zl_opening_bal_sheet_vision(
+                file_bytes,
+                filename,
+                ext,
+                max_attempts=1,
+            )
+            if zl_sheet and zl_sheet.get("line_items"):
+                return zl_sheet
+            return result
         logger.info(
             "OP_STK_LMS1_STRICT_RETRY file=%s fail_rate=%.2f",
             filename,
@@ -33791,6 +33862,15 @@ def _extract_op_stk_rcpts_stock_sale_vision(
                 result2, ocr_hint, file_bytes=file_bytes
             )
             fail2 = _op_stk_lms1_identity_fail_rate(result2)
+            if fail2 < fail_rate and _op_stk_result_has_no_sales_column(result2):
+                logger.info(
+                    "OP_STK_LMS1_STRICT_RETRY file=%s discarded "
+                    "reason=no_sales_column fail_rate %.2f -> %.2f",
+                    filename,
+                    fail_rate,
+                    fail2,
+                )
+                return result
             if fail2 < fail_rate:
                 extra2 = result2.setdefault("totals", {}).setdefault("extra", {})
                 if isinstance(extra2, dict):
@@ -85476,6 +85556,15 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
                 if isinstance(extra_pre, dict):
                     extra_pre["early_vision_reason"] = "op_stk_before_ssa_phone"
                     extra_pre["op_stk_identity_fail_rate"] = round(fail_pre, 3)
+                _pre_method = str(extra_pre.get("extraction_method") or "")
+                if _pre_method.startswith("zl_opening_bal"):
+                    logger.info(
+                        "[STOCK_EXTRACTION_PATH] stage=opening_bal_qty_primary_closing "
+                        "file=%s line_items=%s reason=no_sales_column",
+                        filename,
+                        len(op_stk_pre.get("line_items") or []),
+                    )
+                    return op_stk_pre
                 if _op_stk_result_should_defer_stock_and_sale_to_vt(op_stk_pre):
                     logger.info(
                         "[STOCK_EXTRACTION_PATH] stage=op_stk_before_ssa_phone "
