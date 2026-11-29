@@ -1816,9 +1816,27 @@ def apply_direct_stock_image_gemini(
 
     # Weak qty-only ORIC OCR: prefer dedicated ORIC Vision over generic prompt
     # (generic often invents VALUE columns / shifts RECEIPT).
+    # Never prefer ORIC qty-only when Marg Opening|Purchase|SaleReturn|…
+    # TOTAL QTY + TOTAL VALUE chrome is present — that path drops money.
+    _marg_dual_footer = False
+    try:
+        from services.sales_statement_extractor import (
+            _is_marg_os_pur_sret_recv_sale_text,
+        )
+
+        _marg_dual_footer = _is_marg_os_pur_sret_recv_sale_text(peek_text or "")
+    except Exception:
+        _marg_dual_footer = False
+    if _marg_dual_footer and method == "ssa_oric_qty_only_ocr":
+        logger.info(
+            "STOCK_IMAGE_GEMINI file=%s ssa_oric_qty_only preferred skipped "
+            "reason=marg_os_pur_sret_dual_footer",
+            filename,
+        )
     if (
         _enabled()
         and method == "ssa_oric_qty_only_ocr"
+        and not _marg_dual_footer
         and (force_gemini or "oric_ocr_weak" in set(decision.get("reasons") or []))
     ):
         try:
@@ -2085,13 +2103,89 @@ def apply_direct_stock_image_gemini(
         return _fail_closed_untrusted(result, decision, "gemini_invoke_failed")
     if not isinstance(parsed, dict):
         extra["stock_image_gemini_status"] = "invalid_json"
-        extra["final_selected_extraction"] = "structured"
         extra["gemini_input"] = image_meta
         logger.warning(
             "STOCK_IMAGE_GEMINI file=%s status=invalid_json response_type=%s",
             filename,
             type(parsed).__name__,
         )
+        # Op.Bal qty-only: never let invalid JSON replace a good structured
+        # extract that already has printed footer ISSUE → sales_qty.
+        try:
+            from services.sales_statement_extractor import (
+                _is_opbal_issue_closing_format,
+                _is_swilerp_sales_stock_statement,
+                _ocr_image_to_text,
+                _opbal_issue_closing_photo_usable,
+                _parse_opbal_receipt_issue_statement,
+            )
+
+            if _opbal_issue_closing_photo_usable(result) and (
+                result.get("totals") or {}
+            ).get("sales_qty") not in (None, "", 0, 0.0):
+                extra["final_selected_extraction"] = "structured"
+                extra["stock_image_vision_decided"] = True
+                extra["stock_image_gemini_status"] = (
+                    "invalid_json_keep_opbal_structured"
+                )
+                logger.info(
+                    "STOCK_IMAGE_GEMINI file=%s status=invalid_json_keep_opbal "
+                    "footer_sales=%s rows=%s",
+                    filename,
+                    (result.get("totals") or {}).get("sales_qty"),
+                    len(result.get("line_items") or []),
+                )
+                return result
+            if not _opbal_issue_closing_photo_usable(result):
+                ocr_text = peek_text or _ocr_image_to_text(file_bytes)
+                if ocr_text and (
+                    _is_opbal_issue_closing_format(ocr_text)
+                    or _is_swilerp_sales_stock_statement(ocr_text)
+                ):
+                    ocr_result = _parse_opbal_receipt_issue_statement(
+                        ocr_text,
+                        filename,
+                        (ext or ".jpg").lstrip(".") or "jpg",
+                    )
+                    if ocr_result and ocr_result.get("line_items"):
+                        ocr_extra = ocr_result.setdefault("totals", {}).setdefault(
+                            "extra", {}
+                        )
+                        ocr_extra["quality_decision"] = decision
+                        ocr_extra["structured_extraction"] = {
+                            "extraction_method": extra.get("extraction_method"),
+                            "layout": extra.get("layout"),
+                            "schema": decision.get("schema"),
+                            "row_count": decision.get("row_count"),
+                            "line_items": copy.deepcopy(result.get("line_items") or []),
+                        }
+                        ocr_extra["final_selected_extraction"] = (
+                            "opbal_ocr_after_invalid_json"
+                        )
+                        ocr_extra["stock_image_vision_decided"] = True
+                        ocr_extra["stock_image_gemini_status"] = (
+                            "invalid_json_opbal_ocr_fallback"
+                        )
+                        ocr_extra["gemini_input"] = image_meta
+                        ocr_extra["qty_only"] = True
+                        ocr_extra["no_sales_value"] = True
+                        ocr_result["totals"]["sales_value"] = None
+                        ocr_result["totals"]["closing_value"] = None
+                        logger.info(
+                            "STOCK_IMAGE_GEMINI file=%s status=invalid_json_opbal_ocr "
+                            "footer_sales=%s rows=%s",
+                            filename,
+                            (ocr_result.get("totals") or {}).get("sales_qty"),
+                            len(ocr_result.get("line_items") or []),
+                        )
+                        return ocr_result
+        except Exception as exc:
+            logger.info(
+                "STOCK_IMAGE_GEMINI file=%s invalid_json opbal OCR fallback failed: %s",
+                filename,
+                type(exc).__name__,
+            )
+        extra["final_selected_extraction"] = "structured"
         return _fail_closed_untrusted(result, decision, "gemini_invalid_json")
 
     raw = copy.deepcopy(parsed)
