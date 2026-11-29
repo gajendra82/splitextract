@@ -37,15 +37,11 @@ def stock_reconciliation_enforce_enabled() -> bool:
 
 
 def _demote_implausible_opbal_footer_qty_enabled() -> bool:
-    """Default ON — Op.Bal last GRAND TOTAL that dwarfs line sums is demoted.
+    """Default ON. Flag an Op.Bal GRAND TOTAL qty that dwarfs the line sums.
 
-    Kill switch: STOCK_DEMOTE_IMPLAUSIBLE_OPBAL_FOOTER_QTY=false.
-    Uses an already-deployed pattern (existing env helper style); no new ops key
-    is required — default is ON in code.
+    The printed footer qty stays in the qty columns. Default ON in code.
     """
-    return os.getenv(
-        "STOCK_DEMOTE_IMPLAUSIBLE_OPBAL_FOOTER_QTY", "true"
-    ).strip().lower() not in {"0", "false", "no", "off"}
+    return True
 
 
 def _opbal_footer_qty_far_from_lines(
@@ -1704,19 +1700,9 @@ def apply_stock_reconciliation(
             extra_t["line_receipts_qty_sum"] = round(receipt_sum, 2)
             extra_t["line_sales_qty_sum"] = round(sales_sum, 2)
             extra_t["line_closing_qty_sum"] = round(closing_sum, 2)
-            # sales_value total = printed footer sales_qty (not line sum).
-            if footer_sales_f is not None:
-                totals["sales_value"] = footer_sales_f
-                extra_t["line_sales_value_sum"] = footer_sales_f
-                extra_t["sales_value_source"] = "qty_only_secondary_sales_qty"
-                extra_t["line_sales_value_sum_source"] = "qty_only_secondary_sales_qty"
-            if footer_closing_f is not None:
-                totals["closing_value"] = footer_closing_f
-                extra_t["line_closing_value_sum"] = footer_closing_f
-                extra_t["closing_value_source"] = "qty_only_secondary_closing_qty"
-                extra_t["line_closing_value_sum_source"] = (
-                    "qty_only_secondary_closing_qty"
-                )
+            # Printed footer qty stays in the qty columns. No money column.
+            totals["sales_value"] = None
+            totals["closing_value"] = None
             if _demote_implausible_opbal_footer_qty_enabled() and _total_row_src in {
                 "footer_total",
                 "footer_grand_total",
@@ -1836,23 +1822,9 @@ def apply_stock_reconciliation(
             if footer_closing_f is not None:
                 totals["closing_qty"] = footer_closing_f
                 extra_t["closing_qty"] = footer_closing_f
-            # Qty-only (incl. Op.Bal): sales_value total = printed footer
-            # sales_qty — never the line-item qty sum.
             if extra_t.get("qty_only") or extra_t.get("no_sales_value"):
-                if footer_sales_f is not None:
-                    totals["sales_value"] = footer_sales_f
-                    extra_t["line_sales_value_sum"] = footer_sales_f
-                    extra_t["line_sales_value_sum_source"] = (
-                        "qty_only_secondary_sales_qty"
-                    )
-                    extra_t["sales_value_source"] = "qty_only_secondary_sales_qty"
-                if footer_closing_f is not None:
-                    totals["closing_value"] = footer_closing_f
-                    extra_t["line_closing_value_sum"] = footer_closing_f
-                    extra_t["line_closing_value_sum_source"] = (
-                        "qty_only_secondary_closing_qty"
-                    )
-                    extra_t["closing_value_source"] = "qty_only_secondary_closing_qty"
+                totals["sales_value"] = None
+                totals["closing_value"] = None
         else:
             if extra_t.get("sales_qty") is not None or sales_sum:
                 extra_t["sales_qty"] = round(sales_sum, 2)

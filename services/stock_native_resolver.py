@@ -6276,69 +6276,37 @@ def apply_sales_total_value_recovery_fallback(
         or str(extra.get("total_value_row_source") or "") == "footer_total_as_value"
         or bool(extra.get("oric_footer_qty_remapped"))
     )
-    # SwilERP Op.Bal/Expiry/Closing/Near sheets print qty TOTAL only — never
-    # promote Closing Balance / Near Expiry into sales_value / closing_value.
-    opbal_qty_only = bool(extra.get("qty_only")) or bool(
-        extra.get("no_sales_value")
-    ) or _method in {
-        "swil_stacked_opbal_expiry_near",
-        "opbal_issue_closing_parser",
-    } or str(extra.get("opbal_layout") or "") in {
-        "issue_expiry_closing",
-        "issue_closing_near",
-        "issue_closing_dump",
-    }
+    # Op.Bal qty sheets print qty TOTAL only. A bare qty_only flag on other
+    # layouts must not clear a printed sales value.
+    opbal_qty_only = (
+        _method
+        in {
+            "swil_stacked_opbal_expiry_near",
+            "opbal_issue_closing_parser",
+        }
+        or str(extra.get("opbal_layout") or "")
+        in {
+            "issue_expiry_closing",
+            "issue_closing_near",
+            "issue_closing_dump",
+        }
+        or str(extra.get("total_row_format") or "").startswith("opbal_")
+    )
     oric_qty_sheet = _method.startswith("ssa_oric_qty_only") or (
         "opening_receipt_issue_closing" in _layout
     )
     if not _value_scale_footer and (oric_qty_sheet or opbal_qty_only):
-        # Qty-only sheets have no money columns.
-        # Op.Bal / Near Expiry: never invent sales_value/closing_value from qty.
-        # ORIC qty-only: keep secondary qty-as-total for UI (unchanged).
-        def _as_f(v: Any) -> Optional[float]:
-            try:
-                if v in (None, ""):
-                    return None
-                return float(v)
-            except (TypeError, ValueError):
-                return None
-
-        # Op.Bal + ORIC qty-only: sales_value total = printed footer sales_qty
-        # (Issue). Never substitute line-item qty sums.
-        sq = _as_f(totals.get("sales_qty"))
-        if sq is None:
-            sq = _as_f(extra.get("sales_qty"))
-        cq = _as_f(totals.get("closing_qty"))
-        if cq is None:
-            cq = _as_f(extra.get("closing_qty"))
-        if sq is not None:
-            totals["sales_value"] = sq
-            extra["sales_value_source"] = "qty_only_secondary_sales_qty"
-            extra["line_sales_value_sum"] = sq
-            extra["line_sales_value_sum_source"] = "qty_only_secondary_sales_qty"
-        else:
-            totals["sales_value"] = None
-            extra.setdefault("line_sales_value_sum", None)
-        if cq is not None:
-            totals["closing_value"] = cq
-            extra["closing_value_source"] = "qty_only_secondary_closing_qty"
-            extra["line_closing_value_sum"] = cq
-            extra["line_closing_value_sum_source"] = "qty_only_secondary_closing_qty"
-        else:
-            totals["closing_value"] = None
-            extra.setdefault("line_closing_value_sum", None)
+        # No money column. Printed qty stays in the qty fields.
+        totals["sales_value"] = None
+        totals["closing_value"] = None
         extra["sales_total_value_recovery"] = {
-            "status": "secondary_qty_as_total",
+            "status": "skipped",
             "reason": "qty_only_oric" if oric_qty_sheet else "qty_only_opbal",
-            "sales_value": totals.get("sales_value"),
-            "closing_value": totals.get("closing_value"),
         }
         logger.info(
-            "STOCK_SALES_TOTAL_VALUE_RECOVERY status=secondary_qty_as_total "
-            "method=%s sales_value=%s closing_value=%s",
+            "STOCK_SALES_TOTAL_VALUE_RECOVERY status=skipped reason=qty_only "
+            "method=%s",
             _method or _layout or "qty_only",
-            totals.get("sales_value"),
-            totals.get("closing_value"),
         )
         return result
 
@@ -6902,16 +6870,11 @@ def finalize_lms_qty_only_statement(result: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _universal_sales_qty_value_guard_enabled() -> bool:
-    """STOCK_UNIVERSAL_SALES_QTY_VALUE_GUARD — all-path sales qty↔value repair.
+    """Re-slot printed sales_qty and sales_value when they are swapped.
 
-    Default ON. Runs after every PDF/Excel/image extract. Re-slots printed
-    sales_qty / sales_value when they are clearly swapped or when qty was
-    copied into value. Never invents money from rate×qty. Kill switch:
-    STOCK_UNIVERSAL_SALES_QTY_VALUE_GUARD=false.
+    Default ON. Never invents money from rate×qty.
     """
-    return os.getenv(
-        "STOCK_UNIVERSAL_SALES_QTY_VALUE_GUARD", "true"
-    ).strip().lower() in {"1", "true", "yes", "on"}
+    return True
 
 
 def _guard_as_float(raw: Any) -> Optional[float]:
@@ -7581,14 +7544,11 @@ def apply_universal_sales_qty_value_guard(result: Dict[str, Any]) -> Dict[str, A
 
 
 def _universal_sales_qty_value_fallback_enabled() -> bool:
-    """STOCK_UNIVERSAL_SALES_QTY_VALUE_FALLBACK — shared sales qty/value recovery.
+    """Recover a printed footer sales qty and flag qty/value mismatches.
 
-    Default ON. Orchestrates column-shift repair, footer qty/value recovery,
-    and mismatch flags. Kill switch: false.
+    Default ON. Does not copy a qty into a value column.
     """
-    return os.getenv(
-        "STOCK_UNIVERSAL_SALES_QTY_VALUE_FALLBACK", "true"
-    ).strip().lower() not in {"0", "false", "no", "off"}
+    return True
 
 
 def _pdf_last_pages_footer_ocr_text(
@@ -7864,30 +7824,33 @@ def _repair_sales_qty_parked_in_receipt(item: Dict[str, Any]) -> bool:
     as_receipt_err = abs(float(opening) + receipt - float(closing))
     if as_sales_err > 0.51 or as_receipt_err <= 0.51:
         return False
-    item["sales_qty"] = float(receipt)
-    item["receipts_qty"] = 0.0
-    if "purchase_qty" in item:
-        item["purchase_qty"] = 0.0
-    extra = item.setdefault("extra", {})
-    if not isinstance(extra, dict):
-        item["extra"] = {}
-        extra = item["extra"]
-    fs = extra.setdefault("field_source", {})
-    if isinstance(fs, dict):
-        fs["sales_qty"] = "printed"
-        fs["receipts_qty"] = "printed"
-        fs["purchase_qty"] = "printed"
-    flags = list(extra.get("flags") or [])
-    if "SALES_QTY_PARKED_IN_RECEIPT" not in flags:
-        flags.append("SALES_QTY_PARKED_IN_RECEIPT")
-    extra["flags"] = flags
-    logger.info(
-        "STOCK_UNIVERSAL_SALES_QTY_VALUE_FALLBACK action=receipt_to_sales "
-        "product=%s sales_qty=%s",
-        str(item.get("product_name") or "")[:60],
-        item["sales_qty"],
+    printed_sales = item.get("sales_qty")
+    printed_receipts = item.get("receipts_qty")
+    printed_purchase = item.get("purchase_qty") if "purchase_qty" in item else None
+    from services.stock_row_classifier import record_candidate
+
+    record_candidate(
+        item,
+        {"sales_qty": float(receipt)},
+        "sales_qty_parked_in_receipt",
+        "opening_minus_receipt_matches_closing",
     )
-    return True
+    item["sales_qty"] = printed_sales
+    item["receipts_qty"] = printed_receipts
+    if "purchase_qty" in item:
+        item["purchase_qty"] = printed_purchase
+    extra = item.setdefault("extra", {})
+    if isinstance(extra, dict):
+        fs = extra.get("field_source")
+        if isinstance(fs, dict) and fs.get("sales_qty") == "derived":
+            fs["sales_qty"] = "missing"
+    logger.info(
+        "STOCK_UNIVERSAL_SALES_QTY_VALUE_FALLBACK action=receipt_to_sales_candidate "
+        "product=%s candidate=%s",
+        str(item.get("product_name") or "")[:60],
+        receipt,
+    )
+    return False
 
 
 def _usq_missing_qty(val: Any) -> bool:
@@ -8074,21 +8037,6 @@ def apply_universal_sales_qty_value_fallback(
                 )
                 log_base["status"] = "recovered_sales_qty"
                 log_base["label"] = printed_qty_hit.get("label")
-                # Qty-only secondary: keep UI sales_value mirror when no money.
-                if extra.get("qty_only") or extra.get("no_sales_value"):
-                    if _stvr_missing(totals.get("sales_value")) or not _stvr_money_like(
-                        totals.get("sales_value")
-                    ):
-                        totals["sales_value"] = float(recovered_sq)
-                        extra["sales_value_source"] = "qty_only_secondary_sales_qty"
-                        extra["line_sales_value_sum"] = float(recovered_sq)
-                        extra["line_sales_value_sum_source"] = (
-                            "qty_only_secondary_sales_qty"
-                        )
-                        log_base["recovered_sales_value"] = float(recovered_sq)
-                        log_base["recovery_methods"].append(
-                            "qty_only_secondary_sales_qty"
-                        )
 
     # 3) Independent validation vs printed footers (flag, do not invent).
     printed_sq = _guard_as_float(

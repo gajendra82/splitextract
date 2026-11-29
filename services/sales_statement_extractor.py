@@ -5816,30 +5816,16 @@ def _parse_swil_stacked_opbal_expiry_near_statement(
     result["totals"]["sales_value"] = None
     result["totals"]["closing_value"] = None
     result = _apply_total_row_to_result(result, text)
-    # Qty-only Op.Bal: sales_value/closing_value totals = printed footer
-    # Issue/Closing qty (never line-sum 2939/6036). Not real money columns.
+    # Qty-only Op.Bal: printed footer qty stays in the qty columns.
+    # There is no money column, so sales_value and closing_value stay missing.
     _t = result.get("totals") or {}
     _e = _t.setdefault("extra", {}) if isinstance(_t, dict) else {}
     _e["qty_only"] = True
     _e["no_sales_value"] = True
-    _sq = _t.get("sales_qty")
-    _cq = _t.get("closing_qty")
-    if _sq is not None:
-        _t["sales_value"] = _sq
-        _e["sales_value_source"] = "qty_only_secondary_sales_qty"
-        _e["line_sales_value_sum"] = _sq
-        _e["line_sales_value_sum_source"] = "qty_only_secondary_sales_qty"
-    else:
-        _t["sales_value"] = None
-        _e["line_sales_value_sum"] = None
-    if _cq is not None:
-        _t["closing_value"] = _cq
-        _e["closing_value_source"] = "qty_only_secondary_closing_qty"
-        _e["line_closing_value_sum"] = _cq
-        _e["line_closing_value_sum_source"] = "qty_only_secondary_closing_qty"
-    else:
-        _t["closing_value"] = None
-        _e["line_closing_value_sum"] = None
+    _t["sales_value"] = None
+    _t["closing_value"] = None
+    _e["line_sales_value_sum"] = None
+    _e["line_closing_value_sum"] = None
     logger.info(
         "SWIL_STACKED_OPBAL_EXPIRY_NEAR file=%s items=%s closing_qty=%s "
         "sales_value=%s closing_value=%s source=%s",
@@ -8094,30 +8080,11 @@ def _apply_total_row_to_result(result: Dict[str, Any], text: str) -> Dict[str, A
             totals["extra"][f"line_{key}_sum"] = line_sums.get(key)
         totals["extra"]["line_sales_qty_sum"] = line_sums.get("sales_qty")
         totals["extra"]["line_closing_qty_sum"] = line_sums.get("closing_qty")
-        # This invoice type: sales_value total = printed footer sales_qty
-        # (Issue), never the line-sum figure.
-        _fs = parsed.get("sales_qty")
-        _fc = parsed.get("closing_qty")
-        if _fs is not None:
-            totals["sales_value"] = _fs
-            totals["extra"]["line_sales_value_sum"] = _fs
-            totals["extra"]["sales_value_source"] = "qty_only_secondary_sales_qty"
-            totals["extra"]["line_sales_value_sum_source"] = (
-                "qty_only_secondary_sales_qty"
-            )
-        else:
-            totals["sales_value"] = None
-            totals["extra"]["line_sales_value_sum"] = None
-        if _fc is not None:
-            totals["closing_value"] = _fc
-            totals["extra"]["line_closing_value_sum"] = _fc
-            totals["extra"]["closing_value_source"] = "qty_only_secondary_closing_qty"
-            totals["extra"]["line_closing_value_sum_source"] = (
-                "qty_only_secondary_closing_qty"
-            )
-        else:
-            totals["closing_value"] = None
-            totals["extra"]["line_closing_value_sum"] = None
+        # Printed footer qty stays in the qty columns. No money column.
+        totals["sales_value"] = None
+        totals["closing_value"] = None
+        totals["extra"]["line_sales_value_sum"] = None
+        totals["extra"]["line_closing_value_sum"] = None
         totals["extra"]["total_row_raw"] = parsed.get("total_row_raw")
         totals["extra"]["total_row_numbers"] = parsed.get("total_row_numbers")
         totals["extra"]["total_row_format"] = parsed.get("total_row_format")
@@ -8192,63 +8159,15 @@ def _apply_total_row_to_result(result: Dict[str, Any], text: str) -> Dict[str, A
         if _opbal_qty_fmt:
             totals["extra"]["qty_only"] = True
             totals["extra"]["no_sales_value"] = True
-            if totals.get("sales_qty") is not None:
-                totals["sales_value"] = totals.get("sales_qty")
-                totals["extra"]["line_sales_value_sum"] = totals.get("sales_qty")
-                totals["extra"]["sales_value_source"] = "qty_only_secondary_sales_qty"
-                totals["extra"]["line_sales_value_sum_source"] = (
-                    "qty_only_secondary_sales_qty"
-                )
-            else:
-                totals["sales_value"] = None
-                totals["extra"]["line_sales_value_sum"] = None
-            if totals.get("closing_qty") is not None:
-                totals["closing_value"] = totals.get("closing_qty")
-                totals["extra"]["line_closing_value_sum"] = totals.get("closing_qty")
-                totals["extra"]["closing_value_source"] = (
-                    "qty_only_secondary_closing_qty"
-                )
-                totals["extra"]["line_closing_value_sum_source"] = (
-                    "qty_only_secondary_closing_qty"
-                )
-            else:
-                totals["closing_value"] = None
-                totals["extra"]["line_closing_value_sum"] = None
-        elif totals.get("sales_qty") is not None:
-            # ORIC qty4: secondary qty-as-total for UI (unchanged).
-            totals["sales_value"] = totals.get("sales_qty")
-            totals["extra"]["line_sales_value_sum"] = totals.get("sales_qty")
-            totals["extra"]["line_sales_value_sum_source"] = (
-                "qty_only_secondary_sales_qty"
-            )
-            totals["extra"]["sales_value_source"] = "qty_only_secondary_sales_qty"
-            if totals.get("closing_qty") is not None:
-                totals["closing_value"] = totals.get("closing_qty")
-                totals["extra"]["line_closing_value_sum"] = totals.get("closing_qty")
-                totals["extra"]["line_closing_value_sum_source"] = (
-                    "qty_only_secondary_closing_qty"
-                )
-                totals["extra"]["closing_value_source"] = (
-                    "qty_only_secondary_closing_qty"
-                )
-            else:
-                totals["closing_value"] = None
-                totals["extra"]["line_closing_value_sum"] = None
+            totals["sales_value"] = None
+            totals["closing_value"] = None
+            totals["extra"]["line_sales_value_sum"] = None
+            totals["extra"]["line_closing_value_sum"] = None
         else:
             totals["sales_value"] = None
+            totals["closing_value"] = None
             totals["extra"]["line_sales_value_sum"] = None
-            if totals.get("closing_qty") is not None:
-                totals["closing_value"] = totals.get("closing_qty")
-                totals["extra"]["line_closing_value_sum"] = totals.get("closing_qty")
-                totals["extra"]["line_closing_value_sum_source"] = (
-                    "qty_only_secondary_closing_qty"
-                )
-                totals["extra"]["closing_value_source"] = (
-                    "qty_only_secondary_closing_qty"
-                )
-            else:
-                totals["closing_value"] = None
-                totals["extra"]["line_closing_value_sum"] = None
+            totals["extra"]["line_closing_value_sum"] = None
         totals["extra"]["printed_values_authoritative"] = True
 
     if (
@@ -32905,22 +32824,30 @@ def _finalize_zl_opening_bal_sheet(
             item["sales_value"] = None
             fs["sales_qty"] = "missing"
             fs["sales_value"] = "missing"
-        # No sales column is printed. Show sales value as
-        # (Opening_bal_qty − Closing_bal_qty) × Mrp. Sales qty stays missing.
+        # No sales column is printed. (Opening − Closing) × Mrp is a candidate only.
         mrp_n = _to_nullable_float(extra.get("mrp"))
         opening_n = _to_nullable_float(item.get("opening_qty"))
         closing_n = _to_nullable_float(item.get("closing_qty"))
         if mrp_n is not None and opening_n is not None and closing_n is not None:
-            item["sales_value"] = round((opening_n - closing_n) * mrp_n, 2)
-            fs["sales_value"] = "derived"
+            from services.stock_row_classifier import record_candidate
+
+            record_candidate(
+                item,
+                {"sales_value": round((opening_n - closing_n) * mrp_n, 2)},
+                "zl_opening_bal_mrp_gap",
+                "opening_minus_closing_times_mrp",
+            )
+            item["sales_qty"] = None
+            item["sales_value"] = None
+            fs["sales_qty"] = "missing"
+            fs["sales_value"] = "missing"
             logger.info(
-                "ZL_OPENING_BAL_SALES_VALUE name=%s opening=%s closing=%s "
-                "mrp=%s sales_value=%s",
+                "ZL_OPENING_BAL_SALES_VALUE_CANDIDATE name=%s opening=%s "
+                "closing=%s mrp=%s",
                 name[:60],
                 opening_n,
                 closing_n,
                 mrp_n,
-                item["sales_value"],
             )
         if rate not in (None, "", 0, 0.0) and item.get("closing_qty"):
             item["closing_value"] = round(_to_float(item.get("closing_qty")) * rate, 2)
