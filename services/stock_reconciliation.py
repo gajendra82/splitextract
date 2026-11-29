@@ -37,15 +37,11 @@ def stock_reconciliation_enforce_enabled() -> bool:
 
 
 def _demote_implausible_opbal_footer_qty_enabled() -> bool:
-    """Default ON — Op.Bal last GRAND TOTAL that dwarfs line sums is demoted.
+    """Default ON. Flag an Op.Bal GRAND TOTAL qty that dwarfs the line sums.
 
-    Kill switch: STOCK_DEMOTE_IMPLAUSIBLE_OPBAL_FOOTER_QTY=false.
-    Uses an already-deployed pattern (existing env helper style); no new ops key
-    is required — default is ON in code.
+    The printed footer qty stays in the qty columns. Default ON in code.
     """
-    return os.getenv(
-        "STOCK_DEMOTE_IMPLAUSIBLE_OPBAL_FOOTER_QTY", "true"
-    ).strip().lower() not in {"0", "false", "no", "off"}
+    return True
 
 
 def _opbal_footer_qty_far_from_lines(
@@ -1725,6 +1721,8 @@ def apply_stock_reconciliation(
             # Op.Bal qty-only UI: printed footer ISSUE → sales_value /
             # line_sales_value_sum (secondary). Keep TOTAL VALUE money when
             # already recovered. Marg Himalaya with TOTAL VALUE must not copy ISSUE.
+            # Incoming: printed footer qty stays in qty columns (no money) for
+            # Himalaya TOTAL VALUE grids — handled by the branches below.
             if _himalaya_qty_issue_footer and extra_t.get("has_printed_sales_value"):
                 pass
             elif _himalaya_qty_issue_footer:
@@ -1741,7 +1739,9 @@ def apply_stock_reconciliation(
                     and footer_sales_f is not None
                     and abs(_sv - footer_sales_f) < 0.01
                 ):
+                    # No money column: do not leave ISSUE qty mirrored as value.
                     totals["sales_value"] = None
+                    totals["closing_value"] = None
                     extra_t.pop("sales_value_source", None)
             else:
                 if footer_sales_f is not None:
@@ -1758,6 +1758,7 @@ def apply_stock_reconciliation(
                     extra_t["line_closing_value_sum_source"] = (
                         "qty_only_secondary_closing_qty"
                     )
+
             if _demote_implausible_opbal_footer_qty_enabled() and _total_row_src in {
                 "footer_total",
                 "footer_grand_total",
@@ -2003,6 +2004,11 @@ def apply_stock_reconciliation(
                         "qty_only_secondary_closing_qty"
                     )
                     extra_t["closing_value_source"] = "qty_only_secondary_closing_qty"
+            elif extra_t.get("qty_only") or extra_t.get("no_sales_value"):
+                # Himalaya / qty-only with money absent: keep qty columns only.
+                totals["sales_value"] = None
+                totals["closing_value"] = None
+
         else:
             # No printed ISSUE footer — diagnostic line sums only on extra.
             if extra_t.get("sales_qty") is not None or sales_sum:

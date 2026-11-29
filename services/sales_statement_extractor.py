@@ -5848,30 +5848,16 @@ def _parse_swil_stacked_opbal_expiry_near_statement(
     result["totals"]["sales_value"] = None
     result["totals"]["closing_value"] = None
     result = _apply_total_row_to_result(result, text)
-    # Qty-only Op.Bal: sales_value/closing_value totals = printed footer
-    # Issue/Closing qty (never line-sum 2939/6036). Not real money columns.
+    # Qty-only Op.Bal: printed footer qty stays in the qty columns.
+    # There is no money column, so sales_value and closing_value stay missing.
     _t = result.get("totals") or {}
     _e = _t.setdefault("extra", {}) if isinstance(_t, dict) else {}
     _e["qty_only"] = True
     _e["no_sales_value"] = True
-    _sq = _t.get("sales_qty")
-    _cq = _t.get("closing_qty")
-    if _sq is not None:
-        _t["sales_value"] = _sq
-        _e["sales_value_source"] = "qty_only_secondary_sales_qty"
-        _e["line_sales_value_sum"] = _sq
-        _e["line_sales_value_sum_source"] = "qty_only_secondary_sales_qty"
-    else:
-        _t["sales_value"] = None
-        _e["line_sales_value_sum"] = None
-    if _cq is not None:
-        _t["closing_value"] = _cq
-        _e["closing_value_source"] = "qty_only_secondary_closing_qty"
-        _e["line_closing_value_sum"] = _cq
-        _e["line_closing_value_sum_source"] = "qty_only_secondary_closing_qty"
-    else:
-        _t["closing_value"] = None
-        _e["line_closing_value_sum"] = None
+    _t["sales_value"] = None
+    _t["closing_value"] = None
+    _e["line_sales_value_sum"] = None
+    _e["line_closing_value_sum"] = None
     logger.info(
         "SWIL_STACKED_OPBAL_EXPIRY_NEAR file=%s items=%s closing_qty=%s "
         "sales_value=%s closing_value=%s source=%s",
@@ -8128,6 +8114,7 @@ def _apply_total_row_to_result(result: Dict[str, Any], text: str) -> Dict[str, A
         totals["extra"]["line_closing_qty_sum"] = line_sums.get("closing_qty")
         # Qty-only Op.Bal: printed footer ISSUE → sales_qty AND secondary UI
         # sales_value / line_sales_value_sum (never replace with line sums).
+        # Incoming also marks no money column via qty_only / no_sales_value below.
         _fs = parsed.get("sales_qty")
         _fc = parsed.get("closing_qty")
         if _fs is not None:
@@ -8138,6 +8125,7 @@ def _apply_total_row_to_result(result: Dict[str, Any], text: str) -> Dict[str, A
                 "qty_only_secondary_sales_qty"
             )
         else:
+            # Printed footer qty stays in the qty columns when ISSUE absent.
             totals["sales_value"] = None
             totals["extra"]["line_sales_value_sum"] = None
         if _fc is not None:
@@ -8150,6 +8138,7 @@ def _apply_total_row_to_result(result: Dict[str, Any], text: str) -> Dict[str, A
         else:
             totals["closing_value"] = None
             totals["extra"]["line_closing_value_sum"] = None
+
         totals["extra"]["total_row_raw"] = parsed.get("total_row_raw")
         totals["extra"]["total_row_numbers"] = parsed.get("total_row_numbers")
         totals["extra"]["total_row_format"] = parsed.get("total_row_format")
@@ -8225,63 +8214,15 @@ def _apply_total_row_to_result(result: Dict[str, Any], text: str) -> Dict[str, A
         if _opbal_qty_fmt:
             totals["extra"]["qty_only"] = True
             totals["extra"]["no_sales_value"] = True
-            if totals.get("sales_qty") is not None:
-                totals["sales_value"] = totals.get("sales_qty")
-                totals["extra"]["line_sales_value_sum"] = totals.get("sales_qty")
-                totals["extra"]["sales_value_source"] = "qty_only_secondary_sales_qty"
-                totals["extra"]["line_sales_value_sum_source"] = (
-                    "qty_only_secondary_sales_qty"
-                )
-            else:
-                totals["sales_value"] = None
-                totals["extra"]["line_sales_value_sum"] = None
-            if totals.get("closing_qty") is not None:
-                totals["closing_value"] = totals.get("closing_qty")
-                totals["extra"]["line_closing_value_sum"] = totals.get("closing_qty")
-                totals["extra"]["closing_value_source"] = (
-                    "qty_only_secondary_closing_qty"
-                )
-                totals["extra"]["line_closing_value_sum_source"] = (
-                    "qty_only_secondary_closing_qty"
-                )
-            else:
-                totals["closing_value"] = None
-                totals["extra"]["line_closing_value_sum"] = None
-        elif totals.get("sales_qty") is not None:
-            # ORIC qty4: secondary qty-as-total for UI (unchanged).
-            totals["sales_value"] = totals.get("sales_qty")
-            totals["extra"]["line_sales_value_sum"] = totals.get("sales_qty")
-            totals["extra"]["line_sales_value_sum_source"] = (
-                "qty_only_secondary_sales_qty"
-            )
-            totals["extra"]["sales_value_source"] = "qty_only_secondary_sales_qty"
-            if totals.get("closing_qty") is not None:
-                totals["closing_value"] = totals.get("closing_qty")
-                totals["extra"]["line_closing_value_sum"] = totals.get("closing_qty")
-                totals["extra"]["line_closing_value_sum_source"] = (
-                    "qty_only_secondary_closing_qty"
-                )
-                totals["extra"]["closing_value_source"] = (
-                    "qty_only_secondary_closing_qty"
-                )
-            else:
-                totals["closing_value"] = None
-                totals["extra"]["line_closing_value_sum"] = None
+            totals["sales_value"] = None
+            totals["closing_value"] = None
+            totals["extra"]["line_sales_value_sum"] = None
+            totals["extra"]["line_closing_value_sum"] = None
         else:
             totals["sales_value"] = None
+            totals["closing_value"] = None
             totals["extra"]["line_sales_value_sum"] = None
-            if totals.get("closing_qty") is not None:
-                totals["closing_value"] = totals.get("closing_qty")
-                totals["extra"]["line_closing_value_sum"] = totals.get("closing_qty")
-                totals["extra"]["line_closing_value_sum_source"] = (
-                    "qty_only_secondary_closing_qty"
-                )
-                totals["extra"]["closing_value_source"] = (
-                    "qty_only_secondary_closing_qty"
-                )
-            else:
-                totals["closing_value"] = None
-                totals["extra"]["line_closing_value_sum"] = None
+            totals["extra"]["line_closing_value_sum"] = None
         totals["extra"]["printed_values_authoritative"] = True
 
     if (
@@ -19290,16 +19231,13 @@ def _norm_tabular_col_key(value: Any) -> str:
 
 
 def _zl_secondary_derive_sales_enabled() -> bool:
-    """Do not invent sales on Opening_bal_qty|Primary_qty|Closing_bal_qty sheets.
+    """Record a sales candidate on Opening_bal|Primary|Closing sheets.
 
     These exports print no Sale qty/value column. Sales stay null with
-    field_source=missing. Default OFF — never fabricate unavailable fields.
-
-    When enabled, record a sales candidate on Opening_bal|Primary|Closing sheets.
-    The identity Opening + Primary − Closing is stored on the row candidate list
-    only; sales_qty and sales_value stay missing.
+    field_source=missing. Opening + Primary − Closing is stored on the row
+    candidate list only. Default ON.
     """
-    return False
+    return True
 
 
 def _find_zl_secondary_xlsx_header(
@@ -19481,7 +19419,7 @@ def _parse_zl_secondary_xlsx(
             # Secondaryrate → rate only. Never opening_value / receipts_value.
             item["extra"]["secondary_rate"] = rate
             item["extra"]["unit_rate"] = rate
-            if item["closing_qty"] is not None:
+            if item["closing_qty"]:
                 item["closing_value"] = round(
                     float(item["closing_qty"]) * float(rate), 2
                 )
@@ -19536,9 +19474,6 @@ def _parse_zl_secondary_xlsx(
         filename,
     )
     if derive_sales and derived_sales_rows:
-        result["totals"]["extra"]["derived_sales"] = True
-        result["totals"]["extra"]["derived_sales_rows"] = derived_sales_rows
-        result["totals"]["extra"]["no_sales_value"] = False
         result["totals"]["extra"]["sales_candidate_rows"] = derived_sales_rows
         logger.info(
             "STOCK_ZL_OPENING_PRIMARY_SALES_CANDIDATE rows=%s file=%s",
@@ -23575,16 +23510,13 @@ def _marg_qty_value_dump_name_col(header_row: List[Any]) -> int:
 
 
 def _marg_qty_value_dump_single_column_enabled() -> bool:
-    """Expand single-column Marg ORIC×qty|value text dumps inside .xls cells.
+    """Expand single-column ORIC×qty|value text dumps inside .xls cells.
 
-    Default ON. Some Marg STOCK & SALES ANALYSIS exports write the whole fixed-
-    width report into column A (real BIFF, one cell per line). Without expansion
-    the multi-column dump header never matches and extraction returns 0 rows.
-    Kill switch: STOCK_XLS_MARG_QTY_VALUE_DUMP_SINGLE_COLUMN=false.
+    Default ON. Some STOCK & SALES ANALYSIS exports write the whole fixed-width
+    report into column A (one cell per line). Detection is the printed
+    ITEM DESCRIPTION / OPENING / RECEIPT / ISSUE / CLOSING header.
     """
-    return os.getenv(
-        "STOCK_XLS_MARG_QTY_VALUE_DUMP_SINGLE_COLUMN", "true"
-    ).strip().lower() in {"1", "true", "yes", "on"}
+    return True
 
 
 _MARG_QTY_VALUE_DUMP_MONTH_TOKENS = {
@@ -28724,10 +28656,12 @@ def _xls_fill_from_rows(
                 rate_v = _to_float(row[rate_i])
                 item["extra"]["secondary_rate"] = rate_v
                 item["extra"]["unit_rate"] = rate_v
-                if item.get("closing_qty") is not None:
+                if item.get("closing_qty"):
                     item["closing_value"] = round(
                         float(item["closing_qty"]) * float(rate_v), 2
                     )
+                    if isinstance(fs_zl, dict):
+                        fs_zl["closing_value"] = "derived"
             logger.info(
                 "STOCK_XLS_ZL_BAL_LAYOUT open=%s primary=%s close=%s rate=%s name=%r",
                 item.get("opening_qty"),
@@ -32980,8 +32914,10 @@ Column mapping (by header name, not position guess):
 - Mrp -> extra.mrp
 - Secondaryrate -> extra.unit_rate ONLY (rate, not money stock value)
 - Opening_bal_qty -> opening_qty
-- Primary_qty -> receipts_qty (printed 0.00 is 0)
+- Primary_qty -> receipts_qty (printed 0.00 is 0; printed -1.00 stays -1)
 - Closing_bal_qty -> closing_qty
+Secondaryrate and Opening_bal_qty sit side by side. "220.63 50" is unit_rate 220.63 and opening_qty 50. Opening_bal_qty is the whole number in that column (50, 20, 2500, 0), not the Primary_qty decimal (-1.00, 0.00, 28.00).
+Do not set closing_qty to opening_qty + receipts_qty. Copy Closing_bal_qty.
 - sales_qty = null
 - sales_value = null
 - opening_value = null
@@ -33097,15 +33033,36 @@ def _finalize_zl_opening_bal_sheet(
                     fs["sales_qty"] = "missing"
                     fs["sales_value"] = "missing"
         else:
-            # Incoming: zero when not deriving candidates.
-            item["sales_qty"] = 0.0
-            item["sales_value"] = 0.0
-            # HEAD: sales stay missing with field_source (no invent).
             item["sales_qty"] = None
             item["sales_value"] = None
             fs["sales_qty"] = "missing"
             fs["sales_value"] = "missing"
-        if rate not in (None, "", 0, 0.0) and item.get("closing_qty") is not None:
+        # No sales column is printed. (Opening − Closing) × Mrp is a candidate only.
+        mrp_n = _to_nullable_float(extra.get("mrp"))
+        opening_n = _to_nullable_float(item.get("opening_qty"))
+        closing_n = _to_nullable_float(item.get("closing_qty"))
+        if mrp_n is not None and opening_n is not None and closing_n is not None:
+            from services.stock_row_classifier import record_candidate
+
+            record_candidate(
+                item,
+                {"sales_value": round((opening_n - closing_n) * mrp_n, 2)},
+                "zl_opening_bal_mrp_gap",
+                "opening_minus_closing_times_mrp",
+            )
+            item["sales_qty"] = None
+            item["sales_value"] = None
+            fs["sales_qty"] = "missing"
+            fs["sales_value"] = "missing"
+            logger.info(
+                "ZL_OPENING_BAL_SALES_VALUE_CANDIDATE name=%s opening=%s "
+                "closing=%s mrp=%s",
+                name[:60],
+                opening_n,
+                closing_n,
+                mrp_n,
+            )
+        if rate not in (None, "", 0, 0.0) and item.get("closing_qty"):
             item["closing_value"] = round(_to_float(item.get("closing_qty")) * rate, 2)
             if isinstance(fs, dict):
                 fs["closing_value"] = "derived"
@@ -33144,6 +33101,7 @@ def _extract_zl_opening_bal_sheet_vision(
     *,
     prompt_extra: Optional[str] = None,
     extraction_method: str = "zl_opening_bal_sheet_vision",
+    max_attempts: int = 3,
 ) -> Optional[Dict[str, Any]]:
     """Re-read a ZL Opening_bal_qty screenshot with a column-locked prompt."""
     import os
@@ -33170,7 +33128,7 @@ def _extract_zl_opening_bal_sheet_vision(
     }
     parsed = None
     last_err: Optional[Exception] = None
-    for attempt in range(3):
+    for attempt in range(max(1, int(max_attempts))):
         try:
             response = generate_content_via_vertex(
                 model=model, payload=payload, timeout=120
@@ -34130,6 +34088,39 @@ def _op_stk_lms1_identity_fail_rate(result: Optional[Dict[str, Any]]) -> float:
     return fails / checked
 
 
+def _op_stk_result_has_no_sales_column(result: Optional[Dict[str, Any]]) -> bool:
+    """True when the grid has no sales movement — not Op_Stk|Rcpts|Sales.
+
+    Opening_bal_qty | Primary_qty | Closing_bal_qty sheets have no sales
+    column. The LMS1 retry prompt then invents receipts and closing so
+    opening + receipts − sales equals closing.
+    """
+    if not isinstance(result, dict):
+        return False
+    items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+    if len(items) < 5:
+        return False
+    quiet = 0
+    lms_rows = 0
+    for item in items:
+        sales = item.get("sales_qty")
+        try:
+            if sales in (None, "", 0, 0.0) or abs(float(sales)) < 0.001:
+                quiet += 1
+        except (TypeError, ValueError):
+            quiet += 1
+        extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+        lms = extra.get("lms", extra.get("lms_qty"))
+        try:
+            if lms not in (None, "", 0, 0.0) and abs(float(lms)) > 0.001:
+                lms_rows += 1
+        except (TypeError, ValueError):
+            pass
+    if lms_rows >= 3:
+        return False
+    return quiet / len(items) >= 0.85
+
+
 def _op_stk_lms1_strict_retry_enabled() -> bool:
     """STOCK_OP_STK_LMS1_STRICT_RETRY — second Vision pass when LMS1 stole OP.STK.
 
@@ -34888,6 +34879,24 @@ def _extract_op_stk_rcpts_stock_sale_vision(
         and fail_rate >= 0.35
         and len(result.get("line_items") or []) >= 5
     ):
+        if _op_stk_result_has_no_sales_column(result):
+            # No SALES column: identity retry would invent receipts/closing.
+            # Second call reads Opening_bal_qty | Primary_qty | Closing_bal_qty.
+            logger.info(
+                "OP_STK_DEFER_OPENING_BAL_SHEET file=%s fail_rate=%.2f rows=%s",
+                filename,
+                fail_rate,
+                len(result.get("line_items") or []),
+            )
+            zl_sheet = _extract_zl_opening_bal_sheet_vision(
+                file_bytes,
+                filename,
+                ext,
+                max_attempts=1,
+            )
+            if zl_sheet and zl_sheet.get("line_items"):
+                return zl_sheet
+            return result
         logger.info(
             "OP_STK_LMS1_STRICT_RETRY file=%s fail_rate=%.2f",
             filename,
@@ -34907,6 +34916,15 @@ def _extract_op_stk_rcpts_stock_sale_vision(
                 result2, ocr_hint, file_bytes=file_bytes
             )
             fail2 = _op_stk_lms1_identity_fail_rate(result2)
+            if fail2 < fail_rate and _op_stk_result_has_no_sales_column(result2):
+                logger.info(
+                    "OP_STK_LMS1_STRICT_RETRY file=%s discarded "
+                    "reason=no_sales_column fail_rate %.2f -> %.2f",
+                    filename,
+                    fail_rate,
+                    fail2,
+                )
+                return result
             if fail2 < fail_rate:
                 extra2 = result2.setdefault("totals", {}).setdefault("extra", {})
                 if isinstance(extra2, dict):
@@ -87164,6 +87182,15 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
                 if isinstance(extra_pre, dict):
                     extra_pre["early_vision_reason"] = "op_stk_before_ssa_phone"
                     extra_pre["op_stk_identity_fail_rate"] = round(fail_pre, 3)
+                _pre_method = str(extra_pre.get("extraction_method") or "")
+                if _pre_method.startswith("zl_opening_bal"):
+                    logger.info(
+                        "[STOCK_EXTRACTION_PATH] stage=opening_bal_qty_primary_closing "
+                        "file=%s line_items=%s reason=no_sales_column",
+                        filename,
+                        len(op_stk_pre.get("line_items") or []),
+                    )
+                    return op_stk_pre
                 if _op_stk_result_should_defer_stock_and_sale_to_vt(op_stk_pre):
                     logger.info(
                         "[STOCK_EXTRACTION_PATH] stage=op_stk_before_ssa_phone "

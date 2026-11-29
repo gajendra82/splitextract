@@ -94,7 +94,9 @@ _SHEET_TOTAL_NAME = re.compile(
     r"|^\s*total\s*count\b"
     r"|^\s*total\s*:-"
     r"|^\s*value\s+in\s+rs\.?\s*$"
-    r"|^\s*(?:total\s+)?quantity\s*$",
+    r"|^\s*(?:total\s+)?quantity\s*$"
+    r"|^\s*amt\s*=>?\s*$"
+    r"|^\s*amount\s*$",
     re.I,
 )
 
@@ -357,9 +359,28 @@ def _footer_totals_from_page_results(
     if _frag_has_value(out):
         for key in qty_keys:
             out.pop(key, None)
+    # A separate Company Total (qty) beside an Amt=> (value) row must keep both.
+    # The value row wins priority, so copy qty from the last qty-only footer.
+    if _frag_has_value(out) and not _frag_has_qty(out):
+        for _pri, _ord, frag in reversed(candidates):
+            if not _frag_has_qty(frag) or _frag_has_value(frag):
+                continue
+            for key in qty_keys:
+                if out.get(key) is None and frag.get(key) is not None:
+                    out[key] = frag[key]
+            logger.info(
+                "STOCK_PDF_WORDS_FOOTER_TOTALS merge_qty_beside_value "
+                "opening=%s receipts=%s sales_qty=%s closing=%s",
+                out.get("opening_qty"),
+                out.get("receipts_qty"),
+                out.get("sales_qty"),
+                out.get("closing_qty"),
+            )
+            break
     # TOTAL QTY + TOTAL VALUE (or Busy Value in Rs.) print as separate rows.
     # After the value footer wins, recover qty from the last qty-only footer.
     # Never invent; never assign qty totals to sales_value.
+    # Busy SSA: Grand Total Quantity + Value in Rs. split across two rows.
     if not any(out.get(k) is not None for k in qty_keys):
         for _pri, _ord, frag in reversed(candidates):
             if not _frag_has_qty(frag) or _frag_has_value(frag):
@@ -464,6 +485,8 @@ def _empty_line_item() -> Dict[str, Any]:
 
 
 _DASH_QTY_ZERO = frozenset({"-", "--", "—", "–"})
+# A run of hyphens (——) is the same printed zero as a single dash.
+_PRINTED_DASH_QTY_RE = re.compile(r"^[-–—−]+$")
 _DASH_QTY_CANONS = frozenset(
     {
         "opening_qty",
@@ -537,7 +560,7 @@ def fields_to_line_item(
             field_source[dest] = "missing"
             continue
         raw_s = str(raw).strip()
-        if dash_qty_zero and canon in _DASH_QTY_CANONS and raw_s in _DASH_QTY_ZERO:
+        if dash_qty_zero and canon in _DASH_QTY_CANONS and _is_printed_dash_qty(raw_s):
             number = 0.0
             logger.info(
                 "STOCK_NATIVE_DASH_QTY_ZERO canon=%s dest=%s",
@@ -1377,7 +1400,20 @@ def _join_leading_particular_tokens(
             break
         if re.fullmatch(r"\d{1,2}/\d{2,4}", text):
             break
-        if re.fullmatch(r"-+", text):
+        # Packing (75 G / 60 ML / 60'S) and Last P.Bill Date stay in their
+        # columns. Joining them into Particular drops pack and keeps the date.
+        if re.fullmatch(
+            r"(?i)\d{1,2}[/.-](?:[A-Za-z]{3}|\d{1,2})[/.-]\d{2,4}",
+            text,
+        ):
+            break
+        if re.fullmatch(
+            r"(?i)\d+(?:\.\d+)?\s*(?:'s|s|gm|gms|g|mg|ml|kg|ltr|lt|l|tab|cap|pcs|pc|nos|no)"
+            r"|\d+\s*[xX]\s*\d+",
+            text,
+        ):
+            break
+        if re.fullmatch(r"-+", text) or _is_printed_dash_qty(text):
             break
         if re.search(r"[A-Za-z]", text):
             leading_idx.append(i)
@@ -2366,6 +2402,14 @@ _LMS_QTY_LAYOUT = frozenset(
 _DASH_CELL = {"-", "--", "—", "–"}
 
 
+def _is_printed_dash_qty(text: Any) -> bool:
+    """True when the cell is only dash glyphs (printed zero, including ——)."""
+    raw = str(text or "").strip()
+    if not raw:
+        return False
+    return raw in _DASH_QTY_ZERO or bool(_PRINTED_DASH_QTY_RE.fullmatch(raw))
+
+
 def _lms_qty_layout(columns: List[Dict[str, Any]]) -> bool:
     canons = {str(c.get("canonical") or "") for c in columns}
     if not _LMS_QTY_LAYOUT <= canons:
@@ -2715,7 +2759,7 @@ def _is_stacked_lms_nearexp_layout(text: str) -> bool:
 
 def _stacked_lms_qty_token(text: str) -> Optional[float]:
     raw = (text or "").strip().replace(",", "")
-    if raw in _DASH_CELL or raw == "":
+    if _is_printed_dash_qty(raw) or raw == "":
         return 0.0
     if not re.fullmatch(r"-?\d+(?:\.\d+)?", raw):
         return None
@@ -2973,12 +3017,12 @@ def items_from_lms_qty_rows(
                 continue
             canon = str(_nearest(xf).get("canonical") or "")
             if canon not in qty_canons and canon not in value_canons:
-                if text not in _DASH_CELL:
+                if not _is_printed_dash_qty(text):
                     number = parse_number(text.replace(",", ""))
                     if number is not None:
                         side.append((xf, float(number)))
                 continue
-            if text in _DASH_CELL:
+            if _is_printed_dash_qty(text):
                 if canon in qty_canons and canon not in nums:
                     nums[canon] = 0.0
                 continue
@@ -6559,18 +6603,22 @@ def apply_sales_total_value_recovery_fallback(
         or bool(extra.get("oric_footer_qty_remapped"))
         or _stvr_has_printed_total_value_footer(extra)
     )
-    # SwilERP Op.Bal/Expiry/Closing/Near sheets print qty TOTAL only — never
-    # promote Closing Balance / Near Expiry into sales_value / closing_value.
-    opbal_qty_only = bool(extra.get("qty_only")) or bool(
-        extra.get("no_sales_value")
-    ) or _method in {
-        "swil_stacked_opbal_expiry_near",
-        "opbal_issue_closing_parser",
-    } or str(extra.get("opbal_layout") or "") in {
-        "issue_expiry_closing",
-        "issue_closing_near",
-        "issue_closing_dump",
-    }
+    # Op.Bal qty sheets print qty TOTAL only. A bare qty_only flag on other
+    # layouts must not clear a printed sales value.
+    opbal_qty_only = (
+        _method
+        in {
+            "swil_stacked_opbal_expiry_near",
+            "opbal_issue_closing_parser",
+        }
+        or str(extra.get("opbal_layout") or "")
+        in {
+            "issue_expiry_closing",
+            "issue_closing_near",
+            "issue_closing_dump",
+        }
+        or str(extra.get("total_row_format") or "").startswith("opbal_")
+    )
     oric_qty_sheet = _method.startswith("ssa_oric_qty_only") or (
         "opening_receipt_issue_closing" in _layout
     )
@@ -6618,6 +6666,8 @@ def apply_sales_total_value_recovery_fallback(
         and (oric_qty_sheet or opbal_qty_only)
     ):
         # Qty-only sheets have no money columns.
+        # Incoming also skips money recovery (status=skipped) for pure qty sheets;
+        # Op.Bal / Himalaya paths below keep printed qty + secondary UI / TOTAL VALUE.
         def _as_f(v: Any) -> Optional[float]:
             try:
                 if v in (None, ""):
@@ -7656,16 +7706,11 @@ def finalize_lms_qty_only_statement(result: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _universal_sales_qty_value_guard_enabled() -> bool:
-    """STOCK_UNIVERSAL_SALES_QTY_VALUE_GUARD — all-path sales qty↔value repair.
+    """Re-slot printed sales_qty and sales_value when they are swapped.
 
-    Default ON. Runs after every PDF/Excel/image extract. Re-slots printed
-    sales_qty / sales_value when they are clearly swapped or when qty was
-    copied into value. Never invents money from rate×qty. Kill switch:
-    STOCK_UNIVERSAL_SALES_QTY_VALUE_GUARD=false.
+    Default ON. Never invents money from rate×qty.
     """
-    return os.getenv(
-        "STOCK_UNIVERSAL_SALES_QTY_VALUE_GUARD", "true"
-    ).strip().lower() in {"1", "true", "yes", "on"}
+    return True
 
 
 def _guard_as_float(raw: Any) -> Optional[float]:
@@ -8335,14 +8380,11 @@ def apply_universal_sales_qty_value_guard(result: Dict[str, Any]) -> Dict[str, A
 
 
 def _universal_sales_qty_value_fallback_enabled() -> bool:
-    """STOCK_UNIVERSAL_SALES_QTY_VALUE_FALLBACK — shared sales qty/value recovery.
+    """Recover a printed footer sales qty and flag qty/value mismatches.
 
-    Default ON. Orchestrates column-shift repair, footer qty/value recovery,
-    and mismatch flags. Kill switch: false.
+    Default ON. Does not copy a qty into a value column.
     """
-    return os.getenv(
-        "STOCK_UNIVERSAL_SALES_QTY_VALUE_FALLBACK", "true"
-    ).strip().lower() not in {"0", "false", "no", "off"}
+    return True
 
 
 def _pdf_last_pages_footer_ocr_text(
@@ -8618,30 +8660,33 @@ def _repair_sales_qty_parked_in_receipt(item: Dict[str, Any]) -> bool:
     as_receipt_err = abs(float(opening) + receipt - float(closing))
     if as_sales_err > 0.51 or as_receipt_err <= 0.51:
         return False
-    item["sales_qty"] = float(receipt)
-    item["receipts_qty"] = 0.0
-    if "purchase_qty" in item:
-        item["purchase_qty"] = 0.0
-    extra = item.setdefault("extra", {})
-    if not isinstance(extra, dict):
-        item["extra"] = {}
-        extra = item["extra"]
-    fs = extra.setdefault("field_source", {})
-    if isinstance(fs, dict):
-        fs["sales_qty"] = "printed"
-        fs["receipts_qty"] = "printed"
-        fs["purchase_qty"] = "printed"
-    flags = list(extra.get("flags") or [])
-    if "SALES_QTY_PARKED_IN_RECEIPT" not in flags:
-        flags.append("SALES_QTY_PARKED_IN_RECEIPT")
-    extra["flags"] = flags
-    logger.info(
-        "STOCK_UNIVERSAL_SALES_QTY_VALUE_FALLBACK action=receipt_to_sales "
-        "product=%s sales_qty=%s",
-        str(item.get("product_name") or "")[:60],
-        item["sales_qty"],
+    printed_sales = item.get("sales_qty")
+    printed_receipts = item.get("receipts_qty")
+    printed_purchase = item.get("purchase_qty") if "purchase_qty" in item else None
+    from services.stock_row_classifier import record_candidate
+
+    record_candidate(
+        item,
+        {"sales_qty": float(receipt)},
+        "sales_qty_parked_in_receipt",
+        "opening_minus_receipt_matches_closing",
     )
-    return True
+    item["sales_qty"] = printed_sales
+    item["receipts_qty"] = printed_receipts
+    if "purchase_qty" in item:
+        item["purchase_qty"] = printed_purchase
+    extra = item.setdefault("extra", {})
+    if isinstance(extra, dict):
+        fs = extra.get("field_source")
+        if isinstance(fs, dict) and fs.get("sales_qty") == "derived":
+            fs["sales_qty"] = "missing"
+    logger.info(
+        "STOCK_UNIVERSAL_SALES_QTY_VALUE_FALLBACK action=receipt_to_sales_candidate "
+        "product=%s candidate=%s",
+        str(item.get("product_name") or "")[:60],
+        receipt,
+    )
+    return False
 
 
 def _usq_missing_qty(val: Any) -> bool:
