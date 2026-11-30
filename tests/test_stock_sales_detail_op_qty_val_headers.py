@@ -54,6 +54,49 @@ class StockSalesDetailOpQtyValHeaderTests(unittest.TestCase):
         )
         self.assertTrue(_has_stock_sales_op_qty_val_headers(text))
 
+    def test_ob_purcv_sale_val_cls_val_statement(self):
+        """Spreadsheet OB|PURCV|Sale Val|CLS Val must use Sale Val Vision."""
+        from services.stock_direct_vision import (
+            _text_looks_like_ob_purcv_sale_val_cls_chrome,
+        )
+
+        text = (
+            "RAVIDHAN ENTERPRISES\n"
+            "STOCK AND SALES STATEMENT\n"
+            "PCode Product Name Packing OB PURC PURCV sale Sale Val "
+            "CLS CLS Val MRP\n"
+        )
+        self.assertTrue(_text_looks_like_ob_purcv_sale_val_cls_chrome(text))
+        self.assertTrue(_has_stock_sales_op_qty_val_headers(text))
+        self.assertEqual(normalize_header("CLS Val"), "cls val")
+        self.assertEqual(normalize_header("Sale Val"), "sale val")
+        cells = [
+            {"text": t, "col_index": i, "x_center": 10 + i * 20}
+            for i, t in enumerate(
+                [
+                    "PCode",
+                    "Product Name",
+                    "Packing",
+                    "OB",
+                    "PURC",
+                    "PURCV",
+                    "sale",
+                    "Sale Val",
+                    "CLS",
+                    "CLS Val",
+                    "MRP",
+                ]
+            )
+        ]
+        ready = resolver_ready(cells)
+        canons = {
+            str(c.get("header_text") or ""): str(c.get("canonical") or "")
+            for c in (ready.get("columns") or [])
+        }
+        self.assertEqual(canons.get("Sale Val"), "sales_value")
+        self.assertEqual(canons.get("CLS Val"), "closing_value")
+        self.assertEqual(canons.get("OB"), "opening_qty")
+
     def test_medica_opstk_purch_not_matched(self):
         text = "STOCK STATEMENT\nOPSTK PURCH SALE SALE VAL IN/OT STOCK STK VAL\n"
         self.assertFalse(_has_stock_sales_op_qty_val_headers(text))
@@ -65,6 +108,9 @@ class StockSalesDetailOpQtyValHeaderTests(unittest.TestCase):
         self.assertIn("OPV", prompt)
         self.assertIn("STOCKV", prompt)
         self.assertIn("NOT 36", prompt)
+        self.assertIn("Sale Val", prompt)
+        self.assertIn("CLS Val", prompt)
+        self.assertIn("OB", prompt)
 
     def test_saleable_opn_rec_issue_not_matched(self):
         text = (
