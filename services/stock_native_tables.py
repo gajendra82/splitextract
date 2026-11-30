@@ -3578,7 +3578,22 @@ def resolver_ready(header_cells: List[Dict[str, Any]]) -> Dict[str, Any]:
         cv_between_sale_cls = _sale_idx < _cv_idx < _cls_idx
         sv_after_cls = _sv_idx > _cls_idx
         cv_after_cls = _cv_idx > _cls_idx
-        if cv_between_sale_cls and sv_after_cls:
+
+        def _amount_pair_kind(col: Dict[str, Any]) -> str:
+            norm = normalize_header(col.get("header_text"))
+            compact = re.sub(r"\s+", "", norm)
+            if norm in {"amount i", "amount 1"} or compact in {"amounti", "amount1"}:
+                return "i"
+            if norm in {"amount ii", "amount 2"} or compact in {"amountii", "amount2"}:
+                return "ii"
+            return ""
+
+        if (
+            cv_between_sale_cls
+            and sv_after_cls
+            and _amount_pair_kind(_cv_col) == "ii"
+            and _amount_pair_kind(_sv_col) == "i"
+        ):
             _cv_col["canonical"] = "sales_value"
             _sv_col["canonical"] = "closing_value"
             logger.info(
