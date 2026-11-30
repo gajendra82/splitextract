@@ -87930,13 +87930,9 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
                                 )
                                 or _opqty_hdrs(_op_stk_peek or "")
                             )
-                            # Empty OCR phone sheets: try Sale Val Vision before
-                            # LstSL zeros printed Sale Val. Accept only when
-                            # enough line sales_value cells were copied.
-                            _try_opqty_before_lstsl = _ob_sale_val_chrome or not (
-                                _op_stk_peek or ""
-                            ).strip()
-                            if _try_opqty_before_lstsl:
+                            # Printed OB|Sale Val|CLS chrome only. A blank OCR
+                            # peek must not spend another Gemini call here.
+                            if _ob_sale_val_chrome:
                                 detail_pre = (
                                     extract_stock_sales_op_qty_val_direct_vision(
                                         file_bytes,
