@@ -48183,6 +48183,140 @@ def _opbal_sales_stock_choose_sales_closing(
     return float(slot_b), float(slot_c), "total_excess"
 
 
+def _parse_opbal_value_in_thousands_footer(
+    text: str,
+) -> Optional[Dict[str, Any]]:
+    """Parse ``E.& O.E. VALUE in 1,000s`` money footer (qty-grid layout family).
+
+    Columns mirror OPBAL|REC|…|FOR MN|TOTAL|EXCESS|[Nr.EXP]. Printed units are
+    thousands — multiply by 1000. Never invents; returns None when absent.
+
+    Same-line form only (pdfplumber/OCR). Fitz ``get_text`` verticalizes and
+    reorders digits — use ``_parse_opbal_value_in_thousands_from_words_row``.
+    """
+    if not (text or "").strip():
+        return None
+    match = re.search(
+        r"(?:E\.?\s*&\s*O\.?\s*E\.?\s+)?VALUE\s+in\s+1,?000s?\s+"
+        r"((?:-?\d+(?:\.\d+)?(?:\s+|$)){4,})",
+        text,
+        re.I,
+    )
+    if not match:
+        return None
+    nums = [float(tok) for tok in re.findall(r"-?\d+(?:\.\d+)?", match.group(1))]
+    return _parse_opbal_value_in_thousands_from_nums(nums)
+
+
+def _parse_opbal_value_in_thousands_from_nums(
+    nums: List[float],
+) -> Optional[Dict[str, Any]]:
+    """Map OPBAL|REC|…|FOR|TOTAL|EXCESS|[Nr.EXP] footer digits ×1000 to money."""
+    if len(nums) < 4:
+        return None
+    opening, receipts = float(nums[0]), float(nums[1])
+    sales, closing, map_tag = _opbal_sales_stock_choose_sales_closing(
+        opening, receipts, float(nums[-3]), float(nums[-2]), float(nums[-1])
+    )
+    err = abs((opening + receipts) - sales - closing)
+    if len(nums) >= 6:
+        sales2, closing2, map_tag2 = _opbal_sales_stock_choose_sales_closing(
+            opening, receipts, float(nums[-4]), float(nums[-3]), float(nums[-2])
+        )
+        err2 = abs((opening + receipts) - sales2 - closing2)
+        if err2 + 1e-9 < err:
+            sales, closing, map_tag = sales2, closing2, map_tag2
+    scale = 1000.0
+    return {
+        "opening_value": round(opening * scale, 2),
+        "purchase_value": round(receipts * scale, 2),
+        "sales_value": round(float(sales) * scale, 2),
+        "closing_value": round(float(closing) * scale, 2),
+        "scale": scale,
+        "map_tag": map_tag,
+    }
+
+
+def _parse_opbal_value_in_thousands_from_words_row(
+    row: List[Tuple[Any, ...]],
+) -> Optional[Dict[str, Any]]:
+    """Parse VALUE-in-1,000s from a clustered words row (x-ordered digits)."""
+    if not row:
+        return None
+    joined = " ".join(str(w[4]) for w in row)
+    if not re.search(r"VALUE\s+in|1,?000s", joined, re.I):
+        return None
+    nums: List[float] = []
+    for w in sorted(row, key=lambda t: float(t[0])):
+        tok = str(w[4]).strip().replace(",", "")
+        if re.fullmatch(r"-?\d+(?:\.\d+)?", tok):
+            nums.append(float(tok))
+    return _parse_opbal_value_in_thousands_from_nums(nums)
+
+
+def _apply_opbal_value_in_thousands_footer(
+    result: Dict[str, Any],
+    text: str = "",
+    found: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Fill totals money from VALUE-in-1,000s footer; leave line money missing."""
+    if not isinstance(result, dict):
+        return result
+    if found is None:
+        found = _parse_opbal_value_in_thousands_footer(text)
+    if not found:
+        return result
+    totals = result.setdefault("totals", {})
+    if not isinstance(totals, dict):
+        return result
+    extra = totals.setdefault("extra", {})
+    if not isinstance(extra, dict):
+        extra = {}
+        totals["extra"] = extra
+    if totals.get("sales_value") in (None, ""):
+        totals["sales_value"] = found["sales_value"]
+    if totals.get("closing_value") in (None, ""):
+        totals["closing_value"] = found["closing_value"]
+    for key in ("opening_value", "purchase_value"):
+        if extra.get(key) in (None, ""):
+            extra[key] = found[key]
+    if extra.get("receipts_value") in (None, ""):
+        extra["receipts_value"] = found["purchase_value"]
+    # UI often reads line_*_value_sum for statement money on qty-only grids.
+    if totals.get("sales_value") not in (None, ""):
+        extra["line_sales_value_sum"] = totals["sales_value"]
+        extra["line_sales_value_sum_source"] = "opbal_value_in_thousands_footer"
+    if totals.get("closing_value") not in (None, ""):
+        extra["line_closing_value_sum"] = totals["closing_value"]
+        extra["line_closing_value_sum_source"] = "opbal_value_in_thousands_footer"
+    extra["has_printed_sales_value"] = True
+    extra["has_printed_closing_value"] = True
+    extra["total_row_source"] = "opbal_value_in_thousands_footer"
+    extra["total_value_row_source"] = "opbal_value_in_thousands_footer"
+    extra["sales_value_source"] = "opbal_value_in_thousands_footer"
+    extra["closing_value_source"] = "opbal_value_in_thousands_footer"
+    extra["value_scale"] = found["scale"]
+    extra["qty_only"] = True
+    extra["product_rows_qty_only"] = True
+    # Printed statement money exists — do not stamp no_sales_value (wipes totals).
+    extra.pop("no_sales_value", None)
+    extra.pop("no_closing_value", None)
+    map_tag = str(found.get("map_tag") or "")
+    if map_tag:
+        extra["opbal_value_footer_map"] = map_tag
+    logger.info(
+        "OPBAL_VALUE_IN_THOUSANDS opening=%s purchase=%s sales=%s closing=%s "
+        "scale=%s map=%s",
+        found.get("opening_value"),
+        found.get("purchase_value"),
+        found.get("sales_value"),
+        found.get("closing_value"),
+        found.get("scale"),
+        map_tag,
+    )
+    return result
+
+
 def _opbal_rec_sales_excess_header_centres(
     rows: List[List[Tuple[Any, ...]]],
 ) -> Optional[Dict[str, float]]:
@@ -48418,6 +48552,7 @@ def _parse_opbal_rec_sales_excess_words_pages(
 
     items: List[Dict[str, Any]] = []
     centres: Optional[Dict[str, float]] = None
+    value_footer: Optional[Dict[str, Any]] = None
     for info in page_infos:
         words = list(info.get("words") or [])
         if not words:
@@ -48441,6 +48576,12 @@ def _parse_opbal_rec_sales_excess_words_pages(
                 joined,
                 re.I,
             ):
+                if value_footer is None and re.search(
+                    r"VALUE\s+in|1,?000s", joined, re.I
+                ):
+                    value_footer = _parse_opbal_value_in_thousands_from_words_row(
+                        row
+                    )
                 stop = True
                 break
             parsed = _assign_opbal_rec_sales_excess_row(row, centres)
@@ -48497,6 +48638,10 @@ def _parse_opbal_rec_sales_excess_words_pages(
     extra["extraction_method"] = "opbal_rec_sales_excess_words"
     extra["layout"] = "opbal_rec_sales_total_excess"
     extra["qty_only"] = True
+    # Prefer x-ordered words footer (fitz text order scrambles VALUE digits).
+    _apply_opbal_value_in_thousands_footer(
+        result, combined, found=value_footer
+    )
     logger.info(
         "SECONDARY_SALES_READER file=%s engine=pdf_words method=opbal_rec_sales_excess_words items=%s",
         filename,
@@ -48625,6 +48770,7 @@ def _parse_opbal_rec_sales_excess_ocr_text(
     extra["extraction_method"] = "opbal_rec_sales_excess_ocr"
     extra["layout"] = "opbal_rec_sales_total_excess"
     extra["qty_only"] = True
+    _apply_opbal_value_in_thousands_footer(result, text)
     logger.info(
         "SECONDARY_SALES_READER file=%s engine=tesseract method=opbal_rec_sales_excess_ocr items=%s",
         filename,
