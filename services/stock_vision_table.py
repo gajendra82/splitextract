@@ -2765,7 +2765,15 @@ def build_table_prompt() -> str:
         "is_total_row=true or omit them. A division banner such as "
         "'HIMALAYA (ZENITH)' above the first SKU must not carry that SKU's "
         "pack or quantity cells — put pack/qty on the product row itself "
-        "(e.g. ARJUNA TAB keeps 60S/64/10/53). Emit every real product row, "
+        "(e.g. ARJUNA TAB keeps 60S/64/10/53). On Stock And Sales barcode "
+        "grids (Barcode|Name|Pack|Opening|Purchase|Sale|Closing|Pur Value|"
+        "Sale Value|Closing Value), therapeutic/form section headers such as "
+        "ANTIOXIDANTS, BONES & JOINTS, BRAIN, CAPSULES, CREAM, EYE DROPS are "
+        "not products — omit them or set is_total_row=true. Rows labeled "
+        "'Total Value (...)' / 'Total Value (-)' are statement totals — set "
+        "is_total_row=true and copy Sale Value / Closing Value into totals, "
+        "never as product_name. Sale Value is sales_value (money); never leave "
+        "it null when that cell is printed. Emit every real product row, "
         "including rows whose qty cells are all dashes."
     )
 
@@ -13792,6 +13800,73 @@ def _peel_pack_rate_total_absorbed_into_last_sku(
     return out, total_item
 
 
+def _is_stock_and_sales_category_section_banner(item: Dict[str, Any]) -> bool:
+    """Therapeutic/form section headers on Barcode|…|Sale Value grids.
+
+    Stock And Sales prints grey banners such as ANTIOXIDANTS, BONES & JOINTS,
+    CAPSULES, EYE DROPS with no barcode/pack/qty — never product rows. Does not
+    claim SKUs that carry a barcode, pack, or non-zero movement.
+    """
+    if not isinstance(item, dict):
+        return False
+    name = str(item.get("product_name") or "").strip()
+    if not name or len(name) > 48:
+        return False
+    if _is_vision_total_row_name(name):
+        return False
+    # SKUs that merely start with TOTAL (TOTAL CARE) are products, not footers.
+    if re.match(r"(?i)^\s*total\b", name):
+        return False
+    extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+    hdrs = extra.get("vision_column_headers") if isinstance(extra, dict) else None
+    hdr_blob = " ".join(str(h or "") for h in (hdrs or [])).lower()
+    # Prefer barcode Sale Value chrome; also allow when headers absent but the
+    # row itself has no barcode/pack (caller still gates on zero movement).
+    if hdr_blob and not (
+        ("barcode" in hdr_blob or "bar code" in hdr_blob)
+        and ("sale value" in hdr_blob or "sales value" in hdr_blob)
+    ):
+        return False
+    pack = str(item.get("packing") or "").strip()
+    if pack:
+        return False
+    code = str(
+        item.get("product_code") or item.get("barcode") or ""
+    ).strip()
+    if code and re.search(r"\d", code):
+        return False
+    phys = extra.get("physical_cells") if isinstance(extra, dict) else None
+    if isinstance(phys, dict):
+        c0 = str(phys.get("0") or phys.get(0) or "").strip()
+        if c0 and re.fullmatch(r"\d{3,}", c0.replace(" ", "")):
+            return False
+    for key in ("opening_qty", "receipts_qty", "sales_qty", "closing_qty"):
+        val = item.get(key)
+        if val not in (None, "", 0, 0.0):
+            return False
+    # Form / pack-class section titles.
+    if re.fullmatch(
+        r"(?i)\s*(?:capsules?|tablets?|creams?|gels?|syrups?|oils?|"
+        r"ointments?|eye\s*drops?|drops?)\s*",
+        name,
+    ):
+        return True
+    # Therapeutic category banners: ANTIOXIDANTS, BONES & JOINTS, DIABETES CARE.
+    if re.search(r"\d", name):
+        return False
+    if _SOLID_FORM_NAME.search(name) or _LIQUID_FORM_NAME.search(name):
+        return False
+    if re.search(r"(?i)\b(?:hima|confido|septilin|rumalaya|diabecon)\b", name):
+        return False
+    letters = re.sub(r"[^A-Za-z]", "", name)
+    if len(letters) < 4:
+        return False
+    # All-caps (or nearly) section labels — not mixed-case product titles.
+    if letters != letters.upper():
+        return False
+    return bool(re.fullmatch(r"[A-Z][A-Z &/\-]{2,46}", name.upper()))
+
+
 def _is_non_product_vision_row(item: Dict[str, Any]) -> bool:
     """True for letterhead/address/period/section-banner rows, not products."""
     if not isinstance(item, dict):
@@ -13804,6 +13879,12 @@ def _is_non_product_vision_row(item: Dict[str, Any]) -> bool:
     if _is_lstsl_footer_label_name(name):
         return True
     if _is_vision_total_row_name(name):
+        return True
+    if _is_stock_and_sales_category_section_banner(item):
+        logger.info(
+            "VISION_TABLE CATEGORY_BANNER_DROP name=%s",
+            name[:60],
+        )
         return True
 
     extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
