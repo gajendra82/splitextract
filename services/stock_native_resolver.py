@@ -5228,8 +5228,10 @@ def apply_universal_stock_footer_financials(
     }
     if extra.get("qty_only") or footer.get("source") in _qty_only_sources:
         extra["qty_only"] = True
-        extra["no_sales_value"] = True
-        extra["no_closing_value"] = True
+        # Keep printed statement VALUE footer (VALUE in 1,000s / TOTAL VALUE).
+        if not extra.get("has_printed_sales_value"):
+            extra["no_sales_value"] = True
+            extra["no_closing_value"] = True
         for it in result.get("line_items") or []:
             if not isinstance(it, dict):
                 continue

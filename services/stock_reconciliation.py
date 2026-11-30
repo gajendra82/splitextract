@@ -1733,7 +1733,13 @@ def apply_stock_reconciliation(
             # already recovered. Marg Himalaya with TOTAL VALUE must not copy ISSUE.
             # Incoming: printed footer qty stays in qty columns (no money) for
             # Himalaya TOTAL VALUE grids — handled by the branches below.
-            if _himalaya_qty_issue_footer and extra_t.get("has_printed_sales_value"):
+            if extra_t.get("has_printed_sales_value") and (
+                totals.get("sales_value") not in (None, "")
+                or totals.get("closing_value") not in (None, "")
+            ):
+                # Printed VALUE footer (e.g. VALUE in 1,000s) — keep money.
+                pass
+            elif _himalaya_qty_issue_footer and extra_t.get("has_printed_sales_value"):
                 pass
             elif _himalaya_qty_issue_footer:
                 try:
