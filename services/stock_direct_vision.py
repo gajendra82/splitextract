@@ -230,17 +230,17 @@ If this image is clearly a different statement layout, return line_items=[].
 
 Printed columns left → right after Item / Pack (names may be abbreviated).
 Core movement (ALWAYS map these):
-  Op.Qty / Op Qty / OPSTK / Op.Stock / Op Stock  -> opening_qty
+  Op.Qty / Op Qty / OPSTK / Op.Stock / Op Stock / OB  -> opening_qty
     ← FIRST stock qty after Pack/BOX (Pack digit is NEVER opening_qty)
   Op.Val / Op Val / OPV    -> opening_value
   P.Qty  / P Qty / PURC / Pur.Qty -> receipts_qty  ← purchase QTY only; 0 when the cell is 0
   P.Val  / P Val / PURCV   -> receipts_value
   Pur.Free / Pur Free / P.Sch / P Sch -> purchase_scheme_qty
     (extra ONLY — NEVER receipts_qty, NEVER sales_qty)
-  S.Qty  / S Qty / SALE / Sales Qty -> sales_qty
-  S.Val  / S Val / SALEV   -> sales_value
-  Cls.Qty / Cl.Qty / Cls Qty / STOCK / Cl.Stock / Cl Stock -> closing_qty
-  Cls.Val / Cl.Val / Cls Val / STOCKV / Stock Value -> closing_value
+  S.Qty  / S Qty / SALE / sale / Sales Qty -> sales_qty
+  S.Val  / S Val / SALEV / Sale Val / Sale Value -> sales_value
+  Cls.Qty / Cl.Qty / Cls Qty / CLS / STOCK / Cl.Stock / Cl Stock -> closing_qty
+  Cls.Val / Cl.Val / Cls Val / CLS Val / STOCKV / Stock Value -> closing_value
 
 BOX (between Pack and OPSTK) is NOT opening_qty and NOT opening_value — ignore it.
 Pack (100 / 28 / 50 / 10) is NEVER opening_qty — copy Pack into packing only.
@@ -1516,6 +1516,43 @@ def _has_stock_sales_op_qty_val_headers(text: str) -> bool:
         and has_opstk
         and has_opv
     ):
+        return True
+    # Spreadsheet STOCK AND SALES STATEMENT:
+    # PCode|Product|Packing|OB|PURC|PURCV|sale|Sale Val|CLS|CLS Val|MRP
+    # (no OPSTK/OPV — OB/CLS qty with PURCV/Sale Val/CLS Val money).
+    if _text_looks_like_ob_purcv_sale_val_cls_chrome(blob):
+        return True
+    return False
+
+
+def _text_looks_like_ob_purcv_sale_val_cls_chrome(text: str) -> bool:
+    """OB|PURC|PURCV|sale|Sale Val|CLS|CLS Val (STOCK AND SALES STATEMENT).
+
+    Must beat LstSL Open/Recd Vision, which forces line sales_value=0 even when
+    Sale Val is printed. Layout-family chrome only — not stockist-named.
+    """
+    blob = text or ""
+    if not blob.strip():
+        return False
+    # Real Medica OPSTK|PURCH|SALE VAL|IN/OT stays on the Medica strip reader.
+    if re.search(r"\bOPSTK\b", blob, re.I) and re.search(r"\bPURCH\b", blob, re.I):
+        return False
+    # Compact OPSTK|OPV|SALEV|STOCKV already matched above — keep this helper
+    # scoped to OB|CLS Val spreadsheets.
+    if re.search(r"\bOPSTK\b", blob, re.I) and re.search(r"\bOPV\b", blob, re.I):
+        return False
+    if re.search(r"LstSL\s+Open\s+Recd", blob, re.I):
+        return False
+    has_sale_val = bool(
+        re.search(r"\bSale\s*Val(?:ue)?\b|\bSALEV\b|\bS\.?\s*Val\b", blob, re.I)
+    )
+    has_purcv = bool(re.search(r"\bPURCV\b|\bPurc\s*V(?:al)?\b", blob, re.I))
+    has_cls = bool(re.search(r"\bCLS(?:\s*Val(?:ue)?)?\b", blob, re.I))
+    has_ob = bool(re.search(r"\bOB\b", blob, re.I))
+    title = bool(re.search(r"STOCK\s+AND\s+SALES\s+STATEMENT", blob, re.I))
+    if has_sale_val and has_purcv and (has_cls or has_ob):
+        return True
+    if title and has_sale_val and (has_cls or has_ob):
         return True
     return False
 

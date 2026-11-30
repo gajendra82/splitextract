@@ -19577,6 +19577,7 @@ _XLS_HEADER_ALIASES = {
     "lms": "lms",
     "pur": "pur",
     "purch": "pur",
+    "purc": "pur",  # STOCK AND SALES STATEMENT: OPSTK|PURC|SALE|SALEV|STOCK|STOCKV
     "purchase": "pur",
     "purchases": "pur",
     "purchase1": "pur",
@@ -19730,6 +19731,8 @@ _XLS_HEADER_ALIASES = {
     "stockval": "bval",
     # STOCK | Stock Value (qty then money) — stockvalue is always closing money.
     "stockvalue": "bval",
+    # Compact STOCKV beside STOCK qty (OPSTK|PURC|SALE|SALEV|STOCK|STOCKV).
+    "stockv": "bval",
     # ClosingBal ActualValBySale — money under closing, not qty.
     "actualvalbysale": "bval",
     "closingbalactualvalbysale": "bval",
@@ -19746,6 +19749,9 @@ _XLS_HEADER_ALIASES = {
     "issval": "sval",
     "salesvalue": "sval",
     "salevalue": "sval",
+    "saleval": "sval",  # "Sale Val" compact
+    # Compact SALEV beside SALE qty (same OPSTK|…|SALE|STOCK|SALEV|STOCKV grid).
+    "salev": "sval",
     "netsalevalue": "sval",
     "netsalevalue1": "sval",
     "netsalesvalue": "sval",
@@ -19806,6 +19812,8 @@ _XLS_HEADER_ALIASES = {
     "purvalue1": "purval",
     "inwardvalue": "purval",
     "purval": "purval",
+    # Compact PURCV beside PURC qty.
+    "purcv": "purval",
     # Stock and Sales Detail Report Excel: P.Val / P Val.
     "pval": "purval",
     "p.val": "purval",
@@ -19848,6 +19856,7 @@ _XLS_HEADER_ALIASES = {
     "productcode": "product_code",
     "productid": "product_code",
     "itemcode": "product_code",
+    "pcode": "product_code",  # STOCK AND SALES STATEMENT PCode column
     "matcode": "product_code",
     "materialcode": "product_code",
     "sku": "product_code",
@@ -28384,11 +28393,11 @@ def _xls_fill_from_rows(
 
         # Product row: Item / Item Name / Mat Name (never Customer Name or Mat Code)
         name_idx = _col("item", "item name", "mat name", "product name", "description")
-        code_idx = _col("product_code", "mat code", "item code")
+        code_idx = _col("product_code", "mat code", "item code", "pcode")
         product_name = None
         if name_idx is not None and name_idx < len(row) and row[name_idx] not in (None, ""):
             product_name = str(row[name_idx]).strip()
-        elif code_idx is None:
+        elif code_idx is None and name_idx is None:
             # Legacy fallback only when no Mat Name / Item column exists
             for ci, c in texts:
                 s = str(c).strip()
@@ -28397,7 +28406,37 @@ def _xls_fill_from_rows(
                         product_name = s
                         break
         if not product_name:
-            continue
+            # TOTAL / GRAND TOTAL / manufacturer section totals often print in
+            # the PCode column while Product Name is blank. Promote those
+            # labels so the total-band handler runs; never invent a SKU.
+            qty_hits = sum(1 for _, cell in texts if _xls_cell_has_qty(cell))
+            for _, c in texts:
+                s = str(c).strip()
+                if not s or re.fullmatch(r"-?\d+(?:\.\d+)?", s):
+                    continue
+                if re.match(
+                    r"^(?:Grand\s*|Net\s+|Company\s*|Firm\s*)?Totals?\b",
+                    s,
+                    re.I,
+                ):
+                    product_name = s
+                    break
+                # MFGR section total: long company text + filled qty/value band.
+                if qty_hits >= 4 and re.search(
+                    r"\b(?:COMPANY|WELLNESS|LIMITED|LTD\.?|PVT\.?|DRUG|"
+                    r"PHARMA|AGENCY|ENTERPRISES?)\b",
+                    s,
+                    re.I,
+                ):
+                    product_name = f"Company Total ({s})"
+                    logger.info(
+                        "STOCK_XLS_COMPANY_SECTION_TOTAL label=%r qty_hits=%s",
+                        s[:80],
+                        qty_hits,
+                    )
+                    break
+            if not product_name:
+                continue
         if re.search(
             r"^(?:Opg\.?\s*Stk\s*Val|Cl\.?\s*Stk\s*Val|Aug\.?\s*Sal|"
             r"Oth\.?\s*Sal\s*Val|Purc\.?\s*Value|Pur\.?\s*Ret\s*Val|"
@@ -28432,8 +28471,11 @@ def _xls_fill_from_rows(
         if re.search(r"^(Sales|Opening Val|Closing Val|Purchase|Credit|Branch|Adj)\b", product_name, re.I):
             continue
         if re.search(
-            # TOTALS / GRAND TOTALS (plural) — PRODUCT WISE STOCK AND SALE footers
-            r"^(Total Of|TOTALS?\b|Grand\s*Totals?|Sub\s*Totals?|Net\s*Totals?|SUMMARY\b|"
+            # TOTALS / GRAND TOTALS (plural) — PRODUCT WISE STOCK AND SALE footers.
+            # Company Total (MFGR) covers manufacturer section totals printed in
+            # the PCode column with a blank Product Name.
+            r"^(Total Of|TOTALS?\b|Grand\s*Totals?|Sub\s*Totals?|Net\s*Totals?|"
+            r"Company\s*Totals?\b|Firm\s*Totals?\b|SUMMARY\b|"
             r"Opening Stock|Closing Stock|Report Generated|Prepared By)\b",
             # Decorated footer such as "----Total----->>" is a total row.
             re.sub(r"^[-=*_]{2,}\s*", "", product_name),
@@ -28441,7 +28483,7 @@ def _xls_fill_from_rows(
         ):
             _total_label = re.sub(r"^[-=*_]{2,}\s*", "", product_name).strip()
             if re.match(
-                r"^(?:grand\s*|net\s+)?totals?\b",
+                r"^(?:grand\s*|net\s+|company\s*|firm\s+)?totals?\b",
                 _total_label,
                 re.I,
             ):
@@ -86799,7 +86841,64 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
                 # Medica OPSTK|PURCH|SALE|SALE VAL photos: empty OCR must not
                 # spend the Gemini budget on OPENING/RECEIPT/ISSUE dump (which
                 # zeros SALE/SALE VAL). Prefer the dedicated Medica strip reader.
+                # Red title text on STOCK AND SALES STATEMENT spreadsheets also
+                # trips the maroon heuristic — try Sale Val/CLS Val Vision first
+                # so LstSL/Medica do not zero or shift printed Sale Val.
                 if _medica_red_header_plausible(file_bytes):
+                    detail_red = None
+                    _opqty_locked_fn = None
+                    try:
+                        from services.stock_direct_vision import (
+                            extract_stock_sales_op_qty_val_direct_vision as _opqty_pre,
+                            is_stock_vision_locked as _opqty_locked_fn,
+                        )
+
+                        detail_red = _opqty_pre(
+                            file_bytes,
+                            filename,
+                            ext,
+                            reason="ob_sale_val_before_medica_empty_ocr",
+                        )
+                    except Exception as _opqty_red_exc:
+                        logger.info(
+                            "[SalesStatement] file=%s op_qty_val before medica "
+                            "empty-OCR skipped: %s",
+                            filename,
+                            type(_opqty_red_exc).__name__,
+                        )
+                        detail_red = None
+                    if (
+                        detail_red
+                        and detail_red.get("line_items")
+                        and callable(_opqty_locked_fn)
+                        and _opqty_locked_fn(detail_red)
+                    ):
+                        _d_items = detail_red.get("line_items") or []
+                        _n_sv = sum(
+                            1
+                            for _it in _d_items
+                            if isinstance(_it, dict)
+                            and abs(_to_float(_it.get("sales_value"))) > 0.05
+                        )
+                        if _n_sv >= max(3, int(0.10 * max(1, len(_d_items)))):
+                            extra_red = detail_red.setdefault(
+                                "totals", {}
+                            ).setdefault("extra", {})
+                            if isinstance(extra_red, dict):
+                                extra_red["early_vision_reason"] = (
+                                    "ob_sale_val_before_medica_empty_ocr"
+                                )
+                            logger.info(
+                                "[STOCK_EXTRACTION_PATH] "
+                                "stage=stock_sales_op_qty_val "
+                                "file=%s line_items=%s "
+                                "reason=ob_sale_val_before_medica "
+                                "sale_val_rows=%s",
+                                filename,
+                                len(_d_items),
+                                _n_sv,
+                            )
+                            return detail_red
                     try:
                         medica_pre = _extract_medica_stock_statement_vision(
                             file_bytes, filename, ext
@@ -87665,12 +87764,88 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
                     # High Op_Stk fail often means LstSL|Open|Recd|Sales|Close with
                     # Order shifted into closing — try locked LstSL vision once.
                     # Skip when peek is OPENING|RECEIPT|ISSUE|CLOSING|M.EXP (pack).
+                    # Also skip when OB|PURCV|Sale Val|CLS Val is printed — LstSL
+                    # forces line sales_value=0 and parks STOCK footer as SALE.
                     if not _text_looks_like_pack_mexp_oric_chrome(
                         _op_stk_peek or ""
                     ):
+                        _ob_sale_val_chrome = False
+                        try:
+                            from services.stock_direct_vision import (
+                                _has_stock_sales_op_qty_val_headers as _opqty_hdrs,
+                                _text_looks_like_ob_purcv_sale_val_cls_chrome,
+                                extract_stock_sales_op_qty_val_direct_vision,
+                                is_stock_vision_locked,
+                            )
+
+                            _ob_sale_val_chrome = bool(
+                                _text_looks_like_ob_purcv_sale_val_cls_chrome(
+                                    _op_stk_peek or ""
+                                )
+                                or _opqty_hdrs(_op_stk_peek or "")
+                            )
+                            # Printed OB|Sale Val|CLS chrome only. A blank OCR
+                            # peek must not spend another Gemini call here.
+                            if _ob_sale_val_chrome:
+                                detail_pre = (
+                                    extract_stock_sales_op_qty_val_direct_vision(
+                                        file_bytes,
+                                        filename,
+                                        ext,
+                                        reason="ob_sale_val_after_op_stk_high_fail",
+                                    )
+                                )
+                                if (
+                                    detail_pre
+                                    and detail_pre.get("line_items")
+                                    and is_stock_vision_locked(detail_pre)
+                                ):
+                                    _d_items = detail_pre.get("line_items") or []
+                                    _n_sv = sum(
+                                        1
+                                        for _it in _d_items
+                                        if isinstance(_it, dict)
+                                        and abs(
+                                            _to_float(_it.get("sales_value"))
+                                        )
+                                        > 0.05
+                                    )
+                                    if _n_sv >= max(
+                                        3, int(0.10 * max(1, len(_d_items)))
+                                    ):
+                                        extra_d = detail_pre.setdefault(
+                                            "totals", {}
+                                        ).setdefault("extra", {})
+                                        if isinstance(extra_d, dict):
+                                            extra_d["early_vision_reason"] = (
+                                                "ob_sale_val_after_op_stk_high_fail"
+                                            )
+                                        logger.info(
+                                            "[STOCK_EXTRACTION_PATH] "
+                                            "stage=stock_sales_op_qty_val "
+                                            "file=%s line_items=%s "
+                                            "reason=ob_sale_val_after_op_stk "
+                                            "sale_val_rows=%s",
+                                            filename,
+                                            len(_d_items),
+                                            _n_sv,
+                                        )
+                                        return detail_pre
+                        except Exception as _opqty_exc:
+                            logger.info(
+                                "[SalesStatement] file=%s op_qty_val before "
+                                "LstSL skipped: %s",
+                                filename,
+                                type(_opqty_exc).__name__,
+                            )
                         # Skip when OCR already shows Opening Quantity | Cl. Qnty.
                         lstsl_pre = None
-                        if _text_looks_like_opening_cl_qnty_only(
+                        if _ob_sale_val_chrome:
+                            logger.info(
+                                "STOCK_LSTSL_SKIP_OB_SALE_VAL_CLS file=%s",
+                                filename,
+                            )
+                        elif _text_looks_like_opening_cl_qnty_only(
                             _op_stk_peek or ""
                         ):
                             logger.info(
