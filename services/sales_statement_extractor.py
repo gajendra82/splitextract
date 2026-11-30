@@ -68327,6 +68327,43 @@ def _ssa_dump_ensure_landscape_bytes(file_bytes: bytes) -> Tuple[bytes, bool]:
     return file_bytes, False
 
 
+def _ssa_dump_result_missing_sale_value(
+    result: Optional[Dict[str, Any]],
+) -> bool:
+    """True when qty rows look sold but SALE VAL / ISSUE VALUE never landed.
+
+    OPSTK|PURCH|SALE|SALE VAL phone sheets misrouted into SSA dump often keep
+    sales_qty + identity while zeroing every sales_value/closing_value.
+    """
+    if not isinstance(result, dict):
+        return False
+    items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+    if len(items) < 5:
+        return False
+    sales_qty_hits = 0
+    sales_value_hits = 0
+    closing_value_hits = 0
+    for item in items:
+        if abs(_to_float(item.get("sales_qty"))) > 0.05:
+            sales_qty_hits += 1
+        if abs(_to_float(item.get("sales_value"))) > 0.05:
+            sales_value_hits += 1
+        if abs(_to_float(item.get("closing_value"))) > 0.05:
+            closing_value_hits += 1
+    if (
+        sales_qty_hits >= max(5, len(items) // 4)
+        and sales_value_hits == 0
+        and closing_value_hits == 0
+    ):
+        logger.info(
+            "SSA_DUMP_MISSING_SALE_VALUE sales_qty_rows=%s rows=%s",
+            sales_qty_hits,
+            len(items),
+        )
+        return True
+    return False
+
+
 def _ssa_dump_result_looks_like_oric_qty_value(
     result: Optional[Dict[str, Any]],
 ) -> bool:
@@ -68335,6 +68372,9 @@ def _ssa_dump_result_looks_like_oric_qty_value(
         return False
     items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
     if len(items) < 3:
+        return False
+    # Opening-value-only shells from OPSTK|SALE VAL misfiles must not lock dump.
+    if _ssa_dump_result_missing_sale_value(result):
         return False
     sales_val = 0
     open_val = 0
@@ -75005,10 +75045,13 @@ def _medica_brighten_rgb(image: Any) -> Any:
 
 
 def _medica_red_header_plausible(file_bytes: bytes) -> bool:
-    """True when a brightened frame still shows Medica-style red/maroon rule lines.
+    """True when a brightened frame shows Medica OPSTK|SALE VAL table chrome.
 
-    Rule lines span most of the table width. Narrow clusters (laptop bezel,
-    Excel cell fill, furniture) must not claim the Medica OPSTK path.
+    Accepts (a) maroon/red horizontal rule lines spanning most of the table
+    width, or (b) a wide orange Excel header band (OPSTK|PURCH|SALE|SALE VAL
+    phone photos). Narrow clusters (laptop bezel, furniture) must not claim
+    the Medica path. Orange-only sheets previously fell through to SSA dump
+    on empty OCR and zeroed SALE VAL.
     """
     try:
         from PIL import Image
@@ -75021,23 +75064,44 @@ def _medica_red_header_plausible(file_bytes: bytes) -> bool:
     width, height = image.size
     pixels = image.load()
     red_rows = 0
+    orange_header_rows = 0
     for y in range(0, height, 2):
         red_xs: List[int] = []
+        orange_xs: List[int] = []
         for x in range(0, width, 6):
             red, green, blue = pixels[x, y]
             # Medica maroon rules after brighten (~R190 G50 B50). Reject brown
-            # desk/bezel (G tracks R) and Excel orange fills.
+            # desk/bezel (G tracks R).
             if red >= 140 and green < 90 and blue < 90 and red > green + 40:
                 red_xs.append(x)
-        if len(red_xs) <= 12:
-            continue
-        span = (red_xs[-1] - red_xs[0]) / float(max(width, 1))
-        # Match _medica_statement_strips: horizontal rules, not clustered chrome.
-        if span < 0.45:
-            continue
-        red_rows += 1
-        if red_rows >= 2:
-            return True
+            # Orange Excel header fill (high R, mid G, low B) — table band only.
+            elif (
+                red >= 180
+                and 70 <= green <= 175
+                and blue <= 110
+                and red > green + 25
+                and green > blue + 15
+            ):
+                orange_xs.append(x)
+        if len(red_xs) > 12:
+            span = (red_xs[-1] - red_xs[0]) / float(max(width, 1))
+            # Match _medica_statement_strips: horizontal rules, not clustered chrome.
+            if span >= 0.45:
+                red_rows += 1
+                if red_rows >= 2:
+                    return True
+        # One wide orange header row in the upper half is enough (data rows are white).
+        if len(orange_xs) > 18 and y <= int(height * 0.55):
+            span_o = (orange_xs[-1] - orange_xs[0]) / float(max(width, 1))
+            if span_o >= 0.45:
+                orange_header_rows += 1
+                if orange_header_rows >= 1:
+                    logger.info(
+                        "MEDICA_ORANGE_HEADER_CHROME y=%s span=%.2f",
+                        y,
+                        span_o,
+                    )
+                    return True
     return False
 
 
