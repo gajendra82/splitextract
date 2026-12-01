@@ -39,6 +39,15 @@ class TestRateQtyValueHeader(unittest.TestCase):
             _is_rate_qty_value_header_text("Zandra\nORDER FORM\nFrom:")
         )
 
+    def test_opening_receipt_issue_dump_header_matches(self):
+        text = (
+            "STOCK & SALES ANALYSIS\n"
+            "ITEM DESCRIPTION RATE OPENING RECEIPT ISSUE CLOSING DUMP\n"
+            "QTY. VALUE QTY. VALUE QTY. VALUE QTY. VALUE QTY."
+        )
+        self.assertTrue(_is_rate_qty_value_header_text(text))
+        self.assertTrue(_is_rate_qty_value_header_text_fuzzy(text))
+
     def test_fuzzy_accepts_ocr_rate_without_qty_token(self):
         self.assertTrue(
             _is_rate_qty_value_header_text_fuzzy(

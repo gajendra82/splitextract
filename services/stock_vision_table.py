@@ -2360,6 +2360,34 @@ def _headers_are_bare_qty_value_oric(columns: Sequence[Dict[str, Any]]) -> bool:
     return bare_qty >= 3 and bare_val >= 3 and movement < 2
 
 
+def _headers_look_like_pharmassist_op_pur_bal(
+    columns: Sequence[Dict[str, Any]],
+) -> bool:
+    """PharmAssist Stock and Sale: Op.|Pur|Sale|Bal.|BVal|SVal.
+
+    Sep/Aug are prior months. SP/SS resolve to free in/out, and that free
+    column must not force cell_layout qty|value pairing. Pairing parks BVal
+    under sales_qty and leaves Bal, BVal, and SVal ignored.
+    """
+    compacts = set()
+    for col in columns or []:
+        if not isinstance(col, dict):
+            continue
+        compact = re.sub(
+            r"[\s.]+", "", normalize_header(col.get("header_text") or "")
+        )
+        if compact:
+            compacts.add(compact)
+    return bool(
+        "op" in compacts
+        and "pur" in compacts
+        and "sale" in compacts
+        and "bal" in compacts
+        and "bval" in compacts
+        and "sval" in compacts
+    )
+
+
 def _apply_cell_layout_qty_value_repair(
     columns: List[Dict[str, Any]],
     rows: Sequence[Dict[str, Any]],
@@ -2391,6 +2419,13 @@ def _apply_cell_layout_qty_value_repair(
         logger.info(
             "VISION_TABLE cell_layout_qty_value_repair skipped "
             "reason=medica_opstk_sale_val"
+        )
+        return columns
+    # PharmAssist Op.|Pur|Sale|Bal.|BVal|SVal. SP free-in must not remap BVal.
+    if _headers_look_like_pharmassist_op_pur_bal(columns):
+        logger.info(
+            "VISION_TABLE cell_layout_qty_value_repair skipped "
+            "reason=pharmassist_op_pur_bal_bval"
         )
         return columns
     # Group Wise Sales Free/Ret columns: free_in_qty would otherwise force a
@@ -14471,9 +14506,18 @@ def _map_single_table(
                 column_count,
                 request_id,
             )
-        elif _vision_header_cells_look_like_name_pack_four_qty(
-            header_cells
-        ) or _rows_look_like_name_pack_four_qty(table.get("rows") or []):
+        elif (
+            not _headers_look_like_pharmassist_op_pur_bal(
+                [
+                    {"header_text": text}
+                    for text in _header_texts_list(header_cells)
+                ]
+            )
+            and (
+                _vision_header_cells_look_like_name_pack_four_qty(header_cells)
+                or _rows_look_like_name_pack_four_qty(table.get("rows") or [])
+            )
+        ):
             # Name|Pack|Opening|Receipt|Sales|Closing continuation page.
             # The first product row was used as headers. Hyphens are printed zeros.
             columns = _name_pack_four_qty_column_map(column_count)

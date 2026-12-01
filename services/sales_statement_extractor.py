@@ -50207,6 +50207,143 @@ def _parse_stock_sales_opstk_curstk_stkval_statement(
     return result
 
 
+def _is_stock_sales_opstk_curstk_short_text(text: str) -> bool:
+    """Stock & Sales Report: Opstk | Pur | PFree | Sale | SFree | SRet | CurStk | StkVal.
+
+    Same chrome as the SalVal grid, without a per-row SalVal column. StkVal is
+    closing value. Sales money stays on the Sales Value footer only.
+    """
+    if not text:
+        return False
+    if not re.search(r"Stock\s*&\s*Sales\s*Report", text, re.I):
+        return False
+    if re.search(r"Stock\s+And\s+Sales\s+Report\s*\(\s*Month\s*\)", text, re.I):
+        return False
+    header = "\n".join(ln for ln in text.splitlines()[:40] if ln.strip())
+    if re.search(r"\bSal\s*Val\b", header, re.I):
+        return False
+    if not re.search(r"\bOp\s*stk\b", header, re.I):
+        return False
+    if not re.search(r"\bCur\s*Stk\b", header, re.I):
+        return False
+    if not re.search(r"\bStk\s*Val\b", header, re.I):
+        return False
+    if not re.search(r"\bSale\b", header, re.I):
+        return False
+    return True
+
+
+def _parse_stock_sales_opstk_curstk_short_row(line: str) -> Optional[Dict[str, Any]]:
+    """One product row with eight tails and no SalVal."""
+    raw = (line or "").strip()
+    if not raw or not re.match(r"^\d+\s+", raw):
+        return None
+    rest = re.sub(r"^\d+\s+", "", raw)
+    toks = rest.split()
+    if len(toks) < 10:
+        return None
+    tail = toks[-8:]
+    packing = toks[-9]
+    name = _clean_name(" ".join(toks[:-9]))
+    if not name or not re.search(r"[A-Za-z]{2,}", name):
+        return None
+    opstk, pur, pfree, sale, sfree, sret, curstk, stkval = tail
+    item = empty_line_item()
+    item["product_name"] = name
+    item["packing"] = packing
+    item["opening_qty"] = _nulife_dash_number(opstk)
+    item["receipts_qty"] = _nulife_dash_number(pur)
+    item["sales_qty"] = _nulife_dash_number(sale)
+    item["sales_value"] = None
+    item["closing_qty"] = _nulife_dash_number(curstk)
+    item["closing_value"] = _nulife_dash_number(stkval)
+    item["extra"]["layout"] = "stock_sales_opstk_curstk_stkval_short"
+    item["extra"]["free_in_qty"] = _nulife_dash_number(pfree)
+    item["extra"]["free_out_qty"] = _nulife_dash_number(sfree)
+    item["extra"]["sales_return_qty"] = _nulife_dash_number(sret)
+    item["extra"]["field_source"] = {
+        "opening_qty": "printed",
+        "receipts_qty": "printed",
+        "sales_qty": "printed",
+        "sales_value": "missing",
+        "closing_qty": "printed",
+        "closing_value": "printed",
+    }
+    return item
+
+
+def _parse_stock_sales_opstk_curstk_short_statement(
+    text: str, filename: str, source_format: str = "image"
+) -> Optional[Dict[str, Any]]:
+    """Parse Opstk/CurStk/StkVal rows when SalVal is not printed."""
+    if not _is_stock_sales_opstk_curstk_short_text(text):
+        return None
+    result = empty_result(filename, source_format)
+    result["report_title"] = "Stock & Sales Report"
+    lines = [ln.rstrip() for ln in text.splitlines() if ln.strip()]
+    for ln in lines[:12]:
+        s = ln.strip()
+        if re.search(
+            r"Stock\s*&\s*Sales|Company\s*Name|Date\s*:|={3,}|Product\s*Name",
+            s,
+            re.I,
+        ):
+            continue
+        if not result.get("stockist_name") and re.search(r"[A-Za-z]{3,}", s):
+            result["stockist_name"] = _clean_name(s)
+        elif (
+            result.get("stockist_name")
+            and not result.get("stockist_address")
+            and re.search(r"[A-Za-z0-9]", s)
+        ):
+            result["stockist_address"] = _clean_name(s)
+    for ln in lines[:20]:
+        m = re.search(r"Company\s*Name\s*:\s*(.+)$", ln, re.I)
+        if m:
+            company = _clean_name(m.group(1).strip(" .-"))
+            if company:
+                result["company_name"] = company
+        m = re.search(
+            r"From\s+(\d{1,2}[./-]\d{1,2}[./-]\d{2,4})\s+To\s+"
+            r"(\d{1,2}[./-]\d{1,2}[./-]\d{2,4})",
+            ln,
+            re.I,
+        )
+        if m:
+            result["period_from"] = _normalize_date(m.group(1))
+            result["period_to"] = _normalize_date(m.group(2))
+    items: List[Dict[str, Any]] = []
+    for ln in lines:
+        if re.match(r"^\s*Total\b", ln.strip(), re.I):
+            continue
+        row = _parse_stock_sales_opstk_curstk_short_row(ln)
+        if row:
+            items.append(row)
+    if len(items) < 1:
+        return None
+    for ln in lines:
+        m = re.search(r"Sales\s*Value\s*:+\s*([\d,]+(?:\.\d+)?)", ln, re.I)
+        if m:
+            result["totals"]["sales_value"] = _to_float(m.group(1))
+        m = re.search(r"Cl\.?\s*Stk\s*Val\s*:\s*([\d,]+(?:\.\d+)?)", ln, re.I)
+        if m:
+            result["totals"]["closing_value"] = _to_float(m.group(1))
+        m = re.search(r"Opg\.?\s*Stk\s*Val\s*:\s*([\d,]+(?:\.\d+)?)", ln, re.I)
+        if m:
+            result["totals"]["extra"]["opening_value"] = _to_float(m.group(1))
+    result["line_items"] = items
+    result["totals"]["extra"]["extraction_method"] = (
+        "stock_sales_opstk_curstk_stkval_short"
+    )
+    result["totals"]["extra"]["layout"] = "stock_sales_opstk_curstk_stkval_short"
+    logger.info(
+        "STOCK_SALES_OPSTK_SHORT file=%s rows=%s",
+        filename,
+        len(items),
+    )
+    return result
+
+
 def _parse_stock_sales_opstk_curstk_stkval_doc(
     doc, filename: str
 ) -> Optional[Dict[str, Any]]:
@@ -58128,6 +58265,16 @@ def _parse_pdf(file_bytes: bytes, filename: str) -> Dict[str, Any]:
         if nulife_stkval and nulife_stkval.get("line_items"):
             nulife_stkval["totals"]["extra"]["statement_count"] = 1
             return nulife_stkval
+
+        # Same Stock & Sales Report without a SalVal column. StkVal stays
+        # closing value; the Sale column is sales qty, not opening − closing.
+        short_opstk_blob = "\n".join((page.get_text("text") or "") for page in doc)
+        short_opstk = _parse_stock_sales_opstk_curstk_short_statement(
+            short_opstk_blob, filename, "pdf"
+        )
+        if short_opstk and short_opstk.get("line_items"):
+            short_opstk["totals"]["extra"]["statement_count"] = 1
+            return short_opstk
 
         # ZL Opening_bal_qty / Primary_qty / Closing_bal_qty PDF text dump.
         # First header line is the stockist (e.g. VERMA MEDICAL STORE).
@@ -87363,6 +87510,50 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
                 )
         except Exception:
             _op_stk_peek = ""
+        # Opstk|Pur|PFree|Sale|CurStk|StkVal photos have no SalVal column.
+        # Generic vision copies StkVal into sales value and can replace the
+        # printed Sale qty with opening − closing.
+        try:
+            short_opstk = _parse_stock_sales_opstk_curstk_short_statement(
+                _op_stk_peek or "", filename, ext or "image"
+            )
+            if short_opstk and short_opstk.get("line_items"):
+                logger.info(
+                    "[STOCK_EXTRACTION_PATH] stage=opstk_curstk_short "
+                    "file=%s line_items=%s",
+                    filename,
+                    len(short_opstk.get("line_items") or []),
+                )
+                return short_opstk
+        except Exception as _short_opstk_exc:
+            logger.info(
+                "[SalesStatement] file=%s opstk-curstk-short skipped: %s",
+                filename,
+                type(_short_opstk_exc).__name__,
+            )
+        # RATE + OPENING/RECEIPT/ISSUE/CLOSING qty+value + DUMP. Vision table
+        # parks the issue value in sales_qty and the opening qty in receipts.
+        if _is_rate_qty_value_header_text(
+            _op_stk_peek or ""
+        ) or _is_rate_qty_value_header_text_fuzzy(_op_stk_peek or ""):
+            try:
+                rate_before_vt = _parse_rate_qty_value_image(
+                    file_bytes, filename, ext or "image"
+                )
+                if rate_before_vt and rate_before_vt.get("line_items"):
+                    logger.info(
+                        "[STOCK_EXTRACTION_PATH] stage=rate_qty_value_before_vt "
+                        "file=%s line_items=%s",
+                        filename,
+                        len(rate_before_vt.get("line_items") or []),
+                    )
+                    return rate_before_vt
+            except Exception as _rate_vt_exc:
+                logger.info(
+                    "[SalesStatement] file=%s rate-qty-value-before-VT failed: %s",
+                    filename,
+                    type(_rate_vt_exc).__name__,
+                )
         _skip_vt_for_mfr = False
         _skip_vt_for_op_stk = (
             not _looks_like_ostk_qoh_stock_sales_text(_op_stk_peek)
