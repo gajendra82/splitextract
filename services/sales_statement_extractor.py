@@ -3583,6 +3583,32 @@ def _ssa_oric_repair_row_qtys(item: Dict[str, Any]) -> None:
         )
         return
 
+    # Vision sometimes copies CLOSING into ISSUE (GASEX SYP 14/0/5/5 — real
+    # ISSUE is 9).  When sales==closing and they don't balance, derive sales
+    # from identity if the result is a small positive integer.
+    if (
+        isinstance(fs, dict)
+        and abs(s) > 0.51
+        and abs(s - c) <= 0.51
+        and abs(o) > 0.51
+        and not _ps_pharma_oric_balances(o, r, s, c)
+    ):
+        derived_s = o + r - c
+        if (
+            derived_s > 0.51
+            and abs(derived_s - round(derived_s)) < 0.01
+            and _ps_pharma_oric_balances(o, r, derived_s, c)
+        ):
+            item["sales_qty"] = float(round(derived_s))
+            fs["sales_qty"] = "oric_closing_copied_to_issue"
+            logger.info(
+                "SSA_ORIC_CLOSING_COPIED_TO_ISSUE product=%s from=%s to=%s",
+                str(item.get("product_name") or "")[:40],
+                s,
+                derived_s,
+            )
+            return
+
     # ISSUE missing only when RECEIPT was actually read (GERIFORTE/KARELA).
     # Never derive ISSUE from open/close alone — that invents sales on Vision
     # column slips (MENOSAN 68/0/16/16 → 52, HIORA 10/0/0/1 → 9).
