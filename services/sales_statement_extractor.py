@@ -41854,7 +41854,8 @@ def _saleable_pair_cells(raw: str, fields: Sequence[str]) -> Optional[List[str]]
         cells.pop()
     # Particular|Packing|Opn|… → drop Packing so qty/value pairs stay aligned.
     # Firm/Grand Total print an empty Packing cell before the eight pair values.
-    if len(cells) == len(fields) + 1 and (
+    # Use >= to handle trailing columns the field map doesn't cover (NearExpiry).
+    if len(cells) >= len(fields) + 1 and (
         not cells[0].strip() or _saleable_leading_pack_cell(cells[0])
     ):
         cells = cells[1:]
