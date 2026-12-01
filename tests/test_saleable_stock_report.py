@@ -9,6 +9,8 @@ from services.sales_statement_extractor import (
     _is_saleable_stock_report_text,
     _parse_saleable_stock_report,
     _saleable_amt_pair_layout,
+    _saleable_expand_metric_token,
+    _saleable_image_ocr_usable,
     _saleable_match_row,
     extract_sales_statement,
 )
@@ -464,6 +466,299 @@ class TestSaleablePackingColumnUnitCodes(unittest.TestCase):
         self.assertEqual(extra.get("printed_sales_value"), 48109.54)
         self.assertEqual(extra.get("printed_closing_value"), 720325.70)
         self.assertNotEqual(extra.get("receipts_qty"), 1909.65)
+
+
+HARYANA_AMT_PAIR_HEADER = (
+    "Haryana Pharma\n"
+    "1-B/224, NIT Faridabad, Faridabad-121001 (Haryana)\n"
+    "(From 01/09/2026 To 30/09/2026)\n"
+    "Saleable Stock Report\n"
+    "Particular|Packing|Opn|Opn|Rec|Rec|Issue|Issue|Bal|Bal\n"
+    "|(Q+F)|Amt(Q+F)|(Q+F)|Amt(Q+F)|(Q+F)|Amt(Q+F)|(Q+F)|Amt(Q+F)\n"
+    "Company : HIMALAYA(ZEAL)\n"
+)
+
+HARYANA_PHOTO = Path(
+    r"C:\Users\Prerana Bhalerao\Downloads"
+    r"\53a540d8-620c-47e2-8699-05163983b4071999335024012078139.jpg"
+)
+
+
+class TestSaleableOpnRecIssueBalAmtPairsHaryanaLayout(unittest.TestCase):
+    """Particular|Packing|Opn/Rec/Issue/Bal each as qty then Amt(Q+F).
+
+    Layout family (not stockist-named): ten metric columns, Issue→sales,
+    Bal→closing, Company Total keeps printed qty and value footers.
+    """
+
+    def _sample_result(self):
+        text = (
+            HARYANA_AMT_PAIR_HEADER
+            + "AACTARIL SOAP|75GM|7.00|369.95|—|—|—|—|7.00|369.95\n"
+            + "ABANA TAB|60TAB|197.00|27789.23|—|—|30.00|4234.80|167.00|23554.43\n"
+            + "DIABECON DS TAB|60TAB|161.00|28817.34|—|—|67.00|11994.34|94.00|16823.00\n"
+            + "LIV 52 SYP 100ML|100ML|16.00|1467.53|70.00|6619.20|83.00|7811.56|3.00|275.17\n"
+            + "PURIM TAB|60TAB|24.00|2885.52|250.00|30057.50|252.00|30297.96|22.00|2645.06\n"
+            + "YASHTI MADHU CAP|60CAP|65.00|13056.70|—|—|2.00|407.32|63.00|12649.38\n"
+            + "Company Total||10049.00|1450276.12|320.00|36676.70|4545.00|637525.49|5824.00|849427.35\n"
+        )
+        return _parse_saleable_stock_report(text, "haryana_saleable.jpg", "jpg")
+
+    def test_qty_amt_pairs_preserve_decimals_and_company_totals(self):
+        result = self._sample_result()
+        self.assertIsNotNone(result)
+        items = result["line_items"]
+        self.assertEqual(len(items), 6)
+        by_name = {
+            str(item.get("product_name") or "").upper(): item for item in items
+        }
+        diabecon = by_name["DIABECON DS TAB"]
+        self.assertEqual(diabecon["opening_qty"], 161.0)
+        self.assertEqual(diabecon["opening_value"], 28817.34)
+        self.assertEqual(diabecon["extra"]["opening_value"], 28817.34)
+        self.assertNotEqual(diabecon["opening_qty"], 161.002881734)
+        self.assertNotEqual(diabecon["opening_value"], 2881734)
+        self.assertEqual(diabecon["sales_qty"], 67.0)
+        self.assertEqual(diabecon["sales_value"], 11994.34)
+        self.assertEqual(diabecon["closing_qty"], 94.0)
+        self.assertEqual(diabecon["closing_value"], 16823.00)
+
+        names = [str(i.get("product_name") or "").upper() for i in items]
+        self.assertNotIn("COMPANY TOTAL", names)
+
+        extra = (result.get("totals") or {}).get("extra") or {}
+        self.assertEqual(extra.get("layout"), "saleable_opn_rec_issue_bal_qty_value")
+        self.assertEqual(extra.get("opening_qty"), 10049.0)
+        self.assertEqual(extra.get("receipts_qty"), 320.0)
+        self.assertEqual(extra.get("sales_qty"), 4545.0)
+        self.assertEqual(extra.get("closing_qty"), 5824.0)
+        self.assertEqual(extra.get("opening_value"), 1450276.12)
+        self.assertEqual(extra.get("receipts_value"), 36676.70)
+        self.assertEqual(extra.get("printed_sales_value"), 637525.49)
+        self.assertEqual(extra.get("printed_closing_value"), 849427.35)
+        self.assertEqual(
+            extra["opening_qty"] + extra["receipts_qty"] - extra["sales_qty"],
+            extra["closing_qty"],
+        )
+
+    def test_liv_52_syp_100ml_receipt_not_mapped_to_sales(self):
+        """Rec qty/amt stay in receipts; Issue qty/amt stay in sales."""
+        result = self._sample_result()
+        liv = next(
+            item
+            for item in result["line_items"]
+            if "LIV 52 SYP 100ML" in str(item.get("product_name") or "").upper()
+        )
+        self.assertEqual(liv["opening_qty"], 16.0)
+        self.assertEqual(liv["opening_value"], 1467.53)
+        self.assertEqual(liv["receipts_qty"], 70.0)
+        self.assertEqual(liv["receipts_value"], 6619.20)
+        self.assertEqual(liv["extra"]["purchase_value"], 6619.20)
+        self.assertEqual(liv["sales_qty"], 83.0)
+        self.assertEqual(liv["sales_value"], 7811.56)
+        self.assertEqual(liv["closing_qty"], 3.0)
+        self.assertEqual(liv["closing_value"], 275.17)
+        # Receipt must never land in sales fields.
+        self.assertNotEqual(liv["sales_qty"], 70.0)
+        self.assertNotEqual(liv["sales_value"], 6619.20)
+        self.assertNotEqual(liv["receipts_qty"], 83.0)
+        self.assertNotEqual(liv["receipts_value"], 7811.56)
+        self.assertEqual(
+            liv["opening_qty"] + liv["receipts_qty"] - liv["sales_qty"],
+            liv["closing_qty"],
+        )
+
+    def test_purim_tab_keeps_receipt_and_sales_amounts_independent(self):
+        result = self._sample_result()
+        purim = next(
+            item
+            for item in result["line_items"]
+            if str(item.get("product_name") or "").upper() == "PURIM TAB"
+        )
+        self.assertEqual(purim["opening_qty"], 24.0)
+        self.assertEqual(purim["opening_value"], 2885.52)
+        self.assertEqual(purim["receipts_qty"], 250.0)
+        self.assertEqual(purim["receipts_value"], 30057.50)
+        self.assertEqual(purim["sales_qty"], 252.0)
+        self.assertEqual(purim["sales_value"], 30297.96)
+        self.assertEqual(purim["closing_qty"], 22.0)
+        self.assertEqual(purim["closing_value"], 2645.06)
+        self.assertNotEqual(purim["receipts_value"], purim["sales_value"])
+        self.assertNotEqual(purim["receipts_qty"], purim["sales_qty"])
+
+    def test_opening_amounts_present_on_every_sample_row(self):
+        result = self._sample_result()
+        for item in result["line_items"]:
+            self.assertIsNotNone(
+                item.get("opening_value"),
+                msg=f"missing opening_value for {item.get('product_name')}",
+            )
+            self.assertGreater(float(item["opening_value"]), 0.0)
+
+    def test_glued_ocr_qty_amt_token_is_split_not_merged(self):
+        self.assertEqual(
+            _saleable_expand_metric_token("161.002881734"),
+            ["161.00", "2881734"],
+        )
+        # After unglue the row has 8 metric cells again (qty|amt|…); Amt stays
+        # out of opening_qty even when OCR dropped the amount decimal.
+        matched = _saleable_match_row(
+            "DIABECON DS TAB|60TAB|161.002881734|—|—|67.00|11994.34|94.00|16823.00",
+            amt_pairs=True,
+        )
+        self.assertIsNotNone(matched)
+        self.assertEqual(matched["opn"], "161.00")
+        self.assertEqual(matched["opn_amt"], "2881734")
+        self.assertEqual(matched["issue"], "67.00")
+        self.assertEqual(matched["bal"], "94.00")
+        # Incomplete amt-pair rows must not fall back to age-bucket mapping.
+        self.assertIsNone(
+            _saleable_match_row(
+                "DIABECON DS TAB|60TAB|161.00|2881734|—|67.00",
+                amt_pairs=True,
+            )
+        )
+
+    def test_image_ocr_does_not_lock_shifted_sparse_rows(self):
+        bad = {
+            "line_items": [
+                {
+                    "product_name": "DIABECON DS TAB",
+                    "opening_qty": 161.002881734,
+                    "sales_qty": 67.0,
+                    "closing_qty": 16823.0,
+                }
+            ]
+            * 9,
+            "totals": {"extra": {"layout": "saleable_opn_rec_issue_bal_amt"}},
+        }
+        ocr = (
+            "Saleable Stock Report\nParticular Packing Opn Opn Rec Rec Issue Issue Bal Bal\n"
+            "Amt(Q+F)\n" + "\n".join(f"PRODUCT{i} TAB 60TAB 1.00" for i in range(30))
+            + "\nCompany Total 10049.00 4545.00\n"
+        )
+        self.assertFalse(_saleable_image_ocr_usable(bad, ocr))
+
+    def test_header_resolver_maps_rec_issue_amt_pairs(self):
+        """Bare Rec|Rec / Issue|Issue and lone Amt(Q+F) must be qty|value."""
+        from services.stock_header_resolver import resolve_columns
+
+        def _cols(texts):
+            cells = [
+                {"text": t, "col_index": i, "x_center": (i + 0.5) / len(texts)}
+                for i, t in enumerate(texts)
+            ]
+            return resolve_columns(cells)["columns"]
+
+        bare = _cols(
+            [
+                "Particular",
+                "Packing",
+                "Opn",
+                "Opn",
+                "Rec",
+                "Rec",
+                "Issue",
+                "Issue",
+                "Bal",
+                "Bal",
+            ]
+        )
+        self.assertEqual(
+            [c["canonical"] for c in bare],
+            [
+                "product_name",
+                "pack",
+                "opening_qty",
+                "opening_value",
+                "purchase_qty",
+                "purchase_value",
+                "sales_qty",
+                "sales_value",
+                "closing_qty",
+                "closing_value",
+            ],
+        )
+        amt = _cols(
+            [
+                "Particular",
+                "Packing",
+                "Opn",
+                "Amt(Q+F)",
+                "Rec",
+                "Amt(Q+F)",
+                "Issue",
+                "Amt(Q+F)",
+                "Bal",
+                "Amt(Q+F)",
+            ]
+        )
+        self.assertEqual(
+            [c["canonical"] for c in amt],
+            [
+                "product_name",
+                "pack",
+                "opening_qty",
+                "opening_value",
+                "purchase_qty",
+                "purchase_value",
+                "sales_qty",
+                "sales_value",
+                "closing_qty",
+                "closing_value",
+            ],
+        )
+
+
+@unittest.skipUnless(HARYANA_PHOTO.is_file(), "missing Haryana Saleable photo fixture")
+class TestSaleableHaryanaPhotoOptional(unittest.TestCase):
+    """Live photo check — skipped when the Downloads fixture is absent."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.result = extract_sales_statement(
+            HARYANA_PHOTO.read_bytes(), HARYANA_PHOTO.name
+        )
+        cls.extra = (cls.result.get("totals") or {}).get("extra") or {}
+        cls.items = cls.result.get("line_items") or []
+
+    def test_extracts_all_products_and_printed_totals(self):
+        self.assertGreaterEqual(len(self.items), 35)
+        opening = float(
+            self.extra.get("opening_qty")
+            or self.result["totals"].get("opening_qty")
+            or 0
+        )
+        receipts = float(
+            self.extra.get("receipts_qty")
+            or self.result["totals"].get("receipts_qty")
+            or 0
+        )
+        sales = float(
+            self.extra.get("sales_qty") or self.result["totals"].get("sales_qty") or 0
+        )
+        closing = float(
+            self.extra.get("closing_qty")
+            or self.result["totals"].get("closing_qty")
+            or 0
+        )
+        self.assertAlmostEqual(opening, 10049.0, delta=1.0)
+        self.assertAlmostEqual(receipts, 320.0, delta=1.0)
+        self.assertAlmostEqual(sales, 4545.0, delta=1.0)
+        self.assertAlmostEqual(closing, 5824.0, delta=1.0)
+        self.assertAlmostEqual(opening + receipts - sales, closing, delta=1.0)
+        sales_value = float(
+            self.extra.get("printed_sales_value")
+            or self.result["totals"].get("sales_value")
+            or 0
+        )
+        closing_value = float(
+            self.extra.get("printed_closing_value")
+            or self.result["totals"].get("closing_value")
+            or 0
+        )
+        self.assertAlmostEqual(sales_value, 637525.49, delta=1.0)
+        self.assertAlmostEqual(closing_value, 849427.35, delta=1.0)
 
 
 RAD7B368 = Path("/var/www/html/splitextract/rad7B368.pdf")
