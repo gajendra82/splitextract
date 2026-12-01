@@ -8,6 +8,7 @@ defer VISION_TABLE past portrait-noise.
 from __future__ import annotations
 
 import io
+import os
 import unittest
 from unittest.mock import patch
 
@@ -16,6 +17,7 @@ from PIL import Image
 from services.sales_statement_extractor import (
     _peek_suggests_ssa_qty_value,
     _repair_ssa_analysis_item_from_physical_cells,
+    _ssa_collapse_split_others_before_closing,
     _ssa_dump_items_look_like_purchase_qty_misfile,
     _ssa_dump_result_looks_like_purchase_qty_misfile,
     _ssa_fix_spurious_zero_total_shift,
@@ -241,6 +243,215 @@ class SsaPurchaseQtyPhysicalRemap(unittest.TestCase):
         self.assertEqual(item["sales_qty"], 621.0)
         self.assertEqual(item["closing_qty"], 44.0)
         self.assertEqual(item.get("packing"), "200,ML")
+
+    def test_collapse_split_others_before_closing(self):
+        """Vision splits REPL./OTHERS → extra 0 before CLOSING (BONNISAN-style)."""
+        raw = ["53", "168", "0", "0", "221", "157", "0", "0", "0", "64", "57.10"]
+        fixed, changed = _ssa_collapse_split_others_before_closing(raw)
+        self.assertTrue(changed)
+        self.assertEqual(
+            fixed, ["53", "168", "0", "0", "221", "157", "0", "0", "64", "57.10"]
+        )
+        # Balanced 9-slot bodies must not drop a real closing zero path.
+        ok, changed_ok = _ssa_collapse_split_others_before_closing(
+            ["12", "2100", "0", "0", "2112", "2026", "0", "0", "86", "97.94"]
+        )
+        self.assertFalse(changed_ok)
+        self.assertEqual(
+            ok, ["12", "2100", "0", "0", "2112", "2026", "0", "0", "86", "97.94"]
+        )
+
+    def test_physical_remap_collapses_others_restores_sales(self):
+        """Header-split SALE/TOTAL/STOCK left sales=0; physical has SALES at slot 6."""
+        item = {
+            "product_name": "BONNISAN SY.",
+            "opening_qty": 53.0,
+            "receipts_qty": 168.0,
+            "sales_qty": 0.0,
+            "closing_qty": 168.0,
+            "extra": {
+                "vision_column_headers": [
+                    "ITEM DESCRIPTION",
+                    "OPENING",
+                    "PURCHASES",
+                    "SALE",
+                    "REPL./",
+                    "OTHERS",
+                    "TOTAL",
+                    "STOCK",
+                    "SALES",
+                    "PURCHASE",
+                    "REPL./",
+                    "OTHERS",
+                    "CLOSING",
+                    "STOCK",
+                    "RATE M. EXP",
+                ],
+                "physical_cells": {
+                    "0": "BONNISAN SY.",
+                    "1": "53",
+                    "2": "168",
+                    "3": "0",
+                    "4": "0",
+                    "5": "221",
+                    "6": "157",
+                    "7": "0",
+                    "8": "0",
+                    "9": "0",
+                    "10": "64",
+                    "11": "57.10",
+                    "12": "2/29",
+                },
+            },
+        }
+        self.assertTrue(_repair_ssa_analysis_item_from_physical_cells(item))
+        self.assertEqual(item["opening_qty"], 53.0)
+        self.assertEqual(item["receipts_qty"], 168.0)
+        self.assertEqual(item["sales_qty"], 157.0)
+        self.assertEqual(item["closing_qty"], 64.0)
+        self.assertTrue(item["extra"].get("ssa_physical_remap_others_collapsed"))
+
+
+class SsaPurchaseQtySaleReturnHeader(unittest.TestCase):
+    def test_bare_sale_before_repl_becomes_sale_return(self):
+        from services.stock_vision_table import _repair_ssa_sale_return_before_repl
+
+        columns = [
+            {"col_index": 0, "header_text": "ITEM DESCRIPTION", "canonical": "product_name"},
+            {"col_index": 1, "header_text": "OPENING", "canonical": "opening_qty"},
+            {"col_index": 2, "header_text": "PURCHASES", "canonical": "purchase_qty"},
+            {"col_index": 3, "header_text": "SALE", "canonical": "sales_qty"},
+            {"col_index": 4, "header_text": "REPL./", "canonical": "ignore"},
+            {"col_index": 5, "header_text": "OTHERS", "canonical": "ignore"},
+            {"col_index": 6, "header_text": "TOTAL", "canonical": "total_qty"},
+            {"col_index": 7, "header_text": "STOCK", "canonical": "ignore"},
+            {"col_index": 8, "header_text": "SALES", "canonical": "sales_qty"},
+            {"col_index": 9, "header_text": "CLOSING", "canonical": "closing_qty"},
+        ]
+        errors: list = []
+        with patch.dict(os.environ, {"STOCK_VISION_SSA_PACK_SHIFT_GUARD": "true"}):
+            out = _repair_ssa_sale_return_before_repl(columns, errors)
+        self.assertEqual(out[3]["canonical"], "sales_return_qty")
+        self.assertEqual(out[8]["canonical"], "sales_qty")
+        self.assertIn("SSA_SALE_RETURN_BEFORE_REPL", errors)
+
+
+class SsaPurchaseValueInRsFooter(unittest.TestCase):
+    def test_value_in_rs_physical_does_not_steal_opening_as_sales(self):
+        """Split headers parked SALES→total / CLOSING→sales; opening became SV."""
+        from services.stock_vision_table import _remap_total_values_money_parked_in_qty
+
+        row = {
+            "product_name": "Value in Rs.",
+            "opening_qty": 374424.0,
+            "receipts_qty": 502435.0,
+            "sales_qty": 346588.0,
+            "closing_qty": 0.0,
+            "sales_value": None,
+            "extra": {
+                "physical_cells": {
+                    "0": "Value in Rs.",
+                    "1": "374424",
+                    "2": "502435",
+                    "3": "2486",
+                    "4": "0",
+                    "5": "879345",
+                    "6": "551622",
+                    "7": "0",
+                    "8": "346588",
+                }
+            },
+        }
+        _remap_total_values_money_parked_in_qty(row)
+        self.assertEqual(row.get("opening_value"), 374424.0)
+        self.assertEqual(row.get("sales_value"), 551622.0)
+        self.assertEqual(row.get("closing_value"), 346588.0)
+        self.assertIsNone(row.get("opening_qty"))
+        self.assertIsNone(row.get("sales_qty"))
+        self.assertTrue(row["extra"].get("ssa_purchase_value_footer_physical"))
+
+    def test_total_quantity_physical_restores_sales_not_closing(self):
+        from services.stock_vision_table import _remap_total_values_money_parked_in_qty
+
+        row = {
+            "product_name": "Total Quantity",
+            "opening_qty": 2402.0,
+            "receipts_qty": 3369.0,
+            "sales_qty": 2311.0,  # closing stolen into sales
+            "closing_qty": 0.0,
+            "extra": {
+                "physical_cells": {
+                    "0": "Total Quantity",
+                    "1": "2402",
+                    "2": "3369",
+                    "3": "13",
+                    "4": "0",
+                    "5": "5784",
+                    "6": "3473",
+                    "7": "0",
+                    "8": "2311",
+                }
+            },
+        }
+        _remap_total_values_money_parked_in_qty(row)
+        self.assertEqual(row.get("sales_qty"), 3473.0)
+        self.assertEqual(row.get("closing_qty"), 2311.0)
+        self.assertEqual(row.get("opening_qty"), 2402.0)
+
+    def test_rate_slot_skips_multicol_value_in_rs_opening(self):
+        from services.stock_vision_table import _remap_items_or_total_value_rate_slot_money
+
+        row = {
+            "product_name": "Value in Rs.",
+            "opening_qty": 374424.0,
+            "receipts_qty": 502435.0,
+            "sales_value": None,
+            "extra": {},
+        }
+        self.assertFalse(_remap_items_or_total_value_rate_slot_money(row))
+        self.assertIsNone(row.get("sales_value"))
+        self.assertEqual(row.get("opening_qty"), 374424.0)
+
+    def test_footer_apply_overwrites_line_sum_with_value_in_rs(self):
+        from services.stock_native_resolver import apply_universal_stock_footer_financials
+        from services.stock_vision_table import _remap_total_values_money_parked_in_qty
+
+        value_row = {
+            "product_name": "Value in Rs.",
+            "opening_qty": 374424.0,
+            "receipts_qty": 502435.0,
+            "sales_qty": 346588.0,
+            "closing_qty": 0.0,
+            "extra": {
+                "physical_cells": {
+                    "0": "Value in Rs.",
+                    "1": "374424",
+                    "2": "502435",
+                    "3": "2486",
+                    "4": "0",
+                    "5": "879345",
+                    "6": "551622",
+                    "7": "0",
+                    "8": "346588",
+                }
+            },
+        }
+        _remap_total_values_money_parked_in_qty(value_row)
+        result = {
+            "line_items": [{"product_name": "X", "sales_qty": 10.0, "sales_value": 0.0}],
+            "totals": {
+                "sales_value": 1821.0,
+                "extra": {
+                    "extraction_method": "vision_table",
+                    "sales_value_source": "line_item_sum",
+                    "vision_table_total_rows": [value_row],
+                },
+            },
+        }
+        apply_universal_stock_footer_financials(result)
+        self.assertEqual(result["totals"].get("sales_value"), 551622.0)
+        self.assertEqual(result["totals"].get("opening_value"), 374424.0)
+        self.assertEqual(result["totals"].get("closing_value"), 346588.0)
 
 
 class SsaPurchaseQtyGridVtRescue(unittest.TestCase):

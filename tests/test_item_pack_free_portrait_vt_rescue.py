@@ -97,7 +97,9 @@ class ItemPackFreePortraitVtRescueTests(unittest.TestCase):
         ):
             result = sse._parse_image(data, "54.jpg", ".jpg")
 
-        self.assertEqual(lstsl_calls, [])
+        # Empty-OCR SSA miss still probes LstSL once; when that returns None we
+        # defer to VISION_TABLE (FREE/P.RETURN) past portrait-noise.
+        self.assertEqual(lstsl_calls, [1])
         items = result.get("line_items") or []
         self.assertEqual(len(items), 1)
         self.assertEqual(items[0]["sales_qty"], 11.0)

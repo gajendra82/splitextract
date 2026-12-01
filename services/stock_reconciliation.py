@@ -303,6 +303,9 @@ def _other_out_qty(item: Dict[str, Any], *, include_br_trf: bool = True) -> floa
     for key in ("stock_tf_qty", "pr_qty", "repl_other_out"):
         if extra.get(key) is not None:
             other += _f(extra.get(key))
+    # MediVision Op/Purc/Sale/WSale: WSale is a separate outward (not LMS).
+    if extra.get("wholesale_qty") is not None and extra.get("wholesale_qty") != "":
+        other += _f(extra.get("wholesale_qty"))
     # PharmAssist ADJ. / stock_adj is a printed outward adjustment (not rewrite).
     adj = None
     if extra.get("adj_qty") is not None:
@@ -1995,40 +1998,54 @@ def apply_stock_reconciliation(
             ) and not _himalaya_qty_issue_footer:
                 # Printed qty stays in the qty columns. A different printed
                 # money total stays on sales_value / closing_value.
-                try:
-                    _sv_keep = (
-                        float(totals["sales_value"])
-                        if totals.get("sales_value") not in (None, "")
-                        else None
-                    )
-                except (TypeError, ValueError):
-                    _sv_keep = None
-                try:
-                    _cv_keep = (
-                        float(totals["closing_value"])
-                        if totals.get("closing_value") not in (None, "")
-                        else None
-                    )
-                except (TypeError, ValueError):
-                    _cv_keep = None
-                if (
-                    _sv_keep is not None
-                    and footer_sales_f is not None
-                    and abs(_sv_keep - footer_sales_f) < 0.51
-                ):
-                    totals["sales_value"] = None
-                    extra_t["line_sales_value_sum"] = None
-                if (
-                    _cv_keep is not None
-                    and footer_closing_f is not None
-                    and abs(_cv_keep - footer_closing_f) < 0.51
-                ):
-                    totals["closing_value"] = None
-                    extra_t["line_closing_value_sum"] = None
+                # LMS/NEAREXP money footers already hold Sales/Closing value —
+                # never clear them just because qty_only is set.
+                if str(extra_t.get("total_row_source") or "") in {
+                    "lms_nearexp_money_footer",
+                    "medivision_totals_footer",
+                } or extra_t.get("lms_value") is not None:
+                    pass
+                else:
+                    try:
+                        _sv_keep = (
+                            float(totals["sales_value"])
+                            if totals.get("sales_value") not in (None, "")
+                            else None
+                        )
+                    except (TypeError, ValueError):
+                        _sv_keep = None
+                    try:
+                        _cv_keep = (
+                            float(totals["closing_value"])
+                            if totals.get("closing_value") not in (None, "")
+                            else None
+                        )
+                    except (TypeError, ValueError):
+                        _cv_keep = None
+                    if (
+                        _sv_keep is not None
+                        and footer_sales_f is not None
+                        and abs(_sv_keep - footer_sales_f) < 0.51
+                    ):
+                        totals["sales_value"] = None
+                        extra_t["line_sales_value_sum"] = None
+                    if (
+                        _cv_keep is not None
+                        and footer_closing_f is not None
+                        and abs(_cv_keep - footer_closing_f) < 0.51
+                    ):
+                        totals["closing_value"] = None
+                        extra_t["line_closing_value_sum"] = None
             elif extra_t.get("qty_only") or extra_t.get("no_sales_value"):
                 # Himalaya / qty-only with money absent: keep qty columns only.
-                totals["sales_value"] = None
-                totals["closing_value"] = None
+                if str(extra_t.get("total_row_source") or "") in {
+                    "lms_nearexp_money_footer",
+                    "medivision_totals_footer",
+                } or extra_t.get("lms_value") is not None:
+                    pass
+                else:
+                    totals["sales_value"] = None
+                    totals["closing_value"] = None
 
         else:
             # No printed ISSUE footer — diagnostic line sums only on extra.

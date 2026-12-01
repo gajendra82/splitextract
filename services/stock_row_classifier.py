@@ -91,6 +91,8 @@ FIELD_ALIASES: Dict[str, Tuple[str, ...]] = {
         # PharmAssist ADJ. column (printed outward adjustment).
         "adj_qty",
         "stock_adj_qty",
+        # MediVision Sale/WSale: WSale depletes stock with Sale.
+        "wholesale_qty",
     ),
     "sales_return": (
         "sales_return_qty",
@@ -323,7 +325,9 @@ _PRINTED_CLOSING_KINDS = frozenset(
         "medica_opstk",
         "medica_opstk_columns",
         "medivision_op_purc_nm60d",
+        "medivision_op_purc_sep_aug_sa_val",
         "medivision_op_val_sr_nm60d",
+        "stock_statement_purchase_free_shortage",
         "summary_rtl",
         "batchwise",
         "stock_valuation",

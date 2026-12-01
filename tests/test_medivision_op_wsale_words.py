@@ -8,8 +8,10 @@ from unittest.mock import MagicMock
 from services.sales_statement_extractor import (
     _is_medivision_op_wsale_header,
     _medivision_op_wsale_collect_header_words,
+    _medivision_op_wsale_field_for_x,
     _medivision_op_wsale_header_anchors,
     _parse_medivision_op_wsale_words,
+    _repair_medivision_op_wsale_sales,
 )
 
 
@@ -308,6 +310,57 @@ class MedivisionOpWsaleWordsTests(unittest.TestCase):
             (result.get("totals") or {}).get("extra", {}).get("extraction_method"),
             "medivision_op_wsale_words",
         )
+
+    def test_right_aligned_digits_stay_under_wsale_and_sep(self):
+        """Right-biased bands: WSale digit past 50% midpoint stays WSale."""
+        anchors = {
+            "sales_qty": 324.1,
+            "wholesale_qty": 354.7,
+            "september_sale_qty": 396.2,
+            "august_sale_qty": 447.1,
+            "sales_value": 512.0,
+        }
+        # SERPINA-style WSale at 376.7 (past 50% mid 375.45, before 70% 383.75).
+        self.assertEqual(
+            _medivision_op_wsale_field_for_x(376.7, anchors), "wholesale_qty"
+        )
+        # Sep digit past 50% mid into Aug zone.
+        self.assertEqual(
+            _medivision_op_wsale_field_for_x(423.2, anchors), "september_sale_qty"
+        )
+        self.assertEqual(
+            _medivision_op_wsale_field_for_x(473.1, anchors), "august_sale_qty"
+        )
+
+    def test_repair_keeps_sale_when_sale_plus_wsale_closes(self):
+        item = {
+            "opening_qty": 57.0,
+            "receipts_qty": 0.0,
+            "sales_qty": 1.0,
+            "closing_qty": 46.0,
+            "extra": {
+                "wholesale_qty": 10.0,
+                "august_sale_qty": 11.0,
+                "layout": "medivision_op_wsale",
+            },
+        }
+        _repair_medivision_op_wsale_sales(item)
+        self.assertEqual(item["sales_qty"], 1.0)
+
+    def test_repair_keeps_zero_sale_when_wsale_closes(self):
+        item = {
+            "opening_qty": 71.0,
+            "receipts_qty": 0.0,
+            "sales_qty": 0.0,
+            "closing_qty": 55.0,
+            "extra": {
+                "wholesale_qty": 16.0,
+                "august_sale_qty": 20.0,
+                "layout": "medivision_op_wsale",
+            },
+        }
+        _repair_medivision_op_wsale_sales(item)
+        self.assertEqual(item["sales_qty"], 0.0)
 
 
 if __name__ == "__main__":
