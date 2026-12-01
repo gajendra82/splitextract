@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from services.sales_statement_extractor import (
+    _apply_opbal_value_in_thousands_footer,
     _assign_opbal_rec_sales_excess_row,
     _is_opbal_rec_sales_excess_text,
     _looks_like_zandra_stock_sale_text,
@@ -15,6 +16,7 @@ from services.sales_statement_extractor import (
     _parse_opbal_rec_sales_excess_ocr_line,
     _parse_opbal_rec_sales_excess_ocr_text,
     _parse_opbal_rec_sales_excess_words_pages,
+    _parse_opbal_value_in_thousands_footer,
 )
 
 
@@ -202,6 +204,111 @@ class TestOpbalRecSalesExcessPages(unittest.TestCase):
             self.assertIsNone(
                 _parse_opbal_rec_sales_excess_words_pages(pages, "sau.pdf")
             )
+
+
+class TestOpbalValueInThousandsFooter(unittest.TestCase):
+    """E.& O.E. VALUE in 1,000s — statement money on qty-only OPBAL grids."""
+
+    def test_parse_for_mn_sales_peels_nr_exp(self):
+        # OPBAL REC AVG LST FOR TOTAL EXCESS Nr.EXP
+        # 39.1+20.7-25.3 = 34.5 → FOR=sales, TOTAL=closing (×1000)
+        blob = (
+            "E.& O.E. VALUE in 1,000s "
+            "39.1 20.7 87.7 218.0 25.3 34.5 8.4 0"
+        )
+        found = _parse_opbal_value_in_thousands_footer(blob)
+        self.assertIsNotNone(found)
+        self.assertEqual(found["opening_value"], 39100.0)
+        self.assertEqual(found["purchase_value"], 20700.0)
+        self.assertEqual(found["sales_value"], 25300.0)
+        self.assertEqual(found["closing_value"], 34500.0)
+        self.assertEqual(found["map_tag"], "for_total")
+
+    def test_apply_fills_totals_and_flags(self):
+        result = {
+            "totals": {"sales_value": None, "closing_value": None, "extra": {"qty_only": True}},
+            "line_items": [],
+        }
+        out = _apply_opbal_value_in_thousands_footer(
+            result,
+            "E.& O.E. VALUE in 1,000s 39.1 20.7 87.7 218.0 25.3 34.5 8.4 0",
+        )
+        self.assertEqual(out["totals"]["sales_value"], 25300.0)
+        self.assertEqual(out["totals"]["closing_value"], 34500.0)
+        extra = out["totals"]["extra"]
+        self.assertTrue(extra.get("has_printed_sales_value"))
+        self.assertEqual(
+            extra.get("total_row_source"), "opbal_value_in_thousands_footer"
+        )
+        self.assertNotIn("no_sales_value", extra)
+        self.assertEqual(extra.get("line_sales_value_sum"), 25300.0)
+
+    def test_pages_apply_value_footer_from_words_row(self):
+        # Fitz text order scrambles VALUE digits; words x-order is authoritative.
+        text = SAU_TEXT + "\nVALUE in 1,000s\n39.1\n20.7\n25.3\n87.7\n218.0\n8.4\n0\n"
+        words = [
+            _w(12, 22, "STOCK"),
+            _w(50, 22, "&"),
+            _w(60, 22, "SALES"),
+            _w(95, 22, "STATEMENT"),
+            _w(12, 55, "PRODUCT"),
+            _w(59, 55, "NAME"),
+            _w(177, 55, "PACKING"),
+            _w(235, 55, "OPBAL"),
+            _w(286, 55, "REC."),
+            _w(328, 67, "AVG."),
+            _w(359, 67, "LST"),
+            _w(377, 67, "MN"),
+            _w(401, 67, "FOR"),
+            _w(423, 67, "MN"),
+            _w(449, 67, "TOTAL"),
+            _w(484, 67, "EXCESS"),
+            _w(527, 67, "Nr."),
+            _w(542, 67, "EXP."),
+        ]
+        y = 100
+        for name, pack, nums in (
+            ("ARJUNA TAB", "60TAB", (0, 0, 2, 0, 0, 0)),
+            ("CYSTONE SYRUP", "200ML", (2, 0, 8, 6, 2, 0)),
+            ("SEPTILIN TAB", "60S", (55, 0, 23, 21, 45, 10)),
+        ):
+            parts = name.split()
+            x = 12.0
+            for p in parts:
+                words.append(_w(x, y, p))
+                x += 40
+            words.append(_w(177, y, pack))
+            for cx, n in zip((260, 302, 344, 386, 431, 473), nums):
+                words.append(_w(cx, y, str(n)))
+            y += 16
+        # VALUE row — x-ordered like the live Metro PDF (incl. TOTAL 34.5).
+        vy = y + 20
+        words.extend(
+            [
+                _w(12, vy, "E.&"),
+                _w(29, vy, "O.E."),
+                _w(117, vy, "VALUE"),
+                _w(149, vy, "in"),
+                _w(159, vy, "1,000s"),
+                _w(248, vy, "39.1"),
+                _w(290, vy, "20.7"),
+                _w(332, vy, "87.7"),
+                _w(368, vy, "218.0"),
+                _w(419, vy, "25.3"),
+                _w(461, vy, "34.5"),
+                _w(508, vy, "8.4"),
+                _w(550, vy, "0"),
+            ]
+        )
+        result = _parse_opbal_rec_sales_excess_words_pages(
+            [{"text": text, "words": words}], "metro.pdf"
+        )
+        self.assertIsNotNone(result)
+        self.assertEqual(result["totals"]["sales_value"], 25300.0)
+        self.assertEqual(result["totals"]["closing_value"], 34500.0)
+        # Line items stay qty-only (no per-SKU Sale Val column).
+        for item in result["line_items"]:
+            self.assertIn(item.get("sales_value"), (None, 0, 0.0))
 
 
 class TestOpbalSalesStockIdentity(unittest.TestCase):

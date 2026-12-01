@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import io
+import os
 import unittest
 from unittest.mock import patch
 
 from services.sales_statement_extractor import (
+    _medica_red_header_plausible,
     _medica_result_looks_usable,
     _ssa_dump_portrait_noise_candidate,
+    _ssa_dump_result_looks_like_oric_qty_value,
+    _ssa_dump_result_missing_sale_value,
 )
 
 
@@ -28,6 +33,20 @@ def _row(
         "closing_qty": closing,
         "closing_value": closing * 100.0,
     }
+
+
+def _orange_header_jpeg_bytes() -> bytes:
+    """Wide orange Excel header band over white body (OPSTK|SALE VAL family)."""
+    from PIL import Image
+
+    img = Image.new("RGB", (400, 300), "white")
+    # Orange table header spanning most of the width.
+    for y in range(40, 58):
+        for x in range(20, 380):
+            img.putpixel((x, y), (220, 120, 40))
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=90)
+    return buf.getvalue()
 
 
 class TestMedicaSaleValUsable(unittest.TestCase):
@@ -66,6 +85,81 @@ class TestMedicaSaleValUsable(unittest.TestCase):
             self.assertFalse(
                 _ssa_dump_portrait_noise_candidate(b"fake-jpeg-bytes", "")
             )
+
+    def test_orange_excel_header_band_is_plausible(self):
+        self.assertTrue(_medica_red_header_plausible(_orange_header_jpeg_bytes()))
+
+    def test_ssa_dump_missing_sale_value_rejects_oric_lock(self):
+        items = [
+            {
+                "sales_qty": 7,
+                "sales_value": 0,
+                "closing_value": 0,
+                "extra": {"opening_value": 1554},
+            },
+            {
+                "sales_qty": 31,
+                "sales_value": 0,
+                "closing_value": 0,
+                "extra": {"opening_value": 149},
+            },
+            {
+                "sales_qty": 5,
+                "sales_value": 0,
+                "closing_value": 0,
+                "extra": {"opening_value": 1834},
+            },
+            {
+                "sales_qty": 2,
+                "sales_value": 0,
+                "closing_value": 0,
+                "extra": {"opening_value": 100},
+            },
+            {
+                "sales_qty": 33,
+                "sales_value": 0,
+                "closing_value": 0,
+                "extra": {"opening_value": 5745},
+            },
+            {
+                "sales_qty": 18,
+                "sales_value": 0,
+                "closing_value": 0,
+                "extra": {"opening_value": 200},
+            },
+        ]
+        result = {"line_items": items}
+        self.assertTrue(_ssa_dump_result_missing_sale_value(result))
+        self.assertFalse(_ssa_dump_result_looks_like_oric_qty_value(result))
+
+
+@unittest.skipUnless(
+    os.getenv("STOCK_TEST_ALLOW_LIVE_GEMINI", "").strip().lower()
+    in {"1", "true", "yes", "on"},
+    "live Gemini gated",
+)
+class TestMedicaOrangeHeaderLive(unittest.TestCase):
+    def test_seven_hills_sale_val_when_present(self):
+        path = os.getenv("STOCK_TEST_ORANGE_OPSTK_JPG", "").strip()
+        if not path or not os.path.isfile(path):
+            self.skipTest("STOCK_TEST_ORANGE_OPSTK_JPG not set")
+        from services.sales_statement_extractor import extract_sales_statement
+
+        with open(path, "rb") as fh:
+            result = extract_sales_statement(fh.read(), os.path.basename(path))
+        items = result.get("line_items") or []
+        self.assertGreaterEqual(len(items), 5)
+        sale_val_rows = sum(
+            1 for i in items if abs(float(i.get("sales_value") or 0)) > 0.05
+        )
+        self.assertGreaterEqual(sale_val_rows, 5)
+        by_name = {str(i.get("product_name") or ""): i for i in items}
+        aact = by_name.get("AACTARIL SOAP") or next(
+            (i for i in items if "AACTARIL" in str(i.get("product_name") or "").upper()),
+            None,
+        )
+        if aact is not None:
+            self.assertAlmostEqual(float(aact.get("sales_value") or 0), 544.0, delta=2.0)
 
 
 if __name__ == "__main__":

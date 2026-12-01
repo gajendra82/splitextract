@@ -2384,6 +2384,34 @@ def _headers_are_bare_qty_value_oric(columns: Sequence[Dict[str, Any]]) -> bool:
     return bare_qty >= 3 and bare_val >= 3 and movement < 2
 
 
+def _headers_look_like_pharmassist_op_pur_bal(
+    columns: Sequence[Dict[str, Any]],
+) -> bool:
+    """PharmAssist Stock and Sale: Op.|Pur|Sale|Bal.|BVal|SVal.
+
+    Sep/Aug are prior months. SP/SS resolve to free in/out, and that free
+    column must not force cell_layout qty|value pairing. Pairing parks BVal
+    under sales_qty and leaves Bal, BVal, and SVal ignored.
+    """
+    compacts = set()
+    for col in columns or []:
+        if not isinstance(col, dict):
+            continue
+        compact = re.sub(
+            r"[\s.]+", "", normalize_header(col.get("header_text") or "")
+        )
+        if compact:
+            compacts.add(compact)
+    return bool(
+        "op" in compacts
+        and "pur" in compacts
+        and "sale" in compacts
+        and "bal" in compacts
+        and "bval" in compacts
+        and "sval" in compacts
+    )
+
+
 def _apply_cell_layout_qty_value_repair(
     columns: List[Dict[str, Any]],
     rows: Sequence[Dict[str, Any]],
@@ -2415,6 +2443,13 @@ def _apply_cell_layout_qty_value_repair(
         logger.info(
             "VISION_TABLE cell_layout_qty_value_repair skipped "
             "reason=medica_opstk_sale_val"
+        )
+        return columns
+    # PharmAssist Op.|Pur|Sale|Bal.|BVal|SVal. SP free-in must not remap BVal.
+    if _headers_look_like_pharmassist_op_pur_bal(columns):
+        logger.info(
+            "VISION_TABLE cell_layout_qty_value_repair skipped "
+            "reason=pharmassist_op_pur_bal_bval"
         )
         return columns
     # Group Wise Sales Free/Ret columns: free_in_qty would otherwise force a
@@ -2792,7 +2827,15 @@ def build_table_prompt() -> str:
         "is_total_row=true or omit them. A division banner such as "
         "'HIMALAYA (ZENITH)' above the first SKU must not carry that SKU's "
         "pack or quantity cells — put pack/qty on the product row itself "
-        "(e.g. ARJUNA TAB keeps 60S/64/10/53). Emit every real product row, "
+        "(e.g. ARJUNA TAB keeps 60S/64/10/53). On Stock And Sales barcode "
+        "grids (Barcode|Name|Pack|Opening|Purchase|Sale|Closing|Pur Value|"
+        "Sale Value|Closing Value), therapeutic/form section headers such as "
+        "ANTIOXIDANTS, BONES & JOINTS, BRAIN, CAPSULES, CREAM, EYE DROPS are "
+        "not products — omit them or set is_total_row=true. Rows labeled "
+        "'Total Value (...)' / 'Total Value (-)' are statement totals — set "
+        "is_total_row=true and copy Sale Value / Closing Value into totals, "
+        "never as product_name. Sale Value is sales_value (money); never leave "
+        "it null when that cell is printed. Emit every real product row, "
         "including rows whose qty cells are all dashes."
     )
 
@@ -14108,6 +14151,73 @@ def _peel_pack_rate_total_absorbed_into_last_sku(
     return out, total_item
 
 
+def _is_stock_and_sales_category_section_banner(item: Dict[str, Any]) -> bool:
+    """Therapeutic/form section headers on Barcode|…|Sale Value grids.
+
+    Stock And Sales prints grey banners such as ANTIOXIDANTS, BONES & JOINTS,
+    CAPSULES, EYE DROPS with no barcode/pack/qty — never product rows. Does not
+    claim SKUs that carry a barcode, pack, or non-zero movement.
+    """
+    if not isinstance(item, dict):
+        return False
+    name = str(item.get("product_name") or "").strip()
+    if not name or len(name) > 48:
+        return False
+    if _is_vision_total_row_name(name):
+        return False
+    # SKUs that merely start with TOTAL (TOTAL CARE) are products, not footers.
+    if re.match(r"(?i)^\s*total\b", name):
+        return False
+    extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+    hdrs = extra.get("vision_column_headers") if isinstance(extra, dict) else None
+    hdr_blob = " ".join(str(h or "") for h in (hdrs or [])).lower()
+    # Prefer barcode Sale Value chrome; also allow when headers absent but the
+    # row itself has no barcode/pack (caller still gates on zero movement).
+    if hdr_blob and not (
+        ("barcode" in hdr_blob or "bar code" in hdr_blob)
+        and ("sale value" in hdr_blob or "sales value" in hdr_blob)
+    ):
+        return False
+    pack = str(item.get("packing") or "").strip()
+    if pack:
+        return False
+    code = str(
+        item.get("product_code") or item.get("barcode") or ""
+    ).strip()
+    if code and re.search(r"\d", code):
+        return False
+    phys = extra.get("physical_cells") if isinstance(extra, dict) else None
+    if isinstance(phys, dict):
+        c0 = str(phys.get("0") or phys.get(0) or "").strip()
+        if c0 and re.fullmatch(r"\d{3,}", c0.replace(" ", "")):
+            return False
+    for key in ("opening_qty", "receipts_qty", "sales_qty", "closing_qty"):
+        val = item.get(key)
+        if val not in (None, "", 0, 0.0):
+            return False
+    # Form / pack-class section titles.
+    if re.fullmatch(
+        r"(?i)\s*(?:capsules?|tablets?|creams?|gels?|syrups?|oils?|"
+        r"ointments?|eye\s*drops?|drops?)\s*",
+        name,
+    ):
+        return True
+    # Therapeutic category banners: ANTIOXIDANTS, BONES & JOINTS, DIABETES CARE.
+    if re.search(r"\d", name):
+        return False
+    if _SOLID_FORM_NAME.search(name) or _LIQUID_FORM_NAME.search(name):
+        return False
+    if re.search(r"(?i)\b(?:hima|confido|septilin|rumalaya|diabecon)\b", name):
+        return False
+    letters = re.sub(r"[^A-Za-z]", "", name)
+    if len(letters) < 4:
+        return False
+    # All-caps (or nearly) section labels — not mixed-case product titles.
+    if letters != letters.upper():
+        return False
+    return bool(re.fullmatch(r"[A-Z][A-Z &/\-]{2,46}", name.upper()))
+
+
 def _is_non_product_vision_row(item: Dict[str, Any]) -> bool:
     """True for letterhead/address/period/section-banner rows, not products."""
     if not isinstance(item, dict):
@@ -14120,6 +14230,12 @@ def _is_non_product_vision_row(item: Dict[str, Any]) -> bool:
     if _is_lstsl_footer_label_name(name):
         return True
     if _is_vision_total_row_name(name):
+        return True
+    if _is_stock_and_sales_category_section_banner(item):
+        logger.info(
+            "VISION_TABLE CATEGORY_BANNER_DROP name=%s",
+            name[:60],
+        )
         return True
 
     extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
@@ -14787,9 +14903,18 @@ def _map_single_table(
                 column_count,
                 request_id,
             )
-        elif _vision_header_cells_look_like_name_pack_four_qty(
-            header_cells
-        ) or _rows_look_like_name_pack_four_qty(table.get("rows") or []):
+        elif (
+            not _headers_look_like_pharmassist_op_pur_bal(
+                [
+                    {"header_text": text}
+                    for text in _header_texts_list(header_cells)
+                ]
+            )
+            and (
+                _vision_header_cells_look_like_name_pack_four_qty(header_cells)
+                or _rows_look_like_name_pack_four_qty(table.get("rows") or [])
+            )
+        ):
             # Name|Pack|Opening|Receipt|Sales|Closing continuation page.
             # The first product row was used as headers. Hyphens are printed zeros.
             columns = _name_pack_four_qty_column_map(column_count)
