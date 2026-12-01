@@ -32288,14 +32288,10 @@ def _barcode_cell_looks_money(val: Optional[float]) -> bool:
 
 
 def _repair_barcode_sale_value_from_physical_cells(item: Dict[str, Any]) -> bool:
-    """Re-slot Pur/Sale/Closing money on Barcode|…|Sale Value|Closing Value grids.
+    """Copy Sale Value and Closing Value from those printed header cells.
 
-    Two failure modes (printed digits only — never invents):
-    1) Blank Pur Value left-shifts Sale Value→Pur Value and Closing Value→Sale
-       Value (Closing Value empty). When receipts_qty≈0, move those cells back.
-    2) Zero-sale rows park Closing Value under sales_value. Move it to
-       closing_value and clear sales_value.
-    Also copies Sale/Closing Value from physical when the mapped field is null.
+    A left-shift or an opening+receipts identity is recorded as a candidate.
+    It is not written into sales_qty, sales_value, or closing_value.
     """
     if not isinstance(item, dict):
         return False
@@ -32352,34 +32348,34 @@ def _repair_barcode_sale_value_from_physical_cells(item: Dict[str, Any]) -> bool
     sales_qty = _to_float(item.get("sales_qty"))
     closing_qty = _to_float(item.get("closing_qty"))
 
-    # (1) Closing qty cell holds Closing Value money; Sale qty is actually closing.
+    from services.stock_row_classifier import record_candidate
+
+    # (1) Closing qty cell holds money and Sale qty matches Opening+Purchase.
+    # Identity may classify only. Printed Sale qty and Sale Value stay.
     if (
         _barcode_cell_looks_money(phys_close_qty)
         and phys_sale_qty is not None
         and abs(phys_sale_qty - int(phys_sale_qty)) <= 0.001
         and abs((opening + receipts) - float(phys_sale_qty)) <= 0.51
     ):
-        item["closing_qty"] = float(phys_sale_qty)
-        item["sales_qty"] = 0.0
-        item["closing_value"] = float(phys_close_qty)
-        item["sales_value"] = 0.0
-        if phys_pur_val is not None and not _barcode_cell_looks_money(phys_pur_val):
-            item["purchase_value"] = float(phys_pur_val)
-        elif abs(receipts) <= 0.05:
-            item["purchase_value"] = 0.0
-        for key in ("closing_qty", "sales_qty", "closing_value", "sales_value"):
-            fs[key] = "printed"
-        fs["sales_value"] = "printed"
+        record_candidate(
+            item,
+            {
+                "sales_qty": 0.0,
+                "closing_qty": float(phys_sale_qty),
+                "closing_value": float(phys_close_qty),
+            },
+            "barcode_close_money_in_qty",
+            "opening_plus_receipts_matches_sale_qty_cell",
+        )
         changed = True
         logger.info(
-            "BARCODE_CLOSE_MONEY_IN_QTY product=%s closing_qty=%s closing_value=%s",
+            "BARCODE_CLOSE_MONEY_IN_QTY_CANDIDATE product=%s",
             str(item.get("product_name") or "")[:60],
-            item.get("closing_qty"),
-            item.get("closing_value"),
         )
-        return True
 
-    # (2) Blank Pur Value left-shift: PurVal←SaleVal, SaleVal←CloseVal.
+    # (2) Blank Closing Value with money in Pur Value and Sale Value.
+    # The shift stays a candidate. Header cells are not moved.
     if (
         abs(receipts) <= 0.05
         and _barcode_cell_looks_money(phys_pur_val)
@@ -32391,23 +32387,22 @@ def _repair_barcode_sale_value_from_physical_cells(item: Dict[str, Any]) -> bool
         )
         and (sales_qty is None or abs(sales_qty) > 0.05)
     ):
-        item["purchase_value"] = 0.0
-        item["sales_value"] = float(phys_pur_val)
-        item["closing_value"] = float(phys_sale_val)
-        fs["purchase_value"] = "printed"
-        fs["sales_value"] = "printed"
-        fs["closing_value"] = "printed"
+        record_candidate(
+            item,
+            {
+                "sales_value": float(phys_pur_val),
+                "closing_value": float(phys_sale_val),
+            },
+            "barcode_pur_sale_close_value_shift",
+            "blank_closing_value_left_shift",
+        )
         changed = True
         logger.info(
-            "BARCODE_PUR_SALE_CLOSE_VALUE_SHIFT product=%s sales_value=%s "
-            "closing_value=%s",
+            "BARCODE_PUR_SALE_CLOSE_VALUE_SHIFT_CANDIDATE product=%s",
             str(item.get("product_name") or "")[:60],
-            item.get("sales_value"),
-            item.get("closing_value"),
         )
-        return True
 
-    # (3) Zero-sale: Closing Value parked in sales_value.
+    # (3) Zero-sale money under Sale Value while Closing Value is empty.
     cur_sv = _to_float(item.get("sales_value"))
     cur_cv = _to_float(item.get("closing_value"))
     if (
@@ -32417,33 +32412,24 @@ def _repair_barcode_sale_value_from_physical_cells(item: Dict[str, Any]) -> bool
         and closing_qty is not None
         and abs((opening + receipts) - float(closing_qty)) <= 0.51
     ):
-        item["closing_value"] = float(cur_sv)
-        item["sales_value"] = 0.0
-        fs["closing_value"] = "printed"
-        fs["sales_value"] = "printed"
+        record_candidate(
+            item,
+            {"closing_value": float(cur_sv)},
+            "barcode_zero_sale_closing_in_sales_value",
+            "opening_plus_receipts_matches_closing_qty",
+        )
         changed = True
         logger.info(
-            "BARCODE_ZERO_SALE_CLOSING_IN_SALES_VALUE product=%s closing_value=%s",
+            "BARCODE_ZERO_SALE_CLOSING_IN_SALES_VALUE_CANDIDATE product=%s",
             str(item.get("product_name") or "")[:60],
-            item.get("closing_value"),
         )
-        return True
 
-    # (4) Fill nulls from the correct physical money columns only.
+    # (4) Fill nulls from the Sale Value and Closing Value header cells only.
+    cur_sv = _to_float(item.get("sales_value"))
     if (
         (cur_sv is None or abs(cur_sv) < 0.005)
         and phys_sale_val is not None
         and abs(phys_sale_val) > 0.005
-        # Do not copy Closing Value digits that landed under Sale Value when
-        # Closing Value is empty and Pur Value already holds the real Sale Val.
-        and not (
-            abs(receipts) <= 0.05
-            and _barcode_cell_looks_money(phys_pur_val)
-            and (
-                phys_close_val is None
-                or abs(phys_close_val) < 0.005
-            )
-        )
     ):
         item["sales_value"] = float(phys_sale_val)
         fs["sales_value"] = "printed"
