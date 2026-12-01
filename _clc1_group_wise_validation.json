@@ -1,0 +1,518 @@
+{
+  "corrected_13_column_mapping": [
+    {
+      "col_index": 0,
+      "header": "Product Name",
+      "canonical": "product_name"
+    },
+    {
+      "col_index": 1,
+      "header": "Strength",
+      "canonical": "pack"
+    },
+    {
+      "col_index": 2,
+      "header": "Op.Stock",
+      "canonical": "opening_qty"
+    },
+    {
+      "col_index": 3,
+      "header": "OpValue",
+      "canonical": "opening_value"
+    },
+    {
+      "col_index": 4,
+      "header": "Purchase",
+      "canonical": "purchase_qty"
+    },
+    {
+      "col_index": 5,
+      "header": "Purchase",
+      "canonical": "free_in_qty"
+    },
+    {
+      "col_index": 6,
+      "header": "Purchase",
+      "canonical": "purchase_value"
+    },
+    {
+      "col_index": 7,
+      "header": "Purchase",
+      "canonical": "purchase_return_qty"
+    },
+    {
+      "col_index": 8,
+      "header": "Sales",
+      "canonical": "sales_qty"
+    },
+    {
+      "col_index": 9,
+      "header": "Sales",
+      "canonical": "free_out_qty"
+    },
+    {
+      "col_index": 10,
+      "header": "Sales",
+      "canonical": "sales_value"
+    },
+    {
+      "col_index": 11,
+      "header": "CL.Stock",
+      "canonical": "closing_qty"
+    },
+    {
+      "col_index": 12,
+      "header": "CL.Value",
+      "canonical": "closing_value"
+    }
+  ],
+  "footer_extracted": {
+    "opening_qty": 1382.0,
+    "opening_value": 174379.9,
+    "purchase_qty": 2176.0,
+    "free_in_qty": 6.0,
+    "purchase_value": 312713.62,
+    "sales_qty": 2031.0,
+    "free_out_qty": 67.0,
+    "sales_value": 317326.66,
+    "closing_qty": 1466.0,
+    "closing_value": 198096.55
+  },
+  "footer_printed": {
+    "opening_qty": 1382.0,
+    "opening_value": 174379.9,
+    "purchase_qty": 2176.0,
+    "free_in_qty": 6.0,
+    "purchase_value": 312713.62,
+    "purchase_return_qty": 0.0,
+    "sales_qty": 2031.0,
+    "free_out_qty": 67.0,
+    "sales_value": 317326.66,
+    "closing_qty": 1466.0,
+    "closing_value": 198096.55
+  },
+  "footer_field_match": {
+    "opening_qty": true,
+    "opening_value": true,
+    "purchase_qty": true,
+    "free_in_qty": true,
+    "purchase_value": true,
+    "sales_qty": true,
+    "free_out_qty": true,
+    "sales_value": true,
+    "closing_qty": true,
+    "closing_value": true
+  },
+  "key_rows": [
+    {
+      "name": "DIABECON DS TAB",
+      "got": {
+        "op": 15.0,
+        "pur": 0.0,
+        "fi": 0.0,
+        "pv": 0.0,
+        "rtn": 0.0,
+        "sl": 4.0,
+        "fo": 0.0,
+        "sv": 868.56,
+        "cl": 11.0,
+        "cv": 2223.21
+      },
+      "diffs": [],
+      "status": "VALID",
+      "raw_cells": [
+        "DIABECON DS TAB",
+        "60S",
+        "15",
+        "3,031.65",
+        "0",
+        "0",
+        "0.00",
+        "0",
+        "0",
+        "0",
+        "868.56",
+        "11",
+        "2,223.21"
+      ],
+      "raw_len": 13
+    },
+    {
+      "name": "LIV 52 SYP 200 ml",
+      "got": {
+        "op": 67.0,
+        "pur": 140.0,
+        "fi": 0.0,
+        "pv": 22127.0,
+        "rtn": 0.0,
+        "sl": 76.0,
+        "fo": 0.0,
+        "sv": 13549.28,
+        "cl": 131.0,
+        "cv": 21739.45
+      },
+      "diffs": [],
+      "status": "VALID",
+      "raw_cells": [
+        "LIV 52 SYP 200 ml",
+        "200ML",
+        "67",
+        "10,784.99",
+        "140",
+        "0",
+        "22,127.00",
+        "0",
+        "76",
+        "0",
+        "13,549.28",
+        "131",
+        "21,739.45"
+      ],
+      "raw_len": 13
+    },
+    {
+      "name": "OPHTHACARE DROPS",
+      "got": {
+        "op": 58.0,
+        "pur": 66.0,
+        "fi": 6.0,
+        "pv": 4591.62,
+        "rtn": 0.0,
+        "sl": 32.0,
+        "fo": 2.0,
+        "sv": 2511.36,
+        "cl": 96.0,
+        "cv": 6428.16
+      },
+      "diffs": [],
+      "status": "VALID",
+      "raw_cells": [
+        "OPHTHACARE DROPS",
+        "10ML",
+        "58",
+        "3,883.68",
+        "66",
+        "6",
+        "4,591.62",
+        "0",
+        "32",
+        "2",
+        "2,511.36",
+        "96",
+        "6,428.16"
+      ],
+      "raw_len": 13
+    },
+    {
+      "name": "ORO T ORAL 100ML",
+      "got": {
+        "op": 16.0,
+        "pur": 50.0,
+        "fi": 0.0,
+        "pv": 5673.5,
+        "rtn": 0.0,
+        "sl": 15.0,
+        "fo": 0.0,
+        "sv": 1920.0,
+        "cl": 51.0,
+        "cv": 6076.14
+      },
+      "diffs": [],
+      "status": "VALID",
+      "raw_cells": [
+        "ORO T ORAL 100ML",
+        "1 100ML",
+        "16",
+        "1,822.94",
+        "50",
+        "0",
+        "5,673.50",
+        "0",
+        "15",
+        "0",
+        "1,920.00",
+        "51",
+        "6,076.14"
+      ],
+      "raw_len": 13
+    },
+    {
+      "name": "PILEX FORTE OINTMENT",
+      "got": {
+        "op": 104.0,
+        "pur": 600.0,
+        "fi": 0.0,
+        "pv": 61461.0,
+        "rtn": 0.0,
+        "sl": 600.0,
+        "fo": 30.0,
+        "sv": 69291.9,
+        "cl": 74.0,
+        "cv": 7854.49
+      },
+      "diffs": [
+        {
+          "field": "sl",
+          "printed": 630,
+          "extracted": 600.0
+        }
+      ],
+      "status": "VALID",
+      "raw_cells": [
+        "PILEX FORTE OINTMENT",
+        "30GM",
+        "104",
+        "11,017.15",
+        "600",
+        "0",
+        "61,461.00",
+        "0",
+        "600",
+        "30",
+        "69,291.90",
+        "74",
+        "7,854.49"
+      ],
+      "raw_len": 13
+    },
+    {
+      "name": "PILEX KIT",
+      "got": {
+        "op": 0.0,
+        "pur": 50.0,
+        "fi": 0.0,
+        "pv": 13678.0,
+        "rtn": 0.0,
+        "sl": 1.0,
+        "fo": 0.0,
+        "sv": 308.58,
+        "cl": 49.0,
+        "cv": 13652.38
+      },
+      "diffs": [],
+      "status": "VALID",
+      "raw_cells": [
+        "PILEX KIT",
+        "IPC",
+        "0",
+        "0.00",
+        "50",
+        "0",
+        "13,678.00",
+        "0",
+        "1",
+        "0",
+        "308.58",
+        "49",
+        "13,652.38"
+      ],
+      "raw_len": 13
+    },
+    {
+      "name": "PILEX TAB",
+      "got": {
+        "op": 27.0,
+        "pur": 1200.0,
+        "fi": 0.0,
+        "pv": 198564.0,
+        "rtn": 0.0,
+        "sl": 1077.0,
+        "fo": 30.0,
+        "sv": 200798.18,
+        "cl": 120.0,
+        "cv": 20285.04
+      },
+      "diffs": [],
+      "status": "VALID",
+      "raw_cells": [
+        "PILEX TAB",
+        "60'S",
+        "27",
+        "4,539.51",
+        "1,200",
+        "0",
+        "198,564.00",
+        "0",
+        "1,077",
+        "30",
+        "200,798.18",
+        "120",
+        "20,285.04"
+      ],
+      "raw_len": 13
+    },
+    {
+      "name": "VASAKA SYRUP",
+      "got": {
+        "op": 2.0,
+        "pur": 0.0,
+        "fi": 0.0,
+        "pv": 0.0,
+        "rtn": 0.0,
+        "sl": 2.0,
+        "fo": 0.0,
+        "sv": 289.52,
+        "cl": 0.0,
+        "cv": 0.0
+      },
+      "diffs": [],
+      "status": "VALID",
+      "raw_cells": [
+        "VASAKA SYRUP",
+        "200ML",
+        "2",
+        "243.78",
+        "0",
+        "0",
+        "0.00",
+        "0",
+        "2",
+        "0",
+        "289.52",
+        "0",
+        "0.00"
+      ],
+      "raw_len": 13
+    }
+  ],
+  "manual_review": [
+    "PILEX FORTE OINTMENT",
+    "PILEX FORTE OINTMENT (Sales Qty OCR 600 vs printed 630)"
+  ],
+  "row_status": {
+    "VALID": 66
+  },
+  "source_reconciliation": {
+    "kind": "printed_footer_vs_line_sums",
+    "printed_values_authoritative": true,
+    "qty_mismatch_fields": [
+      "sales_qty",
+      "closing_qty"
+    ],
+    "qty_explained_fields": [],
+    "qty_unexplained_fields": [
+      "sales_qty",
+      "closing_qty"
+    ],
+    "mismatch_count": 2,
+    "is_valid": false,
+    "corrected_values": false,
+    "note": "Source reconciliation compares extracted values to the printed footer/company totals. Qty gaps explained by negative stock rows and sub-rupee line-sum drift are diagnostic only; printed values are never overwritten. Arithmetic pass does not imply source success.",
+    "money_line_sum_diagnostics": [
+      {
+        "field": "opening_value",
+        "line_item_sum": 174379.98,
+        "printed_total": 174379.9,
+        "difference": 0.08
+      }
+    ],
+    "money_mismatches": [],
+    "money_mismatch_fields": [],
+    "missing_footer_fields": [],
+    "company_total_validation": {
+      "kind": "printed_company_totals",
+      "printed_values_authoritative": true,
+      "is_valid": true,
+      "mismatch_count": 0,
+      "applicable": false,
+      "corrected_values": false
+    },
+    "arithmetic_validation_is_valid": true
+  },
+  "financial_validation": {
+    "kind": "printed_footer_vs_line_sums",
+    "printed_values_authoritative": true,
+    "value_identity_enforced": false,
+    "value_identity_applicable": true,
+    "line_sums": {
+      "opening_value": 174379.98,
+      "purchase_value": 312713.62,
+      "total_value": null,
+      "sales_value": 317326.66,
+      "closing_value": 198096.55,
+      "profit": null
+    },
+    "printed_totals": {
+      "opening_value": 174379.9,
+      "purchase_value": 312713.62,
+      "total_value": null,
+      "sales_value": 317326.66,
+      "closing_value": 198096.55,
+      "profit": null
+    },
+    "mismatches": [
+      {
+        "field": "opening_value",
+        "line_item_sum": 174379.98,
+        "printed_total": 174379.9,
+        "difference": 0.08
+      }
+    ],
+    "mismatch_count": 1,
+    "line_sum_diagnostics": [
+      {
+        "field": "opening_value",
+        "line_item_sum": 174379.98,
+        "printed_total": 174379.9,
+        "difference": 0.08
+      }
+    ],
+    "row_value_identity_break_count": 20,
+    "printed_footer_complete": true,
+    "is_valid": true,
+    "corrected_values": false
+  },
+  "quality": {
+    "quality": "poor",
+    "score": 100,
+    "should_fallback": true,
+    "reasons": [
+      "footer_totals_mismatch",
+      "source_reconciliation_failed"
+    ],
+    "parser": "vision_table",
+    "dimension_scores": {
+      "financial": {
+        "score": 100,
+        "detected_columns": [
+          "opening_value",
+          "inward_value",
+          "sales_value",
+          "closing_value"
+        ],
+        "present_columns": 4,
+        "missing_columns": [],
+        "complete": true,
+        "qty_only": false,
+        "source": "vision_table_total_row"
+      },
+      "quantity": {
+        "score": 84,
+        "numeric_pct": 100.0,
+        "movement_pct": 39.39,
+        "blank_printed_rows": 0,
+        "scored_rows": 66
+      },
+      "identity": {
+        "score": 100,
+        "applies": true,
+        "fail_count": 0,
+        "fail_pct": 0.0
+      },
+      "row_completeness": {
+        "score": 100,
+        "name_pct": 100.0,
+        "noise_pct": 0.0,
+        "header_rows": 0,
+        "duplicate_pct": 0.0,
+        "row_count": 66,
+        "source_row_count": null,
+        "missing_source_rows": 0,
+        "valid_row_pct": 100.0,
+        "suspect_row_pct": 0.0,
+        "column_assignment_count": 0
+      }
+    }
+  },
+  "root_cause": "Vision prompt listed a 12-column Group Wise money layout omitting Purchase Rtn. Qty; Gemini often emitted 12 cells and the resolver used a NO_RTN mid map. Fixed by requiring 13 headers, inserting a synthetic Purchase Rtn column when collapsed, aligning cells at that index (no end-pad shift), and repairing Purchase Value parked under Free."
+}
