@@ -58124,6 +58124,13 @@ def _parse_pdf(file_bytes: bytes, filename: str) -> Dict[str, Any]:
         if packg_prev and packg_prev.get("line_items"):
             packg_prev["totals"]["extra"]["statement_count"] = 1
             return packg_prev
+        # OP STK / Jul / Aug / Sep / SALE RATE / CL STK. The rate is not sales value.
+        month_qty = _parse_stock_sales_month_qty_rate_statement(
+            peek, filename, "pdf"
+        )
+        if month_qty and month_qty.get("line_items"):
+            month_qty["totals"]["extra"]["statement_count"] = 1
+            return month_qty
         if _is_product_wise_stock_statement_format(peek):
             pwss = _parse_product_wise_stock_statement_pdf(doc, filename)
             if pwss and pwss.get("line_items"):
@@ -72746,6 +72753,207 @@ def _parse_image_only_stock_sales_packg_prev_pdf(
     if not _is_stock_sales_packg_opening_prev_text(ocr):
         return None
     return _parse_stock_sales_packg_opening_prev_statement(ocr, filename, "pdf")
+
+
+_MONTH_QTY_RATE_METHOD = "stock_sales_month_qty_rate"
+_MONTH_QTY_RATE_LAYOUT = "stock_sales_month_qty_rate"
+_MONTH_QTY_RATE_MONTHS = (("jul", 7), ("aug", 8), ("sep", 9))
+
+
+def _stock_sales_month_qty_rate_enabled() -> bool:
+    """STOCK_SALES_MONTH_QTY_RATE — OP STK, Jul/Aug/Sep qty, SALE RATE, CL STK.
+
+    Default ON. The rate is not sales value, and Jul/Aug are not purchases.
+    """
+    return True
+
+
+def _is_stock_sales_month_qty_rate_text(text: str) -> bool:
+    """Header gate for the three-month qty grid with a sale rate."""
+    if not _stock_sales_month_qty_rate_enabled():
+        return False
+    blob = text or ""
+    if not re.search(r"Stock\s*&\s*Sales\s+Statement", blob, re.I):
+        return False
+    if re.search(r"STOCK\s*&\s*SALES\s+ANALYSIS", blob, re.I):
+        return False
+    if not re.search(r"OP\s*STK", blob, re.I):
+        return False
+    if not re.search(r"PUR\s*QTY", blob, re.I):
+        return False
+    if not re.search(r"SALE\s*RATE", blob, re.I):
+        return False
+    if not re.search(r"CL\s*STK", blob, re.I):
+        return False
+    return bool(
+        re.search(r"\bJul\b", blob, re.I)
+        and re.search(r"\bAug\b", blob, re.I)
+        and re.search(r"\bSep\b", blob, re.I)
+    )
+
+
+def _month_qty_rate_is_pack(token: str) -> bool:
+    return bool(re.search(r"\d", token) and re.search(r"[A-Za-z+']", token))
+
+
+def _parse_stock_sales_month_qty_rate_row(
+    line: str, sales_month: Optional[int]
+) -> Optional[Dict[str, Any]]:
+    """One product row. The period month is sales qty; the rate stays off sales value."""
+    raw = (line or "").strip()
+    if not raw or re.match(r"^(?:total|opening|closing|purchase|sales|july|august|free)\b", raw, re.I):
+        return None
+    toks = raw.split()
+    rate_at = None
+    for index, tok in enumerate(toks):
+        if re.fullmatch(r"\d+\.\d{2}", tok.replace(",", "")):
+            rate_at = index
+            break
+    if rate_at is None or rate_at < 8:
+        return None
+    head = toks[:rate_at]
+    qty_toks = head[-7:]
+    pack = head[-8]
+    name = _clean_name(" ".join(head[:-8]))
+    if not name or not _month_qty_rate_is_pack(pack):
+        return None
+    if not re.search(r"[A-Za-z]{2,}", name):
+        return None
+    tail = toks[rate_at + 1 :]
+    if len(tail) < 2:
+        return None
+    numbers = [_nulife_dash_number(tok) for tok in qty_toks]
+    op, pur, pur_free, sale_retn, jul, aug, sep = numbers
+    by_month = {"jul": jul, "aug": aug, "sep": sep}
+    item = empty_line_item()
+    item["product_name"] = name
+    item["packing"] = pack
+    item["opening_qty"] = op
+    item["receipts_qty"] = pur
+    item["sales_value"] = None
+    item["closing_value"] = None
+    item["closing_qty"] = _nulife_dash_number(tail[1])
+    sales_qty = None
+    month_extra: Dict[str, float] = {}
+    for key, month_num in _MONTH_QTY_RATE_MONTHS:
+        if sales_month == month_num:
+            sales_qty = by_month[key]
+        else:
+            month_extra[f"{key}_sales_qty"] = by_month[key]
+    item["sales_qty"] = sales_qty
+    item["extra"]["layout"] = _MONTH_QTY_RATE_LAYOUT
+    item["extra"]["free_in_qty"] = pur_free
+    item["extra"]["sales_return_qty"] = sale_retn
+    item["extra"]["free_out_qty"] = _nulife_dash_number(tail[0])
+    item["extra"]["sale_rate"] = _to_float(toks[rate_at])
+    item["extra"].update(month_extra)
+    if len(tail) >= 4:
+        item["extra"]["order_qty"] = _nulife_dash_number(tail[3])
+    item["extra"]["field_source"] = {
+        "opening_qty": "printed",
+        "receipts_qty": "printed",
+        "sales_qty": "printed" if sales_qty is not None else "missing",
+        "sales_value": "missing",
+        "closing_qty": "printed",
+        "closing_value": "missing",
+    }
+    return item
+
+
+def _attach_stock_sales_month_qty_rate_labels(result: Dict[str, Any], line: str) -> None:
+    """Labeled money under the grid stays on statement totals."""
+    labels = (
+        (r"Opening\s+Value", "opening_value", True),
+        (r"Purchase\s+Value", "receipts_value", True),
+        (r"Purchase\s+Return\s+Value", "purchase_return_value", True),
+        (r"Closing\s+Value", "closing_value", False),
+        (r"Sales\s+Value", "sales_value", False),
+        (r"Sales\s+Return\s+Value", "sales_return_value", True),
+        (r"July\s+Sales", "july_sales_value", True),
+        (r"August\s+Sales", "august_sales_value", True),
+        (r"Free\s+Offer\s+Value", "free_offer_value", True),
+    )
+    extra = result.setdefault("totals", {}).setdefault("extra", {})
+    for pattern, key, in_extra in labels:
+        match = re.search(
+            pattern + r"\s*:\s*([\d,]+(?:\.\d+)?)",
+            line,
+            re.I,
+        )
+        if not match:
+            continue
+        amount = _to_float(match.group(1))
+        if in_extra:
+            extra[key] = amount
+        else:
+            result["totals"][key] = amount
+
+
+def _parse_stock_sales_month_qty_rate_statement(
+    text: str, filename: str, source_format: str = "image"
+) -> Optional[Dict[str, Any]]:
+    """Parse OP STK / Jul / Aug / Sep / SALE RATE / CL STK without copying the rate."""
+    if not _is_stock_sales_month_qty_rate_text(text):
+        return None
+    result = empty_result(filename, source_format)
+    result["report_title"] = "Stock & Sales Statement"
+    sales_month = None
+    period = re.search(
+        r"Period\s+(\d{1,2})/(\d{1,2})/(\d{4})\s*[-–]\s*(\d{1,2})/(\d{1,2})/(\d{4})",
+        text or "",
+        re.I,
+    )
+    if period:
+        result["period_from"] = (
+            f"{int(period.group(3)):04d}-{int(period.group(2)):02d}-{int(period.group(1)):02d}"
+        )
+        result["period_to"] = (
+            f"{int(period.group(6)):04d}-{int(period.group(5)):02d}-{int(period.group(4)):02d}"
+        )
+        sales_month = int(period.group(5))
+    company = re.search(r"Company\s+Name\s*:\s*(.+)", text or "", re.I)
+    if company:
+        result["company_name"] = _clean_name(company.group(1))
+    items: List[Dict[str, Any]] = []
+    for ln in (text or "").splitlines():
+        stripped = ln.strip()
+        if not stripped:
+            continue
+        if re.search(
+            r"Opening\s+Value|Closing\s+Value|Purchase\s+Value|Sales\s+Value|"
+            r"July\s+Sales|August\s+Sales|Free\s+Offer",
+            stripped,
+            re.I,
+        ):
+            _attach_stock_sales_month_qty_rate_labels(result, stripped)
+            continue
+        row = _parse_stock_sales_month_qty_rate_row(stripped, sales_month)
+        if row:
+            items.append(row)
+            continue
+        if (
+            not result.get("stockist_name")
+            and not re.search(
+                r"Stock\s*&\s*Sales|Item\s+Name|Company\s+Name|Page\b|SALES\s+QTY",
+                stripped,
+                re.I,
+            )
+            and re.search(r"[A-Za-z]{3,}", stripped)
+        ):
+            result["stockist_name"] = _clean_name(stripped)
+    if len(items) < 1:
+        return None
+    result["line_items"] = items
+    extra = result.setdefault("totals", {}).setdefault("extra", {})
+    extra["extraction_method"] = _MONTH_QTY_RATE_METHOD
+    extra["layout"] = _MONTH_QTY_RATE_LAYOUT
+    logger.info(
+        "STOCK_SALES_MONTH_QTY_RATE file=%s rows=%s sales_month=%s",
+        filename,
+        len(items),
+        sales_month,
+    )
+    return result
 
 
 def _parse_image_only_swil_receipt_pur_pdf(
@@ -87783,6 +87991,24 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
         # Opstk|Pur|PFree|Sale|CurStk|StkVal photos have no SalVal column.
         # Generic vision copies StkVal into sales value and can replace the
         # printed Sale qty with opening − closing.
+        try:
+            month_qty = _parse_stock_sales_month_qty_rate_statement(
+                _op_stk_peek or "", filename, ext or "image"
+            )
+            if month_qty and month_qty.get("line_items"):
+                logger.info(
+                    "[STOCK_EXTRACTION_PATH] stage=month_qty_rate "
+                    "file=%s line_items=%s",
+                    filename,
+                    len(month_qty.get("line_items") or []),
+                )
+                return month_qty
+        except Exception as _month_qty_exc:
+            logger.info(
+                "[SalesStatement] file=%s month-qty-rate skipped: %s",
+                filename,
+                type(_month_qty_exc).__name__,
+            )
         try:
             short_opstk = _parse_stock_sales_opstk_curstk_short_statement(
                 _op_stk_peek or "", filename, ext or "image"
