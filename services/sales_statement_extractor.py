@@ -60523,6 +60523,13 @@ def _parse_pdf(file_bytes: bytes, filename: str) -> Dict[str, Any]:
                     exc,
                 )
 
+        # Image-only Stock Statement (OPENING/RECEIPT/SALES/CLOSING): OCR path.
+        # Must run before the SSA MEXP scanned probe which would misparse this
+        # format (maps SALES to TOTAL, loses actual SALES column).
+        stock_stmt_orcv_early = _try_stock_statement_orcv_image_pdf(doc, filename)
+        if stock_stmt_orcv_early and stock_stmt_orcv_early.get("line_items"):
+            return stock_stmt_orcv_early
+
         # STOCK & SALES ANALYSIS OPENING|RECEIPT|ISSUE|CLOSING|M.EXP scanned
         # photos — before PharmAssist empty-OCR probe (wrong Op/Pur/Sale schema).
         try:
@@ -61021,11 +61028,6 @@ def _parse_pdf(file_bytes: bytes, filename: str) -> Dict[str, Any]:
             if saha and saha.get("line_items"):
                 saha["totals"]["extra"]["statement_count"] = 1
                 return saha
-
-        # Image-only Stock Statement (OPENING/RECEIPT/SALES/CLOSING): OCR path.
-        stock_stmt_orcv = _try_stock_statement_orcv_image_pdf(doc, filename)
-        if stock_stmt_orcv and stock_stmt_orcv.get("line_items"):
-            return stock_stmt_orcv
 
         # Image-only STOCK & SALES ANALYSIS (Adarsh etc.): dedicated vision path
         # before the slow generic per-page Gemini fallback that times out.
