@@ -1265,6 +1265,32 @@ def apply_closing_derived(
                 "ROW_CLASSIFY_OPENING_ABSENT_ZERO product=%s",
                 str(line_item.get("product_name") or "")[:60],
             )
+        # Group Wise OpValue: Sales Qty OCR often duplicates Purchase Qty while
+        # Free Out carries the residual that makes identity balance. When
+        # opening+purchase-sales ≠ closing but opening+purchase-sales-free does,
+        # and sales≈purchase, do not leave VALID — digit is unresolved.
+        if status == RowStatus.VALID:
+            try:
+                _op = float(fields.get("opening") or 0.0)
+                _pur = float(fields.get("purchase") or 0.0)
+                _sl = float(fields.get("sales") or 0.0)
+                _cl = float(fields.get("closing") or 0.0)
+                _fo = float(fields.get("free_out") or 0.0)
+            except (TypeError, ValueError):
+                _op = _pur = _sl = _cl = _fo = 0.0
+            if (
+                _fo > 0.005
+                and abs(_sl - _pur) <= 0.01
+                and abs(_pur) >= 1.0
+                and abs((_op + _pur - _sl) - _cl) > 0.51
+                and abs((_op + _pur - _sl - _fo) - _cl) <= 0.51
+            ):
+                status = RowStatus.OCR_VALUE_SUSPECTED
+                info = {
+                    **(info if isinstance(info, dict) else {}),
+                    "reason": "sales_qty_duplicates_purchase_with_free_out",
+                }
+                extra["column_assignment_suspected"] = True
         extra["row_status"] = status.value
         if status not in {
             RowStatus.VALID,

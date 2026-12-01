@@ -2627,9 +2627,20 @@ _GROUP_WISE_MID_CANONICALS: Tuple[str, ...] = (
 )
 
 # Between OpValue and Cl.Stock on Group Wise Sales with printed money columns.
-# Vision flattens Purchase Qty|Free|Value and Sales Qty|Free|Value into bare
-# Purchase/Free/Purchase/Qty/Sales/Sales labels.
+# Full money grid: Purchase Qty|Free|Value|Rtn Qty then Sales Qty|Free|Value.
+# Vision often flattens those into bare Purchase/Free/Purchase/Qty/Sales/Sales
+# labels; when Rtn is present the mid span is 7 columns, not 6.
 _GROUP_WISE_OPVALUE_MID_CANONICALS: Tuple[str, ...] = (
+    "purchase_qty",
+    "free_in_qty",
+    "purchase_value",
+    "purchase_return_qty",
+    "sales_qty",
+    "free_out_qty",
+    "sales_value",
+)
+# Older / qty-collapsed OpValue grids omit Purchase Rtn between Value and Sales.
+_GROUP_WISE_OPVALUE_MID_CANONICALS_NO_RTN: Tuple[str, ...] = (
     "purchase_qty",
     "free_in_qty",
     "purchase_value",
@@ -2814,17 +2825,27 @@ def _looks_like_group_wise_opvalue_headers(prelim: Sequence[Dict[str, Any]]) -> 
     """True for Op.Stock|OpValue|…|Cl.Stock|ClValue Group Wise money grids."""
     canons = [str(c.get("canonical") or "") for c in prelim if isinstance(c, dict)]
     norms = [_header_norm_tokens(c.get("header_text")) for c in prelim]
-    # Already-paired Qty|value movement columns must not be rewritten as
-    # Purchase|Free|Value (Stock Statement Opening/Purchase/Sales grids).
-    if _already_has_purchase_sales_qty_value_pairs(prelim):
-        logger.info(
-            "STOCK_HEADER_GROUP_WISE_OPVALUE_SKIP already_paired_qty_value"
-        )
-        return False
     has_opvalue_text = any(
         n in {"opvalue", "op value"} or "opvalue" in n.replace(" ", "")
         for n in norms
     )
+    has_free_mid = bool({"free_in_qty", "free_out_qty"} & set(canons)) or any(
+        n in {"free", "purchase free", "sales free", "sale free"} or "free" in n
+        for n in norms
+    )
+    # Already-paired Qty|value movement columns must not be rewritten as
+    # Purchase|Free|Value (Stock Statement Opening/Purchase/Sales grids).
+    # OpValue / Free-mid Group Wise sheets still need the sequence even when
+    # purchase_qty+value and sales_qty+value are already present.
+    if (
+        _already_has_purchase_sales_qty_value_pairs(prelim)
+        and not has_opvalue_text
+        and not has_free_mid
+    ):
+        logger.info(
+            "STOCK_HEADER_GROUP_WISE_OPVALUE_SKIP already_paired_qty_value"
+        )
+        return False
     has_cl_stock_text = any(
         n in {"cl stock", "cl.stock", "clstock", "closing stock"}
         or ("cl stock" in n and "val" not in n)
@@ -2948,12 +2969,86 @@ def _apply_group_wise_opvalue_sequence(
     mid = list(range(ov_i + 1, cl_i))
     if len(mid) < 4:
         return False
-    roles = list(_GROUP_WISE_OPVALUE_MID_CANONICALS)
+    # Prefer the 7-col Pur|Free|Val|Rtn|Sales|Free|Val map when the mid span
+    # is wide enough. When Vision collapses Purchase Rtn out of a money grid
+    # (exactly 6 mid cols = Pur|Free|Val|Sales|Free|Val), INSERT the missing
+    # Rtn column — never remap Sales into the Rtn slot.
+    inserted_rtn = False
+    if len(mid) == 6 and "purchase_return_qty" not in {
+        str(prelim[i].get("canonical") or "") for i in mid
+    }:
+        # Insert after the 3rd mid column (Purchase Value position).
+        insert_at = mid[2] + 1
+        for col in prelim:
+            if not isinstance(col, dict):
+                continue
+            try:
+                ci = int(col.get("col_index"))
+            except (TypeError, ValueError):
+                continue
+            if ci >= insert_at:
+                col["col_index"] = ci + 1
+        prelim.insert(
+            insert_at,
+            {
+                "col_index": insert_at,
+                "header_text": "Purchase Rtn. Qty",
+                "canonical": "purchase_return_qty",
+                "group": "purchase_return",
+                "is_value": False,
+                "confidence": 0.92,
+                "reason": "group_wise_opvalue_insert_rtn",
+                "synthetic": True,
+                "source": "resolver",
+            },
+        )
+        inserted_rtn = True
+        # Refresh anchors after insert.
+        ov_i = next(
+            (
+                i
+                for i, c in enumerate(prelim)
+                if c.get("canonical") == "opening_value"
+                or (c.get("group") == "opening" and c.get("is_value"))
+            ),
+            ov_i,
+        )
+        cl_i = next(
+            (
+                i
+                for i, c in enumerate(prelim)
+                if c.get("canonical") == "closing_qty"
+                or (
+                    _header_norm_tokens(c.get("header_text"))
+                    in {"cl stock", "cl.stock", "clstock", "closing stock", "cls stock"}
+                )
+            ),
+            cl_i + 1 if isinstance(cl_i, int) and cl_i >= insert_at else cl_i,
+        )
+        mid = list(range(ov_i + 1, cl_i))
+        logger.info(
+            "STOCK_HEADER_GROUP_WISE_OPVALUE_INSERT_RTN at_col=%s mid_len=%s",
+            insert_at,
+            len(mid),
+        )
+        errors.append(
+            {
+                "code": "GROUP_WISE_OPVALUE_INSERT_RTN",
+                "message": (
+                    "Inserted missing Purchase Rtn. Qty column into "
+                    "Group Wise OpValue mid span"
+                ),
+                "col_index": insert_at,
+            }
+        )
+    if len(mid) >= 7:
+        roles = list(_GROUP_WISE_OPVALUE_MID_CANONICALS)
+    else:
+        roles = list(_GROUP_WISE_OPVALUE_MID_CANONICALS_NO_RTN)
     dropped_i: Optional[int] = None
     # Only drop an extra mid Purchase when headers are wider than the usual
-    # 12-col OpValue grid (Name|Pack|Op|OpV|Pur|Free|Val|Sales|Free|Val|Cl|ClV).
-    # Dropping on a 12-wide header list shifts Sales/Cl left of the printed
-    # cells and parks free qty under sales_qty / money under free_out.
+    # OpValue grid. Dropping on a tight header list shifts Sales/Cl left and
+    # parks free qty under sales_qty / money under free_out.
     if len(mid) == len(roles) + 1 and len(prelim) >= 13:
         purchase_like = [
             i
@@ -2962,8 +3057,18 @@ def _apply_group_wise_opvalue_sequence(
             or _header_norm_tokens(prelim[i].get("header_text"))
             in {"pur", "purc", "qty"}
         ]
-        if len(purchase_like) >= 4:
-            dropped_i = purchase_like[3]
+        # Keep an explicit Purchase Rtn / Ret column — never drop it as "extra".
+        rtn_like = [
+            i
+            for i in purchase_like
+            if re.search(
+                r"\b(?:rtn|ret|return)\b",
+                _header_norm_tokens(prelim[i].get("header_text")),
+            )
+        ]
+        drop_candidates = [i for i in purchase_like if i not in rtn_like]
+        if len(purchase_like) >= 4 and drop_candidates:
+            dropped_i = drop_candidates[-1]
             mid = [i for i in mid if i != dropped_i]
     if len(mid) > len(roles):
         # Prefer Sales|Free|Value|… immediately left of Cl.Stock.
@@ -2978,10 +3083,10 @@ def _apply_group_wise_opvalue_sequence(
         col["is_value"] = canon.endswith("_value")
         col["confidence"] = 0.93
         col["reason"] = "group_wise_opvalue_sequence"
-        if canon == "purchase_qty":
+        if canon in {"purchase_qty", "purchase_value"}:
             col["group"] = "purchase"
-        elif canon == "purchase_value":
-            col["group"] = "purchase"
+        elif canon == "purchase_return_qty":
+            col["group"] = "purchase_return"
         elif canon in {"sales_qty", "sales_value"}:
             col["group"] = "sales"
         elif canon in {"free_in_qty", "free_out_qty"}:

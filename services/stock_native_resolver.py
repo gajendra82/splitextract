@@ -5484,6 +5484,15 @@ def apply_universal_stock_footer_financials(
     ):
         _mirror_line_value_sums_from_totals(result)
         return result
+    # Group Wise Recevied/Issue Value already has printed line + company money.
+    if (
+        str(extra0.get("layout") or "") == "group_wise_received_issue_value"
+        or str(extra0.get("extraction_method") or "")
+        == "group_wise_received_issue_value"
+        or extra0.get("no_purchase_value")
+    ):
+        _mirror_line_value_sums_from_totals(result)
+        return result
     # Op.Bal Dump/Near qty-only: no real money footer — keep secondary ISSUE
     # mirror on sales_value / line_sales_value_sum; skip OCR money peel.
     if (
@@ -8011,6 +8020,12 @@ def _looks_like_lms_nearexp_stock_pdf(text: str) -> bool:
     """Loose fingerprint: LMS movement grid and/or NEAR EXPIRY DETAIL money band."""
     if not text:
         return False
+    # Group Wise Sales with Issue Value / Near Expiry *column* is not LMS DETAIL.
+    # Treating it as LMS zeros printed Issue/Cl.Stock values.
+    if re.search(r"(?i)G?roup\s*Wise\s*Sales", text) and re.search(
+        r"(?i)Issue\s*Value|Recevied|Received\s*Qty", text
+    ):
+        return False
     has_lms = bool(re.search(r"(?i)\blms\b", text))
     has_opening = bool(re.search(r"(?i)\bopening\b", text))
     has_sales = bool(re.search(r"(?i)\bsales?\b", text))
@@ -8063,6 +8078,13 @@ def apply_lms_nearexp_pdf_fallback(
     if not isinstance(extra, dict):
         extra = {}
         totals["extra"] = extra
+    layout = str(extra.get("layout") or extra.get("psr_column_layout") or "").lower()
+    method = str(extra.get("extraction_method") or "").lower()
+    if (
+        "group_wise_received_issue_value" in layout
+        or "group_wise_received_issue_value" in method
+    ):
+        return result
 
     money = _money_footer_from_text_before_near_expiry(blob)
     details_raw = parse_near_expiry_detail_section(blob)
@@ -8186,6 +8208,13 @@ def finalize_lms_qty_only_statement(result: Dict[str, Any]) -> Dict[str, Any]:
     if not isinstance(extra, dict):
         return result
     method = str(extra.get("extraction_method") or "")
+    layout = str(extra.get("layout") or extra.get("psr_column_layout") or "")
+    if (
+        "group_wise_received_issue_value" in method
+        or "group_wise_received_issue_value" in layout
+        or extra.get("no_purchase_value")
+    ):
+        return result
     if method not in {"pdf_words_lms_qty", "pdf_stacked_lms_nearexp"} and not (
         extra.get("qty_only") and extra.get("lms_value") is not None
     ):
@@ -8730,6 +8759,13 @@ def result_looks_like_opbal_qty_only(result: Dict[str, Any]) -> bool:
         "zl_opening_bal_sheet_vision",
         "zl_opening_bal_scan_vision",
     } or extra.get("derived_sales"):
+        return False
+    # Group Wise Issue Value / Cl.Stock Value has real per-line money.
+    if (
+        layout == "group_wise_received_issue_value"
+        or method == "group_wise_received_issue_value"
+        or extra.get("no_purchase_value")
+    ):
         return False
     if layout in {"opbal_issue_closing", "opening_receive_issue_closing"}:
         return True

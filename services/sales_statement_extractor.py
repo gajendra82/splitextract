@@ -11614,12 +11614,22 @@ def _ensure_stock_qty_value_fields(result: Dict[str, Any]) -> Dict[str, Any]:
     )
     method = str(extra.get("extraction_method") or "")
     title = str(result.get("report_title") or "")
+    layout = str(extra.get("layout") or extra.get("psr_column_layout") or "")
     # Formats with no sales/value columns must keep explicit nulls (not coerce to 0).
+    # group_wise_received_issue_value prints Issue Value + Cl.Stock Value — keep them.
+    has_group_wise_issue_value = (
+        method == "group_wise_received_issue_value"
+        or layout == "group_wise_received_issue_value"
+        or bool(extra.get("no_purchase_value") and extra.get("has_printed_sales_value"))
+    )
     preserve_null_sales = (
         method.startswith("zl_secondary")
         or method.startswith("group_wise_sales")
-        or bool(re.search(r"group\s*wise\s*sales", title, re.I))
-        or "group_wise" in method
+        or (
+            bool(re.search(r"group\s*wise\s*sales", title, re.I))
+            and not has_group_wise_issue_value
+        )
+        or ("group_wise" in method and not has_group_wise_issue_value)
     )
     # Qty-only / no opening-or-receipt money columns: do not invent 0 values.
     preserve_null_pair_values = (
@@ -14200,6 +14210,7 @@ def _pdf_maybe_native_resolver(
             "scanned",
             "tesseract",
             "marg_sale_purchase",
+            "group_wise_received_issue_value",
         )
     ):
         return result
@@ -14212,6 +14223,8 @@ def _pdf_maybe_native_resolver(
             method or "-",
             layout or "-",
         )
+        return result
+    if layout == "group_wise_received_issue_value":
         return result
     if extra.get("vision_table_final"):
         return result
@@ -19138,6 +19151,29 @@ def _parse_group_wise_sales_statement(
     result["totals"]["sales_value"] = None
     result["totals"]["closing_value"] = None
     return result
+
+
+def _is_group_wise_received_issue_value_text(text: str) -> bool:
+    """Group Wise Sales with Op.Qty / Recevied / Issue Value / Cl.Stock Value.
+
+    Distinct from AMAR Op.Stock/Purchase/Sales grids and from Swil Opening Bal
+    Receipt/Pur sheets. PDF prints Issue Value (no Purchase Value column).
+    """
+    if not text:
+        return False
+    if not re.search(r"G?roup\s*Wise\s*Sales", text, re.I):
+        return False
+    if not re.search(r"Recevied|Received", text, re.I):
+        return False
+    if not re.search(r"Issue\s*Value", text, re.I):
+        return False
+    if not re.search(r"Cl\.?\s*Stock", text, re.I):
+        return False
+    # AMAR-style Free/Rtn grids stay on the Op.Stock parser.
+    if re.search(r"Purchase\s*Rtn|Sales\s*Ret|Sales\s*Free|Op\.?\s*Stock", text, re.I):
+        return False
+    return True
+
 
 
 def _normalize_group_wise_product_name(name: str) -> str:
@@ -60132,7 +60168,11 @@ def _parse_pdf(file_bytes: bytes, filename: str) -> Dict[str, Any]:
         # Flag-gated: multi-division Group Wise / Sales & Stock image-only PDFs
         # need Swil Receipt/Pur page merge (division stamp + page completeness)
         # ahead of camera_multipage vision_table, which flattens divisions.
-        if _group_wise_division_pages_enabled():
+        # Never steal Op.Qty/Recevied/Issue Value text PDFs (native words path).
+        if (
+            _group_wise_division_pages_enabled()
+            and not _is_group_wise_received_issue_value_text(marg_analysis_text)
+        ):
             try:
                 swil_div = _parse_image_only_swil_receipt_pur_pdf(doc, filename)
                 if swil_div and swil_div.get("line_items"):
@@ -60670,9 +60710,11 @@ def _parse_pdf(file_bytes: bytes, filename: str) -> Dict[str, Any]:
 
         # Image-only Sales & Stock Receipt/Pur photos (monitor screenshots).
         # OCR is unreadable; must run before early generic Gemini escape.
-        image_only_swil = _parse_image_only_swil_receipt_pur_pdf(doc, filename)
-        if image_only_swil and image_only_swil.get("line_items"):
-            return image_only_swil
+        # Skip when native Group Wise Recevied/Issue Value text already applies.
+        if not _is_group_wise_received_issue_value_text(marg_analysis_text):
+            image_only_swil = _parse_image_only_swil_receipt_pur_pdf(doc, filename)
+            if image_only_swil and image_only_swil.get("line_items"):
+                return image_only_swil
 
         # SwilERP 7-column Sales & Stock Statement (Op.Bal/Receipt/Retrn/Total/
         # Issue/Retrn/Closing). Must run before the 5-column opbal parser below,
@@ -73114,6 +73156,9 @@ def _peek_suggests_swil_receipt_value(text: str) -> bool:
         return False
     # SSA ANALYSIS is a different grid — leave it for the SSA reader.
     if re.search(r"STOCK\s*&\s*SALES\s+ANALYSIS", text, re.I):
+        return False
+    # Group Wise Op.Qty/Recevied/Issue Value is a native words layout.
+    if _is_group_wise_received_issue_value_text(text):
         return False
     # OCR often mangles "Sales" → "lles" / "billes" on phone photos.
     if not re.search(
@@ -91970,11 +92015,23 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
             )
     except Exception as exc:
         _diag["vision_fallback_reason"] = f"geometry_exception:{type(exc).__name__}"
-        logger.info(
-            "[SalesStatement] file=%s geometry_cell_ocr path skipped: %s",
-            filename,
-            type(exc).__name__,
-        )
+        # Surface missing optional deps (e.g. ModuleNotFoundError) without
+        # aborting — geometry is feature-flagged; Vision table remains primary.
+        _geo_detail = str(exc)
+        if isinstance(exc, ModuleNotFoundError):
+            _geo_detail = f"ModuleNotFoundError: {exc}"
+            logger.warning(
+                "[SalesStatement] file=%s geometry_cell_ocr unavailable: %s "
+                "(module is optional; continuing Vision table path)",
+                filename,
+                _geo_detail,
+            )
+        else:
+            logger.info(
+                "[SalesStatement] file=%s geometry_cell_ocr path skipped: %s",
+                filename,
+                type(exc).__name__,
+            )
 
     # Clear Saleable Stock Report phone photos: OCR + existing pipe/trailing parser
     # before generic Gemini (which often returns product names with all-zero qtys).
