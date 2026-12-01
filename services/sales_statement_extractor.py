@@ -32267,6 +32267,185 @@ def _is_statement_total_product_name(name: Any) -> bool:
     )
 
 
+def _barcode_phys_cell(
+    phys: Dict[str, Any], col_idx: Optional[int]
+) -> Optional[float]:
+    if col_idx is None or not isinstance(phys, dict):
+        return None
+    raw = phys.get(str(col_idx), phys.get(col_idx))
+    if raw in (None, ""):
+        return None
+    return _to_float(raw)
+
+
+def _barcode_cell_looks_money(val: Optional[float]) -> bool:
+    """Rupee-like (paisa or large whole); small wholes stay qty."""
+    if val is None:
+        return False
+    if abs(val) >= 1.0 and abs(val - int(val)) > 0.001:
+        return True
+    return abs(val) >= 500.0
+
+
+def _repair_barcode_sale_value_from_physical_cells(item: Dict[str, Any]) -> bool:
+    """Copy Sale Value and Closing Value from those printed header cells.
+
+    A left-shift or an opening+receipts identity is recorded as a candidate.
+    It is not written into sales_qty, sales_value, or closing_value.
+    """
+    if not isinstance(item, dict):
+        return False
+    extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+    hdrs = extra.get("vision_column_headers") if isinstance(extra, dict) else None
+    phys = extra.get("physical_cells") if isinstance(extra, dict) else None
+    if not _headers_look_like_barcode_op_sale_value(hdrs) or not isinstance(phys, dict):
+        return False
+    try:
+        from services.stock_header_resolver import normalize_header
+    except Exception:
+        return False
+    sale_qty_idx = None
+    close_qty_idx = None
+    pur_val_idx = None
+    sale_idx = None
+    close_idx = None
+    for idx, header in enumerate(hdrs):
+        norm = normalize_header(header)
+        if norm in {"sale", "sales", "sale qty", "sales qty"}:
+            sale_qty_idx = idx
+        elif norm in {"closing", "closing qty", "close", "close qty", "stock"}:
+            # Prefer exact Closing qty — not Closing Value (handled below).
+            if "value" in norm or "val" in norm:
+                continue
+            close_qty_idx = idx
+        elif norm in {"pur value", "purchase value", "purvalue"}:
+            pur_val_idx = idx
+        elif norm in {"sale value", "sales value", "salevalue"}:
+            sale_idx = idx
+        elif norm in {
+            "closing value",
+            "close value",
+            "cl value",
+            "stk val",
+            "stock value",
+        }:
+            close_idx = idx
+
+    fs = extra.setdefault("field_source", {})
+    if not isinstance(fs, dict):
+        fs = {}
+        extra["field_source"] = fs
+    changed = False
+
+    phys_sale_qty = _barcode_phys_cell(phys, sale_qty_idx)
+    phys_close_qty = _barcode_phys_cell(phys, close_qty_idx)
+    phys_pur_val = _barcode_phys_cell(phys, pur_val_idx)
+    phys_sale_val = _barcode_phys_cell(phys, sale_idx)
+    phys_close_val = _barcode_phys_cell(phys, close_idx)
+
+    opening = _to_float(item.get("opening_qty")) or 0.0
+    receipts = _to_float(item.get("receipts_qty")) or 0.0
+    sales_qty = _to_float(item.get("sales_qty"))
+    closing_qty = _to_float(item.get("closing_qty"))
+
+    from services.stock_row_classifier import record_candidate
+
+    # (1) Closing qty cell holds money and Sale qty matches Opening+Purchase.
+    # Identity may classify only. Printed Sale qty and Sale Value stay.
+    if (
+        _barcode_cell_looks_money(phys_close_qty)
+        and phys_sale_qty is not None
+        and abs(phys_sale_qty - int(phys_sale_qty)) <= 0.001
+        and abs((opening + receipts) - float(phys_sale_qty)) <= 0.51
+    ):
+        record_candidate(
+            item,
+            {
+                "sales_qty": 0.0,
+                "closing_qty": float(phys_sale_qty),
+                "closing_value": float(phys_close_qty),
+            },
+            "barcode_close_money_in_qty",
+            "opening_plus_receipts_matches_sale_qty_cell",
+        )
+        changed = True
+        logger.info(
+            "BARCODE_CLOSE_MONEY_IN_QTY_CANDIDATE product=%s",
+            str(item.get("product_name") or "")[:60],
+        )
+
+    # (2) Blank Closing Value with money in Pur Value and Sale Value.
+    # The shift stays a candidate. Header cells are not moved.
+    if (
+        abs(receipts) <= 0.05
+        and _barcode_cell_looks_money(phys_pur_val)
+        and _barcode_cell_looks_money(phys_sale_val)
+        and (
+            phys_close_val is None
+            or abs(phys_close_val) < 0.005
+            or not _barcode_cell_looks_money(phys_close_val)
+        )
+        and (sales_qty is None or abs(sales_qty) > 0.05)
+    ):
+        record_candidate(
+            item,
+            {
+                "sales_value": float(phys_pur_val),
+                "closing_value": float(phys_sale_val),
+            },
+            "barcode_pur_sale_close_value_shift",
+            "blank_closing_value_left_shift",
+        )
+        changed = True
+        logger.info(
+            "BARCODE_PUR_SALE_CLOSE_VALUE_SHIFT_CANDIDATE product=%s",
+            str(item.get("product_name") or "")[:60],
+        )
+
+    # (3) Zero-sale money under Sale Value while Closing Value is empty.
+    cur_sv = _to_float(item.get("sales_value"))
+    cur_cv = _to_float(item.get("closing_value"))
+    if (
+        (sales_qty is None or abs(sales_qty) <= 0.05)
+        and _barcode_cell_looks_money(cur_sv)
+        and (cur_cv is None or abs(cur_cv) < 0.005)
+        and closing_qty is not None
+        and abs((opening + receipts) - float(closing_qty)) <= 0.51
+    ):
+        record_candidate(
+            item,
+            {"closing_value": float(cur_sv)},
+            "barcode_zero_sale_closing_in_sales_value",
+            "opening_plus_receipts_matches_closing_qty",
+        )
+        changed = True
+        logger.info(
+            "BARCODE_ZERO_SALE_CLOSING_IN_SALES_VALUE_CANDIDATE product=%s",
+            str(item.get("product_name") or "")[:60],
+        )
+
+    # (4) Fill nulls from the Sale Value and Closing Value header cells only.
+    cur_sv = _to_float(item.get("sales_value"))
+    if (
+        (cur_sv is None or abs(cur_sv) < 0.005)
+        and phys_sale_val is not None
+        and abs(phys_sale_val) > 0.005
+    ):
+        item["sales_value"] = float(phys_sale_val)
+        fs["sales_value"] = "printed"
+        changed = True
+    cur_cv = _to_float(item.get("closing_value"))
+    if (
+        (cur_cv is None or abs(cur_cv) < 0.005)
+        and phys_close_val is not None
+        and abs(phys_close_val) > 0.005
+    ):
+        item["closing_value"] = float(phys_close_val)
+        fs["closing_value"] = "printed"
+        changed = True
+    return changed
+
+
 def _peel_named_total_products(result: Dict[str, Any]) -> Dict[str, Any]:
     """Final safety net: TOTAL footers must never remain as line_items.
 
@@ -32283,8 +32462,18 @@ def _peel_named_total_products(result: Dict[str, Any]) -> Dict[str, Any]:
     items = result.get("line_items") or []
     if not items:
         return result
+    # Restore Sale Value / Closing Value from physical cells before peels.
+    for item in items:
+        if isinstance(item, dict):
+            _repair_barcode_sale_value_from_physical_cells(item)
     kept: List[Dict[str, Any]] = []
     peeled: List[Dict[str, Any]] = []
+    try:
+        from services.stock_vision_table import (
+            _is_stock_and_sales_category_section_banner,
+        )
+    except Exception:
+        _is_stock_and_sales_category_section_banner = None  # type: ignore
     for item in items:
         if not isinstance(item, dict):
             continue
@@ -32297,10 +32486,23 @@ def _peel_named_total_products(result: Dict[str, Any]) -> Dict[str, Any]:
                 result.get("source_file"),
             )
             continue
+        if (
+            callable(_is_stock_and_sales_category_section_banner)
+            and _is_stock_and_sales_category_section_banner(item)
+        ):
+            logger.info(
+                "STOCK_CATEGORY_BANNER_DROP name=%s file=%s",
+                name[:60],
+                result.get("source_file"),
+            )
+            continue
         kept.append(item)
-    if not peeled:
+    orig_n = sum(1 for i in items if isinstance(i, dict))
+    if len(kept) == orig_n and not peeled:
         return result
     result["line_items"] = kept
+    if not peeled:
+        return result
     totals = result.setdefault("totals", {})
     if isinstance(totals, dict):
         try:
