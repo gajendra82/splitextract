@@ -8241,9 +8241,11 @@ def _allow_negative_stock_money(
     extraction_method: Any,
     *,
     source_format: Any = None,
+    layout: Any = None,
 ) -> bool:
     """Layouts that can print negative Op/Cl qty and closing amount."""
     method = str(extraction_method or "")
+    layout_s = str(layout or "")
     if method in {
         "swil_landscape_qty_value",
         "purc_sale_cl_layout",
@@ -8262,7 +8264,14 @@ def _allow_negative_stock_money(
         "pdf_group_qty_value",
         # Semantic Excel qty|value grids (op_value/rec_value/iss_value/clos_value).
         "excel_qty_value_pairs",
+        # Marg OPENING|RECEIVE|ISSUE|CLOSING qty|value can print oversold (-).
+        "main_stock_sales_statement",
+        "main_stock_sales_statement_sheets",
+        "main_stock_sales_statement_lms_vision",
+        "main_stock_oric_qv_geometry",
     }:
+        return True
+    if layout_s == "opening_receive_issue_closing" or method.startswith("main_stock"):
         return True
     # Spreadsheet cells are authoritative numbers (not OCR); keep printed negatives.
     src = str(source_format or "").strip().lower().lstrip(".")
@@ -8360,11 +8369,28 @@ def _sanitize_compute_totals(result: Dict[str, Any]) -> Dict[str, Any]:
     if not isinstance(result, dict):
         return result
 
+    totals0 = result.get("totals") if isinstance(result.get("totals"), dict) else {}
+    extra0 = totals0.get("extra") if isinstance(totals0.get("extra"), dict) else {}
+    _main_stock_layout = (
+        str(extra0.get("layout") or "") == "opening_receive_issue_closing"
+        or str(extra0.get("extraction_method") or "").startswith("main_stock")
+    )
+    # After ORIC duplicate / opening-as-sales cleanup, sales line-sum must be
+    # recomputed from sales_value only (never opening/closing money).
+    if _main_stock_layout:
+        _main_stock_drop_opening_as_sales_duplicates(result)
+        _main_stock_clear_self_parked_opening_as_sales(result)
+
     items = result.get("line_items") or []
     if not isinstance(items, list):
         items = []
 
-    sum_sales_value = sum(_to_float(i.get("sales_value")) for i in items if isinstance(i, dict))
+    if _main_stock_layout:
+        sum_sales_value, _, _ = _main_stock_sum_sales_value_from_rows(items)
+    else:
+        sum_sales_value = sum(
+            _to_float(i.get("sales_value")) for i in items if isinstance(i, dict)
+        )
     sum_closing_value = sum(_to_float(i.get("closing_value")) for i in items if isinstance(i, dict))
     sum_sales_qty = sum(_to_float(i.get("sales_qty")) for i in items if isinstance(i, dict))
     sum_closing_qty = sum(_to_float(i.get("closing_qty")) for i in items if isinstance(i, dict))
@@ -8395,6 +8421,10 @@ def _sanitize_compute_totals(result: Dict[str, Any]) -> Dict[str, Any]:
     # when product rows actually print money.
     if _has_line_sales_value:
         totals["extra"]["line_sales_value_sum"] = sum_sales_value
+        if _main_stock_layout:
+            totals["extra"]["line_sales_value_sum_source"] = (
+                "sales_value_field_sum_after_dedupe"
+            )
     elif totals["extra"].get("line_sales_value_sum") in (None, ""):
         totals["extra"]["line_sales_value_sum"] = None
     if _has_line_closing_value:
@@ -8629,6 +8659,7 @@ def _sanitize_compute_totals(result: Dict[str, Any]) -> Dict[str, Any]:
     allow_negative_money = _allow_negative_stock_money(
         totals.get("extra", {}).get("extraction_method"),
         source_format=result.get("source_format"),
+        layout=totals.get("extra", {}).get("layout"),
     )
     _trusted_footer_sources = {
         "daxinsoft_footer",
@@ -8906,7 +8937,89 @@ def _sanitize_compute_totals(result: Dict[str, Any]) -> Dict[str, Any]:
                 totals["extra"].get("line_closing_value_sum"),
             )
 
+    if _main_stock_layout:
+        # Recalculate sales_value line-sum after dedupe; compare to footer without
+        # forcing totals.sales_value to the line sum.
+        _main_stock_reconcile_line_sums_to_footer(result)
+
     return _apply_period_from_fallback(result)
+
+
+def _recover_source_verified_rejected_closing(result: Dict[str, Any]) -> int:
+    """Restore sanitize-rejected closing_value when the printed source still supports it.
+
+    Never invents money. Only puts back ``extra.rejected_closing_value`` when:
+    - current closing_value is blank/zero, and
+    - rejected amount is money-shaped, and
+    - either closing_qty shares the same sign (printed oversold) or
+      opening_value + receipts_value − sales_value ≈ rejected amount.
+    """
+    if not isinstance(result, dict):
+        return 0
+    restored = 0
+    for item in result.get("line_items") or []:
+        if not isinstance(item, dict):
+            continue
+        extra = item.get("extra") if isinstance(item.get("extra"), dict) else None
+        if not extra:
+            continue
+        rejected = extra.get("rejected_closing_value")
+        if rejected in (None, ""):
+            continue
+        try:
+            rejected_f = float(rejected)
+        except (TypeError, ValueError):
+            continue
+        if abs(rejected_f) < 0.005:
+            continue
+        # Already have a non-zero closing amount — leave it.
+        try:
+            cur = item.get("closing_value")
+            cur_f = float(cur) if cur not in (None, "") else 0.0
+        except (TypeError, ValueError):
+            cur_f = 0.0
+        if abs(cur_f) > 0.005:
+            continue
+        try:
+            cq = float(item.get("closing_qty") or 0.0)
+        except (TypeError, ValueError):
+            cq = 0.0
+        sign_ok = (rejected_f < 0 and cq < -0.001) or (rejected_f > 0 and cq > 0.001)
+        identity_ok = False
+        try:
+            ov = float(
+                item.get("opening_value")
+                if item.get("opening_value") not in (None, "")
+                else (extra.get("opening_value") or 0.0)
+            )
+            rv = float(
+                item.get("receipts_value")
+                if item.get("receipts_value") not in (None, "")
+                else (extra.get("receipts_value") or 0.0)
+            )
+            sv = float(item.get("sales_value") or 0.0)
+            expected = round(ov + rv - sv, 2)
+            identity_ok = abs(expected - round(rejected_f, 2)) <= 0.51
+        except (TypeError, ValueError):
+            identity_ok = False
+        if not (sign_ok or identity_ok):
+            continue
+        item["closing_value"] = rejected_f
+        fs = extra.get("field_source") if isinstance(extra.get("field_source"), dict) else {}
+        fs["closing_value"] = "printed"
+        extra["field_source"] = fs
+        extra["closing_value_source"] = "rejected_closing_restore"
+        extra.pop("rejected_closing_value", None)
+        restored += 1
+        logger.info(
+            "STOCK_REJECTED_CLOSING_RESTORE product=%s closing_value=%s "
+            "closing_qty=%s identity=%s",
+            str(item.get("product_name") or "")[:48],
+            rejected_f,
+            cq,
+            int(identity_ok),
+        )
+    return restored
 
 
 def _sanitize_numeric_overrides(
@@ -8939,6 +9052,7 @@ def _sanitize_numeric_overrides(
     allow_negative_money = _allow_negative_stock_money(
         (totals.get("extra") or {}).get("extraction_method"),
         source_format=result.get("source_format"),
+        layout=(totals.get("extra") or {}).get("layout"),
     )
 
     suppressed = 0
@@ -9008,6 +9122,8 @@ def _sanitize_numeric_overrides(
             request_id,
             suppressed,
         )
+    if not report_only:
+        _recover_source_verified_rejected_closing(result)
     return result
 
 
@@ -75620,6 +75736,33 @@ def _main_stock_normalize_product_name(name: str) -> str:
     """Fix recurring OCR spellings on this Marg STOCK & SALES photo."""
     fixed = _clean_name(name)
     fixed = re.sub(r"^[^A-Za-z0-9]+", "", fixed or "")
+    # Vision/OCR often emits Cyrillic lookalikes (ТАВ vs TAB) — fold to Latin
+    # so the same SKU does not split into two identity keys.
+    _cyr = {
+        "\u0410": "A",
+        "\u0430": "A",
+        "\u0412": "B",
+        "\u0432": "B",
+        "\u0415": "E",
+        "\u0435": "E",
+        "\u041a": "K",
+        "\u043a": "K",
+        "\u041c": "M",
+        "\u043c": "M",
+        "\u041d": "H",
+        "\u043d": "H",
+        "\u041e": "O",
+        "\u043e": "O",
+        "\u0420": "P",
+        "\u0440": "P",
+        "\u0421": "C",
+        "\u0441": "C",
+        "\u0422": "T",
+        "\u0442": "T",
+        "\u0425": "X",
+        "\u0445": "X",
+    }
+    fixed = "".join(_cyr.get(ch, ch) for ch in (fixed or ""))
     # Pack / clipped-name OCR before trailing-number peel.
     fixed = re.sub(r"(?i)\bSEIPTIL(?:\s*IN)?\b", "SEPTILIN", fixed)
     fixed = re.sub(r"(?i)\bTAB\s*605\b", "TAB 60 S", fixed)
@@ -75762,19 +75905,37 @@ def _main_stock_product_key(name: str) -> str:
     return key
 
 
+def _main_stock_packless_stem(key: str) -> str:
+    """Strip trailing pack tokens so TRIPHALATAB60TAB and TRIPHALATAB match."""
+    k = str(key or "")
+    return re.sub(
+        r"(?:TAB|CAP|SYP|SYRUP|DROPS?|GEL|SOAP)?\d{1,4}(?:TAB|CAP|S|ML|GM|MG)?$"
+        r"|\d{1,4}(?:TAB|CAP|S|ML|GM|MG)$",
+        "",
+        k,
+    )
+
+
 def _main_stock_keys_match(left: str, right: str) -> bool:
     """True when two product keys are the same printed row under OCR noise.
 
-    Different pack sizes (50ML vs 100ML) must stay distinct.
+    Different pack sizes (50ML vs 100ML) must stay distinct when both keys
+    still carry distinct pack digits after stem compare fails.
     """
     if not left or not right:
         return False
     if left == right:
         return True
-    shorter, longer = (left, right) if len(left) <= len(right) else (right, left)
-    # Allow trailing OCR crumbs after an otherwise identical key.
-    if longer.startswith(shorter) and len(longer) - len(shorter) <= 4:
+    stem_l = _main_stock_packless_stem(left)
+    stem_r = _main_stock_packless_stem(right)
+    if stem_l and stem_r and stem_l == stem_r and len(stem_l) >= 8:
         return True
+    shorter, longer = (left, right) if len(left) <= len(right) else (right, left)
+    # Allow trailing OCR crumbs / pack suffix after an otherwise identical key.
+    if longer.startswith(shorter) and len(longer) - len(shorter) <= 8:
+        rest = longer[len(shorter) :]
+        if not rest or re.fullmatch(r"\d{0,4}(?:TAB|CAP|S|ML|GM|MG)?", rest):
+            return True
     return False
 
 
@@ -76484,8 +76645,31 @@ def _main_stock_apply_totals_values(
         iq = float(int(round(iq)))
     if abs(cq - round(cq)) > 0.05:
         cq = float(int(round(cq)))
-    if cv < 1000 or cq < 10:
+    if oq < 500 or cq < 400 or ov < 100000 or abs(iv) < 50000 or cv < 50000 or iv < 0:
         return False
+    # Refuse qty→money mapping.
+    if abs(iv - iq) < 0.51 or abs(cv - cq) < 0.51:
+        logger.info(
+            "MAIN_STOCK_PRINTED_TOTALS reject=qty_as_money source=%s "
+            "sales_qty=%s sales_value=%s closing_qty=%s closing_value=%s",
+            source,
+            iq,
+            iv,
+            cq,
+            cv,
+        )
+        return False
+    # Repair opening qty from identity when OCR flipped a digit.
+    if abs((oq + rq - iq) - cq) > 2.05:
+        implied_oq = round(cq - rq + iq, 2)
+        if implied_oq >= 10 and abs(implied_oq - oq) <= 120:
+            logger.info(
+                "MAIN_STOCK_PRINTED_TOTALS repair_opening_qty from=%s to=%s source=%s",
+                oq,
+                implied_oq,
+                source,
+            )
+            oq = float(int(round(implied_oq)))
     totals = result.setdefault("totals", {})
     if not isinstance(totals, dict):
         return False
@@ -76511,6 +76695,12 @@ def _main_stock_apply_totals_values(
     extra["total_row_source"] = source
     extra["closing_value_source"] = source
     extra["sales_value_source"] = source
+    # Keep STVR / recon from treating this value grid as qty-only.
+    if abs(iv) >= 100 and abs(cv) >= 100:
+        extra["has_printed_sales_value"] = True
+        extra.pop("qty_only", None)
+        extra.pop("no_sales_value", None)
+        extra.pop("no_closing_value", None)
     logger.info(
         "MAIN_STOCK_PRINTED_TOTALS source=%s opening_qty=%s opening_value=%s "
         "receive_qty=%s issue_qty=%s closing_qty=%s closing_value=%s",
@@ -76708,14 +76898,32 @@ def _main_stock_oric_totals_identity_ok(vals: Sequence[float]) -> bool:
         oq, ov, rq, rv, iq, iv, cq, cv = [float(v) for v in vals[:8]]
     except (TypeError, ValueError):
         return False
-    if cq < 10 or cv < 1000 or oq < 10 or ov < 1000:
+    # Statement-scale TOTAL only — reject a single product row glued as footer.
+    if oq < 500 or cq < 400 or ov < 100000 or abs(iv) < 50000 or cv < 50000:
         return False
-    if abs((oq + rq - iq) - cq) > 2.05:
+    if iv < 0:
+        return False
+    # Never accept qty parked in money slots (ISSUE qty as sales_value).
+    if abs(iv - iq) < 0.51 or abs(cv - cq) < 0.51:
         return False
     moneyish = sum(
         1 for v in (ov, rv, iv, cv) if abs(v - round(v)) > 0.001 or v >= 100
     )
-    return moneyish >= 3
+    if moneyish < 3:
+        return False
+    if abs((oq + rq - iq) - cq) <= 2.05:
+        return True
+    # Footer OCR often flips one opening digit (2808 vs 2898). Accept when the
+    # implied opening from closing+issue-receive restores identity and money
+    # cells stay statement-scale.
+    implied_oq = round(cq - rq + iq, 2)
+    if (
+        implied_oq >= 500
+        and abs(implied_oq - oq) <= 120
+        and abs(implied_oq - round(implied_oq)) < 0.05
+    ):
+        return True
+    return False
 
 
 def _main_stock_extract_oric_totals_vals(footer: str) -> Optional[List[float]]:
@@ -76929,10 +77137,22 @@ def _main_stock_apply_balanced_line_qty_totals(result: Dict[str, Any]) -> bool:
                 if item.get("receipts_value") not in (None, "")
                 else (extra.get("receipts_value") or 0.0)
             )
+            # sales_value only — never open/close money as ISSUE.
             isv = float(item.get("sales_value") or 0.0)
             icv = float(item.get("closing_value") or 0.0)
         except (TypeError, ValueError):
             iov = irv = isv = icv = 0.0
+        # Skip rows whose ISSUE cells are a copy of OPENING (would inflate sales).
+        if (
+            abs(isq - ioq) <= 0.51
+            and abs(isv - iov) <= 0.51
+            and iov > 0.05
+            and isq > 0.05
+            and _main_stock_oric_qty_balances(ioq, irq, 0.0, icq)
+            and not _main_stock_oric_qty_balances(ioq, irq, isq, icq)
+        ):
+            isq = 0.0
+            isv = 0.0
         oq += ioq
         rq += irq
         sq += isq
@@ -76966,6 +77186,382 @@ def _main_stock_apply_balanced_line_qty_totals(result: Dict[str, Any]) -> bool:
     return ok
 
 
+def _main_stock_item_money(item: Dict[str, Any], field: str) -> float:
+    """Read opening/receipts money from item or extra without inventing."""
+    if not isinstance(item, dict):
+        return 0.0
+    extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+    raw = item.get(field)
+    if raw in (None, "") and field in {"opening_value", "receipts_value"}:
+        raw = extra.get(field)
+    try:
+        return float(raw) if raw not in (None, "") else 0.0
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _main_stock_source_row_key(item: Dict[str, Any]) -> Any:
+    extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+    for key in ("source_row", "source_row_index", "row_index", "vision_row_index"):
+        val = item.get(key)
+        if val in (None, ""):
+            val = extra.get(key)
+        if val not in (None, ""):
+            return val
+    return None
+
+
+def _main_stock_is_opening_parked_as_sales(
+    phantom: Dict[str, Any], keeper: Dict[str, Any]
+) -> bool:
+    """True when phantom's ISSUE cells copy keeper OPENING qty/value (not sales)."""
+    try:
+        p_sq = float(phantom.get("sales_qty") or 0.0)
+        p_sv = float(phantom.get("sales_value") or 0.0)
+        p_oq = float(phantom.get("opening_qty") or 0.0)
+        p_rq = float(phantom.get("receipts_qty") or 0.0)
+        p_cq = float(phantom.get("closing_qty") or 0.0)
+        k_oq = float(keeper.get("opening_qty") or 0.0)
+        k_ov = _main_stock_item_money(keeper, "opening_value")
+        k_cv = float(keeper.get("closing_value") or 0.0)
+        k_sq = float(keeper.get("sales_qty") or 0.0)
+        k_cq = float(keeper.get("closing_qty") or 0.0)
+        k_rq = float(keeper.get("receipts_qty") or 0.0)
+    except (TypeError, ValueError):
+        return False
+    if p_sq <= 0.05 or p_sv <= 0.05 or k_oq <= 0.05:
+        return False
+    # Keeper is the no/low-movement printed row.
+    if abs(k_sq) > 0.05:
+        return False
+    if not _main_stock_oric_qty_balances(k_oq, k_rq, k_sq, k_cq):
+        return False
+    qty_match = abs(p_sq - k_oq) <= 0.51
+    money_match = (
+        abs(p_sv - k_ov) <= 0.51
+        or (abs(k_cv) > 0.05 and abs(p_sv - abs(k_cv)) <= 0.51)
+        or (abs(k_cv) > 0.05 and abs(p_sv - k_cv) <= 0.51)
+    )
+    if not (qty_match and money_match):
+        return False
+    p_ov = _main_stock_item_money(phantom, "opening_value")
+    phantom_open_empty = abs(p_oq) <= 0.05
+    phantom_balances = _main_stock_oric_qty_balances(p_oq, p_rq, p_sq, p_cq)
+    # Second emit of the same opening band with ISSUE = OPENING.
+    self_parked = (
+        abs(p_oq - p_sq) <= 0.51
+        and abs(p_ov - p_sv) <= 0.51
+        and p_ov > 0.05
+    )
+    return bool(phantom_open_empty or (not phantom_balances) or self_parked)
+
+
+def _main_stock_clear_self_parked_opening_as_sales(result: Dict[str, Any]) -> int:
+    """Clear ISSUE cells that are a copy of OPENING on the same product row.
+
+    Never invents replacements. Only zeroes sales_qty/sales_value when the row
+    already balances with sales=0 (opening was parked into ISSUE).
+    """
+    if not isinstance(result, dict):
+        return 0
+    cleared = 0
+    for item in result.get("line_items") or []:
+        if not isinstance(item, dict):
+            continue
+        try:
+            oq = float(item.get("opening_qty") or 0.0)
+            rq = float(item.get("receipts_qty") or 0.0)
+            sq = float(item.get("sales_qty") or 0.0)
+            cq = float(item.get("closing_qty") or 0.0)
+            sv = float(item.get("sales_value") or 0.0)
+        except (TypeError, ValueError):
+            continue
+        ov = _main_stock_item_money(item, "opening_value")
+        if sq <= 0.05 or sv <= 0.05 or oq <= 0.05 or ov <= 0.05:
+            continue
+        if abs(sq - oq) > 0.51 or abs(sv - ov) > 0.51:
+            continue
+        # Printed movement with sales=0 already balances — ISSUE is a copy of OPENING.
+        if not _main_stock_oric_qty_balances(oq, rq, 0.0, cq):
+            continue
+        if _main_stock_oric_qty_balances(oq, rq, sq, cq):
+            continue
+        prev_sq, prev_sv = sq, sv
+        item["sales_qty"] = 0.0
+        item["sales_value"] = 0.0
+        extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+        extra["opening_parked_as_sales_cleared"] = {
+            "sales_qty": prev_sq,
+            "sales_value": prev_sv,
+            "opening_qty": oq,
+            "opening_value": ov,
+        }
+        item["extra"] = extra
+        cleared += 1
+        logger.info(
+            "MAIN_STOCK_CLEAR_OPENING_AS_SALES product=%s sales_qty=%s sales_value=%s",
+            str(item.get("product_name") or "")[:48],
+            prev_sq,
+            prev_sv,
+        )
+    return cleared
+
+
+def _main_stock_drop_opening_as_sales_duplicates(result: Dict[str, Any]) -> int:
+    """Drop ghost rows that park OPENING qty/value into ISSUE/sales fields.
+
+    Groups by normalized product name + packing. Same source_row collapses
+    first; otherwise only removes a twin whose sales cells are the keeper's
+    opening band. Never merges distinct packs or deletes a balancing twin.
+    Default ON via in-module constant (kill-switch: env false).
+    """
+    if not isinstance(result, dict):
+        return 0
+    if os.getenv(
+        "STOCK_MAIN_DROP_OPENING_AS_SALES_DUPES", "true"
+    ).strip().lower() not in {"1", "true", "yes", "on"}:
+        return 0
+    items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+    if len(items) < 2:
+        return 0
+    # Cluster by fuzzy identity (Cyrillic/pack variants) so TRIPHALA TAB and
+    # TRIPHALA ТАВ 60ТАВ land in one group.
+    clusters: List[List[int]] = []
+    cluster_keys: List[str] = []
+    for idx, item in enumerate(items):
+        key = _main_stock_item_identity_key(item)
+        if not key:
+            continue
+        placed = False
+        for ci, ck in enumerate(cluster_keys):
+            if _main_stock_keys_match(ck, key):
+                clusters[ci].append(idx)
+                placed = True
+                break
+        if not placed:
+            cluster_keys.append(key)
+            clusters.append([idx])
+    drop: set = set()
+    for idxs in clusters:
+        if len(idxs) < 2:
+            continue
+        # Same source-row position → keep the identity-balanced / higher-score row.
+        by_src: Dict[Any, List[int]] = {}
+        for idx in idxs:
+            src = _main_stock_source_row_key(items[idx])
+            by_src.setdefault(src, []).append(idx)
+        for src, group in by_src.items():
+            if src is None or len(group) < 2:
+                continue
+            ranked = sorted(
+                group,
+                key=lambda i: (
+                    1 if _main_stock_oric_qty_balances(
+                        float(items[i].get("opening_qty") or 0),
+                        float(items[i].get("receipts_qty") or 0),
+                        float(items[i].get("sales_qty") or 0),
+                        float(items[i].get("closing_qty") or 0),
+                    )
+                    else 0,
+                    _main_stock_row_score(items[i]),
+                ),
+                reverse=True,
+            )
+            for loser in ranked[1:]:
+                drop.add(loser)
+                logger.info(
+                    "MAIN_STOCK_DUP_SOURCE_ROW drop product=%s source_row=%s",
+                    str(items[loser].get("product_name") or "")[:48],
+                    src,
+                )
+        # Opening-as-sales phantom vs balanced keeper (any source_row).
+        alive = [i for i in idxs if i not in drop]
+        if len(alive) < 2:
+            continue
+        for i in list(alive):
+            if i in drop:
+                continue
+            for j in list(alive):
+                if i == j or j in drop:
+                    continue
+                if _main_stock_is_opening_parked_as_sales(items[i], items[j]):
+                    drop.add(i)
+                    logger.info(
+                        "MAIN_STOCK_DUP_OPENING_AS_SALES drop product=%s "
+                        "sales_qty=%s sales_value=%s keep_opening=%s",
+                        str(items[i].get("product_name") or "")[:48],
+                        items[i].get("sales_qty"),
+                        items[i].get("sales_value"),
+                        items[j].get("opening_qty"),
+                    )
+                    break
+                if _main_stock_is_opening_parked_as_sales(items[j], items[i]):
+                    drop.add(j)
+                    logger.info(
+                        "MAIN_STOCK_DUP_OPENING_AS_SALES drop product=%s "
+                        "sales_qty=%s sales_value=%s keep_opening=%s",
+                        str(items[j].get("product_name") or "")[:48],
+                        items[j].get("sales_qty"),
+                        items[j].get("sales_value"),
+                        items[i].get("opening_qty"),
+                    )
+    if not drop:
+        return 0
+    dropped_sales = 0.0
+    for i in drop:
+        try:
+            dropped_sales += float(items[i].get("sales_value") or 0.0)
+        except (TypeError, ValueError):
+            pass
+    result["line_items"] = [it for i, it in enumerate(items) if i not in drop]
+    totals = result.get("totals") if isinstance(result.get("totals"), dict) else None
+    if isinstance(totals, dict):
+        extra = totals.setdefault("extra", {})
+        if isinstance(extra, dict) and dropped_sales > 0.005:
+            prev = float(extra.get("duplicate_sales_value_excluded") or 0.0)
+            extra["duplicate_sales_value_excluded"] = round(prev + dropped_sales, 2)
+            extra["duplicate_rows_removed"] = int(
+                extra.get("duplicate_rows_removed") or 0
+            ) + len(drop)
+    logger.info(
+        "MAIN_STOCK_DUP_REMOVED count=%s excluded_sales_value=%s",
+        len(drop),
+        round(dropped_sales, 2),
+    )
+    return len(drop)
+
+
+def _main_stock_sum_sales_value_from_rows(
+    items: List[Any],
+) -> Tuple[float, int, float]:
+    """Independent sales_value total from product rows only.
+
+    Uses only ``sales_value`` — never opening_value or closing_value.
+    Returns (rounded_sum, row_count_with_sales_field, excluded_opening_as_sales_amount).
+    """
+    total = 0.0
+    counted = 0
+    excluded = 0.0
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("product_name") or "").strip()
+        if not name or re.match(r"(?i)^\s*TOTAL\b", name):
+            continue
+        raw = item.get("sales_value")
+        # Never fall back to opening_value / closing_value for this sum.
+        if raw in (None, ""):
+            counted += 1
+            continue
+        try:
+            sv = float(raw)
+        except (TypeError, ValueError):
+            counted += 1
+            continue
+        extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+        if extra.get("opening_parked_as_sales_cleared"):
+            excluded += abs(float((extra["opening_parked_as_sales_cleared"] or {}).get("sales_value") or 0.0))
+            counted += 1
+            continue
+        total += sv
+        counted += 1
+    return round(total, 2), counted, round(excluded, 2)
+
+
+def _main_stock_reconcile_line_sums_to_footer(result: Dict[str, Any]) -> None:
+    """Recalculate independent line money sums and compare to printed footer.
+
+    Does not overwrite printed footer totals. Unresolved mismatches are stamped
+    on totals.extra (never silently forced to match).
+    """
+    if not isinstance(result, dict):
+        return
+    totals = result.get("totals") if isinstance(result.get("totals"), dict) else {}
+    extra = totals.setdefault("extra", {}) if isinstance(totals, dict) else {}
+    if not isinstance(extra, dict):
+        return
+    items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+    sums = {
+        "opening_value": 0.0,
+        "receipts_value": 0.0,
+        "closing_value": 0.0,
+    }
+    for item in items:
+        sums["opening_value"] += _main_stock_item_money(item, "opening_value")
+        sums["receipts_value"] += _main_stock_item_money(item, "receipts_value")
+        try:
+            sums["closing_value"] += float(item.get("closing_value") or 0.0)
+        except (TypeError, ValueError):
+            pass
+    sales_sum, sales_rows, excluded_opening_as_sales = _main_stock_sum_sales_value_from_rows(
+        items
+    )
+    sums["sales_value"] = sales_sum
+    # Authoritative independent UI mirror — sales_value field only.
+    extra["line_sales_value_sum"] = sales_sum
+    extra["line_sales_value_sum_source"] = "sales_value_field_sum_after_dedupe"
+    extra["line_sales_value_rows"] = sales_rows
+    if excluded_opening_as_sales > 0.005:
+        extra["excluded_opening_as_sales_value"] = excluded_opening_as_sales
+
+    footer = {
+        "opening_value": extra.get("opening_value"),
+        "receipts_value": extra.get("receipts_value")
+        if extra.get("receipts_value") not in (None, "")
+        else extra.get("purchase_value"),
+        "sales_value": totals.get("sales_value"),
+        "closing_value": totals.get("closing_value"),
+    }
+    footer_src = str(
+        extra.get("sales_value_source") or extra.get("total_row_source") or ""
+    )
+    report: Dict[str, Any] = {}
+    unresolved: Dict[str, Any] = {}
+    for field, line_sum in sums.items():
+        line_sum = round(float(line_sum), 2)
+        extra[f"line_{field}_sum"] = line_sum
+        raw_footer = footer.get(field)
+        try:
+            footer_f = float(raw_footer) if raw_footer not in (None, "") else None
+        except (TypeError, ValueError):
+            footer_f = None
+        if footer_f is None:
+            report[field] = {"line_sum": line_sum, "footer": None, "match": None}
+            continue
+        delta = round(line_sum - footer_f, 2)
+        match = abs(delta) <= max(1.0, 0.002 * abs(footer_f))
+        entry = {
+            "line_sum": line_sum,
+            "footer": round(footer_f, 2),
+            "match": match,
+            "delta": delta,
+        }
+        if field == "sales_value":
+            entry["source"] = "sales_value_field_only"
+            entry["footer_source"] = footer_src or None
+        report[field] = entry
+        if not match:
+            unresolved[field] = entry
+    extra["oric_value_footer_reconcile"] = report
+    if unresolved:
+        extra["oric_value_footer_unresolved"] = unresolved
+        logger.info(
+            "MAIN_STOCK_VALUE_FOOTER_UNRESOLVED fields=%s sales_line=%s sales_footer=%s",
+            sorted(unresolved.keys()),
+            report.get("sales_value", {}).get("line_sum"),
+            report.get("sales_value", {}).get("footer"),
+        )
+    else:
+        extra.pop("oric_value_footer_unresolved", None)
+    logger.info(
+        "MAIN_STOCK_VALUE_FOOTER_RECONCILE opening=%s receipts=%s sales=%s closing=%s",
+        report.get("opening_value"),
+        report.get("receipts_value"),
+        report.get("sales_value"),
+        report.get("closing_value"),
+    )
+
+
 def _main_stock_finalize_oric_grid_totals(
     result: Dict[str, Any], file_bytes: Optional[bytes] = None
 ) -> None:
@@ -76973,6 +77569,9 @@ def _main_stock_finalize_oric_grid_totals(
     if not isinstance(result, dict):
         return
     _main_stock_scrub_misaligned_oric_rows(result)
+    _main_stock_drop_opening_as_sales_duplicates(result)
+    _main_stock_clear_self_parked_opening_as_sales(result)
+    _recover_source_verified_rejected_closing(result)
     extra_now = (
         (result.get("totals") or {}).get("extra")
         if isinstance(result.get("totals"), dict)
@@ -77014,14 +77613,104 @@ def _main_stock_finalize_oric_grid_totals(
     totals = result.get("totals") if isinstance(result.get("totals"), dict) else {}
     extra = totals.get("extra") if isinstance(totals.get("extra"), dict) else {}
     src = str((extra or {}).get("total_row_source") or "")
+    printed_money_ok = bool(
+        (extra or {}).get("has_printed_sales_value")
+    ) and str(src).startswith("main_stock_printed")
     need_line = (
-        not src
-        or src in {"main_stock_vision_totals"}
-        or _main_stock_totals_match_product_row(result)
-        or float(totals.get("sales_qty") or 0.0) >= 5000
+        not printed_money_ok
+        and (
+            not src
+            or src in {"main_stock_vision_totals", "main_stock_balanced_line_qty_totals"}
+            or _main_stock_totals_match_product_row(result)
+            or float(totals.get("sales_qty") or 0.0) >= 5000
+        )
     )
     if need_line:
         _main_stock_apply_balanced_line_qty_totals(result)
+        # Prefer a second printed-footer peel after dedupe (line sums can be
+        # polluted by opening-as-sales ghosts before drop).
+        if file_bytes:
+            _main_stock_apply_printed_totals_footer(result, file_bytes)
+    # Product-row glue into totals must never stay as statement totals.
+    if _main_stock_totals_match_product_row(result):
+        logger.info(
+            "MAIN_STOCK_TOTALS_REJECT reason=product_row_after_peel opening_qty=%s "
+            "sales_qty=%s closing_qty=%s",
+            (result.get("totals") or {}).get("opening_qty"),
+            (result.get("totals") or {}).get("sales_qty"),
+            (result.get("totals") or {}).get("closing_qty"),
+        )
+        for key in (
+            "opening_qty",
+            "receipts_qty",
+            "sales_qty",
+            "closing_qty",
+            "sales_value",
+            "closing_value",
+        ):
+            if isinstance(result.get("totals"), dict) and key in result["totals"]:
+                result["totals"][key] = None
+        ex = (
+            (result.get("totals") or {}).get("extra")
+            if isinstance(result.get("totals"), dict)
+            else None
+        )
+        if isinstance(ex, dict):
+            for key in (
+                "opening_value",
+                "receipts_value",
+                "purchase_value",
+                "total_row_source",
+                "closing_value_source",
+                "sales_value_source",
+                "has_printed_sales_value",
+            ):
+                ex.pop(key, None)
+        _main_stock_apply_balanced_line_qty_totals(result)
+        if file_bytes:
+            _main_stock_apply_printed_totals_footer(result, file_bytes)
+    _main_stock_reconcile_line_sums_to_footer(result)
+    # When printed TOTAL is unreadable but post-dedupe line money is statement
+    # scale, park those independent sums on totals (never qty-as-money).
+    totals = result.get("totals") if isinstance(result.get("totals"), dict) else {}
+    extra = totals.get("extra") if isinstance(totals.get("extra"), dict) else {}
+    try:
+        line_sv = float(extra.get("line_sales_value_sum") or 0)
+        line_cv = float(extra.get("line_closing_value_sum") or 0)
+        line_ov = float(extra.get("line_opening_value_sum") or 0)
+    except (TypeError, ValueError):
+        line_sv = line_cv = line_ov = 0.0
+    cur_sv = totals.get("sales_value")
+    try:
+        cur_sv_f = float(cur_sv) if cur_sv not in (None, "") else None
+    except (TypeError, ValueError):
+        cur_sv_f = None
+    if (
+        line_sv >= 50000
+        and line_cv >= 50000
+        and line_ov >= 100000
+        and (
+            cur_sv_f is None
+            or abs(cur_sv_f) < 50000
+            or abs(cur_sv_f - line_sv) > max(1.0, 0.05 * line_sv)
+        )
+    ):
+        totals["sales_value"] = round(line_sv, 2)
+        totals["closing_value"] = round(line_cv, 2)
+        extra["opening_value"] = round(line_ov, 2)
+        if extra.get("line_receipts_value_sum") not in (None, ""):
+            extra["receipts_value"] = extra.get("line_receipts_value_sum")
+        extra["sales_value_source"] = "line_sales_value_sum_after_dedupe"
+        extra["closing_value_source"] = "line_closing_value_sum_after_dedupe"
+        extra["has_printed_sales_value"] = True
+        extra.pop("qty_only", None)
+        logger.info(
+            "MAIN_STOCK_TOTALS_FROM_LINE_SUMS sales_value=%s closing_value=%s "
+            "opening_value=%s",
+            totals.get("sales_value"),
+            totals.get("closing_value"),
+            extra.get("opening_value"),
+        )
 
 
 def _main_stock_apply_printed_totals_footer(
@@ -77040,11 +77729,17 @@ def _main_stock_apply_printed_totals_footer(
         else None
     )
     src_now = str((extra_now or {}).get("total_row_source") or "")
+    # Allow printed TOTALS to replace inflated balanced line sums / vision glue.
+    _replaceable = src_now in {
+        "main_stock_vision_totals",
+        "main_stock_balanced_line_qty_totals",
+        "",
+    }
     if (
         src_now.startswith("main_stock")
+        and not _replaceable
         and (result.get("totals") or {}).get("closing_value") not in (None, "")
         and not _main_stock_totals_match_product_row(result)
-        and src_now != "main_stock_vision_totals"
     ):
         return
     footer = _main_stock_footer_ocr_text(file_bytes)
@@ -77131,17 +77826,18 @@ def _main_stock_repair_closing_value_hundreds_digit(
 
 def _main_stock_ocr_money_plausible(o_cv: float, v_cv: float) -> bool:
     """Reject glued OCR money (130768 for 13076.8) before merging onto Vision."""
-    if o_cv < 0 or o_cv >= 200000:
+    # Printed oversold closing can be negative; still reject absurd magnitude.
+    if abs(o_cv) >= 200000:
         return False
     # Whole large money with Vision ~10x smaller → dropped decimal.
     if (
         abs(o_cv - round(o_cv)) <= 0.05
-        and o_cv >= 10000
-        and v_cv > 0
-        and abs(o_cv / 10.0 - v_cv) <= max(1.0, 0.02 * v_cv)
+        and abs(o_cv) >= 10000
+        and abs(v_cv) > 0
+        and abs(abs(o_cv) / 10.0 - abs(v_cv)) <= max(1.0, 0.02 * abs(v_cv))
     ):
         return False
-    if v_cv > 100 and o_cv > 0 and abs(o_cv - v_cv) > max(500.0, 1.5 * v_cv):
+    if abs(v_cv) > 100 and abs(o_cv) > 0 and abs(o_cv - v_cv) > max(500.0, 1.5 * abs(v_cv)):
         return False
     return True
 
@@ -78107,6 +78803,7 @@ def _main_stock_row_score(raw: Dict[str, Any]) -> float:
     """Prefer complete, identity-aligned rows when band results overlap.
 
     All-zero products still score positively so they are not dropped.
+    Magnitude (abs) is used so printed negative closing is not penalized.
     """
     extra = raw.get("extra") if isinstance(raw.get("extra"), dict) else {}
     opening = _to_float(raw.get("opening_qty"))
@@ -78119,7 +78816,13 @@ def _main_stock_row_score(raw: Dict[str, Any]) -> float:
         _to_float(raw.get("sales_value")),
         _to_float(raw.get("closing_value")),
     )
-    score = sum(amounts) + opening + receipts + sales + closing
+    score = (
+        sum(abs(a) for a in amounts)
+        + abs(opening)
+        + abs(receipts)
+        + abs(sales)
+        + abs(closing)
+    )
     # Keep blank stock rows visible in the extract.
     if opening == 0 and receipts == 0 and sales == 0 and closing == 0:
         score += 1_000.0
@@ -78128,6 +78831,15 @@ def _main_stock_row_score(raw: Dict[str, Any]) -> float:
         score += 50_000.0
     if opening > 0 and closing == 0 and abs(expected) > 0.05:
         score -= 100_000.0
+    # Never prefer a row that parks opening money into sales when opening is empty.
+    ov = amounts[0]
+    if (
+        abs(opening) <= 0.05
+        and abs(sales) > 0.05
+        and abs(amounts[2]) > 0.05
+        and ov <= 0.05
+    ):
+        score -= 25_000.0
     return score
 
 

@@ -6622,6 +6622,17 @@ def apply_sales_total_value_recovery_fallback(
     oric_qty_sheet = _method.startswith("ssa_oric_qty_only") or (
         "opening_receipt_issue_closing" in _layout
     )
+    # Marg OPENING|RECEIVE|ISSUE|CLOSING qty|value photos print money columns —
+    # never treat as qty-only / never map ISSUE qty into sales_value.
+    _main_stock_value_grid = (
+        _layout == "opening_receive_issue_closing"
+        or _method.startswith("main_stock")
+        or bool(extra.get("has_printed_sales_value"))
+    )
+    if _main_stock_value_grid:
+        oric_qty_sheet = False
+        extra.pop("qty_only", None)
+        extra.pop("no_sales_value", None)
     # Never bypass recovery when a TOTAL VALUE footer exists or qty/value
     # columns conflict (Sale Return ≠ sales; Total Received ≠ closing).
     footer_conflicts = _stvr_footer_field_conflicts(result)
