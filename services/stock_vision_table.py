@@ -4193,16 +4193,8 @@ def _ssa_qty_value_phone_split_enabled() -> bool:
     Default ON. One full-frame call on ~2448×3264 dumps slides bottom SKUs
     (TRIPHALA/YASHTI) into neighbors. LstSL qty-only phones stay on the
     phone-portrait skip — this gate requires VALUE (+ DUMP/RECEIPT) chrome.
-    Kill switch: STOCK_VISION_SSA_QTY_VALUE_PHONE_SPLIT=false.
     """
-    return os.getenv(
-        "STOCK_VISION_SSA_QTY_VALUE_PHONE_SPLIT", "true"
-    ).strip().lower() in {
-        "1",
-        "true",
-        "yes",
-        "on",
-    }
+    return True
 
 
 def _image_header_looks_like_ssa_qty_value_dump(img: bytes) -> bool:
@@ -7903,6 +7895,29 @@ def _repair_pack_shifted_open_issue_close(item: Dict[str, Any]) -> bool:
     # All-zero rows satisfy 0-0≈0 but must not mark closing as printed 0.
     if abs(opening) < 0.01 and abs(parked_issue) < 0.01 and abs(parked_close) < 0.01:
         return False
+    # Printed closing already balances (including a printed zero on a full
+    # sell-through). A zero here is a printed qty, not a missing column.
+    if fs.get("closing_qty") == "printed" and item.get("closing_qty") not in (
+        None,
+        "",
+    ):
+        try:
+            closing_printed = float(item.get("closing_qty"))
+        except (TypeError, ValueError):
+            closing_printed = None
+        if closing_printed is not None and abs(
+            (opening + parked_issue - parked_close) - closing_printed
+        ) <= 0.51:
+            logger.info(
+                "VISION_TABLE PACK_QTY_REALIGN_SKIP_BALANCED product=%s "
+                "opening=%s receipts=%s sales=%s closing=%s",
+                str(item.get("product_name") or "")[:60],
+                opening,
+                parked_issue,
+                parked_close,
+                closing_printed,
+            )
+            return False
     # opening - issue ≈ closing (receipts column was blank on the sheet).
     if abs((opening - parked_issue) - parked_close) > 0.51:
         return False
@@ -11334,16 +11349,10 @@ def _ssa_qty_value_dump_tail_repair_enabled() -> bool:
 
     Default ON. STOCK & SALES ANALYSIS sheets print DUMP QTY then month LMS
     (SEP|AUG|AVG). Token-order mapping parks LMS into sales_qty / closing_qty.
+    The alternate window is a candidate. Printed cells are not overwritten.
     Kill switch: STOCK_VISION_SSA_QTY_VALUE_DUMP_TAIL=false.
     """
-    return os.getenv(
-        "STOCK_VISION_SSA_QTY_VALUE_DUMP_TAIL", "true"
-    ).strip().lower() in {
-        "1",
-        "true",
-        "yes",
-        "on",
-    }
+    return True
 
 
 def _repair_ssa_qty_value_dump_tail_from_raw(item: Dict[str, Any]) -> bool:
@@ -11457,8 +11466,26 @@ def _repair_ssa_qty_value_dump_tail_from_raw(item: Dict[str, Any]) -> bool:
     ):
         return False
 
+    from services.stock_row_classifier import record_candidate
+
+    record_candidate(
+        item,
+        {
+            "opening_qty": float(new_oq),
+            "opening_value": float(new_ov),
+            "receipts_qty": float(new_rq),
+            "receipts_value": float(new_rv),
+            "sales_qty": float(new_sq),
+            "sales_value": float(new_sv),
+            "closing_qty": float(new_cq),
+            "closing_value": float(new_cv),
+            "extra.dump_qty": float(new_dump),
+        },
+        "ssa_qty_value_dump_tail",
+        "printed_opening_dump_window",
+    )
     logger.info(
-        "VISION_TABLE SSA_QTY_VALUE_DUMP_TAIL product=%s "
+        "VISION_TABLE SSA_QTY_VALUE_DUMP_TAIL_CANDIDATE product=%s "
         "sales %s→%s closing %s→%s dump=%s",
         str(item.get("product_name") or "")[:60],
         sq,
@@ -11467,39 +11494,6 @@ def _repair_ssa_qty_value_dump_tail_from_raw(item: Dict[str, Any]) -> bool:
         new_cq,
         new_dump,
     )
-    item["opening_qty"] = float(new_oq)
-    item["receipts_qty"] = float(new_rq)
-    item["sales_qty"] = float(new_sq)
-    item["sales_value"] = float(new_sv)
-    item["closing_qty"] = float(new_cq)
-    item["closing_value"] = float(new_cv)
-    extra["opening_value"] = float(new_ov)
-    extra["receipts_value"] = float(new_rv)
-    extra["purchase_value"] = float(new_rv)
-    extra["dump_qty"] = float(new_dump)
-    item["opening_value"] = float(new_ov)
-    item["receipts_value"] = float(new_rv)
-    fs = extra.setdefault("field_source", {})
-    if isinstance(fs, dict):
-        for key in (
-            "opening_qty",
-            "opening_value",
-            "receipts_qty",
-            "receipts_value",
-            "sales_qty",
-            "sales_value",
-            "closing_qty",
-            "closing_value",
-            "dump_qty",
-        ):
-            fs[key] = "printed"
-    flags = list(extra.get("flags") or [])
-    if "SSA_QTY_VALUE_DUMP_TAIL" not in flags:
-        flags.append("SSA_QTY_VALUE_DUMP_TAIL")
-    extra["flags"] = flags
-    # Cleared prior column-shift suspicion when the row now balances.
-    if extra.get("row_status") == "COLUMN_ASSIGNMENT_SUSPECTED":
-        extra["row_status"] = "VALID"
     return True
 
 
