@@ -10836,12 +10836,22 @@ def _ensure_stock_qty_value_fields(result: Dict[str, Any]) -> Dict[str, Any]:
     )
     method = str(extra.get("extraction_method") or "")
     title = str(result.get("report_title") or "")
+    layout = str(extra.get("layout") or extra.get("psr_column_layout") or "")
     # Formats with no sales/value columns must keep explicit nulls (not coerce to 0).
+    # group_wise_received_issue_value prints Issue Value + Cl.Stock Value — keep them.
+    has_group_wise_issue_value = (
+        method == "group_wise_received_issue_value"
+        or layout == "group_wise_received_issue_value"
+        or bool(extra.get("no_purchase_value") and extra.get("has_printed_sales_value"))
+    )
     preserve_null_sales = (
         method.startswith("zl_secondary")
         or method.startswith("group_wise_sales")
-        or bool(re.search(r"group\s*wise\s*sales", title, re.I))
-        or "group_wise" in method
+        or (
+            bool(re.search(r"group\s*wise\s*sales", title, re.I))
+            and not has_group_wise_issue_value
+        )
+        or ("group_wise" in method and not has_group_wise_issue_value)
     )
     # Qty-only / no opening-or-receipt money columns: do not invent 0 values.
     preserve_null_pair_values = (
@@ -13422,6 +13432,7 @@ def _pdf_maybe_native_resolver(
             "scanned",
             "tesseract",
             "marg_sale_purchase",
+            "group_wise_received_issue_value",
         )
     ):
         return result
@@ -13434,6 +13445,8 @@ def _pdf_maybe_native_resolver(
             method or "-",
             layout or "-",
         )
+        return result
+    if layout == "group_wise_received_issue_value":
         return result
     if extra.get("vision_table_final"):
         return result
@@ -18362,6 +18375,550 @@ def _parse_group_wise_sales_statement(
     return result
 
 
+def _is_group_wise_received_issue_value_text(text: str) -> bool:
+    """Group Wise Sales with Op.Qty / Recevied / Issue Value / Cl.Stock Value.
+
+    Distinct from AMAR Op.Stock/Purchase/Sales grids and from Swil Opening Bal
+    Receipt/Pur sheets. PDF prints Issue Value (no Purchase Value column).
+    """
+    if not text:
+        return False
+    if not re.search(r"G?roup\s*Wise\s*Sales", text, re.I):
+        return False
+    if not re.search(r"Recevied|Received", text, re.I):
+        return False
+    if not re.search(r"Issue\s*Value", text, re.I):
+        return False
+    if not re.search(r"Cl\.?\s*Stock", text, re.I):
+        return False
+    # AMAR-style Free/Rtn grids stay on the Op.Stock parser.
+    if re.search(r"Purchase\s*Rtn|Sales\s*Ret|Sales\s*Free|Op\.?\s*Stock", text, re.I):
+        return False
+    return True
+
+
+_GW_RECV_ISSUE_NUM_RE = re.compile(r"^-?\d{1,3}(?:,\d{3})*(?:\.\d+)?$|^-?\d+(?:\.\d+)?$")
+_GW_RECV_ISSUE_BANNER_RE = re.compile(
+    r"^\d*[A-Z].*\([A-Z0-9][A-Z0-9\-/ ]{1,20}\)\s*$",
+    re.I,
+)
+_GW_RECV_ISSUE_COL_FIELDS = (
+    "opening_qty",
+    "receipts_qty",
+    "total_qty",
+    "sales_qty",
+    "sales_value",
+    "closing_qty",
+    "closing_value",
+    "near_expiry_qty",
+)
+
+
+def _gw_recv_issue_parse_number(token: str) -> Optional[float]:
+    raw = str(token or "").strip().replace(",", "")
+    if not raw or not _GW_RECV_ISSUE_NUM_RE.match(str(token or "").strip()):
+        return None
+    try:
+        return float(raw)
+    except ValueError:
+        return None
+
+
+def _gw_recv_issue_header_centers(words: List[Dict[str, Any]]) -> Optional[List[float]]:
+    """Return 8 column x-centres from Op.Qty … Near Expiry header words."""
+    header_y = None
+    for word in words:
+        label = re.sub(r"[^a-z]", "", str(word.get("t") or "").lower())
+        if label in {"opq", "opqty"} or (
+            label == "op" and abs(float(word.get("x1", 0)) - float(word.get("x0", 0))) < 40
+        ):
+            header_y = float(word["y0"])
+            break
+        if label == "recevied" or label == "received":
+            header_y = float(word["y0"])
+            break
+    if header_y is None:
+        return None
+
+    band = [
+        w
+        for w in words
+        if abs(float(w["y0"]) - header_y) < 14
+        or abs(float(w.get("y1", w["y0"])) - header_y) < 22
+    ]
+    # Prefer primary header row tokens; fall back to Qty/Value sublabels nearby.
+    labels: List[Tuple[float, str]] = []
+    for w in band:
+        text = str(w.get("t") or "").strip()
+        if not text:
+            continue
+        cx = (float(w["x0"]) + float(w["x1"])) / 2.0
+        labels.append((cx, text))
+    if not labels:
+        return None
+
+    # Build clusters left→right for the eight data columns.
+    # Expected parents: Op.Qty, Recevied, Total Qty, Issue, Issue Value,
+    # Cl.Stock, Cl.Stock Value, Near Expiry.
+    joined: List[Tuple[float, str]] = []
+    for cx, text in sorted(labels, key=lambda x: x[0]):
+        compact = re.sub(r"[^a-z]", "", text.lower())
+        if compact in {"product", "name", "qty", "as", "on", "goods", "value"}:
+            # Sub-labels alone are not column anchors.
+            if compact == "value" and joined and "clstock" in re.sub(
+                r"[^a-z]", "", joined[-1][1].lower()
+            ):
+                # Cl.Stock + Value → closing value column centre
+                prev_cx, prev_t = joined[-1]
+                joined[-1] = ((prev_cx + cx) / 2.0, f"{prev_t} Value")
+            continue
+        if compact in {"op", "recevied", "received", "total", "issue", "clstock", "near", "expiry"}:
+            joined.append((cx, text))
+            continue
+        if compact.startswith("clstock") or compact.startswith("issue"):
+            joined.append((cx, text))
+            continue
+    # Fallback fixed centres from ECONOMIC MEDICAL AGENCY pages when header
+    # clustering is sparse (continuation pages reprint the same grid).
+    defaults = [222.7, 268.4, 317.2, 365.2, 408.1, 459.7, 498.8, 553.4]
+    centers: List[float] = []
+    # Map known anchors
+    anchor_map = {
+        "op": 0,
+        "opq": 0,
+        "opqty": 0,
+        "recevied": 1,
+        "received": 1,
+        "total": 2,
+        "issue": 3,
+        "issuevalue": 4,
+        "clstock": 5,
+        "clstockvalue": 6,
+        "clstockas": 5,
+        "near": 7,
+        "nearexpiry": 7,
+        "expiry": 7,
+    }
+    found: Dict[int, float] = {}
+    for cx, text in joined:
+        key = re.sub(r"[^a-z]", "", text.lower())
+        # Issue Value is two tokens; when joined as "Issue Value" key=issuevalue
+        idx = anchor_map.get(key)
+        if idx is None and key.startswith("issue") and "value" in key:
+            idx = 4
+        if idx is None and key.startswith("clstock") and "value" in key:
+            idx = 6
+        if idx is None:
+            continue
+        # First Issue token is qty; second Issue (with Value nearby) is money.
+        if idx == 3 and 3 in found and 4 not in found:
+            # Likely Issue Value centre already captured separately.
+            continue
+        found[idx] = cx
+    # Second pass: pair bare "Issue" then following "Value" token from band.
+    issue_tokens = sorted(
+        (
+            (float(w["x0"]) + float(w["x1"])) / 2.0
+            for w in band
+            if re.fullmatch(r"Issue", str(w.get("t") or ""), re.I)
+        )
+    )
+    value_tokens = sorted(
+        (
+            (float(w["x0"]) + float(w["x1"])) / 2.0
+            for w in band
+            if re.fullmatch(r"Value", str(w.get("t") or ""), re.I)
+        )
+    )
+    if issue_tokens:
+        found.setdefault(3, issue_tokens[0])
+        if len(issue_tokens) > 1:
+            found.setdefault(4, issue_tokens[1])
+        elif value_tokens:
+            # Issue Value: Issue x + nearby Value
+            for vx in value_tokens:
+                if abs(vx - issue_tokens[0]) < 40:
+                    continue
+                if 4 not in found or abs(vx - found.get(4, vx)) < 5:
+                    found[4] = vx
+                    break
+    cl_tokens = sorted(
+        (
+            (float(w["x0"]) + float(w["x1"])) / 2.0
+            for w in band
+            if re.search(r"Cl\.?\s*Stock", str(w.get("t") or ""), re.I)
+            or re.fullmatch(r"Cl\.Stock", str(w.get("t") or ""), re.I)
+        )
+    )
+    if not cl_tokens:
+        cl_tokens = sorted(
+            (
+                (float(w["x0"]) + float(w["x1"])) / 2.0
+                for w in band
+                if re.sub(r"[^a-z]", "", str(w.get("t") or "").lower()) == "clstock"
+            )
+        )
+    if cl_tokens:
+        found.setdefault(5, cl_tokens[0])
+        if len(cl_tokens) > 1:
+            found.setdefault(6, cl_tokens[1])
+        elif value_tokens:
+            for vx in value_tokens:
+                if abs(vx - found.get(5, 0)) < 50:
+                    found.setdefault(6, vx)
+                    break
+    for i, default in enumerate(defaults):
+        centers.append(found.get(i, default))
+    return centers
+
+
+def _gw_recv_issue_assign_nums(
+    nums: List[Tuple[float, float]], centers: List[float]
+) -> Dict[str, float]:
+    """Map (x, value) cells onto the eight Group Wise columns."""
+    out = {field: 0.0 for field in _GW_RECV_ISSUE_COL_FIELDS}
+    if len(nums) >= 8 and all(
+        abs(nums[i][0] - centers[i]) < 45 for i in range(8)
+    ):
+        for i, field in enumerate(_GW_RECV_ISSUE_COL_FIELDS):
+            out[field] = float(nums[i][1])
+        return out
+    # Sequential fallback for company subtotal rows (centres can drift).
+    if len(nums) == 8:
+        for i, field in enumerate(_GW_RECV_ISSUE_COL_FIELDS):
+            out[field] = float(nums[i][1])
+        return out
+    used = set()
+    for i, field in enumerate(_GW_RECV_ISSUE_COL_FIELDS):
+        cx = centers[i]
+        best_j = None
+        best_d = 40.0
+        for j, (x, _val) in enumerate(nums):
+            if j in used:
+                continue
+            d = abs(x - cx)
+            if d < best_d:
+                best_d = d
+                best_j = j
+        if best_j is not None:
+            used.add(best_j)
+            out[field] = float(nums[best_j][1])
+    return out
+
+
+def _gw_recv_issue_split_name_pack(name: str) -> Tuple[str, Optional[str]]:
+    parts = _clean_name(name).split()
+    if not parts:
+        return "", None
+    packing_parts: List[str] = []
+    # Peel trailing pack/size tokens (60TAB, 200ML, 30 GM, 10'S, bare 150).
+    while parts and re.search(
+        r"(?i)(\d|'S|ML|GM|TAB|CAP|SYP|DROP|OINT|CREAM|SOAP|PACK|/)",
+        parts[-1],
+    ):
+        tok = parts[-1]
+        if re.fullmatch(r"(?i)[A-Z]{4,}", tok) and not re.search(
+            r"(?i)TAB|CAP|SYP|OINT|CREAM|SOAP|DROP", tok
+        ):
+            break
+        packing_parts.insert(0, tok)
+        parts.pop()
+        if len(packing_parts) >= 4:
+            break
+        joined = " ".join(packing_parts)
+        if re.fullmatch(
+            r"(?i)\d+(?:\.\d+)?\s*(ML|GM|TAB|CAP|'S|TAB|CAP)\b.*", joined
+        ):
+            break
+    packing = _clean_name(" ".join(packing_parts)) or None
+    product = _clean_name(" ".join(parts))
+    return product, packing
+
+
+def _parse_group_wise_received_issue_value_doc(
+    doc, filename: str
+) -> Optional[Dict[str, Any]]:
+    """Native PDF words parser for Group Wise Op.Qty/Recevied/Issue Value sheets.
+
+    Columns: Op.Qty | Recevied Qty | Total Qty | Issue Qty | Issue Value |
+    Cl.Stock | Cl.Stock Value | Near Expiry. Company banners own subtotal rows;
+    overall totals are the sum of printed company subtotals. No Purchase Value.
+    """
+    page_texts = [(page.get_text("text") or "") for page in doc]
+    combined = "\n".join(page_texts)
+    if not _is_group_wise_received_issue_value_text(combined):
+        return None
+
+    result = empty_result(filename, "pdf")
+    result["report_title"] = "Group Wise Sales"
+    items: List[Dict[str, Any]] = []
+    company_totals: List[Dict[str, Any]] = []
+    current_company: Optional[str] = None
+    centers = [222.7, 268.4, 317.2, 365.2, 408.1, 459.7, 498.8, 553.4]
+
+    # Header metadata from first page text.
+    for ln in (page_texts[0] if page_texts else "").splitlines()[:12]:
+        stripped = ln.strip()
+        if not stripped:
+            continue
+        if not result.get("stockist_name") and re.search(
+            r"MEDICAL|AGENC|STORE|PHARMA|MEDICO", stripped, re.I
+        ):
+            if not re.search(r"Group\s*Wise|Product\s*Name", stripped, re.I):
+                result["stockist_name"] = _clean_name(stripped)
+                continue
+        if result.get("stockist_name") and not result.get("stockist_address"):
+            if re.search(r"STREET|ROAD|HOOGHLY|PIN|\d{6}", stripped, re.I):
+                result["stockist_address"] = _clean_name(stripped)
+                continue
+        if re.search(r"Group\s*Wise\s*Sales", stripped, re.I):
+            m = re.search(
+                r"(\d{1,2}[./-]\d{1,2}[./-]\d{2,4}).{0,40}?"
+                r"(\d{1,2}[./-]\d{1,2}[./-]\d{2,4})",
+                stripped,
+                re.I,
+            )
+            if m:
+                result["period_from"] = _normalize_date(m.group(1))
+                result["period_to"] = _normalize_date(m.group(2))
+
+    for page_index, page in enumerate(doc):
+        raw_words = page.get_text("words") or []
+        words = [
+            {
+                "x0": float(w[0]),
+                "y0": float(w[1]),
+                "x1": float(w[2]),
+                "y1": float(w[3]),
+                "t": str(w[4]),
+            }
+            for w in raw_words
+        ]
+        page_centers = _gw_recv_issue_header_centers(words)
+        if page_centers:
+            centers = page_centers
+
+        rows: Dict[int, List[Dict[str, Any]]] = {}
+        for word in words:
+            rows.setdefault(int(round(word["y0"])), []).append(word)
+
+        for y in sorted(rows):
+            ordered = sorted(rows[y], key=lambda w: w["x0"])
+            texts = [w["t"] for w in ordered]
+            line = " ".join(texts).strip()
+            if not line:
+                continue
+            if re.search(
+                r"Product\s*Name|Group\s*Wise|ECONOMIC|Page\s*\d+\s*of|"
+                r"PANCHANANTALA|^\d{1,2}/\d{1,2}/\d{2,4}",
+                line,
+                re.I,
+            ):
+                continue
+            if re.fullmatch(
+                r"(?:Op\.?\s*Qty|Recevied|Received|Total\s*Qty|Issue|Issue\s*Value|"
+                r"Cl\.?\s*Stock|Near\s*Expiry|Qty|Value|As\s*On|Goods)(?:\s+.*)?",
+                line,
+                re.I,
+            ):
+                continue
+
+            # Qty/value cells sit under Op.Qty…Near Expiry — ignore pack sizes
+            # printed inside the product-name band (e.g. "100 ML", "150 ML").
+            qty_left = float(centers[0]) - 18.0
+
+            def _near_qty_col(cx: float) -> bool:
+                return any(abs(cx - c) < 36.0 for c in centers)
+
+            nums = [
+                ((w["x0"] + w["x1"]) / 2.0, val)
+                for w in ordered
+                for val in [_gw_recv_issue_parse_number(w["t"])]
+                if val is not None
+                and ((w["x0"] + w["x1"]) / 2.0) >= qty_left
+                and _near_qty_col((w["x0"] + w["x1"]) / 2.0)
+            ]
+            # Company / division banner (no data grid).
+            if _GW_RECV_ISSUE_BANNER_RE.match(line) and len(nums) < 3:
+                banner = re.sub(r"^\d+", "", line).strip()
+                current_company = _clean_name(banner)
+                if not result.get("company_name"):
+                    result["company_name"] = current_company
+                continue
+
+            name_parts: List[str] = []
+            for w in ordered:
+                if (
+                    _gw_recv_issue_parse_number(w["t"]) is not None
+                    and ((w["x0"] + w["x1"]) / 2.0) >= qty_left
+                ):
+                    break
+                name_parts.append(w["t"])
+            name = " ".join(name_parts).strip()
+
+            # Printed company subtotal: eight numeric cells, blank name.
+            if len(nums) >= 7 and not re.search(r"[A-Za-z]", name or ""):
+                assigned = _gw_recv_issue_assign_nums(nums[:8], centers)
+                if len(nums) > 8:
+                    assigned = _gw_recv_issue_assign_nums(nums[-8:], centers)
+                # Prefer left-to-right order for bare subtotal bars.
+                if len(nums) == 8:
+                    assigned = {
+                        field: float(nums[i][1])
+                        for i, field in enumerate(_GW_RECV_ISSUE_COL_FIELDS)
+                    }
+                company_totals.append(
+                    {
+                        "company_name": current_company,
+                        "opening_qty": assigned["opening_qty"],
+                        "receipts_qty": assigned["receipts_qty"],
+                        "total_qty": assigned["total_qty"],
+                        "sales_qty": assigned["sales_qty"],
+                        "sales_value": assigned["sales_value"],
+                        "closing_qty": assigned["closing_qty"],
+                        "closing_value": assigned["closing_value"],
+                        "near_expiry_qty": assigned["near_expiry_qty"],
+                        "page": page_index + 1,
+                    }
+                )
+                continue
+
+            # Wrapped packing continuation under the previous product name.
+            if (
+                not nums
+                and name
+                and items
+                and re.fullmatch(
+                    r"(?i)[\d./\s]*(?:ML|GM|GMS|TAB|CAP|'S|BOX|KIT)[\w\s./+\-]*",
+                    name,
+                )
+            ):
+                prev = items[-1]
+                prev_pack = str(prev.get("packing") or "").strip()
+                cont = _clean_name(name)
+                prev["packing"] = f"{prev_pack} {cont}".strip() if prev_pack else cont
+                continue
+
+            if len(nums) < 6 or not name or not re.search(r"[A-Za-z]{2,}", name):
+                continue
+            if re.match(r"^(Qty|Value|As|On|Goods|Name)$", name, re.I):
+                continue
+
+            assigned = _gw_recv_issue_assign_nums(nums, centers)
+            product_name, packing = _gw_recv_issue_split_name_pack(name)
+            if not product_name:
+                continue
+            item = empty_line_item()
+            item["product_name"] = product_name
+            item["packing"] = packing
+            item["opening_qty"] = assigned["opening_qty"]
+            item["receipts_qty"] = assigned["receipts_qty"]
+            item["sales_qty"] = assigned["sales_qty"]
+            item["sales_value"] = assigned["sales_value"]
+            item["closing_qty"] = assigned["closing_qty"]
+            item["closing_value"] = assigned["closing_value"]
+            extra = item.setdefault("extra", {})
+            extra["total_stock_qty"] = assigned["total_qty"]
+            extra["near_expiry_qty"] = assigned["near_expiry_qty"]
+            extra["issue_value"] = assigned["sales_value"]
+            # No Purchase Value column on this sheet — never invent one.
+            if current_company:
+                item["company_name"] = current_company
+                extra["company_name"] = current_company
+                div = _detect_statement_division(current_company)
+                if div:
+                    extra["division_code"] = div.get("division_code")
+                    extra["division_name"] = div.get("division_name")
+            items.append(item)
+
+    if len(items) < 3:
+        return None
+
+    result["line_items"] = items
+    totals = result["totals"]
+    extra = totals.setdefault("extra", {})
+    extra["extraction_method"] = "group_wise_received_issue_value"
+    extra["layout"] = "group_wise_received_issue_value"
+    extra["psr_column_layout"] = "group_wise_received_issue_value"
+    extra["rows_detected"] = len(items)
+    extra["fallback_used"] = False
+    extra["no_purchase_value"] = True
+    extra["no_opening_value"] = True
+    extra["has_printed_sales_value"] = True
+    extra["has_printed_closing_value"] = True
+    extra["statement_count"] = 1
+
+    # Keep every printed company bar (including zero HIM/BABYCARE) for mapping.
+    if company_totals:
+        extra["company_totals"] = company_totals
+
+    # Overall totals = sum of printed company subtotals (not a grand footer).
+    live_subs = [
+        s
+        for s in company_totals
+        if abs(float(s.get("opening_qty") or 0))
+        + abs(float(s.get("closing_value") or 0))
+        + abs(float(s.get("sales_value") or 0))
+        > 0.01
+    ]
+    if live_subs:
+        extra["total_row_source"] = "group_wise_company_subtotals"
+        op = round(sum(float(s["opening_qty"]) for s in live_subs), 2)
+        rec = round(sum(float(s["receipts_qty"]) for s in live_subs), 2)
+        tot = round(sum(float(s["total_qty"]) for s in live_subs), 2)
+        sale = round(sum(float(s["sales_qty"]) for s in live_subs), 2)
+        sale_v = round(sum(float(s["sales_value"]) for s in live_subs), 2)
+        cl = round(sum(float(s["closing_qty"]) for s in live_subs), 2)
+        cl_v = round(sum(float(s["closing_value"]) for s in live_subs), 2)
+        near = round(sum(float(s["near_expiry_qty"]) for s in live_subs), 2)
+    else:
+        # Fall back to product-row sums when subtotal bars were not printed.
+        extra["total_row_source"] = "group_wise_line_sum"
+        op = round(sum(float(i.get("opening_qty") or 0) for i in items), 2)
+        rec = round(sum(float(i.get("receipts_qty") or 0) for i in items), 2)
+        tot = round(
+            sum(float((i.get("extra") or {}).get("total_stock_qty") or 0) for i in items),
+            2,
+        )
+        sale = round(sum(float(i.get("sales_qty") or 0) for i in items), 2)
+        sale_v = round(sum(float(i.get("sales_value") or 0) for i in items), 2)
+        cl = round(sum(float(i.get("closing_qty") or 0) for i in items), 2)
+        cl_v = round(sum(float(i.get("closing_value") or 0) for i in items), 2)
+        near = round(
+            sum(float((i.get("extra") or {}).get("near_expiry_qty") or 0) for i in items),
+            2,
+        )
+
+    totals["opening_qty"] = op
+    totals["receipts_qty"] = rec
+    totals["sales_qty"] = sale
+    totals["sales_value"] = sale_v
+    totals["closing_qty"] = cl
+    totals["closing_value"] = cl_v
+    extra["opening_qty"] = op
+    extra["receipts_qty"] = rec
+    extra["total_stock_qty"] = tot
+    extra["sales_qty"] = sale
+    extra["closing_qty"] = cl
+    extra["near_expiry_qty"] = near
+    extra["issue_value"] = sale_v
+    logger.info(
+        "GROUP_WISE_RECEIVED_ISSUE_VALUE file=%s items=%s companies=%s "
+        "opening=%s received=%s issue=%s issue_value=%s closing=%s closing_value=%s near=%s",
+        filename,
+        len(items),
+        len(live_subs),
+        op,
+        rec,
+        sale,
+        sale_v,
+        cl,
+        cl_v,
+        near,
+    )
+    return result
+
+
 def _normalize_group_wise_product_name(name: str) -> str:
     """Fix common Tesseract misreads for Himalaya product names (format-specific)."""
     text = _clean_name(name or "")
@@ -19212,11 +19769,56 @@ def _norm_tabular_col_key(value: Any) -> str:
 def _zl_secondary_derive_sales_enabled() -> bool:
     """Record a sales candidate on Opening_bal|Primary|Closing sheets.
 
-    These exports print no Sale qty/value column. Sales stay null with
+    These exports print no Sale qty/value column. Sales qty stays null with
     field_source=missing. Opening + Primary − Closing is stored on the row
     candidate list only. Default ON.
     """
     return True
+
+
+def _apply_opening_bal_mrp_sales_value(item: Dict[str, Any]) -> None:
+    """Record (opening_qty − closing_qty) × MRP as a candidate.
+
+    This layout prints no sales column. The figure is not written into
+    sales_qty or sales_value. A missing opening, closing, or MRP leaves
+    those fields missing.
+    """
+    extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+    if not isinstance(extra, dict):
+        extra = {}
+        item["extra"] = extra
+    fs = extra.get("field_source")
+    if not isinstance(fs, dict):
+        fs = {}
+        extra["field_source"] = fs
+    item["sales_qty"] = None
+    item["sales_value"] = None
+    fs["sales_qty"] = "missing"
+    fs["sales_value"] = "missing"
+    mrp_n = _to_nullable_float(extra.get("mrp"))
+    opening_n = _to_nullable_float(item.get("opening_qty"))
+    closing_n = _to_nullable_float(item.get("closing_qty"))
+    if mrp_n is None or opening_n is None or closing_n is None:
+        return
+    from services.stock_row_classifier import record_candidate
+
+    record_candidate(
+        item,
+        {"sales_value": round((opening_n - closing_n) * mrp_n, 2)},
+        "zl_opening_bal_mrp_gap",
+        "opening_minus_closing_times_mrp",
+    )
+    item["sales_qty"] = None
+    item["sales_value"] = None
+    fs["sales_qty"] = "missing"
+    fs["sales_value"] = "missing"
+    logger.info(
+        "ZL_OPENING_BAL_SALES_VALUE_CANDIDATE name=%s opening=%s closing=%s mrp=%s",
+        str(item.get("product_name") or "")[:60],
+        opening_n,
+        closing_n,
+        mrp_n,
+    )
 
 
 def _find_zl_secondary_xlsx_header(
@@ -19430,6 +20032,7 @@ def _parse_zl_secondary_xlsx(
                 fs["sales_value"] = "missing"
                 derived_sales_rows += 1
 
+        _apply_opening_bal_mrp_sales_value(item)
         items.append(item)
 
     result["line_items"] = items
@@ -19531,6 +20134,7 @@ _XLS_HEADER_ALIASES = {
     "lms": "lms",
     "pur": "pur",
     "purch": "pur",
+    "purc": "pur",  # STOCK AND SALES STATEMENT: OPSTK|PURC|SALE|SALEV|STOCK|STOCKV
     "purchase": "pur",
     "purchases": "pur",
     "purchase1": "pur",
@@ -19684,6 +20288,8 @@ _XLS_HEADER_ALIASES = {
     "stockval": "bval",
     # STOCK | Stock Value (qty then money) — stockvalue is always closing money.
     "stockvalue": "bval",
+    # Compact STOCKV beside STOCK qty (OPSTK|PURC|SALE|SALEV|STOCK|STOCKV).
+    "stockv": "bval",
     # ClosingBal ActualValBySale — money under closing, not qty.
     "actualvalbysale": "bval",
     "closingbalactualvalbysale": "bval",
@@ -19700,6 +20306,9 @@ _XLS_HEADER_ALIASES = {
     "issval": "sval",
     "salesvalue": "sval",
     "salevalue": "sval",
+    "saleval": "sval",  # "Sale Val" compact
+    # Compact SALEV beside SALE qty (same OPSTK|…|SALE|STOCK|SALEV|STOCKV grid).
+    "salev": "sval",
     "netsalevalue": "sval",
     "netsalevalue1": "sval",
     "netsalesvalue": "sval",
@@ -19760,6 +20369,8 @@ _XLS_HEADER_ALIASES = {
     "purvalue1": "purval",
     "inwardvalue": "purval",
     "purval": "purval",
+    # Compact PURCV beside PURC qty.
+    "purcv": "purval",
     # Stock and Sales Detail Report Excel: P.Val / P Val.
     "pval": "purval",
     "p.val": "purval",
@@ -19802,6 +20413,7 @@ _XLS_HEADER_ALIASES = {
     "productcode": "product_code",
     "productid": "product_code",
     "itemcode": "product_code",
+    "pcode": "product_code",  # STOCK AND SALES STATEMENT PCode column
     "matcode": "product_code",
     "materialcode": "product_code",
     "sku": "product_code",
@@ -23479,13 +24091,10 @@ def _marg_dump_qty(
     *,
     dump_sub_label: str = "",
 ) -> float:
-    """Parse the DUMP column only — never take closing/opening/sales qty.
+    """Parse the DUMP column only.
 
-    - ``-`` / blank / 0 → 0.0 (printed zero; do not invent).
-    - ``QTY. M.EXP`` / ``41 1/27`` style → first token is dump qty.
-    - Bare number under plain DUMP/QTY → 0.0. Marg often echoes Cl.Qty into
-      the DUMP cell on RATE/QTY|VALUE sheets while the TOTAL DUMP prints 0;
-      that echo is not a dump quantity.
+    A dash or a blank is a printed zero. A QTY. M.EXP cell keeps the first
+    token. A bare printed number stays that number.
     """
     text = str(value or "").strip()
     if not text:
@@ -23494,14 +24103,10 @@ def _marg_dump_qty(
     token = tokens[0]
     if re.fullmatch(r"-+", token):
         return 0.0
-    label = _marg_qty_value_label(dump_sub_label)
-    has_mexp_header = label == "qtymexp"
-    has_mexp_cell = len(tokens) >= 2 and _marg_dump_expiry_token(tokens[1])
-    if has_mexp_header or has_mexp_cell:
+    if len(tokens) >= 2 and _marg_dump_expiry_token(tokens[1]):
         return _to_float(token)
-    # Plain DUMP/QTY with only a bare number: Cl.Qty echo, not dump.
-    if len(tokens) == 1:
-        return 0.0
+    if _marg_qty_value_label(dump_sub_label) == "qtymexp":
+        return _to_float(token)
     return _to_float(token)
 
 
@@ -28345,11 +28950,11 @@ def _xls_fill_from_rows(
 
         # Product row: Item / Item Name / Mat Name (never Customer Name or Mat Code)
         name_idx = _col("item", "item name", "mat name", "product name", "description")
-        code_idx = _col("product_code", "mat code", "item code")
+        code_idx = _col("product_code", "mat code", "item code", "pcode")
         product_name = None
         if name_idx is not None and name_idx < len(row) and row[name_idx] not in (None, ""):
             product_name = str(row[name_idx]).strip()
-        elif code_idx is None:
+        elif code_idx is None and name_idx is None:
             # Legacy fallback only when no Mat Name / Item column exists
             for ci, c in texts:
                 s = str(c).strip()
@@ -28358,7 +28963,37 @@ def _xls_fill_from_rows(
                         product_name = s
                         break
         if not product_name:
-            continue
+            # TOTAL / GRAND TOTAL / manufacturer section totals often print in
+            # the PCode column while Product Name is blank. Promote those
+            # labels so the total-band handler runs; never invent a SKU.
+            qty_hits = sum(1 for _, cell in texts if _xls_cell_has_qty(cell))
+            for _, c in texts:
+                s = str(c).strip()
+                if not s or re.fullmatch(r"-?\d+(?:\.\d+)?", s):
+                    continue
+                if re.match(
+                    r"^(?:Grand\s*|Net\s+|Company\s*|Firm\s*)?Totals?\b",
+                    s,
+                    re.I,
+                ):
+                    product_name = s
+                    break
+                # MFGR section total: long company text + filled qty/value band.
+                if qty_hits >= 4 and re.search(
+                    r"\b(?:COMPANY|WELLNESS|LIMITED|LTD\.?|PVT\.?|DRUG|"
+                    r"PHARMA|AGENCY|ENTERPRISES?)\b",
+                    s,
+                    re.I,
+                ):
+                    product_name = f"Company Total ({s})"
+                    logger.info(
+                        "STOCK_XLS_COMPANY_SECTION_TOTAL label=%r qty_hits=%s",
+                        s[:80],
+                        qty_hits,
+                    )
+                    break
+            if not product_name:
+                continue
         if re.search(
             r"^(?:Opg\.?\s*Stk\s*Val|Cl\.?\s*Stk\s*Val|Aug\.?\s*Sal|"
             r"Oth\.?\s*Sal\s*Val|Purc\.?\s*Value|Pur\.?\s*Ret\s*Val|"
@@ -28393,8 +29028,11 @@ def _xls_fill_from_rows(
         if re.search(r"^(Sales|Opening Val|Closing Val|Purchase|Credit|Branch|Adj)\b", product_name, re.I):
             continue
         if re.search(
-            # TOTALS / GRAND TOTALS (plural) — PRODUCT WISE STOCK AND SALE footers
-            r"^(Total Of|TOTALS?\b|Grand\s*Totals?|Sub\s*Totals?|Net\s*Totals?|SUMMARY\b|"
+            # TOTALS / GRAND TOTALS (plural) — PRODUCT WISE STOCK AND SALE footers.
+            # Company Total (MFGR) covers manufacturer section totals printed in
+            # the PCode column with a blank Product Name.
+            r"^(Total Of|TOTALS?\b|Grand\s*Totals?|Sub\s*Totals?|Net\s*Totals?|"
+            r"Company\s*Totals?\b|Firm\s*Totals?\b|SUMMARY\b|"
             r"Opening Stock|Closing Stock|Report Generated|Prepared By)\b",
             # Decorated footer such as "----Total----->>" is a total row.
             re.sub(r"^[-=*_]{2,}\s*", "", product_name),
@@ -28402,7 +29040,7 @@ def _xls_fill_from_rows(
         ):
             _total_label = re.sub(r"^[-=*_]{2,}\s*", "", product_name).strip()
             if re.match(
-                r"^(?:grand\s*|net\s+)?totals?\b",
+                r"^(?:grand\s*|net\s+|company\s*|firm\s+)?totals?\b",
                 _total_label,
                 re.I,
             ):
@@ -32186,6 +32824,185 @@ def _is_statement_total_product_name(name: Any) -> bool:
     )
 
 
+def _barcode_phys_cell(
+    phys: Dict[str, Any], col_idx: Optional[int]
+) -> Optional[float]:
+    if col_idx is None or not isinstance(phys, dict):
+        return None
+    raw = phys.get(str(col_idx), phys.get(col_idx))
+    if raw in (None, ""):
+        return None
+    return _to_float(raw)
+
+
+def _barcode_cell_looks_money(val: Optional[float]) -> bool:
+    """Rupee-like (paisa or large whole); small wholes stay qty."""
+    if val is None:
+        return False
+    if abs(val) >= 1.0 and abs(val - int(val)) > 0.001:
+        return True
+    return abs(val) >= 500.0
+
+
+def _repair_barcode_sale_value_from_physical_cells(item: Dict[str, Any]) -> bool:
+    """Copy Sale Value and Closing Value from those printed header cells.
+
+    A left-shift or an opening+receipts identity is recorded as a candidate.
+    It is not written into sales_qty, sales_value, or closing_value.
+    """
+    if not isinstance(item, dict):
+        return False
+    extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+    hdrs = extra.get("vision_column_headers") if isinstance(extra, dict) else None
+    phys = extra.get("physical_cells") if isinstance(extra, dict) else None
+    if not _headers_look_like_barcode_op_sale_value(hdrs) or not isinstance(phys, dict):
+        return False
+    try:
+        from services.stock_header_resolver import normalize_header
+    except Exception:
+        return False
+    sale_qty_idx = None
+    close_qty_idx = None
+    pur_val_idx = None
+    sale_idx = None
+    close_idx = None
+    for idx, header in enumerate(hdrs):
+        norm = normalize_header(header)
+        if norm in {"sale", "sales", "sale qty", "sales qty"}:
+            sale_qty_idx = idx
+        elif norm in {"closing", "closing qty", "close", "close qty", "stock"}:
+            # Prefer exact Closing qty — not Closing Value (handled below).
+            if "value" in norm or "val" in norm:
+                continue
+            close_qty_idx = idx
+        elif norm in {"pur value", "purchase value", "purvalue"}:
+            pur_val_idx = idx
+        elif norm in {"sale value", "sales value", "salevalue"}:
+            sale_idx = idx
+        elif norm in {
+            "closing value",
+            "close value",
+            "cl value",
+            "stk val",
+            "stock value",
+        }:
+            close_idx = idx
+
+    fs = extra.setdefault("field_source", {})
+    if not isinstance(fs, dict):
+        fs = {}
+        extra["field_source"] = fs
+    changed = False
+
+    phys_sale_qty = _barcode_phys_cell(phys, sale_qty_idx)
+    phys_close_qty = _barcode_phys_cell(phys, close_qty_idx)
+    phys_pur_val = _barcode_phys_cell(phys, pur_val_idx)
+    phys_sale_val = _barcode_phys_cell(phys, sale_idx)
+    phys_close_val = _barcode_phys_cell(phys, close_idx)
+
+    opening = _to_float(item.get("opening_qty")) or 0.0
+    receipts = _to_float(item.get("receipts_qty")) or 0.0
+    sales_qty = _to_float(item.get("sales_qty"))
+    closing_qty = _to_float(item.get("closing_qty"))
+
+    from services.stock_row_classifier import record_candidate
+
+    # (1) Closing qty cell holds money and Sale qty matches Opening+Purchase.
+    # Identity may classify only. Printed Sale qty and Sale Value stay.
+    if (
+        _barcode_cell_looks_money(phys_close_qty)
+        and phys_sale_qty is not None
+        and abs(phys_sale_qty - int(phys_sale_qty)) <= 0.001
+        and abs((opening + receipts) - float(phys_sale_qty)) <= 0.51
+    ):
+        record_candidate(
+            item,
+            {
+                "sales_qty": 0.0,
+                "closing_qty": float(phys_sale_qty),
+                "closing_value": float(phys_close_qty),
+            },
+            "barcode_close_money_in_qty",
+            "opening_plus_receipts_matches_sale_qty_cell",
+        )
+        changed = True
+        logger.info(
+            "BARCODE_CLOSE_MONEY_IN_QTY_CANDIDATE product=%s",
+            str(item.get("product_name") or "")[:60],
+        )
+
+    # (2) Blank Closing Value with money in Pur Value and Sale Value.
+    # The shift stays a candidate. Header cells are not moved.
+    if (
+        abs(receipts) <= 0.05
+        and _barcode_cell_looks_money(phys_pur_val)
+        and _barcode_cell_looks_money(phys_sale_val)
+        and (
+            phys_close_val is None
+            or abs(phys_close_val) < 0.005
+            or not _barcode_cell_looks_money(phys_close_val)
+        )
+        and (sales_qty is None or abs(sales_qty) > 0.05)
+    ):
+        record_candidate(
+            item,
+            {
+                "sales_value": float(phys_pur_val),
+                "closing_value": float(phys_sale_val),
+            },
+            "barcode_pur_sale_close_value_shift",
+            "blank_closing_value_left_shift",
+        )
+        changed = True
+        logger.info(
+            "BARCODE_PUR_SALE_CLOSE_VALUE_SHIFT_CANDIDATE product=%s",
+            str(item.get("product_name") or "")[:60],
+        )
+
+    # (3) Zero-sale money under Sale Value while Closing Value is empty.
+    cur_sv = _to_float(item.get("sales_value"))
+    cur_cv = _to_float(item.get("closing_value"))
+    if (
+        (sales_qty is None or abs(sales_qty) <= 0.05)
+        and _barcode_cell_looks_money(cur_sv)
+        and (cur_cv is None or abs(cur_cv) < 0.005)
+        and closing_qty is not None
+        and abs((opening + receipts) - float(closing_qty)) <= 0.51
+    ):
+        record_candidate(
+            item,
+            {"closing_value": float(cur_sv)},
+            "barcode_zero_sale_closing_in_sales_value",
+            "opening_plus_receipts_matches_closing_qty",
+        )
+        changed = True
+        logger.info(
+            "BARCODE_ZERO_SALE_CLOSING_IN_SALES_VALUE_CANDIDATE product=%s",
+            str(item.get("product_name") or "")[:60],
+        )
+
+    # (4) Fill nulls from the Sale Value and Closing Value header cells only.
+    cur_sv = _to_float(item.get("sales_value"))
+    if (
+        (cur_sv is None or abs(cur_sv) < 0.005)
+        and phys_sale_val is not None
+        and abs(phys_sale_val) > 0.005
+    ):
+        item["sales_value"] = float(phys_sale_val)
+        fs["sales_value"] = "printed"
+        changed = True
+    cur_cv = _to_float(item.get("closing_value"))
+    if (
+        (cur_cv is None or abs(cur_cv) < 0.005)
+        and phys_close_val is not None
+        and abs(phys_close_val) > 0.005
+    ):
+        item["closing_value"] = float(phys_close_val)
+        fs["closing_value"] = "printed"
+        changed = True
+    return changed
+
+
 def _peel_named_total_products(result: Dict[str, Any]) -> Dict[str, Any]:
     """Final safety net: TOTAL footers must never remain as line_items.
 
@@ -32202,8 +33019,18 @@ def _peel_named_total_products(result: Dict[str, Any]) -> Dict[str, Any]:
     items = result.get("line_items") or []
     if not items:
         return result
+    # Restore Sale Value / Closing Value from physical cells before peels.
+    for item in items:
+        if isinstance(item, dict):
+            _repair_barcode_sale_value_from_physical_cells(item)
     kept: List[Dict[str, Any]] = []
     peeled: List[Dict[str, Any]] = []
+    try:
+        from services.stock_vision_table import (
+            _is_stock_and_sales_category_section_banner,
+        )
+    except Exception:
+        _is_stock_and_sales_category_section_banner = None  # type: ignore
     for item in items:
         if not isinstance(item, dict):
             continue
@@ -32216,10 +33043,23 @@ def _peel_named_total_products(result: Dict[str, Any]) -> Dict[str, Any]:
                 result.get("source_file"),
             )
             continue
+        if (
+            callable(_is_stock_and_sales_category_section_banner)
+            and _is_stock_and_sales_category_section_banner(item)
+        ):
+            logger.info(
+                "STOCK_CATEGORY_BANNER_DROP name=%s file=%s",
+                name[:60],
+                result.get("source_file"),
+            )
+            continue
         kept.append(item)
-    if not peeled:
+    orig_n = sum(1 for i in items if isinstance(i, dict))
+    if len(kept) == orig_n and not peeled:
         return result
     result["line_items"] = kept
+    if not peeled:
+        return result
     totals = result.setdefault("totals", {})
     if isinstance(totals, dict):
         try:
@@ -33228,30 +34068,7 @@ def _finalize_zl_opening_bal_sheet(
             fs["sales_qty"] = "missing"
             fs["sales_value"] = "missing"
         # No sales column is printed. (Opening − Closing) × Mrp is a candidate only.
-        mrp_n = _to_nullable_float(extra.get("mrp"))
-        opening_n = _to_nullable_float(item.get("opening_qty"))
-        closing_n = _to_nullable_float(item.get("closing_qty"))
-        if mrp_n is not None and opening_n is not None and closing_n is not None:
-            from services.stock_row_classifier import record_candidate
-
-            record_candidate(
-                item,
-                {"sales_value": round((opening_n - closing_n) * mrp_n, 2)},
-                "zl_opening_bal_mrp_gap",
-                "opening_minus_closing_times_mrp",
-            )
-            item["sales_qty"] = None
-            item["sales_value"] = None
-            fs["sales_qty"] = "missing"
-            fs["sales_value"] = "missing"
-            logger.info(
-                "ZL_OPENING_BAL_SALES_VALUE_CANDIDATE name=%s opening=%s "
-                "closing=%s mrp=%s",
-                name[:60],
-                opening_n,
-                closing_n,
-                mrp_n,
-            )
+        _apply_opening_bal_mrp_sales_value(item)
         if rate not in (None, "", 0, 0.0) and item.get("closing_qty"):
             item["closing_value"] = round(_to_float(item.get("closing_qty")) * rate, 2)
             if isinstance(fs, dict):
@@ -33262,6 +34079,7 @@ def _finalize_zl_opening_bal_sheet(
     result["line_items"] = items
     result["report_title"] = result.get("report_title") or "Sheet1"
     result.setdefault("totals", {}).setdefault("extra", {})
+    result["totals"]["sales_value"] = None
     result["totals"]["extra"]["extraction_method"] = extraction_method
     result["totals"]["extra"]["layout"] = "zl_opening_primary_closing"
     result["totals"]["extra"]["no_sales_value"] = True
@@ -41563,6 +42381,12 @@ def _saleable_nt_pur_sale_column_map(text: str) -> Optional[List[str]]:
         re.search(r"\bOpn\b", text, re.I) and re.search(r"\bBal\b", text, re.I)
     ):
         return None
+    # Opn | N.T.Pur | N.T.Sale | Bal (Q+F) plus a separate Amt=> row is qty
+    # on the product lines. Do not force the Qnty/FQnty/Amt pair map.
+    if not re.search(r"\b(?:Qnty|FQnty)\b", text, re.I) and not (
+        _saleable_header_has_amt_column(text)
+    ):
+        return None
     fields = [
         "opening_qty",
         "opening_value",
@@ -41957,12 +42781,243 @@ def _saleable_store_pair_totals(
     return True
 
 
+def _saleable_header_has_amt_column(text: str) -> bool:
+    """True when a header cell is an amount column, not the Amt=> footer label."""
+    for line in text.splitlines():
+        if "|" not in line:
+            continue
+        if not re.search(r"\b(?:Opn|Pur|Sale|Bal|Issue|Rec)\b", line, re.I):
+            continue
+        for part in line.split("|"):
+            if re.search(r"Amt\s*=>", part, re.I):
+                continue
+            if re.search(r"\bAmt\b", part, re.I):
+                return True
+    return False
+
+
+# Qty-only Saleable bands (Opn / N.T.Pur / N.T.Sale / Bal (Q+F)) keep product
+# money empty. The printed Amt=> row is the statement sales value. Default ON.
+_SALEABLE_QF_AMT_FOOTER = True
+
+
+def _saleable_qf_header_roles(parts: Sequence[str]) -> Optional[Dict[str, int]]:
+    """Column indexes for a (Q+F) Saleable header. None when Amt is a column."""
+    roles: Dict[str, int] = {}
+    for idx, cell in enumerate(parts):
+        text = re.sub(r"\s+", " ", cell or "").strip()
+        if not text:
+            continue
+        low = text.lower()
+        if re.search(r"\bamt\b", low) and "=>" not in low:
+            return None
+        if low in {"particular", "product", "item", "name"}:
+            roles["name"] = idx
+        elif "pack" in low:
+            roles["pack"] = idx
+        elif "bill" in low or low == "date" or low.startswith("last p"):
+            roles["date"] = idx
+        elif re.search(r"\bopn\b", low):
+            roles["opening"] = idx
+        elif re.search(r"n\.?\s*t\.?\s*pur", low):
+            roles["receipts"] = idx
+        elif re.search(r"n\.?\s*t\.?\s*sale", low):
+            roles["sales"] = idx
+        elif re.search(r"\bbal\b", low):
+            roles["closing"] = idx
+        elif re.search(r"\bord\b", low):
+            roles["order"] = idx
+    needed = {"opening", "receipts", "sales", "closing"}
+    if not needed.issubset(roles):
+        return None
+    return roles
+
+
+def _saleable_qf_cell(
+    parts: Sequence[str], index: Optional[int]
+) -> Tuple[Optional[float], str]:
+    if index is None or index >= len(parts):
+        return None, "missing"
+    return _saleable_parse_qty_cell(parts[index])
+
+
+def _parse_saleable_qf_amt_footer(
+    text: str, filename: str, source_format: str
+) -> Optional[Dict[str, Any]]:
+    """Particular | Packing | Last P.Bill | Opn/N.T.Pur/N.T.Sale/Bal (Q+F) | Ord.
+
+    Product rows are quantities. Company Total is the qty footer. Amt=> under
+    the same columns is opening / purchase / sales / closing value. Ord is
+    neither sales nor closing. Last P.Bill Date is not packing.
+    """
+    if not _SALEABLE_QF_AMT_FOOTER or not text:
+        return None
+    if not re.search(r"Amt\s*=>", text, re.I):
+        return None
+    roles: Optional[Dict[str, int]] = None
+    for line in text.splitlines():
+        if "|" not in line:
+            continue
+        found = _saleable_qf_header_roles([part.strip() for part in line.split("|")])
+        if found:
+            roles = found
+            break
+    if not roles:
+        return None
+
+    result = empty_result(filename, source_format)
+    result["report_title"] = "Saleable Stock Report"
+    items: List[Dict[str, Any]] = []
+    qty_footer: Dict[str, float] = {}
+    value_footer: Dict[str, float] = {}
+    seen_header = False
+
+    def _take(parts: Sequence[str], key: str) -> Tuple[Optional[float], str]:
+        return _saleable_qf_cell(parts, roles.get(key))
+
+    for raw_line in text.splitlines():
+        raw = raw_line.strip()
+        if not raw:
+            continue
+        if "|" not in raw:
+            if not result.get("period_from"):
+                m_period = re.search(
+                    r"\(From\s+(\d{1,2}[./-]\d{1,2}[./-]\d{2,4})\s+To\s+"
+                    r"(\d{1,2}[./-]\d{1,2}[./-]\d{2,4})\)",
+                    raw,
+                    re.I,
+                )
+                if m_period:
+                    result["period_from"] = _normalize_date(m_period.group(1))
+                    result["period_to"] = _normalize_date(m_period.group(2))
+                    continue
+            m_co = re.search(r"^COMPANY\s*:\s*(.+)$", raw, re.I)
+            if m_co:
+                company = re.sub(r"\s+\d+\s*$", "", m_co.group(1)).strip()
+                result["company_name"] = _clean_name(company)
+                continue
+            if re.search(r"Saleable\s+Stock\s+Report", raw, re.I):
+                continue
+            if re.search(
+                r"ROAD|COMPLEX|NAGAR|BRIDGE|PLOT|HOUSE|SUBURB", raw, re.I
+            ):
+                if not result.get("stockist_address"):
+                    result["stockist_address"] = _clean_name(raw)
+                continue
+            if (
+                not seen_header
+                and not result.get("stockist_name")
+                and re.search(r"[A-Za-z]", raw)
+                and not re.search(r"Page\s+No", raw, re.I)
+            ):
+                result["stockist_name"] = _clean_name(raw)
+            continue
+
+        parts = [part.strip() for part in raw.split("|")]
+        if _saleable_qf_header_roles(parts):
+            seen_header = True
+            continue
+        name = parts[0].strip() if parts else ""
+        if not name or re.fullmatch(r"\(Q\s*\+\s*F\)", name, re.I):
+            continue
+        if re.search(r"^(?:Company|Firm|Grand)\s+Total\b", name, re.I):
+            for src, dest in (
+                ("opening", "opening_qty"),
+                ("receipts", "receipts_qty"),
+                ("sales", "sales_qty"),
+                ("closing", "closing_qty"),
+            ):
+                value, status = _take(parts, src)
+                if status == "printed" and value is not None:
+                    qty_footer[dest] = value
+            continue
+        if re.search(r"^Amt\s*=>", name, re.I):
+            for src, dest in (
+                ("opening", "opening_value"),
+                ("receipts", "receipts_value"),
+                ("sales", "sales_value"),
+                ("closing", "closing_value"),
+            ):
+                value, status = _take(parts, src)
+                if status == "printed" and value is not None:
+                    value_footer[dest] = value
+            continue
+        if _SALEABLE_SKIP_NAME_RE.search(name):
+            continue
+
+        item = empty_line_item()
+        item["product_name"] = _clean_name(name)
+        pack_i = roles.get("pack")
+        pack = parts[pack_i].strip() if pack_i is not None and pack_i < len(parts) else ""
+        item["packing"] = _clean_name(pack) or None
+        extra = item.setdefault("extra", {})
+        fs = extra.setdefault("field_source", {})
+        for src, dest in (
+            ("opening", "opening_qty"),
+            ("receipts", "receipts_qty"),
+            ("sales", "sales_qty"),
+            ("closing", "closing_qty"),
+        ):
+            value, status = _take(parts, src)
+            if status == "printed":
+                item[dest] = value
+                fs[dest] = "printed"
+            else:
+                item[dest] = None
+                fs[dest] = "missing"
+        for money_key in (
+            "opening_value",
+            "receipts_value",
+            "sales_value",
+            "closing_value",
+        ):
+            item[money_key] = None
+            fs[money_key] = "missing"
+        if item["product_name"]:
+            items.append(item)
+
+    sales_value = value_footer.get("sales_value")
+    if len(items) < 3 or sales_value is None:
+        return None
+    result["line_items"] = items
+    totals = result["totals"]
+    extra = totals["extra"]
+    for key, value in qty_footer.items():
+        totals[key] = value
+        extra[key] = value
+    for key, value in value_footer.items():
+        totals[key] = value
+        extra[key] = value
+    extra["printed_sales_value"] = sales_value
+    if value_footer.get("closing_value") is not None:
+        extra["printed_closing_value"] = value_footer["closing_value"]
+    extra["has_printed_sales_value"] = True
+    extra["qty_only"] = True
+    extra["total_row_source"] = "saleable_company_total"
+    extra["extraction_method"] = "saleable_stock_report"
+    extra["layout"] = "saleable_qf_amt_footer"
+    extra["rows_detected"] = len(items)
+    extra["fallback_used"] = False
+    logger.info(
+        "SALEABLE_QF_AMT_FOOTER file=%s rows=%s sales_qty=%s sales_value=%s",
+        filename,
+        len(items),
+        qty_footer.get("sales_qty"),
+        sales_value,
+    )
+    return result
+
+
 def _parse_saleable_stock_report(
     text: str, filename: str, source_format: str = "pdf"
 ) -> Optional[Dict[str, Any]]:
     """Parse Saleable Stock Report (Particular | Opn | Rec | Issue | Bal)."""
     if not _is_saleable_stock_report_text(text):
         return None
+
+    qf_footer = _parse_saleable_qf_amt_footer(text, filename, source_format)
+    if qf_footer and qf_footer.get("line_items"):
+        return qf_footer
 
     amt_pairs = _saleable_amt_pair_layout(text)
     if amt_pairs:
@@ -47887,6 +48942,140 @@ def _opbal_sales_stock_choose_sales_closing(
     return float(slot_b), float(slot_c), "total_excess"
 
 
+def _parse_opbal_value_in_thousands_footer(
+    text: str,
+) -> Optional[Dict[str, Any]]:
+    """Parse ``E.& O.E. VALUE in 1,000s`` money footer (qty-grid layout family).
+
+    Columns mirror OPBAL|REC|…|FOR MN|TOTAL|EXCESS|[Nr.EXP]. Printed units are
+    thousands — multiply by 1000. Never invents; returns None when absent.
+
+    Same-line form only (pdfplumber/OCR). Fitz ``get_text`` verticalizes and
+    reorders digits — use ``_parse_opbal_value_in_thousands_from_words_row``.
+    """
+    if not (text or "").strip():
+        return None
+    match = re.search(
+        r"(?:E\.?\s*&\s*O\.?\s*E\.?\s+)?VALUE\s+in\s+1,?000s?\s+"
+        r"((?:-?\d+(?:\.\d+)?(?:\s+|$)){4,})",
+        text,
+        re.I,
+    )
+    if not match:
+        return None
+    nums = [float(tok) for tok in re.findall(r"-?\d+(?:\.\d+)?", match.group(1))]
+    return _parse_opbal_value_in_thousands_from_nums(nums)
+
+
+def _parse_opbal_value_in_thousands_from_nums(
+    nums: List[float],
+) -> Optional[Dict[str, Any]]:
+    """Map OPBAL|REC|…|FOR|TOTAL|EXCESS|[Nr.EXP] footer digits ×1000 to money."""
+    if len(nums) < 4:
+        return None
+    opening, receipts = float(nums[0]), float(nums[1])
+    sales, closing, map_tag = _opbal_sales_stock_choose_sales_closing(
+        opening, receipts, float(nums[-3]), float(nums[-2]), float(nums[-1])
+    )
+    err = abs((opening + receipts) - sales - closing)
+    if len(nums) >= 6:
+        sales2, closing2, map_tag2 = _opbal_sales_stock_choose_sales_closing(
+            opening, receipts, float(nums[-4]), float(nums[-3]), float(nums[-2])
+        )
+        err2 = abs((opening + receipts) - sales2 - closing2)
+        if err2 + 1e-9 < err:
+            sales, closing, map_tag = sales2, closing2, map_tag2
+    scale = 1000.0
+    return {
+        "opening_value": round(opening * scale, 2),
+        "purchase_value": round(receipts * scale, 2),
+        "sales_value": round(float(sales) * scale, 2),
+        "closing_value": round(float(closing) * scale, 2),
+        "scale": scale,
+        "map_tag": map_tag,
+    }
+
+
+def _parse_opbal_value_in_thousands_from_words_row(
+    row: List[Tuple[Any, ...]],
+) -> Optional[Dict[str, Any]]:
+    """Parse VALUE-in-1,000s from a clustered words row (x-ordered digits)."""
+    if not row:
+        return None
+    joined = " ".join(str(w[4]) for w in row)
+    if not re.search(r"VALUE\s+in|1,?000s", joined, re.I):
+        return None
+    nums: List[float] = []
+    for w in sorted(row, key=lambda t: float(t[0])):
+        tok = str(w[4]).strip().replace(",", "")
+        if re.fullmatch(r"-?\d+(?:\.\d+)?", tok):
+            nums.append(float(tok))
+    return _parse_opbal_value_in_thousands_from_nums(nums)
+
+
+def _apply_opbal_value_in_thousands_footer(
+    result: Dict[str, Any],
+    text: str = "",
+    found: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Fill totals money from VALUE-in-1,000s footer; leave line money missing."""
+    if not isinstance(result, dict):
+        return result
+    if found is None:
+        found = _parse_opbal_value_in_thousands_footer(text)
+    if not found:
+        return result
+    totals = result.setdefault("totals", {})
+    if not isinstance(totals, dict):
+        return result
+    extra = totals.setdefault("extra", {})
+    if not isinstance(extra, dict):
+        extra = {}
+        totals["extra"] = extra
+    if totals.get("sales_value") in (None, ""):
+        totals["sales_value"] = found["sales_value"]
+    if totals.get("closing_value") in (None, ""):
+        totals["closing_value"] = found["closing_value"]
+    for key in ("opening_value", "purchase_value"):
+        if extra.get(key) in (None, ""):
+            extra[key] = found[key]
+    if extra.get("receipts_value") in (None, ""):
+        extra["receipts_value"] = found["purchase_value"]
+    # UI often reads line_*_value_sum for statement money on qty-only grids.
+    if totals.get("sales_value") not in (None, ""):
+        extra["line_sales_value_sum"] = totals["sales_value"]
+        extra["line_sales_value_sum_source"] = "opbal_value_in_thousands_footer"
+    if totals.get("closing_value") not in (None, ""):
+        extra["line_closing_value_sum"] = totals["closing_value"]
+        extra["line_closing_value_sum_source"] = "opbal_value_in_thousands_footer"
+    extra["has_printed_sales_value"] = True
+    extra["has_printed_closing_value"] = True
+    extra["total_row_source"] = "opbal_value_in_thousands_footer"
+    extra["total_value_row_source"] = "opbal_value_in_thousands_footer"
+    extra["sales_value_source"] = "opbal_value_in_thousands_footer"
+    extra["closing_value_source"] = "opbal_value_in_thousands_footer"
+    extra["value_scale"] = found["scale"]
+    extra["qty_only"] = True
+    extra["product_rows_qty_only"] = True
+    # Printed statement money exists — do not stamp no_sales_value (wipes totals).
+    extra.pop("no_sales_value", None)
+    extra.pop("no_closing_value", None)
+    map_tag = str(found.get("map_tag") or "")
+    if map_tag:
+        extra["opbal_value_footer_map"] = map_tag
+    logger.info(
+        "OPBAL_VALUE_IN_THOUSANDS opening=%s purchase=%s sales=%s closing=%s "
+        "scale=%s map=%s",
+        found.get("opening_value"),
+        found.get("purchase_value"),
+        found.get("sales_value"),
+        found.get("closing_value"),
+        found.get("scale"),
+        map_tag,
+    )
+    return result
+
+
 def _opbal_rec_sales_excess_header_centres(
     rows: List[List[Tuple[Any, ...]]],
 ) -> Optional[Dict[str, float]]:
@@ -48122,6 +49311,7 @@ def _parse_opbal_rec_sales_excess_words_pages(
 
     items: List[Dict[str, Any]] = []
     centres: Optional[Dict[str, float]] = None
+    value_footer: Optional[Dict[str, Any]] = None
     for info in page_infos:
         words = list(info.get("words") or [])
         if not words:
@@ -48145,6 +49335,12 @@ def _parse_opbal_rec_sales_excess_words_pages(
                 joined,
                 re.I,
             ):
+                if value_footer is None and re.search(
+                    r"VALUE\s+in|1,?000s", joined, re.I
+                ):
+                    value_footer = _parse_opbal_value_in_thousands_from_words_row(
+                        row
+                    )
                 stop = True
                 break
             parsed = _assign_opbal_rec_sales_excess_row(row, centres)
@@ -48201,6 +49397,10 @@ def _parse_opbal_rec_sales_excess_words_pages(
     extra["extraction_method"] = "opbal_rec_sales_excess_words"
     extra["layout"] = "opbal_rec_sales_total_excess"
     extra["qty_only"] = True
+    # Prefer x-ordered words footer (fitz text order scrambles VALUE digits).
+    _apply_opbal_value_in_thousands_footer(
+        result, combined, found=value_footer
+    )
     logger.info(
         "SECONDARY_SALES_READER file=%s engine=pdf_words method=opbal_rec_sales_excess_words items=%s",
         filename,
@@ -48329,6 +49529,7 @@ def _parse_opbal_rec_sales_excess_ocr_text(
     extra["extraction_method"] = "opbal_rec_sales_excess_ocr"
     extra["layout"] = "opbal_rec_sales_total_excess"
     extra["qty_only"] = True
+    _apply_opbal_value_in_thousands_footer(result, text)
     logger.info(
         "SECONDARY_SALES_READER file=%s engine=tesseract method=opbal_rec_sales_excess_ocr items=%s",
         filename,
@@ -49762,6 +50963,143 @@ def _parse_stock_sales_opstk_curstk_stkval_statement(
 
     result["line_items"] = items
     result["totals"]["extra"]["extraction_method"] = "stock_sales_opstk_curstk_stkval"
+    return result
+
+
+def _is_stock_sales_opstk_curstk_short_text(text: str) -> bool:
+    """Stock & Sales Report: Opstk | Pur | PFree | Sale | SFree | SRet | CurStk | StkVal.
+
+    Same chrome as the SalVal grid, without a per-row SalVal column. StkVal is
+    closing value. Sales money stays on the Sales Value footer only.
+    """
+    if not text:
+        return False
+    if not re.search(r"Stock\s*&\s*Sales\s*Report", text, re.I):
+        return False
+    if re.search(r"Stock\s+And\s+Sales\s+Report\s*\(\s*Month\s*\)", text, re.I):
+        return False
+    header = "\n".join(ln for ln in text.splitlines()[:40] if ln.strip())
+    if re.search(r"\bSal\s*Val\b", header, re.I):
+        return False
+    if not re.search(r"\bOp\s*stk\b", header, re.I):
+        return False
+    if not re.search(r"\bCur\s*Stk\b", header, re.I):
+        return False
+    if not re.search(r"\bStk\s*Val\b", header, re.I):
+        return False
+    if not re.search(r"\bSale\b", header, re.I):
+        return False
+    return True
+
+
+def _parse_stock_sales_opstk_curstk_short_row(line: str) -> Optional[Dict[str, Any]]:
+    """One product row with eight tails and no SalVal."""
+    raw = (line or "").strip()
+    if not raw or not re.match(r"^\d+\s+", raw):
+        return None
+    rest = re.sub(r"^\d+\s+", "", raw)
+    toks = rest.split()
+    if len(toks) < 10:
+        return None
+    tail = toks[-8:]
+    packing = toks[-9]
+    name = _clean_name(" ".join(toks[:-9]))
+    if not name or not re.search(r"[A-Za-z]{2,}", name):
+        return None
+    opstk, pur, pfree, sale, sfree, sret, curstk, stkval = tail
+    item = empty_line_item()
+    item["product_name"] = name
+    item["packing"] = packing
+    item["opening_qty"] = _nulife_dash_number(opstk)
+    item["receipts_qty"] = _nulife_dash_number(pur)
+    item["sales_qty"] = _nulife_dash_number(sale)
+    item["sales_value"] = None
+    item["closing_qty"] = _nulife_dash_number(curstk)
+    item["closing_value"] = _nulife_dash_number(stkval)
+    item["extra"]["layout"] = "stock_sales_opstk_curstk_stkval_short"
+    item["extra"]["free_in_qty"] = _nulife_dash_number(pfree)
+    item["extra"]["free_out_qty"] = _nulife_dash_number(sfree)
+    item["extra"]["sales_return_qty"] = _nulife_dash_number(sret)
+    item["extra"]["field_source"] = {
+        "opening_qty": "printed",
+        "receipts_qty": "printed",
+        "sales_qty": "printed",
+        "sales_value": "missing",
+        "closing_qty": "printed",
+        "closing_value": "printed",
+    }
+    return item
+
+
+def _parse_stock_sales_opstk_curstk_short_statement(
+    text: str, filename: str, source_format: str = "image"
+) -> Optional[Dict[str, Any]]:
+    """Parse Opstk/CurStk/StkVal rows when SalVal is not printed."""
+    if not _is_stock_sales_opstk_curstk_short_text(text):
+        return None
+    result = empty_result(filename, source_format)
+    result["report_title"] = "Stock & Sales Report"
+    lines = [ln.rstrip() for ln in text.splitlines() if ln.strip()]
+    for ln in lines[:12]:
+        s = ln.strip()
+        if re.search(
+            r"Stock\s*&\s*Sales|Company\s*Name|Date\s*:|={3,}|Product\s*Name",
+            s,
+            re.I,
+        ):
+            continue
+        if not result.get("stockist_name") and re.search(r"[A-Za-z]{3,}", s):
+            result["stockist_name"] = _clean_name(s)
+        elif (
+            result.get("stockist_name")
+            and not result.get("stockist_address")
+            and re.search(r"[A-Za-z0-9]", s)
+        ):
+            result["stockist_address"] = _clean_name(s)
+    for ln in lines[:20]:
+        m = re.search(r"Company\s*Name\s*:\s*(.+)$", ln, re.I)
+        if m:
+            company = _clean_name(m.group(1).strip(" .-"))
+            if company:
+                result["company_name"] = company
+        m = re.search(
+            r"From\s+(\d{1,2}[./-]\d{1,2}[./-]\d{2,4})\s+To\s+"
+            r"(\d{1,2}[./-]\d{1,2}[./-]\d{2,4})",
+            ln,
+            re.I,
+        )
+        if m:
+            result["period_from"] = _normalize_date(m.group(1))
+            result["period_to"] = _normalize_date(m.group(2))
+    items: List[Dict[str, Any]] = []
+    for ln in lines:
+        if re.match(r"^\s*Total\b", ln.strip(), re.I):
+            continue
+        row = _parse_stock_sales_opstk_curstk_short_row(ln)
+        if row:
+            items.append(row)
+    if len(items) < 1:
+        return None
+    for ln in lines:
+        m = re.search(r"Sales\s*Value\s*:+\s*([\d,]+(?:\.\d+)?)", ln, re.I)
+        if m:
+            result["totals"]["sales_value"] = _to_float(m.group(1))
+        m = re.search(r"Cl\.?\s*Stk\s*Val\s*:\s*([\d,]+(?:\.\d+)?)", ln, re.I)
+        if m:
+            result["totals"]["closing_value"] = _to_float(m.group(1))
+        m = re.search(r"Opg\.?\s*Stk\s*Val\s*:\s*([\d,]+(?:\.\d+)?)", ln, re.I)
+        if m:
+            result["totals"]["extra"]["opening_value"] = _to_float(m.group(1))
+    result["line_items"] = items
+    result["totals"]["extra"]["extraction_method"] = (
+        "stock_sales_opstk_curstk_stkval_short"
+    )
+    result["totals"]["extra"]["layout"] = "stock_sales_opstk_curstk_stkval_short"
+    logger.info(
+        "STOCK_SALES_OPSTK_SHORT file=%s rows=%s",
+        filename,
+        len(items),
+    )
     return result
 
 
@@ -57060,6 +58398,15 @@ def _parse_pdf(file_bytes: bytes, filename: str) -> Dict[str, Any]:
             marg_analysis["totals"]["extra"]["statement_count"] = 1
             return marg_analysis
 
+        # Group Wise Sales Op.Qty / Recevied / Issue Value / Cl.Stock Value.
+        # Must beat Swil Receipt/Pur vision (which invents purchase values and
+        # mis-maps company subtotals) and LMS Near-Expiry money fallback.
+        if _is_group_wise_received_issue_value_text(marg_analysis_text):
+            gw_recv = _parse_group_wise_received_issue_value_doc(doc, filename)
+            if gw_recv and gw_recv.get("line_items"):
+                gw_recv["totals"]["extra"]["statement_count"] = 1
+                return gw_recv
+
         # Tally Stock Category Summary / Opening Balance|Inwards|Outwards|
         # Closing Balance × Qty/Rate/Value — prefer native group_qty_value
         # (layout family, not stockist). Kill switch: STOCK_PDF_GROUP_QTY_VALUE=false.
@@ -57098,7 +58445,11 @@ def _parse_pdf(file_bytes: bytes, filename: str) -> Dict[str, Any]:
         # Flag-gated: multi-division Group Wise / Sales & Stock image-only PDFs
         # need Swil Receipt/Pur page merge (division stamp + page completeness)
         # ahead of camera_multipage vision_table, which flattens divisions.
-        if _group_wise_division_pages_enabled():
+        # Never steal Op.Qty/Recevied/Issue Value text PDFs (native words path).
+        if (
+            _group_wise_division_pages_enabled()
+            and not _is_group_wise_received_issue_value_text(marg_analysis_text)
+        ):
             try:
                 swil_div = _parse_image_only_swil_receipt_pur_pdf(doc, filename)
                 if swil_div and swil_div.get("line_items"):
@@ -57537,6 +58888,21 @@ def _parse_pdf(file_bytes: bytes, filename: str) -> Dict[str, Any]:
         for page_index in range(min(int(getattr(doc, "page_count", 0) or 0), 3)):
             peek_parts.append(doc[page_index].get_text("text") or "")
         peek = "\n".join(peek_parts)
+        # Qty-only STOCK & SALES STATEMENT: PACKG, OPENING, PURCHASE, SALES,
+        # CLOSING, EXPIRY, PREV. SALES. Receipt/Pur vision stores closing as sales.
+        packg_prev = _parse_stock_sales_packg_opening_prev_statement(
+            peek, filename, "pdf"
+        )
+        if packg_prev and packg_prev.get("line_items"):
+            packg_prev["totals"]["extra"]["statement_count"] = 1
+            return packg_prev
+        # OP STK / Jul / Aug / Sep / SALE RATE / CL STK. The rate is not sales value.
+        month_qty = _parse_stock_sales_month_qty_rate_statement(
+            peek, filename, "pdf"
+        )
+        if month_qty and month_qty.get("line_items"):
+            month_qty["totals"]["extra"]["statement_count"] = 1
+            return month_qty
         if _is_product_wise_stock_statement_format(peek):
             pwss = _parse_product_wise_stock_statement_pdf(doc, filename)
             if pwss and pwss.get("line_items"):
@@ -57566,9 +58932,11 @@ def _parse_pdf(file_bytes: bytes, filename: str) -> Dict[str, Any]:
 
         # Image-only Sales & Stock Receipt/Pur photos (monitor screenshots).
         # OCR is unreadable; must run before early generic Gemini escape.
-        image_only_swil = _parse_image_only_swil_receipt_pur_pdf(doc, filename)
-        if image_only_swil and image_only_swil.get("line_items"):
-            return image_only_swil
+        # Skip when native Group Wise Recevied/Issue Value text already applies.
+        if not _is_group_wise_received_issue_value_text(marg_analysis_text):
+            image_only_swil = _parse_image_only_swil_receipt_pur_pdf(doc, filename)
+            if image_only_swil and image_only_swil.get("line_items"):
+                return image_only_swil
 
         # SwilERP 7-column Sales & Stock Statement (Op.Bal/Receipt/Retrn/Total/
         # Issue/Retrn/Closing). Must run before the 5-column opbal parser below,
@@ -57686,6 +59054,16 @@ def _parse_pdf(file_bytes: bytes, filename: str) -> Dict[str, Any]:
         if nulife_stkval and nulife_stkval.get("line_items"):
             nulife_stkval["totals"]["extra"]["statement_count"] = 1
             return nulife_stkval
+
+        # Same Stock & Sales Report without a SalVal column. StkVal stays
+        # closing value; the Sale column is sales qty, not opening − closing.
+        short_opstk_blob = "\n".join((page.get_text("text") or "") for page in doc)
+        short_opstk = _parse_stock_sales_opstk_curstk_short_statement(
+            short_opstk_blob, filename, "pdf"
+        )
+        if short_opstk and short_opstk.get("line_items"):
+            short_opstk["totals"]["extra"]["statement_count"] = 1
+            return short_opstk
 
         # ZL Opening_bal_qty / Primary_qty / Closing_bal_qty PDF text dump.
         # First header line is the stockist (e.g. VERMA MEDICAL STORE).
@@ -62937,6 +64315,11 @@ def _structure_sales_text(text: str, filename: str, source_format: str) -> Dict[
     if opn_lsale and opn_lsale.get("line_items"):
         return opn_lsale
 
+    # 0) Group Wise Sales Op.Qty/Recevied/Issue Value (before Op.Stock AMAR)
+    if _is_group_wise_received_issue_value_text(text):
+        # Text-only callers lack a doc; Op.Stock AMAR explicitly excludes this.
+        pass
+
     # 0) Group Wise Sales Op.Stock/Purchase/Sales/Cl.Stock (before other PDF heuristics)
     gw = _parse_group_wise_sales_statement(text, filename, source_format)
     if gw and gw.get("line_items"):
@@ -67885,6 +69268,43 @@ def _ssa_dump_ensure_landscape_bytes(file_bytes: bytes) -> Tuple[bytes, bool]:
     return file_bytes, False
 
 
+def _ssa_dump_result_missing_sale_value(
+    result: Optional[Dict[str, Any]],
+) -> bool:
+    """True when qty rows look sold but SALE VAL / ISSUE VALUE never landed.
+
+    OPSTK|PURCH|SALE|SALE VAL phone sheets misrouted into SSA dump often keep
+    sales_qty + identity while zeroing every sales_value/closing_value.
+    """
+    if not isinstance(result, dict):
+        return False
+    items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+    if len(items) < 5:
+        return False
+    sales_qty_hits = 0
+    sales_value_hits = 0
+    closing_value_hits = 0
+    for item in items:
+        if abs(_to_float(item.get("sales_qty"))) > 0.05:
+            sales_qty_hits += 1
+        if abs(_to_float(item.get("sales_value"))) > 0.05:
+            sales_value_hits += 1
+        if abs(_to_float(item.get("closing_value"))) > 0.05:
+            closing_value_hits += 1
+    if (
+        sales_qty_hits >= max(5, len(items) // 4)
+        and sales_value_hits == 0
+        and closing_value_hits == 0
+    ):
+        logger.info(
+            "SSA_DUMP_MISSING_SALE_VALUE sales_qty_rows=%s rows=%s",
+            sales_qty_hits,
+            len(items),
+        )
+        return True
+    return False
+
+
 def _ssa_dump_result_looks_like_oric_qty_value(
     result: Optional[Dict[str, Any]],
 ) -> bool:
@@ -67893,6 +69313,9 @@ def _ssa_dump_result_looks_like_oric_qty_value(
         return False
     items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
     if len(items) < 3:
+        return False
+    # Opening-value-only shells from OPSTK|SALE VAL misfiles must not lock dump.
+    if _ssa_dump_result_missing_sale_value(result):
         return False
     sales_val = 0
     open_val = 0
@@ -69270,6 +70693,9 @@ def _peek_suggests_swil_receipt_value(text: str) -> bool:
         return False
     # SSA ANALYSIS is a different grid — leave it for the SSA reader.
     if re.search(r"STOCK\s*&\s*SALES\s+ANALYSIS", text, re.I):
+        return False
+    # Group Wise Op.Qty/Recevied/Issue Value is a native words layout.
+    if _is_group_wise_received_issue_value_text(text):
         return False
     # OCR often mangles "Sales" → "lles" / "billes" on phone photos.
     if not re.search(
@@ -71860,6 +73286,733 @@ def _parse_image_only_opbal_issue_pdf(
     return result
 
 
+_STOCK_SALES_PACKG_PREV_METHOD = "stock_sales_packg_opening_prev"
+_STOCK_SALES_PACKG_PREV_LAYOUT = "stock_sales_packg_opening_prev"
+_PACKG_PREV_UNIT_RE = re.compile(r"^(?:ML|GM|MG|S|'S|`S|TAB|TABS)$", re.I)
+_PACKG_PREV_PACK_RE = re.compile(
+    r"^\d+(?:[.'`]S|ML|GM|MG|TAB|TABS)?$", re.I
+)
+_PACKG_PREV_NUM_RE = re.compile(r"^-?\d+(?:,\d{3})*(?:\.\d+)?$")
+
+
+def _stock_sales_packg_prev_enabled() -> bool:
+    """STOCK_SALES_PACKG_PREV — qty-only STOCK & SALES STATEMENT.
+
+    Columns are PACKG, OPENING, PURCHASE, SALES, CLOSING, EXPIRY, PREV. SALES.
+    Default ON. No value-pair columns, so Receipt/Pur vision must not claim it.
+    """
+    return True
+
+
+def _is_stock_sales_packg_opening_prev_text(text: str) -> bool:
+    """Header gate for the qty-only stock and sales statement."""
+    if not _stock_sales_packg_prev_enabled():
+        return False
+    blob = text or ""
+    if re.search(r"STOCK\s*&\s*SALES\s+ANALYSIS", blob, re.I):
+        return False
+    if not re.search(r"STOCK\s*&\s*SALES\s+STATEMENT", blob, re.I):
+        return False
+    if not re.search(r"\bPACKG\b|\bPACKING\b", blob, re.I):
+        return False
+    if not re.search(r"\bOPENING\b", blob, re.I):
+        return False
+    if not re.search(r"PURC+H", blob, re.I):
+        return False
+    if not re.search(r"\bSALES\b", blob, re.I):
+        return False
+    if not re.search(r"\bCLOSING\b", blob, re.I):
+        return False
+    if not re.search(r"\bPREV\b", blob, re.I):
+        return False
+    if re.search(
+        r"Opening\s+Bal|Receipt/?Pur|Issue/?Sales|Sal\s*Val|Opening\s+Value",
+        blob,
+        re.I,
+    ):
+        return False
+    return True
+
+
+def _packg_prev_split_packing(tokens: List[str]) -> Tuple[str, List[str]]:
+    """Pack size sits immediately before the four quantity columns."""
+    if not tokens:
+        return "", []
+    if (
+        len(tokens) >= 2
+        and _PACKG_PREV_UNIT_RE.match(tokens[-1])
+        and re.match(r"^\d+$", tokens[-2])
+    ):
+        return f"{tokens[-2]} {tokens[-1]}", tokens[:-2]
+    if _PACKG_PREV_PACK_RE.match(tokens[-1]) or re.search(r"\d", tokens[-1]):
+        return tokens[-1], tokens[:-1]
+    return "", tokens
+
+
+def _parse_stock_sales_packg_opening_prev_row(line: str) -> Optional[Dict[str, Any]]:
+    """One product row: slno, name, pack, four qtys, expiry, previous sales."""
+    raw = re.sub(
+        r"(\d{1,2})\s*[-/]\s*(\d{4})",
+        r"\1-\2",
+        (line or "").strip(),
+    )
+    if not raw or re.match(r"^total\b", raw, re.I):
+        return None
+    if not re.match(r"^\d+\s+", raw):
+        return None
+    toks = re.sub(r"^\d+\s+", "", raw).split()
+    expiry_at = None
+    for index, tok in enumerate(toks):
+        if re.fullmatch(r"\d{1,2}-\d{4}", tok):
+            expiry_at = index
+            break
+    if expiry_at is None or expiry_at < 5 or expiry_at + 1 >= len(toks):
+        return None
+    prev = toks[expiry_at + 1]
+    qty_toks = toks[expiry_at - 4 : expiry_at]
+    if not _PACKG_PREV_NUM_RE.match(prev):
+        return None
+    if len(qty_toks) != 4 or any(
+        not _PACKG_PREV_NUM_RE.match(tok) for tok in qty_toks
+    ):
+        return None
+    packing, name_toks = _packg_prev_split_packing(toks[: expiry_at - 4])
+    name = _clean_name(" ".join(name_toks))
+    if not name or not packing or not re.search(r"[A-Za-z]{2,}", name):
+        return None
+    item = empty_line_item()
+    item["product_name"] = name
+    item["packing"] = packing
+    item["opening_qty"] = _to_float(qty_toks[0])
+    item["receipts_qty"] = _to_float(qty_toks[1])
+    item["sales_qty"] = _to_float(qty_toks[2])
+    item["sales_value"] = None
+    item["closing_qty"] = _to_float(qty_toks[3])
+    item["closing_value"] = None
+    item["extra"]["layout"] = _STOCK_SALES_PACKG_PREV_LAYOUT
+    item["extra"]["expiry"] = toks[expiry_at]
+    item["extra"]["last_month_sale"] = _to_float(prev)
+    item["extra"]["field_source"] = {
+        "opening_qty": "printed",
+        "receipts_qty": "printed",
+        "sales_qty": "printed",
+        "sales_value": "missing",
+        "closing_qty": "printed",
+        "closing_value": "missing",
+    }
+    return item
+
+
+def _attach_stock_sales_packg_prev_total(result: Dict[str, Any], line: str) -> None:
+    """Total: is a money footer. Five printed amounts stay on the statement."""
+    if not re.match(r"^total\b", (line or "").strip(), re.I):
+        return
+    nums = re.findall(r"-?\d+(?:,\d{3})*(?:\.\d+)?", line)
+    if len(nums) != 5:
+        logger.info(
+            "STOCK_SALES_PACKG_PREV status=footer_unparsed count=%s",
+            len(nums),
+        )
+        return
+    extra = result.setdefault("totals", {}).setdefault("extra", {})
+    extra["opening_value"] = _to_float(nums[0])
+    extra["receipts_value"] = _to_float(nums[1])
+    result["totals"]["sales_value"] = _to_float(nums[2])
+    result["totals"]["closing_value"] = _to_float(nums[3])
+    extra["last_month_sale_value"] = _to_float(nums[4])
+    extra["total_row_source"] = "stock_sales_packg_prev_footer"
+
+
+def _parse_stock_sales_packg_opening_prev_statement(
+    text: str, filename: str, source_format: str = "pdf"
+) -> Optional[Dict[str, Any]]:
+    """Parse qty columns and leave the Total: money on statement totals."""
+    if not _is_stock_sales_packg_opening_prev_text(text):
+        return None
+    result = empty_result(filename, source_format)
+    result["report_title"] = "STOCK & SALES STATEMENT"
+    items: List[Dict[str, Any]] = []
+    for ln in (text or "").splitlines():
+        stripped = ln.strip()
+        if not stripped:
+            continue
+        if re.match(r"^total\b", stripped, re.I):
+            _attach_stock_sales_packg_prev_total(result, stripped)
+            continue
+        if re.search(r"HIMALAYA", stripped, re.I) and re.search(
+            r"WELLNESS|COMPANY", stripped, re.I
+        ):
+            result["company_name"] = _clean_name(stripped)
+        month = re.search(
+            r"Month\s+of\s+([A-Za-z]{3,9})\s*[-/]\s*(\d{4})", stripped, re.I
+        )
+        if month:
+            months = {
+                "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
+                "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12,
+            }
+            mon = months.get(month.group(1).lower()[:3])
+            if mon:
+                import calendar
+                year = int(month.group(2))
+                last = calendar.monthrange(year, mon)[1]
+                result["period_from"] = f"{year:04d}-{mon:02d}-01"
+                result["period_to"] = f"{year:04d}-{mon:02d}-{last:02d}"
+        row = _parse_stock_sales_packg_opening_prev_row(stripped)
+        if row:
+            items.append(row)
+            continue
+        if (
+            not result.get("stockist_name")
+            and not re.match(r"^\d+\b", stripped)
+            and not re.search(
+                r"STOCK\s*&\s*SALES|PRODUCT\s+NAME|Sl\s*no|Page\b",
+                stripped,
+                re.I,
+            )
+            and re.search(r"[A-Za-z]{3,}", stripped)
+        ):
+            result["stockist_name"] = _clean_name(stripped)
+    if len(items) < 1:
+        return None
+    result["line_items"] = items
+    extra = result.setdefault("totals", {}).setdefault("extra", {})
+    extra["extraction_method"] = _STOCK_SALES_PACKG_PREV_METHOD
+    extra["layout"] = _STOCK_SALES_PACKG_PREV_LAYOUT
+    extra["qty_only"] = True
+    logger.info(
+        "STOCK_SALES_PACKG_PREV file=%s rows=%s",
+        filename,
+        len(items),
+    )
+    return result
+
+
+def _parse_image_only_stock_sales_packg_prev_pdf(
+    doc, filename: str
+) -> Optional[Dict[str, Any]]:
+    """Scanned STOCK & SALES STATEMENT before Receipt/Pur vision.
+
+    One Tesseract pass. A header miss returns None so other image-only
+    readers still run.
+    """
+    if not _stock_sales_packg_prev_enabled():
+        return None
+    try:
+        page_count = int(getattr(doc, "page_count", 0) or 0)
+    except Exception:
+        return None
+    if page_count != 1:
+        return None
+    try:
+        embedded = doc[0].get_text("text") or ""
+    except Exception:
+        return None
+    if len(re.sub(r"\s+", "", embedded)) >= 40:
+        return _parse_stock_sales_packg_opening_prev_statement(
+            embedded, filename, "pdf"
+        )
+    import fitz
+
+    try:
+        pix = doc[0].get_pixmap(matrix=fitz.Matrix(2.0, 2.0), alpha=False)
+        ocr = (
+            _ocr_image_to_text(
+                pix.tobytes("png"),
+                psm=6,
+                enhance=False,
+                page="packg-prev",
+            )
+            or ""
+        )
+    except Exception as exc:
+        logger.info(
+            "STOCK_SALES_PACKG_PREV status=ocr_skip file=%s error=%s",
+            filename,
+            type(exc).__name__,
+        )
+        return None
+    if not _is_stock_sales_packg_opening_prev_text(ocr):
+        return None
+    return _parse_stock_sales_packg_opening_prev_statement(ocr, filename, "pdf")
+
+
+_MONTH_QTY_RATE_METHOD = "stock_sales_month_qty_rate"
+_MONTH_QTY_RATE_LAYOUT = "stock_sales_month_qty_rate"
+_MONTH_QTY_RATE_MONTHS = (("jul", 7), ("aug", 8), ("sep", 9))
+
+
+def _stock_sales_month_qty_rate_enabled() -> bool:
+    """STOCK_SALES_MONTH_QTY_RATE — OP STK, Jul/Aug/Sep qty, SALE RATE, CL STK.
+
+    Default ON. The rate is not sales value, and Jul/Aug are not purchases.
+    """
+    return True
+
+
+def _is_stock_sales_month_qty_rate_text(text: str) -> bool:
+    """Header gate for the three-month qty grid with a sale rate."""
+    if not _stock_sales_month_qty_rate_enabled():
+        return False
+    blob = text or ""
+    if not re.search(r"Stock\s*&\s*Sales\s+Statement", blob, re.I):
+        return False
+    if re.search(r"STOCK\s*&\s*SALES\s+ANALYSIS", blob, re.I):
+        return False
+    if not re.search(r"OP\s*STK", blob, re.I):
+        return False
+    if not re.search(r"PUR\s*QTY", blob, re.I):
+        return False
+    if not re.search(r"SALE\s*RATE", blob, re.I):
+        return False
+    if not re.search(r"CL\s*STK", blob, re.I):
+        return False
+    return bool(
+        re.search(r"\bJul\b", blob, re.I)
+        and re.search(r"\bAug\b", blob, re.I)
+        and re.search(r"\bSep\b", blob, re.I)
+    )
+
+
+def _month_qty_rate_is_pack(token: str) -> bool:
+    return bool(re.search(r"\d", token) and re.search(r"[A-Za-z+']", token))
+
+
+def _parse_stock_sales_month_qty_rate_row(
+    line: str, sales_month: Optional[int]
+) -> Optional[Dict[str, Any]]:
+    """One product row. The period month is sales qty; the rate stays off sales value."""
+    raw = (line or "").strip()
+    if not raw or re.match(r"^(?:total|opening|closing|purchase|sales|july|august|free)\b", raw, re.I):
+        return None
+    toks = raw.split()
+    rate_at = None
+    for index, tok in enumerate(toks):
+        if re.fullmatch(r"\d+\.\d{2}", tok.replace(",", "")):
+            rate_at = index
+            break
+    if rate_at is None or rate_at < 8:
+        return None
+    head = toks[:rate_at]
+    qty_toks = head[-7:]
+    pack = head[-8]
+    name = _clean_name(" ".join(head[:-8]))
+    if not name or not _month_qty_rate_is_pack(pack):
+        return None
+    if not re.search(r"[A-Za-z]{2,}", name):
+        return None
+    tail = toks[rate_at + 1 :]
+    if len(tail) < 2:
+        return None
+    numbers = [_nulife_dash_number(tok) for tok in qty_toks]
+    op, pur, pur_free, sale_retn, jul, aug, sep = numbers
+    by_month = {"jul": jul, "aug": aug, "sep": sep}
+    item = empty_line_item()
+    item["product_name"] = name
+    item["packing"] = pack
+    item["opening_qty"] = op
+    item["receipts_qty"] = pur
+    item["sales_value"] = None
+    item["closing_value"] = None
+    item["closing_qty"] = _nulife_dash_number(tail[1])
+    sales_qty = None
+    month_extra: Dict[str, float] = {}
+    for key, month_num in _MONTH_QTY_RATE_MONTHS:
+        if sales_month == month_num:
+            sales_qty = by_month[key]
+        else:
+            month_extra[f"{key}_sales_qty"] = by_month[key]
+    item["sales_qty"] = sales_qty
+    item["extra"]["layout"] = _MONTH_QTY_RATE_LAYOUT
+    item["extra"]["free_in_qty"] = pur_free
+    item["extra"]["sales_return_qty"] = sale_retn
+    item["extra"]["free_out_qty"] = _nulife_dash_number(tail[0])
+    item["extra"]["sale_rate"] = _to_float(toks[rate_at])
+    item["extra"].update(month_extra)
+    if len(tail) >= 4:
+        item["extra"]["order_qty"] = _nulife_dash_number(tail[3])
+    item["extra"]["field_source"] = {
+        "opening_qty": "printed",
+        "receipts_qty": "printed",
+        "sales_qty": "printed" if sales_qty is not None else "missing",
+        "sales_value": "missing",
+        "closing_qty": "printed",
+        "closing_value": "missing",
+    }
+    return item
+
+
+def _attach_stock_sales_month_qty_rate_labels(result: Dict[str, Any], line: str) -> None:
+    """Labeled money under the grid stays on statement totals."""
+    labels = (
+        (r"Opening\s+Value", "opening_value", True),
+        (r"Purchase\s+Value", "receipts_value", True),
+        (r"Purchase\s+Return\s+Value", "purchase_return_value", True),
+        (r"Closing\s+Value", "closing_value", False),
+        (r"Sales\s+Value", "sales_value", False),
+        (r"Sales\s+Return\s+Value", "sales_return_value", True),
+        (r"July\s+Sales", "july_sales_value", True),
+        (r"August\s+Sales", "august_sales_value", True),
+        (r"Free\s+Offer\s+Value", "free_offer_value", True),
+    )
+    extra = result.setdefault("totals", {}).setdefault("extra", {})
+    for pattern, key, in_extra in labels:
+        match = re.search(
+            pattern + r"\s*:\s*([\d,]+(?:\.\d+)?)",
+            line,
+            re.I,
+        )
+        if not match:
+            continue
+        amount = _to_float(match.group(1))
+        if in_extra:
+            extra[key] = amount
+        else:
+            result["totals"][key] = amount
+
+
+def _parse_stock_sales_month_qty_rate_statement(
+    text: str, filename: str, source_format: str = "image"
+) -> Optional[Dict[str, Any]]:
+    """Parse OP STK / Jul / Aug / Sep / SALE RATE / CL STK without copying the rate."""
+    if not _is_stock_sales_month_qty_rate_text(text):
+        return None
+    result = empty_result(filename, source_format)
+    result["report_title"] = "Stock & Sales Statement"
+    sales_month = None
+    period = re.search(
+        r"Period\s+(\d{1,2})/(\d{1,2})/(\d{4})\s*[-–]\s*(\d{1,2})/(\d{1,2})/(\d{4})",
+        text or "",
+        re.I,
+    )
+    if period:
+        result["period_from"] = (
+            f"{int(period.group(3)):04d}-{int(period.group(2)):02d}-{int(period.group(1)):02d}"
+        )
+        result["period_to"] = (
+            f"{int(period.group(6)):04d}-{int(period.group(5)):02d}-{int(period.group(4)):02d}"
+        )
+        sales_month = int(period.group(5))
+    company = re.search(r"Company\s+Name\s*:\s*(.+)", text or "", re.I)
+    if company:
+        result["company_name"] = _clean_name(company.group(1))
+    items: List[Dict[str, Any]] = []
+    for ln in (text or "").splitlines():
+        stripped = ln.strip()
+        if not stripped:
+            continue
+        if re.search(
+            r"Opening\s+Value|Closing\s+Value|Purchase\s+Value|Sales\s+Value|"
+            r"July\s+Sales|August\s+Sales|Free\s+Offer",
+            stripped,
+            re.I,
+        ):
+            _attach_stock_sales_month_qty_rate_labels(result, stripped)
+            continue
+        row = _parse_stock_sales_month_qty_rate_row(stripped, sales_month)
+        if row:
+            items.append(row)
+            continue
+        if (
+            not result.get("stockist_name")
+            and not re.search(
+                r"Stock\s*&\s*Sales|Item\s+Name|Company\s+Name|Page\b|SALES\s+QTY",
+                stripped,
+                re.I,
+            )
+            and re.search(r"[A-Za-z]{3,}", stripped)
+        ):
+            result["stockist_name"] = _clean_name(stripped)
+    if len(items) < 1:
+        return None
+    result["line_items"] = items
+    extra = result.setdefault("totals", {}).setdefault("extra", {})
+    extra["extraction_method"] = _MONTH_QTY_RATE_METHOD
+    extra["layout"] = _MONTH_QTY_RATE_LAYOUT
+    logger.info(
+        "STOCK_SALES_MONTH_QTY_RATE file=%s rows=%s sales_month=%s",
+        filename,
+        len(items),
+        sales_month,
+    )
+    return result
+
+
+_OPENI_MONTH_METHOD = "stock_sales_report_month_openi"
+_OPENI_MONTH_LAYOUT = "stock_sales_report_month_openi"
+_OPENI_QTY_ROLES = (
+    "opening_qty",
+    "receipts_qty",
+    "last_month",
+    "inst",
+    "sales_qty",
+    "closing_qty",
+)
+_OPENI_VALUE_ROLES = ("closing_value", "sales_value")
+
+
+def _stock_sales_report_month_openi_enabled() -> bool:
+    """STOCK_SALES_REPORT_MONTH_OPENI — Openi / Purcha / SaleQ / ClSto.
+
+    Default ON. The OpStk / Cl.Stk month report stays on its own reader.
+    A blank ClSto stays missing.
+    """
+    return True
+
+
+def _is_stock_sales_report_month_openi_text(text: str) -> bool:
+    """Header gate for the abbreviated Stock And Sales Report (Month)."""
+    if not _stock_sales_report_month_openi_enabled():
+        return False
+    blob = text or ""
+    if re.search(r"\bOpStk\b", blob):
+        return False
+    if not re.search(r"Stock\s+And\s+Sales\s+Report\s*\(\s*Month\s*\)", blob, re.I):
+        return False
+    if not re.search(r"\bOpeni", blob, re.I):
+        return False
+    if not re.search(r"Purcha", blob, re.I):
+        return False
+    if not re.search(r"SaleQ", blob, re.I):
+        return False
+    return bool(re.search(r"T\.?\s*SaleVal|StockValu", blob, re.I))
+
+
+def _openi_header_role(token: str) -> Optional[str]:
+    compact = re.sub(r"[^a-z0-9]", "", (token or "").lower())
+    if compact.startswith("product"):
+        return "name"
+    if compact == "pack" or compact.startswith("pack"):
+        return "pack"
+    if compact.startswith("openi"):
+        return "opening_qty"
+    if compact.startswith("purch"):
+        return "receipts_qty"
+    if compact.startswith("ilast"):
+        return "last_month"
+    if compact == "inst" or compact.startswith("inst"):
+        return "inst"
+    if compact.startswith("saleq"):
+        return "sales_qty"
+    if compact.startswith("clsto") or compact.startswith("clstk"):
+        return "closing_qty"
+    if compact.startswith("stockvalu"):
+        return "closing_value"
+    if "saleval" in compact:
+        return "sales_value"
+    return None
+
+
+def _openi_number(token: str) -> Optional[float]:
+    text = str(token or "").strip()
+    if text in {"-", "—", "–"}:
+        return 0.0
+    if re.fullmatch(r"-?\d+(?:,\d{3})*(?:\.\d+)?", text):
+        return _to_float(text)
+    return None
+
+
+def _openi_cluster_rows(
+    words: List[Tuple[float, float, float, str]],
+) -> List[List[Tuple[float, float, float, str]]]:
+    ordered = sorted(words, key=lambda word: (word[2], word[0]))
+    rows: List[List[Tuple[float, float, float, str]]] = []
+    for word in ordered:
+        if rows and abs(word[2] - rows[-1][0][2]) <= 14:
+            rows[-1].append(word)
+        else:
+            rows.append([word])
+    for row in rows:
+        row.sort(key=lambda word: word[0])
+    return rows
+
+
+def _parse_stock_sales_report_month_openi_words(
+    words: List[Tuple[float, float, float, str]],
+    filename: str,
+    source_format: str = "pdf",
+) -> Optional[Dict[str, Any]]:
+    """Assign Openi/Purcha/SaleQ/ClSto by header x. A blank cell stays missing."""
+    blob = " ".join(word[3] for word in words)
+    if not _is_stock_sales_report_month_openi_text(blob):
+        return None
+    rows = _openi_cluster_rows(words)
+    header = None
+    centers: Dict[str, float] = {}
+    for row in rows:
+        found: Dict[str, float] = {}
+        for x0, x1, _y, text in row:
+            role = _openi_header_role(text)
+            if role and role not in found:
+                found[role] = (float(x0) + float(x1)) / 2.0
+        if "opening_qty" in found and "sales_qty" in found and "sales_value" in found:
+            header = row
+            centers = found
+            break
+    if not header:
+        return None
+    ordered_centers = sorted(centers.items(), key=lambda item: item[1])
+    pack_x = centers.get("pack", centers["opening_qty"] - 40)
+
+    def nearest(x_center: float) -> Optional[str]:
+        best_role = None
+        best_distance = 10**9
+        for role, center in ordered_centers:
+            if role in {"name", "pack"}:
+                continue
+            distance = abs(x_center - center)
+            if distance < best_distance:
+                best_distance = distance
+                best_role = role
+        if best_role is None or best_distance > 70:
+            return None
+        return best_role
+
+    result = empty_result(filename, source_format)
+    result["report_title"] = "Stock And Sales Report(Month)"
+    month = re.search(r"\b([A-Za-z]{3,9})\s*(\d{4})\b", blob)
+    if month and re.search(r"sep|jan|feb|mar|apr|may|jun|jul|aug|oct|nov|dec", month.group(1), re.I):
+        period_from, period_to = _month_period(month.group(1), int(month.group(2)))
+        if period_from and period_to:
+            result["period_from"] = period_from
+            result["period_to"] = period_to
+    items: List[Dict[str, Any]] = []
+    header_y = header[0][2]
+    for row in rows:
+        if row[0][2] <= header_y + 8:
+            continue
+        cells: Dict[str, List[str]] = {}
+        name_parts: List[str] = []
+        for x0, x1, _y, text in row:
+            center = (float(x0) + float(x1)) / 2.0
+            if center < pack_x - 8 and _openi_header_role(text) is None:
+                name_parts.append(text)
+                continue
+            if abs(center - pack_x) <= 40 and center < centers["opening_qty"] - 15:
+                cells.setdefault("pack", []).append(text)
+                continue
+            role = nearest(center)
+            if role:
+                cells.setdefault(role, []).append(text)
+        values: Dict[str, Optional[float]] = {}
+        for role in _OPENI_QTY_ROLES + _OPENI_VALUE_ROLES:
+            parsed = None
+            for token in cells.get(role) or []:
+                parsed = _openi_number(token)
+                if parsed is not None:
+                    break
+            values[role] = parsed
+        name = _clean_name(" ".join(name_parts))
+        has_name = bool(name and re.search(r"[A-Za-z]{2,}", name))
+        if not has_name:
+            if values.get("sales_value") is not None:
+                result["totals"]["sales_value"] = values["sales_value"]
+                if values.get("closing_value") is not None:
+                    result["totals"]["closing_value"] = values["closing_value"]
+                result["totals"].setdefault("extra", {})["total_row_source"] = (
+                    "stock_sales_report_month_openi_footer"
+                )
+            continue
+        if values.get("sales_qty") is None and values.get("opening_qty") is None:
+            continue
+        item = empty_line_item()
+        item["product_name"] = name
+        pack_tokens = cells.get("pack") or []
+        if pack_tokens:
+            item["packing"] = " ".join(pack_tokens)
+        item["opening_qty"] = values["opening_qty"]
+        item["receipts_qty"] = values["receipts_qty"]
+        item["sales_qty"] = values["sales_qty"]
+        item["sales_value"] = values["sales_value"]
+        item["closing_qty"] = values["closing_qty"]
+        item["closing_value"] = values["closing_value"]
+        item["extra"]["layout"] = _OPENI_MONTH_LAYOUT
+        if values["last_month"] is not None:
+            item["extra"]["last_month_sale"] = values["last_month"]
+        if values["inst"] is not None:
+            item["extra"]["inst_qty"] = values["inst"]
+        item["extra"]["field_source"] = {
+            field: ("printed" if values[field] is not None else "missing")
+            for field in (
+                "opening_qty",
+                "receipts_qty",
+                "sales_qty",
+                "sales_value",
+                "closing_qty",
+                "closing_value",
+            )
+        }
+        items.append(item)
+    if len(items) < 1:
+        return None
+    result["line_items"] = items
+    extra = result.setdefault("totals", {}).setdefault("extra", {})
+    extra["extraction_method"] = _OPENI_MONTH_METHOD
+    extra["layout"] = _OPENI_MONTH_LAYOUT
+    logger.info(
+        "STOCK_SALES_REPORT_MONTH_OPENI file=%s rows=%s",
+        filename,
+        len(items),
+    )
+    return result
+
+
+def _parse_image_only_stock_sales_report_month_openi_pdf(
+    doc, filename: str
+) -> Optional[Dict[str, Any]]:
+    """One Tesseract word pass. Header miss leaves the file for other readers."""
+    if not _stock_sales_report_month_openi_enabled():
+        return None
+    try:
+        page_count = int(getattr(doc, "page_count", 0) or 0)
+    except Exception:
+        return None
+    if page_count != 1:
+        return None
+    try:
+        embedded = doc[0].get_text("text") or ""
+    except Exception:
+        return None
+    if len(re.sub(r"\s+", "", embedded)) >= 40:
+        return None
+    import fitz
+    from PIL import Image
+
+    try:
+        pytesseract = _a2z_tesseract()
+        from services.stock_ocr_policy import stock_ocr_context
+    except Exception:
+        return None
+    try:
+        pix = doc[0].get_pixmap(matrix=fitz.Matrix(1.6, 1.6), alpha=False)
+        image = Image.open(io.BytesIO(pix.tobytes("png")))
+        with stock_ocr_context(region="page", page="openi-month", scope="page"):
+            data = pytesseract.image_to_data(
+                image, config="--psm 6", output_type=pytesseract.Output.DICT
+            )
+    except Exception as exc:
+        logger.info(
+            "STOCK_SALES_REPORT_MONTH_OPENI status=ocr_skip file=%s error=%s",
+            filename,
+            type(exc).__name__,
+        )
+        return None
+    words: List[Tuple[float, float, float, str]] = []
+    for index, raw in enumerate(data.get("text") or []):
+        text = str(raw or "").strip()
+        if not text:
+            continue
+        try:
+            if float(data["conf"][index]) < 0:
+                continue
+        except (TypeError, ValueError, IndexError):
+            continue
+        x0 = float(data["left"][index])
+        top = float(data["top"][index])
+        words.append((x0, x0 + float(data["width"][index]), top, text))
+    return _parse_stock_sales_report_month_openi_words(words, filename, "pdf")
+
+
 def _parse_image_only_swil_receipt_pur_pdf(
     doc, filename: str
 ) -> Optional[Dict[str, Any]]:
@@ -71869,6 +74022,30 @@ def _parse_image_only_swil_receipt_pur_pdf(
     otherwise returns zeroed receipts/opening. Reuse the dedicated Swil
     Receipt/Pur vision reader instead.
     """
+    try:
+        packg_prev = _parse_image_only_stock_sales_packg_prev_pdf(doc, filename)
+    except Exception as exc:
+        packg_prev = None
+        logger.info(
+            "STOCK_SALES_PACKG_PREV status=error file=%s error=%s",
+            filename,
+            type(exc).__name__,
+        )
+    if packg_prev and packg_prev.get("line_items"):
+        return packg_prev
+    try:
+        openi_month = _parse_image_only_stock_sales_report_month_openi_pdf(
+            doc, filename
+        )
+    except Exception as exc:
+        openi_month = None
+        logger.info(
+            "STOCK_SALES_REPORT_MONTH_OPENI status=error file=%s error=%s",
+            filename,
+            type(exc).__name__,
+        )
+    if openi_month and openi_month.get("line_items"):
+        return openi_month
     import fitz
 
     page_count = doc.page_count
@@ -74563,10 +76740,13 @@ def _medica_brighten_rgb(image: Any) -> Any:
 
 
 def _medica_red_header_plausible(file_bytes: bytes) -> bool:
-    """True when a brightened frame still shows Medica-style red/maroon rule lines.
+    """True when a brightened frame shows Medica OPSTK|SALE VAL table chrome.
 
-    Rule lines span most of the table width. Narrow clusters (laptop bezel,
-    Excel cell fill, furniture) must not claim the Medica OPSTK path.
+    Accepts (a) maroon/red horizontal rule lines spanning most of the table
+    width, or (b) a wide orange Excel header band (OPSTK|PURCH|SALE|SALE VAL
+    phone photos). Narrow clusters (laptop bezel, furniture) must not claim
+    the Medica path. Orange-only sheets previously fell through to SSA dump
+    on empty OCR and zeroed SALE VAL.
     """
     try:
         from PIL import Image
@@ -74579,23 +76759,44 @@ def _medica_red_header_plausible(file_bytes: bytes) -> bool:
     width, height = image.size
     pixels = image.load()
     red_rows = 0
+    orange_header_rows = 0
     for y in range(0, height, 2):
         red_xs: List[int] = []
+        orange_xs: List[int] = []
         for x in range(0, width, 6):
             red, green, blue = pixels[x, y]
             # Medica maroon rules after brighten (~R190 G50 B50). Reject brown
-            # desk/bezel (G tracks R) and Excel orange fills.
+            # desk/bezel (G tracks R).
             if red >= 140 and green < 90 and blue < 90 and red > green + 40:
                 red_xs.append(x)
-        if len(red_xs) <= 12:
-            continue
-        span = (red_xs[-1] - red_xs[0]) / float(max(width, 1))
-        # Match _medica_statement_strips: horizontal rules, not clustered chrome.
-        if span < 0.45:
-            continue
-        red_rows += 1
-        if red_rows >= 2:
-            return True
+            # Orange Excel header fill (high R, mid G, low B) — table band only.
+            elif (
+                red >= 180
+                and 70 <= green <= 175
+                and blue <= 110
+                and red > green + 25
+                and green > blue + 15
+            ):
+                orange_xs.append(x)
+        if len(red_xs) > 12:
+            span = (red_xs[-1] - red_xs[0]) / float(max(width, 1))
+            # Match _medica_statement_strips: horizontal rules, not clustered chrome.
+            if span >= 0.45:
+                red_rows += 1
+                if red_rows >= 2:
+                    return True
+        # One wide orange header row in the upper half is enough (data rows are white).
+        if len(orange_xs) > 18 and y <= int(height * 0.55):
+            span_o = (orange_xs[-1] - orange_xs[0]) / float(max(width, 1))
+            if span_o >= 0.45:
+                orange_header_rows += 1
+                if orange_header_rows >= 1:
+                    logger.info(
+                        "MEDICA_ORANGE_HEADER_CHROME y=%s span=%.2f",
+                        y,
+                        span_o,
+                    )
+                    return True
     return False
 
 
@@ -86365,11 +88566,23 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
             )
     except Exception as exc:
         _diag["vision_fallback_reason"] = f"geometry_exception:{type(exc).__name__}"
-        logger.info(
-            "[SalesStatement] file=%s geometry_cell_ocr path skipped: %s",
-            filename,
-            type(exc).__name__,
-        )
+        # Surface missing optional deps (e.g. ModuleNotFoundError) without
+        # aborting — geometry is feature-flagged; Vision table remains primary.
+        _geo_detail = str(exc)
+        if isinstance(exc, ModuleNotFoundError):
+            _geo_detail = f"ModuleNotFoundError: {exc}"
+            logger.warning(
+                "[SalesStatement] file=%s geometry_cell_ocr unavailable: %s "
+                "(module is optional; continuing Vision table path)",
+                filename,
+                _geo_detail,
+            )
+        else:
+            logger.info(
+                "[SalesStatement] file=%s geometry_cell_ocr path skipped: %s",
+                filename,
+                type(exc).__name__,
+            )
 
     # Clear Saleable Stock Report phone photos: OCR + existing pipe/trailing parser
     # before generic Gemini (which often returns product names with all-zero qtys).
@@ -86545,7 +88758,64 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
                 # Medica OPSTK|PURCH|SALE|SALE VAL photos: empty OCR must not
                 # spend the Gemini budget on OPENING/RECEIPT/ISSUE dump (which
                 # zeros SALE/SALE VAL). Prefer the dedicated Medica strip reader.
+                # Red title text on STOCK AND SALES STATEMENT spreadsheets also
+                # trips the maroon heuristic — try Sale Val/CLS Val Vision first
+                # so LstSL/Medica do not zero or shift printed Sale Val.
                 if _medica_red_header_plausible(file_bytes):
+                    detail_red = None
+                    _opqty_locked_fn = None
+                    try:
+                        from services.stock_direct_vision import (
+                            extract_stock_sales_op_qty_val_direct_vision as _opqty_pre,
+                            is_stock_vision_locked as _opqty_locked_fn,
+                        )
+
+                        detail_red = _opqty_pre(
+                            file_bytes,
+                            filename,
+                            ext,
+                            reason="ob_sale_val_before_medica_empty_ocr",
+                        )
+                    except Exception as _opqty_red_exc:
+                        logger.info(
+                            "[SalesStatement] file=%s op_qty_val before medica "
+                            "empty-OCR skipped: %s",
+                            filename,
+                            type(_opqty_red_exc).__name__,
+                        )
+                        detail_red = None
+                    if (
+                        detail_red
+                        and detail_red.get("line_items")
+                        and callable(_opqty_locked_fn)
+                        and _opqty_locked_fn(detail_red)
+                    ):
+                        _d_items = detail_red.get("line_items") or []
+                        _n_sv = sum(
+                            1
+                            for _it in _d_items
+                            if isinstance(_it, dict)
+                            and abs(_to_float(_it.get("sales_value"))) > 0.05
+                        )
+                        if _n_sv >= max(3, int(0.10 * max(1, len(_d_items)))):
+                            extra_red = detail_red.setdefault(
+                                "totals", {}
+                            ).setdefault("extra", {})
+                            if isinstance(extra_red, dict):
+                                extra_red["early_vision_reason"] = (
+                                    "ob_sale_val_before_medica_empty_ocr"
+                                )
+                            logger.info(
+                                "[STOCK_EXTRACTION_PATH] "
+                                "stage=stock_sales_op_qty_val "
+                                "file=%s line_items=%s "
+                                "reason=ob_sale_val_before_medica "
+                                "sale_val_rows=%s",
+                                filename,
+                                len(_d_items),
+                                _n_sv,
+                            )
+                            return detail_red
                     try:
                         medica_pre = _extract_medica_stock_statement_vision(
                             file_bytes, filename, ext
@@ -86800,6 +89070,68 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
                 )
         except Exception:
             _op_stk_peek = ""
+        # Opstk|Pur|PFree|Sale|CurStk|StkVal photos have no SalVal column.
+        # Generic vision copies StkVal into sales value and can replace the
+        # printed Sale qty with opening − closing.
+        try:
+            month_qty = _parse_stock_sales_month_qty_rate_statement(
+                _op_stk_peek or "", filename, ext or "image"
+            )
+            if month_qty and month_qty.get("line_items"):
+                logger.info(
+                    "[STOCK_EXTRACTION_PATH] stage=month_qty_rate "
+                    "file=%s line_items=%s",
+                    filename,
+                    len(month_qty.get("line_items") or []),
+                )
+                return month_qty
+        except Exception as _month_qty_exc:
+            logger.info(
+                "[SalesStatement] file=%s month-qty-rate skipped: %s",
+                filename,
+                type(_month_qty_exc).__name__,
+            )
+        try:
+            short_opstk = _parse_stock_sales_opstk_curstk_short_statement(
+                _op_stk_peek or "", filename, ext or "image"
+            )
+            if short_opstk and short_opstk.get("line_items"):
+                logger.info(
+                    "[STOCK_EXTRACTION_PATH] stage=opstk_curstk_short "
+                    "file=%s line_items=%s",
+                    filename,
+                    len(short_opstk.get("line_items") or []),
+                )
+                return short_opstk
+        except Exception as _short_opstk_exc:
+            logger.info(
+                "[SalesStatement] file=%s opstk-curstk-short skipped: %s",
+                filename,
+                type(_short_opstk_exc).__name__,
+            )
+        # RATE + OPENING/RECEIPT/ISSUE/CLOSING qty+value + DUMP. Vision table
+        # parks the issue value in sales_qty and the opening qty in receipts.
+        if _is_rate_qty_value_header_text(
+            _op_stk_peek or ""
+        ) or _is_rate_qty_value_header_text_fuzzy(_op_stk_peek or ""):
+            try:
+                rate_before_vt = _parse_rate_qty_value_image(
+                    file_bytes, filename, ext or "image"
+                )
+                if rate_before_vt and rate_before_vt.get("line_items"):
+                    logger.info(
+                        "[STOCK_EXTRACTION_PATH] stage=rate_qty_value_before_vt "
+                        "file=%s line_items=%s",
+                        filename,
+                        len(rate_before_vt.get("line_items") or []),
+                    )
+                    return rate_before_vt
+            except Exception as _rate_vt_exc:
+                logger.info(
+                    "[SalesStatement] file=%s rate-qty-value-before-VT failed: %s",
+                    filename,
+                    type(_rate_vt_exc).__name__,
+                )
         _skip_vt_for_mfr = False
         _skip_vt_for_op_stk = (
             not _looks_like_ostk_qoh_stock_sales_text(_op_stk_peek)
@@ -87411,12 +89743,88 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
                     # High Op_Stk fail often means LstSL|Open|Recd|Sales|Close with
                     # Order shifted into closing — try locked LstSL vision once.
                     # Skip when peek is OPENING|RECEIPT|ISSUE|CLOSING|M.EXP (pack).
+                    # Also skip when OB|PURCV|Sale Val|CLS Val is printed — LstSL
+                    # forces line sales_value=0 and parks STOCK footer as SALE.
                     if not _text_looks_like_pack_mexp_oric_chrome(
                         _op_stk_peek or ""
                     ):
+                        _ob_sale_val_chrome = False
+                        try:
+                            from services.stock_direct_vision import (
+                                _has_stock_sales_op_qty_val_headers as _opqty_hdrs,
+                                _text_looks_like_ob_purcv_sale_val_cls_chrome,
+                                extract_stock_sales_op_qty_val_direct_vision,
+                                is_stock_vision_locked,
+                            )
+
+                            _ob_sale_val_chrome = bool(
+                                _text_looks_like_ob_purcv_sale_val_cls_chrome(
+                                    _op_stk_peek or ""
+                                )
+                                or _opqty_hdrs(_op_stk_peek or "")
+                            )
+                            # Printed OB|Sale Val|CLS chrome only. A blank OCR
+                            # peek must not spend another Gemini call here.
+                            if _ob_sale_val_chrome:
+                                detail_pre = (
+                                    extract_stock_sales_op_qty_val_direct_vision(
+                                        file_bytes,
+                                        filename,
+                                        ext,
+                                        reason="ob_sale_val_after_op_stk_high_fail",
+                                    )
+                                )
+                                if (
+                                    detail_pre
+                                    and detail_pre.get("line_items")
+                                    and is_stock_vision_locked(detail_pre)
+                                ):
+                                    _d_items = detail_pre.get("line_items") or []
+                                    _n_sv = sum(
+                                        1
+                                        for _it in _d_items
+                                        if isinstance(_it, dict)
+                                        and abs(
+                                            _to_float(_it.get("sales_value"))
+                                        )
+                                        > 0.05
+                                    )
+                                    if _n_sv >= max(
+                                        3, int(0.10 * max(1, len(_d_items)))
+                                    ):
+                                        extra_d = detail_pre.setdefault(
+                                            "totals", {}
+                                        ).setdefault("extra", {})
+                                        if isinstance(extra_d, dict):
+                                            extra_d["early_vision_reason"] = (
+                                                "ob_sale_val_after_op_stk_high_fail"
+                                            )
+                                        logger.info(
+                                            "[STOCK_EXTRACTION_PATH] "
+                                            "stage=stock_sales_op_qty_val "
+                                            "file=%s line_items=%s "
+                                            "reason=ob_sale_val_after_op_stk "
+                                            "sale_val_rows=%s",
+                                            filename,
+                                            len(_d_items),
+                                            _n_sv,
+                                        )
+                                        return detail_pre
+                        except Exception as _opqty_exc:
+                            logger.info(
+                                "[SalesStatement] file=%s op_qty_val before "
+                                "LstSL skipped: %s",
+                                filename,
+                                type(_opqty_exc).__name__,
+                            )
                         # Skip when OCR already shows Opening Quantity | Cl. Qnty.
                         lstsl_pre = None
-                        if _text_looks_like_opening_cl_qnty_only(
+                        if _ob_sale_val_chrome:
+                            logger.info(
+                                "STOCK_LSTSL_SKIP_OB_SALE_VAL_CLS file=%s",
+                                filename,
+                            )
+                        elif _text_looks_like_opening_cl_qnty_only(
                             _op_stk_peek or ""
                         ):
                             logger.info(

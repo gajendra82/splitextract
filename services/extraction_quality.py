@@ -896,15 +896,42 @@ def evaluate_extraction_quality(
             extra.get("footer_financial_complete") is True
             or fv_extra.get("printed_footer_complete") is True
         )
-        if (
-            fv_extra.get("is_valid") is False
-            and _mm > 0
-            and not (
+        # Footer reconciliation: any printed-vs-extracted total mismatch fails
+        # quality. Authoritative printed footers still count as a mismatch when
+        # line sums disagree — never hide unresolved deltas.
+        if fv_extra.get("is_valid") is False and _mm > 0:
+            if "footer_totals_mismatch" not in reasons:
+                reasons.append("footer_totals_mismatch")
+            if not (
                 extra.get("printed_values_authoritative") and _footer_ok
-            )
+            ):
+                hard_fail = True
+        ptv = (
+            extra.get("printed_total_validation")
+            if isinstance(extra.get("printed_total_validation"), dict)
+            else None
+        )
+        if (
+            isinstance(ptv, dict)
+            and ptv.get("compared") is True
+            and ptv.get("ok") is False
         ):
             if "footer_totals_mismatch" not in reasons:
                 reasons.append("footer_totals_mismatch")
+            hard_fail = True
+
+    # Missing / suspected column assignments must fail quality until resolved.
+    _suspect_cols = 0
+    for _it in items:
+        _ex = _it.get("extra") if isinstance(_it.get("extra"), dict) else {}
+        if _ex.get("column_assignment_suspected") or str(
+            _ex.get("row_status") or ""
+        ) in {"COLUMN_ASSIGNMENT_SUSPECTED", "OCR_VALUE_SUSPECTED"}:
+            _suspect_cols += 1
+    if _suspect_cols > 0:
+        if "column_assignment_suspected" not in reasons:
+            reasons.append("column_assignment_suspected")
+        hard_fail = True
 
     # Source / company mapping failures always fail quality (never hide behind
     # arithmetic identity). Blank printed stock rows are not source misses.

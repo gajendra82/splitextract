@@ -917,11 +917,22 @@ def apply_printed_financial_validation(result: Dict[str, Any]) -> Dict[str, Any]
             identity_break_n += 1
 
     # STOCK REPORT Value-> footers print Op/Pur/Sale/Closing — not Total/Profit.
+    # Group Wise Issue Value sheets only print Issue Value + Cl.Stock Value.
+    _no_pair_money = bool(
+        extra.get("no_purchase_value")
+        or extra.get("no_opening_value")
+        or str(extra.get("layout") or "") == "group_wise_received_issue_value"
+        or str(method or "") == "group_wise_received_issue_value"
+    )
     _required_printed_money = (
-        "opening_value",
-        "purchase_value",
-        "sales_value",
-        "closing_value",
+        ("sales_value", "closing_value")
+        if _no_pair_money
+        else (
+            "opening_value",
+            "purchase_value",
+            "sales_value",
+            "closing_value",
+        )
     )
     printed_complete = all(
         printed_totals.get(field) is not None for field in _required_printed_money
@@ -978,8 +989,20 @@ def apply_printed_financial_validation(result: Dict[str, Any]) -> Dict[str, Any]
     src["money_mismatch_fields"] = []
 
     # Required printed footer money — missing values fail source reconciliation.
+    # Layouts without Opening/Purchase Value columns must not demand those cells.
+    no_pair_money = bool(
+        extra.get("no_purchase_value")
+        or extra.get("no_opening_value")
+        or str(extra.get("layout") or "") == "group_wise_received_issue_value"
+        or str(method or "") == "group_wise_received_issue_value"
+    )
+    required_footer = (
+        ("sales_value", "closing_value")
+        if no_pair_money
+        else ("opening_value", "purchase_value", "sales_value", "closing_value")
+    )
     missing_footer: List[str] = []
-    for field in ("opening_value", "purchase_value", "sales_value", "closing_value"):
+    for field in required_footer:
         if printed_totals.get(field) is None:
             missing_footer.append(field)
     src["missing_footer_fields"] = missing_footer
@@ -1065,15 +1088,33 @@ def _validate_printed_company_totals(result: Dict[str, Any]) -> Dict[str, Any]:
             "corrected_values": False,
         }
 
+    # Group Wise Recevied/Issue Value has no Opening Value / Purchase Value.
+    no_pair_money = bool(
+        extra.get("no_purchase_value")
+        or str(extra.get("layout") or "") == "group_wise_received_issue_value"
+        or str(extra.get("extraction_method") or "")
+        == "group_wise_received_issue_value"
+    )
     required = (
-        "opening_qty",
-        "opening_value",
-        "receipts_qty",
-        "purchase_value",
-        "sales_qty",
-        "sales_value",
-        "closing_qty",
-        "closing_value",
+        (
+            "opening_qty",
+            "receipts_qty",
+            "sales_qty",
+            "sales_value",
+            "closing_qty",
+            "closing_value",
+        )
+        if no_pair_money
+        else (
+            "opening_qty",
+            "opening_value",
+            "receipts_qty",
+            "purchase_value",
+            "sales_qty",
+            "sales_value",
+            "closing_qty",
+            "closing_value",
+        )
     )
     mismatches: List[Dict[str, Any]] = []
     incomplete: List[str] = []
@@ -1134,7 +1175,10 @@ def _validate_printed_company_totals(result: Dict[str, Any]) -> Dict[str, Any]:
         if not co:
             continue
         line = by_co.get(co) or {}
-        for field in ("purchase_value", "sales_value"):
+        compare_fields = (
+            ("sales_value",) if no_pair_money else ("purchase_value", "sales_value")
+        )
+        for field in compare_fields:
             print_v = summary.get(field)
             if print_v in (None, ""):
                 continue
@@ -1975,7 +2019,13 @@ def apply_stock_reconciliation(
             # already recovered. Marg Himalaya with TOTAL VALUE must not copy ISSUE.
             # Incoming: printed footer qty stays in qty columns (no money) for
             # Himalaya TOTAL VALUE grids — handled by the branches below.
-            if _himalaya_qty_issue_footer and extra_t.get("has_printed_sales_value"):
+            if extra_t.get("has_printed_sales_value") and (
+                totals.get("sales_value") not in (None, "")
+                or totals.get("closing_value") not in (None, "")
+            ):
+                # Printed VALUE footer (e.g. VALUE in 1,000s) — keep money.
+                pass
+            elif _himalaya_qty_issue_footer and extra_t.get("has_printed_sales_value"):
                 pass
             elif _himalaya_qty_issue_footer:
                 try:

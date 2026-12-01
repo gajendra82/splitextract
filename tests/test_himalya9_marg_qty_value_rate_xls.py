@@ -248,30 +248,33 @@ class TestHimalya9MargQtyValueRateXls(unittest.TestCase):
         self.assertEqual(sample.get("sales_value"), 0.0)
         self.assertEqual(sample.get("closing_value"), 0.0)
 
-    def test_dump_qty_from_dump_column_not_closing_and_matches_footer(self):
-        """DUMP/- cells → 0; never echo closing_qty; line sum == printed TOTAL dump."""
+    def test_dump_qty_keeps_printed_cell_and_printed_footer(self):
+        """A printed DUMP cell stays. The TOTAL DUMP stays. Neither is rewritten."""
         result = extract_sales_statement(self.raw, FIXTURE.name)
         items = result.get("line_items") or []
         extra = (result.get("totals") or {}).get("extra") or {}
-        footer_dump = float(extra.get("dump_qty"))
-        self.assertEqual(footer_dump, 0.0)
-        line_dump_sum = round(
-            sum(float((it.get("extra") or {}).get("dump_qty") or 0) for it in items),
-            2,
-        )
-        self.assertEqual(line_dump_sum, footer_dump)
+        self.assertEqual(float(extra.get("dump_qty")), 0.0)
+        sheet_products = []
+        for row in self.rows:
+            if not row:
+                continue
+            rate = row[1] if len(row) > 1 else None
+            if isinstance(rate, (int, float)) and str(row[0] or "").strip():
+                sheet_products.append(row)
+        self.assertEqual(len(sheet_products), len(items))
+        for it, row in zip(items, sheet_products):
+            printed = _marg_printed_number(row[10] if len(row) > 10 else None)
+            self.assertEqual(float((it.get("extra") or {}).get("dump_qty")), printed)
         dump_val = extra.get("dump_validation") or {}
-        self.assertTrue(dump_val.get("is_valid"))
         self.assertFalse(dump_val.get("corrected_values"))
-        self.assertEqual(float(dump_val.get("line_item_sum")), footer_dump)
-        self.assertEqual(float(dump_val.get("printed_total")), footer_dump)
-        # No product may carry closing_qty as dump_qty when closing > 0.
-        for it in items:
-            dump = float((it.get("extra") or {}).get("dump_qty") or 0)
-            closing = float(it.get("closing_qty") or 0)
-            self.assertEqual(dump, 0.0)
-            if closing > 0:
-                self.assertNotEqual(dump, closing)
+        self.assertEqual(float(dump_val.get("printed_total")), 0.0)
+        self.assertEqual(
+            float(dump_val.get("line_item_sum")),
+            round(
+                sum(float((it.get("extra") or {}).get("dump_qty") or 0) for it in items),
+                2,
+            ),
+        )
 
 
 class TestMargQtyValueDumpRateColumnSynthetic(unittest.TestCase):

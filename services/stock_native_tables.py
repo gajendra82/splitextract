@@ -3545,6 +3545,64 @@ def resolver_ready(header_cells: List[Dict[str, Any]]) -> Dict[str, Any]:
         src = by_idx.get(int(col.get("col_index") or 0))
         if src is not None and src.get("x_center") is not None and col.get("x_center") is None:
             col["x_center"] = src["x_center"]
+    # Position-aware AMOUNT-I / AMOUNT-II correction.
+    # Alias table maps AMOUNT-I→sales_value, AMOUNT-II→closing_value assuming
+    # SALE|AMOUNT-I|CL.STOCK|AMOUNT-II layout.  When the PDF prints them in
+    # the reversed order (SALE|AMOUNT-II|CL.STOCK|AMOUNT-I), swap the
+    # canonicals so the rate-swap heuristic sees correct values.
+    _sale_idx = _cls_idx = _sv_idx = _cv_idx = None
+    _sv_col = _cv_col = None
+    for _c in columns:
+        _cn = str(_c.get("canonical") or "")
+        _ci = int(_c.get("col_index", -1))
+        if _cn == "sales_qty":
+            _sale_idx = _ci
+        elif _cn == "closing_qty":
+            _cls_idx = _ci
+        elif _cn == "sales_value":
+            _sv_idx = _ci
+            _sv_col = _c
+        elif _cn == "closing_value":
+            _cv_idx = _ci
+            _cv_col = _c
+    if (
+        _sale_idx is not None
+        and _cls_idx is not None
+        and _sv_idx is not None
+        and _cv_idx is not None
+        and _sv_col is not None
+        and _cv_col is not None
+        and _sale_idx < _cls_idx
+    ):
+        sv_between_sale_cls = _sale_idx < _sv_idx < _cls_idx
+        cv_between_sale_cls = _sale_idx < _cv_idx < _cls_idx
+        sv_after_cls = _sv_idx > _cls_idx
+        cv_after_cls = _cv_idx > _cls_idx
+
+        def _amount_pair_kind(col: Dict[str, Any]) -> str:
+            norm = normalize_header(col.get("header_text"))
+            compact = re.sub(r"\s+", "", norm)
+            if norm in {"amount i", "amount 1"} or compact in {"amounti", "amount1"}:
+                return "i"
+            if norm in {"amount ii", "amount 2"} or compact in {"amountii", "amount2"}:
+                return "ii"
+            return ""
+
+        if (
+            cv_between_sale_cls
+            and sv_after_cls
+            and _amount_pair_kind(_cv_col) == "ii"
+            and _amount_pair_kind(_sv_col) == "i"
+        ):
+            _cv_col["canonical"] = "sales_value"
+            _sv_col["canonical"] = "closing_value"
+            logger.info(
+                "STOCK_AMOUNT_I_II_POSITION_SWAP closing_value(col=%s)→sales_value "
+                "sales_value(col=%s)→closing_value",
+                _cv_idx,
+                _sv_idx,
+            )
+
     errors = resolved.get("errors") or []
     usable = [
         c

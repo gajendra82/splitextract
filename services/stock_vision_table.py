@@ -2223,12 +2223,40 @@ def _group_wise_row_closing_shift_enabled() -> bool:
 
 
 def _columns_use_group_wise_sequence(columns: Sequence[Dict[str, Any]]) -> bool:
-    return any(
+    if any(
         isinstance(c, dict)
         and c.get("reason")
         in {"group_wise_sales_sequence", "group_wise_opvalue_sequence"}
         for c in columns
-    )
+    ):
+        return True
+    return _columns_look_like_group_wise_opvalue_layout(columns)
+
+
+def _columns_look_like_group_wise_opvalue_layout(
+    columns: Sequence[Dict[str, Any]],
+) -> bool:
+    """True for OpValue|Pur|Free|Val|Rtn|Sales|Free|Val|Cl|ClVal grids.
+
+    Pairing may already assign purchase_qty/value + sales_qty/value without
+    setting reason=group_wise_opvalue_sequence; row repairs still need the
+    Free/Rtn mid-span.
+    """
+    canons = {
+        str(c.get("canonical") or "")
+        for c in columns
+        if isinstance(c, dict)
+    }
+    return {
+        "opening_value",
+        "purchase_qty",
+        "purchase_value",
+        "purchase_return_qty",
+        "sales_qty",
+        "sales_value",
+        "closing_qty",
+        "closing_value",
+    }.issubset(canons) and bool(canons & {"free_in_qty", "free_out_qty"})
 
 
 def _nonzero_field_number(raw: Any) -> Optional[float]:
@@ -2244,6 +2272,219 @@ def _nonzero_field_number(raw: Any) -> Optional[float]:
     if abs(val) < 1e-9:
         return None
     return val
+
+
+def _field_looks_qty_text(raw: Any) -> bool:
+    """Integer-like qty text (allows large wholes such as 1200 / 2031)."""
+    if raw is None or str(raw).strip() in {"", "-", "—", "–"}:
+        return False
+    parsed = parse_number(raw, allow_internal_spaces=True)
+    if parsed is None:
+        return False
+    try:
+        val = float(parsed)
+    except (TypeError, ValueError):
+        return False
+    return abs(val - round(val)) < 0.001
+
+
+def _field_looks_money_text(raw: Any) -> bool:
+    """Money-like cell text using the shared money heuristic."""
+    if raw is None or str(raw).strip() in {"", "-", "—", "–"}:
+        return False
+    return _looks_money(raw, raw_text=str(raw))
+
+
+def _synthetic_group_wise_rtn_col_index(
+    columns: Sequence[Dict[str, Any]],
+) -> Optional[int]:
+    """Return col_index of a resolver-inserted Purchase Rtn column, if any.
+
+    ``resolve_columns`` may strip ``synthetic`` / custom reasons when it
+    rewrites mid-span roles, so also match the inserted header text
+    ``Purchase Rtn. Qty`` under ``purchase_return_qty``.
+    """
+    for c in columns or []:
+        if not isinstance(c, dict):
+            continue
+        if c.get("canonical") != "purchase_return_qty":
+            continue
+        reason = str(c.get("reason") or "")
+        header = str(c.get("header_text") or "").strip()
+        inserted = bool(c.get("synthetic")) or reason in {
+            "group_wise_opvalue_insert_rtn",
+        }
+        # Exact header stamped by _apply_group_wise_opvalue_sequence insert.
+        if not inserted and re.fullmatch(
+            r"(?i)purchase\s*rtn\.?\s*qty", header
+        ):
+            inserted = reason.startswith("group_wise_opvalue")
+        if not inserted:
+            continue
+        try:
+            return int(c.get("col_index"))
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
+def _align_cells_insert_missing_group_wise_rtn(
+    cells: List[Any],
+    columns: Sequence[Dict[str, Any]],
+    column_count: int,
+) -> Tuple[List[Any], int, bool]:
+    """Insert a null under synthetic Purchase Rtn when Vision omitted that cell.
+
+    Does not shift printed digits into adjacent semantic columns: the existing
+    cell list already holds Pur|Free|Val|Sales|… and the missing Rtn slot is
+    restored at its header index. Trailing Closing Value is never padded away.
+    """
+    rtn_i = _synthetic_group_wise_rtn_col_index(columns)
+    if rtn_i is None:
+        return cells, column_count, False
+    expected = max(int(column_count or 0), len(columns or []))
+    if len(cells) >= expected:
+        return cells, expected, False
+    if len(cells) != expected - 1:
+        return cells, column_count, False
+    if rtn_i < 0 or rtn_i > len(cells):
+        return cells, column_count, False
+    out = list(cells)
+    out.insert(rtn_i, None)
+    logger.info(
+        "VISION_TABLE group_wise_insert_rtn_cell at_col=%s cells=%s->%s",
+        rtn_i,
+        len(cells),
+        len(out),
+    )
+    return out, expected, True
+
+
+def _flag_group_wise_collapsed_closing_slots(
+    fields: Dict[str, Optional[str]],
+    columns: Sequence[Dict[str, Any]],
+) -> bool:
+    """Mark COLUMN_ASSIGNMENT_SUSPECTED when Cl slots are empty but Sales holds money.
+
+    Never reassigns digits across columns — missing Closing Value / shifted
+    Sales must be fixed by emitting the omitted physical column, not by
+    sliding values sideways to satisfy row length.
+    """
+    if not _columns_look_like_group_wise_opvalue_layout(columns):
+        return False
+    if "sales_qty" not in fields:
+        return False
+    closing = _nonzero_field_number(fields.get("closing_qty"))
+    closing_val = _nonzero_field_number(fields.get("closing_value"))
+    if closing is not None or closing_val is not None:
+        return False
+    sales_raw = fields.get("sales_qty")
+    free_raw = fields.get("free_out_qty")
+    sv_raw = fields.get("sales_value")
+    rtn_raw = fields.get("purchase_return_qty")
+    if not (
+        _field_looks_money_text(sales_raw)
+        and _field_looks_qty_text(free_raw)
+        and _field_looks_money_text(sv_raw)
+    ):
+        return False
+    # Optional: rtn holding a qty while sales holds money is the classic
+    # left-shift symptom after a dropped blank Rtn/Free column.
+    if rtn_raw not in (None, "") and not _field_looks_qty_text(rtn_raw):
+        return False
+    fields["_group_wise_collapse_sales_missing"] = "1"
+    logger.info(
+        "VISION_TABLE group_wise_collapsed_closing_flagged "
+        "sales_qty=%s free_out=%s sales_value=%s (no value shift)",
+        sales_raw,
+        free_raw,
+        sv_raw,
+    )
+    return True
+
+
+def _repair_group_wise_purchase_value_rtn_shift(
+    fields: Dict[str, Optional[str]],
+    columns: Sequence[Dict[str, Any]],
+) -> bool:
+    """Recover Purchase Value when Vision parks it under Purchase Rtn / Free.
+
+    Printed Group Wise money grids are Pur Qty | Free | Value | Rtn Qty | …
+    A one-cell left shift after Pur Qty parks Free under Value and Value under
+    Rtn (all printed Rtn cells are 0 on these sheets). Never invents digits —
+    only reassigns already-extracted cell text.
+    """
+    canons = {
+        str(c.get("canonical") or "")
+        for c in columns
+        if isinstance(c, dict)
+    }
+    if "purchase_value" not in canons:
+        return False
+
+    def _num(raw: Any) -> Optional[float]:
+        return parse_number(raw) if raw not in (None, "") else None
+
+    pur_val = _num(fields.get("purchase_value"))
+    rtn = _num(fields.get("purchase_return_qty"))
+    free_in = _num(fields.get("free_in_qty"))
+    val_empty = pur_val is None or abs(float(pur_val)) < 0.005
+
+    # Case 1: Free holds money, Value empty — blank Free was dropped and Value
+    # slid left into the Free slot (Pur Qty | Value | 0 | Rtn …).
+    if (
+        "free_in_qty" in canons
+        and free_in is not None
+        and _field_looks_money_text(fields.get("free_in_qty"))
+        and val_empty
+    ):
+        fields["purchase_value"] = fields.get("free_in_qty")
+        fields["free_in_qty"] = "0"
+        # If Rtn also looks like money residue, clear to blank/0 — do not move
+        # it into Sales (never sideways-shift Sales/Cl to pad length).
+        if (
+            "purchase_return_qty" in canons
+            and rtn is not None
+            and _field_looks_money_text(fields.get("purchase_return_qty"))
+        ):
+            fields["purchase_return_qty"] = "0"
+        logger.info(
+            "VISION_TABLE group_wise_purchase_value_in_free "
+            "purchase_value=%s free_in=0",
+            fields.get("purchase_value"),
+        )
+        return True
+
+    if "purchase_return_qty" not in canons:
+        return False
+    if rtn is None or abs(float(rtn)) < 0.005:
+        return False
+    # Case 2: Rtn holding money while Value empty/small qty-like.
+    rtn_looks_money = (abs(float(rtn) - round(float(rtn))) > 0.001) or abs(
+        float(rtn)
+    ) >= 100.0
+    if not rtn_looks_money:
+        return False
+    val_looks_free = (
+        pur_val is not None
+        and 0 < abs(float(pur_val)) < 100
+        and abs(float(pur_val) - round(float(pur_val))) < 0.001
+    )
+    free_empty = free_in is None or abs(float(free_in)) < 0.005
+    if not (val_empty or (val_looks_free and free_empty)):
+        return False
+
+    if val_looks_free and free_empty and "free_in_qty" in canons:
+        fields["free_in_qty"] = fields.get("purchase_value")
+    fields["purchase_value"] = fields.get("purchase_return_qty")
+    fields["purchase_return_qty"] = "0"
+    logger.info(
+        "VISION_TABLE group_wise_purchase_value_rtn_shift free_in=%s "
+        "purchase_value=%s purchase_return=0",
+        fields.get("free_in_qty"),
+        fields.get("purchase_value"),
+    )
+    return True
 
 
 def _realign_group_wise_row_fields(
@@ -2360,6 +2601,34 @@ def _headers_are_bare_qty_value_oric(columns: Sequence[Dict[str, Any]]) -> bool:
     return bare_qty >= 3 and bare_val >= 3 and movement < 2
 
 
+def _headers_look_like_pharmassist_op_pur_bal(
+    columns: Sequence[Dict[str, Any]],
+) -> bool:
+    """PharmAssist Stock and Sale: Op.|Pur|Sale|Bal.|BVal|SVal.
+
+    Sep/Aug are prior months. SP/SS resolve to free in/out, and that free
+    column must not force cell_layout qty|value pairing. Pairing parks BVal
+    under sales_qty and leaves Bal, BVal, and SVal ignored.
+    """
+    compacts = set()
+    for col in columns or []:
+        if not isinstance(col, dict):
+            continue
+        compact = re.sub(
+            r"[\s.]+", "", normalize_header(col.get("header_text") or "")
+        )
+        if compact:
+            compacts.add(compact)
+    return bool(
+        "op" in compacts
+        and "pur" in compacts
+        and "sale" in compacts
+        and "bal" in compacts
+        and "bval" in compacts
+        and "sval" in compacts
+    )
+
+
 def _apply_cell_layout_qty_value_repair(
     columns: List[Dict[str, Any]],
     rows: Sequence[Dict[str, Any]],
@@ -2391,6 +2660,13 @@ def _apply_cell_layout_qty_value_repair(
         logger.info(
             "VISION_TABLE cell_layout_qty_value_repair skipped "
             "reason=medica_opstk_sale_val"
+        )
+        return columns
+    # PharmAssist Op.|Pur|Sale|Bal.|BVal|SVal. SP free-in must not remap BVal.
+    if _headers_look_like_pharmassist_op_pur_bal(columns):
+        logger.info(
+            "VISION_TABLE cell_layout_qty_value_repair skipped "
+            "reason=pharmassist_op_pur_bal_bval"
         )
         return columns
     # Group Wise Sales Free/Ret columns: free_in_qty would otherwise force a
@@ -2606,11 +2882,16 @@ def build_table_prompt() -> str:
         "Ret Free cells are blank or 0 — never drop those columns or Cl.Stock "
         "shifts left into Sales. Strength/pack is not opening_qty. "
         "Group Wise Sales with money (Product|Strength|Op.Stock|OpValue|"
-        "Purchase Qty|Purchase Free|Purchase Value|Sales Qty|Sales Free|"
-        "Sales Value|Cl.Stock|ClValue): emit OpValue and ClValue as their own "
-        "header cells. Never put Sales Value into Cl.Stock or Cl qty into "
-        "ClValue. Keep each product name on the same row as its own numbers — "
+        "Purchase Qty|Purchase Free|Purchase Value|Purchase Rtn. Qty|"
+        "Sales Qty|Sales Free|Sales Value|Cl.Stock|ClValue): emit ALL 13 "
+        "header cells in that order — Purchase Rtn. Qty sits between Purchase "
+        "Value and Sales Qty even when every Rtn cell is 0/blank (use null, "
+        "never drop the column). OpValue and ClValue are their own header "
+        "cells. Never put Sales Value into Cl.Stock or Cl qty into ClValue. "
+        "Keep each product name on the same row as its own numbers — "
         "do not slide one product's qty/value cells onto the next product. "
+        "Never omit ClValue / Closing Value when a money digit is printed "
+        "there — emit null only when the cell is blank. "
         "PRODUCT|PACK|OPENING|PURCHASE|FREE|P.RETURN|FREE|SALE|FREE|S.RETURN|"
         "FREE|OTHERS|CLOSING: the leftmost product-name column is ITEM even when "
         "its header cell is blank — emit ITEM as the first header, then PACK. "
@@ -2765,7 +3046,15 @@ def build_table_prompt() -> str:
         "is_total_row=true or omit them. A division banner such as "
         "'HIMALAYA (ZENITH)' above the first SKU must not carry that SKU's "
         "pack or quantity cells — put pack/qty on the product row itself "
-        "(e.g. ARJUNA TAB keeps 60S/64/10/53). Emit every real product row, "
+        "(e.g. ARJUNA TAB keeps 60S/64/10/53). On Stock And Sales barcode "
+        "grids (Barcode|Name|Pack|Opening|Purchase|Sale|Closing|Pur Value|"
+        "Sale Value|Closing Value), therapeutic/form section headers such as "
+        "ANTIOXIDANTS, BONES & JOINTS, BRAIN, CAPSULES, CREAM, EYE DROPS are "
+        "not products — omit them or set is_total_row=true. Rows labeled "
+        "'Total Value (...)' / 'Total Value (-)' are statement totals — set "
+        "is_total_row=true and copy Sale Value / Closing Value into totals, "
+        "never as product_name. Sale Value is sales_value (money); never leave "
+        "it null when that cell is printed. Emit every real product row, "
         "including rows whose qty cells are all dashes."
     )
 
@@ -12119,6 +12408,17 @@ def _remap_total_values_money_parked_in_qty(printed: Dict[str, Any]) -> None:
         ("sales_qty", "sales_value"),
         ("closing_qty", "closing_value"),
     )
+    # Group Wise / OpValue TOTAL rows already carry distinct money columns
+    # (OpValue, Purchase Value, …). Large whole qtys like Pur=2176 must stay
+    # in qty slots — never promote them into receipts_value.
+    ex0 = printed.get("extra") if isinstance(printed.get("extra"), dict) else {}
+    has_paired_money = any(
+        printed.get(k) not in (None, "")
+        for k in ("opening_value", "sales_value", "closing_value", "receipts_value")
+    ) or any(
+        ex0.get(k) not in (None, "")
+        for k in ("opening_value", "purchase_value", "receipts_value")
+    )
     moved = False
     for qty_k, val_k in pairs:
         try:
@@ -12131,14 +12431,23 @@ def _remap_total_values_money_parked_in_qty(printed: Dict[str, Any]) -> None:
             v = None
         if q is None:
             continue
-        # Money: has paisa or large whole rupees atypical for line qty totals.
-        money_like = abs(q - round(q)) > 0.001 or abs(q) >= 100.0
+        # Money: paisa always; large whole rupees only when no paired money cols.
+        has_paisa = abs(q - round(q)) > 0.001
+        money_like = has_paisa or (abs(q) >= 100.0 and not has_paired_money)
         if not money_like and not looks_values_footer:
             continue
         if not money_like:
             continue
         if v is not None and abs(v) >= 0.005:
             continue
+        # Prefer existing purchase_value over stealing purchase qty.
+        if val_k == "receipts_value":
+            try:
+                pv = float(ex0.get("purchase_value")) if ex0.get("purchase_value") not in (None, "") else None
+            except (TypeError, ValueError):
+                pv = None
+            if pv is not None and abs(pv) >= 0.005:
+                continue
         printed[val_k] = float(q)
         printed[qty_k] = None
         moved = True
@@ -12188,11 +12497,14 @@ def _promote_printed_total_row_money(
         and not _is_lstsl_footer_label_name(str(t.get("product_name") or ""))
     ]
     # Prefer the last TOTAL / GRAND TOTAL when multipage sheets print a running footer
-    # (page-1 subtotal then page-2 cumulative).
+    # (page-1 subtotal then page-2 cumulative). Also keep blank-name / is_total_row
+    # Group Wise footers that never carried the word TOTAL in product_name.
     named = [
         t
         for t in usable
         if re.search(r"TOTAL", str(t.get("product_name") or ""), re.I)
+        or bool(t.get("is_total_row"))
+        or _looks_like_blank_name_group_wise_total(t)
     ]
     grand = [
         t
@@ -12431,18 +12743,32 @@ def _promote_printed_total_row_money(
         return promoted_qty
     _remap_total_values_money_parked_in_qty(printed)
     candidates: Dict[str, float] = {}
-    for key in ("sales_value", "closing_value", "opening_value", "receipts_value"):
+    for key in (
+        "sales_value",
+        "closing_value",
+        "opening_value",
+        "receipts_value",
+        "purchase_value",
+    ):
         raw = printed.get(key)
         if raw is None and isinstance(printed.get("extra"), dict):
             raw = printed["extra"].get(key)
             if raw is None and key == "receipts_value":
                 raw = printed["extra"].get("purchase_value")
+            if raw is None and key == "purchase_value":
+                raw = printed["extra"].get("receipts_value")
         try:
             val = float(raw) if raw is not None else None
         except (TypeError, ValueError):
             val = None
         if val is not None:
             candidates[key] = val
+    # Group Wise TOTAL maps Pur.Value onto purchase_value; mirror to receipts.
+    if (
+        "purchase_value" in candidates
+        and "receipts_value" not in candidates
+    ):
+        candidates["receipts_value"] = candidates["purchase_value"]
     # Prefer raw-cell Sale Value / Cl Value when present (handles Rate-less TOTAL),
     # but never let a Sale-Value-mirrored raw closing overwrite an absorbed Cl Value.
     raw_money = _money_from_total_raw_cells(printed)
@@ -12484,6 +12810,30 @@ def _promote_printed_total_row_money(
         printed.get("extra") if isinstance(printed.get("extra"), dict) else {}
     )
     force_value = bool(printed_extra.get("marg_footer_value_remap"))
+    # Group Wise / OpValue TOTAL rows print Op+Pur+Sales+Cl together. Those
+    # printed footer figures are authoritative — overwrite earlier line-sum
+    # fills on totals so reconciliation can compare against the source footer.
+    force_printed_footer = bool(
+        (
+            printed.get("opening_qty") not in (None, "")
+            or printed_extra.get("opening_value") not in (None, "")
+            or printed.get("opening_value") not in (None, "")
+        )
+        and (
+            printed.get("sales_qty") not in (None, "")
+            or printed.get("sales_value") not in (None, "")
+        )
+        and (
+            printed.get("closing_qty") not in (None, "")
+            or printed.get("closing_value") not in (None, "")
+        )
+        and (
+            printed_extra.get("purchase_value") not in (None, "")
+            or printed.get("purchase_value") not in (None, "")
+            or printed.get("receipts_qty") not in (None, "")
+            or printed_extra.get("free_in_qty") not in (None, "")
+        )
+    )
     sale_ret_val = None
     try:
         if printed_extra.get("sale_return_value") not in (None, ""):
@@ -12503,7 +12853,7 @@ def _promote_printed_total_row_money(
             )
             continue
         cur = totals.get(key)
-        if cur is not None and not force_value:
+        if cur is not None and not force_value and not force_printed_footer:
             # Pack|Rate: Closing sometimes mirrored from Sale Value; replace
             # when TOTAL raw/absorbed cells offer a distinct printed closing.
             try:
@@ -12531,26 +12881,107 @@ def _promote_printed_total_row_money(
         # Mirror opening/receipts/sales/closing into extras for UI / Laravel.
         # Qty-only Sale*|Approx Sale Free grids print money only on TOTAL;
         # consumers often read totals.extra.sales_value (same as opening_value).
+        _force_extra = force_value or force_printed_footer
         if key == "opening_value" and (
-            force_value or extra.get("opening_value") in (None, "")
+            _force_extra or extra.get("opening_value") in (None, "")
         ):
             extra["opening_value"] = float(val)
         if key == "sales_value" and (
-            force_value or extra.get("sales_value") in (None, "")
+            _force_extra or extra.get("sales_value") in (None, "")
         ):
             extra["sales_value"] = float(val)
             extra["has_printed_sales_value"] = True
         if key == "closing_value" and (
-            force_value or extra.get("closing_value") in (None, "")
+            _force_extra or extra.get("closing_value") in (None, "")
         ):
             extra["closing_value"] = float(val)
+        if key == "purchase_value":
+            totals["purchase_value"] = float(val)
+            extra["purchase_value"] = float(val)
+            extra["receipts_value"] = float(val)
+            extra["inward_value"] = float(val)
         if key == "receipts_value":
-            if force_value or extra.get("receipts_value") in (None, ""):
-                extra["receipts_value"] = float(val)
-            if force_value or extra.get("purchase_value") in (None, ""):
+            extra["receipts_value"] = float(val)
+            if _force_extra or extra.get("purchase_value") in (None, ""):
                 extra["purchase_value"] = float(val)
-            if force_value or extra.get("inward_value") in (None, ""):
-                extra["inward_value"] = float(val)
+            if _force_extra or totals.get("purchase_value") in (None, ""):
+                totals["purchase_value"] = float(val)
+            extra["inward_value"] = float(val)
+    # Group Wise / OpValue TOTAL rows carry Op/Pur/Sales/Cl qty on the same
+    # printed footer as money — prefer printed footer over line-sum fills.
+    for qty_key, aliases in (
+        ("opening_qty", ("opening_qty",)),
+        ("receipts_qty", ("receipts_qty", "purchase_qty")),
+        ("sales_qty", ("sales_qty",)),
+        ("closing_qty", ("closing_qty",)),
+    ):
+        raw_q = None
+        for alias in aliases:
+            raw_q = printed.get(alias)
+            if raw_q in (None, "") and isinstance(printed_extra, dict):
+                raw_q = printed_extra.get(alias)
+            if raw_q not in (None, ""):
+                break
+        try:
+            qty_f = float(raw_q) if raw_q not in (None, "") else None
+        except (TypeError, ValueError):
+            qty_f = None
+        if qty_f is None:
+            continue
+        if (
+            totals.get(qty_key) not in (None, "")
+            and not force_printed_footer
+        ):
+            continue
+        totals[qty_key] = qty_f
+        if qty_key == "receipts_qty":
+            totals["purchase_qty"] = qty_f
+            extra["receipts_qty"] = qty_f
+        else:
+            extra[qty_key] = qty_f
+        if qty_key not in promoted:
+            promoted.append(qty_key)
+    # Free In / Free Out footer qty when printed on the TOTAL row.
+    for free_key in ("free_in_qty", "free_out_qty"):
+        raw_f = printed_extra.get(free_key) if isinstance(printed_extra, dict) else None
+        if raw_f in (None, ""):
+            raw_f = printed.get(free_key)
+        try:
+            free_f = float(raw_f) if raw_f not in (None, "") else None
+        except (TypeError, ValueError):
+            free_f = None
+        if free_f is None:
+            continue
+        if extra.get(free_key) not in (None, "") and not force_printed_footer:
+            continue
+        extra[free_key] = free_f
+        if free_key not in promoted:
+            promoted.append(free_key)
+    if force_printed_footer:
+        extra["printed_values_authoritative"] = True
+        extra["footer_financial_complete"] = True
+        extra["footer_financial_source"] = "vision_table_total_row"
+        printed_row = {
+            k: totals.get(k)
+            for k in (
+                "opening_qty",
+                "receipts_qty",
+                "sales_qty",
+                "closing_qty",
+                "opening_value",
+                "purchase_value",
+                "receipts_value",
+                "sales_value",
+                "closing_value",
+            )
+            if totals.get(k) not in (None, "")
+            or extra.get(k) not in (None, "")
+        }
+        for k in ("opening_value", "purchase_value", "receipts_value"):
+            if printed_row.get(k) in (None, "") and extra.get(k) not in (None, ""):
+                printed_row[k] = extra.get(k)
+        if printed_row:
+            extra["printed_total_row"] = printed_row
     if sale_ret_val is not None and extra.get("sale_return_value") in (None, ""):
         extra["sale_return_value"] = sale_ret_val
     if promoted_qty:
@@ -13452,6 +13883,62 @@ def _is_vision_total_row_name(name: Any) -> bool:
     )
 
 
+def _looks_like_blank_name_group_wise_total(
+    item: Dict[str, Any],
+    columns: Optional[Sequence[Dict[str, Any]]] = None,
+) -> bool:
+    """Detect OpValue footer rows Vision emits with an empty product name.
+
+    Group Wise TOTAL often has blank name/pack cells while Op/Pur/Sales/Cl
+    (and money) are footer-scale. Without this gate `_is_non_product_vision_row`
+    drops the blank-name row and the printed footer is lost.
+    """
+    if not isinstance(item, dict):
+        return False
+    if str(item.get("product_name") or "").strip():
+        return False
+    if columns is not None and not _columns_look_like_group_wise_opvalue_layout(
+        columns
+    ):
+        # Still allow when the item itself carries the OpValue money extras.
+        extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+        headers = extra.get("vision_column_headers") or []
+        header_blob = " ".join(str(h or "") for h in headers).lower()
+        if "opvalue" not in header_blob.replace(" ", "") and "op value" not in header_blob:
+            if extra.get("opening_value") in (None, "") and item.get(
+                "opening_value"
+            ) in (None, ""):
+                return False
+    try:
+        op = float(item["opening_qty"]) if item.get("opening_qty") not in (None, "") else None
+        rc = (
+            float(item["receipts_qty"])
+            if item.get("receipts_qty") not in (None, "")
+            else None
+        )
+        sl = float(item["sales_qty"]) if item.get("sales_qty") not in (None, "") else None
+        cl = float(item["closing_qty"]) if item.get("closing_qty") not in (None, "") else None
+    except (TypeError, ValueError):
+        return False
+    if None in (op, rc, sl, cl):
+        return False
+    # Footer-scale movement — ordinary blank SKUs are zeros / tiny counts.
+    if max(abs(op), abs(rc), abs(sl), abs(cl)) < 100.0:
+        return False
+    extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+    money_hits = 0
+    for raw in (
+        item.get("opening_value"),
+        item.get("sales_value"),
+        item.get("closing_value"),
+        extra.get("opening_value") if isinstance(extra, dict) else None,
+        extra.get("purchase_value") if isinstance(extra, dict) else None,
+    ):
+        if raw not in (None, "") and _looks_money(raw):
+            money_hits += 1
+    return money_hits >= 2
+
+
 def _recover_product_name_from_serial_cell(
     fields: Dict[str, Any],
     cells: Sequence[Any],
@@ -13650,31 +14137,48 @@ def _peel_pack_rate_total_absorbed_into_last_sku(
         except (TypeError, ValueError):
             return None
 
-    def _raw_scale(item: Dict[str, Any]) -> float:
-        extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
-        cells = extra.get("vision_raw_cells") if isinstance(extra, dict) else None
-        best = 0.0
-        for cell in cells or []:
-            try:
-                # Skip obvious money-with-paisa for qty-scale gate; still count.
-                best = max(best, abs(float(str(cell).replace(",", ""))))
-            except (TypeError, ValueError):
-                continue
-        return best
-
     last = items[-1]
     last_op = _f(last, "opening_qty")
     last_rc = _f(last, "receipts_qty")
     last_sl = _f(last, "sales_qty")
     last_cl = _f(last, "closing_qty")
-    scale = max(
+    # Qty-field scale only. Raw cells include purchase/sales *values* on
+    # Group Wise OpValue grids (e.g. PILEX TAB purchase_value 198564) and
+    # must not trigger a false TOTAL peel that clears a real product row.
+    qty_scale = max(
         abs(last_op or 0.0),
         abs(last_rc or 0.0),
         abs(last_sl or 0.0),
         abs(last_cl or 0.0),
-        _raw_scale(last),
     )
+    if qty_scale < 5000.0:
+        return items, None
+    # Optional raw boost only from integer qty-like tokens (no paisa money).
+    raw_qty_scale = 0.0
+    extra_last = last.get("extra") if isinstance(last.get("extra"), dict) else {}
+    for cell in extra_last.get("vision_raw_cells") or []:
+        try:
+            tok = str(cell).replace(",", "").strip()
+            if not re.fullmatch(r"\d{4,}", tok):
+                continue
+            raw_qty_scale = max(raw_qty_scale, abs(float(tok)))
+        except (TypeError, ValueError):
+            continue
+    scale = max(qty_scale, raw_qty_scale)
     if scale < 5000.0:
+        return items, None
+    # OpValue money grids already print a real TOTAL row — never absorb last SKU.
+    headers = [
+        str(h or "").lower()
+        for h in (extra_last.get("vision_column_headers") or [])
+    ]
+    header_blob = " ".join(headers)
+    if "opvalue" in header_blob.replace(" ", "") or (
+        "free" in header_blob
+        and "purchase" in header_blob
+        and "op" in header_blob
+        and "cl" in header_blob
+    ):
         return items, None
     prior = items[:-1]
     prior_scales: List[float] = []
@@ -13792,6 +14296,73 @@ def _peel_pack_rate_total_absorbed_into_last_sku(
     return out, total_item
 
 
+def _is_stock_and_sales_category_section_banner(item: Dict[str, Any]) -> bool:
+    """Therapeutic/form section headers on Barcode|…|Sale Value grids.
+
+    Stock And Sales prints grey banners such as ANTIOXIDANTS, BONES & JOINTS,
+    CAPSULES, EYE DROPS with no barcode/pack/qty — never product rows. Does not
+    claim SKUs that carry a barcode, pack, or non-zero movement.
+    """
+    if not isinstance(item, dict):
+        return False
+    name = str(item.get("product_name") or "").strip()
+    if not name or len(name) > 48:
+        return False
+    if _is_vision_total_row_name(name):
+        return False
+    # SKUs that merely start with TOTAL (TOTAL CARE) are products, not footers.
+    if re.match(r"(?i)^\s*total\b", name):
+        return False
+    extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+    hdrs = extra.get("vision_column_headers") if isinstance(extra, dict) else None
+    hdr_blob = " ".join(str(h or "") for h in (hdrs or [])).lower()
+    # Prefer barcode Sale Value chrome; also allow when headers absent but the
+    # row itself has no barcode/pack (caller still gates on zero movement).
+    if hdr_blob and not (
+        ("barcode" in hdr_blob or "bar code" in hdr_blob)
+        and ("sale value" in hdr_blob or "sales value" in hdr_blob)
+    ):
+        return False
+    pack = str(item.get("packing") or "").strip()
+    if pack:
+        return False
+    code = str(
+        item.get("product_code") or item.get("barcode") or ""
+    ).strip()
+    if code and re.search(r"\d", code):
+        return False
+    phys = extra.get("physical_cells") if isinstance(extra, dict) else None
+    if isinstance(phys, dict):
+        c0 = str(phys.get("0") or phys.get(0) or "").strip()
+        if c0 and re.fullmatch(r"\d{3,}", c0.replace(" ", "")):
+            return False
+    for key in ("opening_qty", "receipts_qty", "sales_qty", "closing_qty"):
+        val = item.get(key)
+        if val not in (None, "", 0, 0.0):
+            return False
+    # Form / pack-class section titles.
+    if re.fullmatch(
+        r"(?i)\s*(?:capsules?|tablets?|creams?|gels?|syrups?|oils?|"
+        r"ointments?|eye\s*drops?|drops?)\s*",
+        name,
+    ):
+        return True
+    # Therapeutic category banners: ANTIOXIDANTS, BONES & JOINTS, DIABETES CARE.
+    if re.search(r"\d", name):
+        return False
+    if _SOLID_FORM_NAME.search(name) or _LIQUID_FORM_NAME.search(name):
+        return False
+    if re.search(r"(?i)\b(?:hima|confido|septilin|rumalaya|diabecon)\b", name):
+        return False
+    letters = re.sub(r"[^A-Za-z]", "", name)
+    if len(letters) < 4:
+        return False
+    # All-caps (or nearly) section labels — not mixed-case product titles.
+    if letters != letters.upper():
+        return False
+    return bool(re.fullmatch(r"[A-Z][A-Z &/\-]{2,46}", name.upper()))
+
+
 def _is_non_product_vision_row(item: Dict[str, Any]) -> bool:
     """True for letterhead/address/period/section-banner rows, not products."""
     if not isinstance(item, dict):
@@ -13804,6 +14375,12 @@ def _is_non_product_vision_row(item: Dict[str, Any]) -> bool:
     if _is_lstsl_footer_label_name(name):
         return True
     if _is_vision_total_row_name(name):
+        return True
+    if _is_stock_and_sales_category_section_banner(item):
+        logger.info(
+            "VISION_TABLE CATEGORY_BANNER_DROP name=%s",
+            name[:60],
+        )
         return True
 
     extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
@@ -14471,9 +15048,18 @@ def _map_single_table(
                 column_count,
                 request_id,
             )
-        elif _vision_header_cells_look_like_name_pack_four_qty(
-            header_cells
-        ) or _rows_look_like_name_pack_four_qty(table.get("rows") or []):
+        elif (
+            not _headers_look_like_pharmassist_op_pur_bal(
+                [
+                    {"header_text": text}
+                    for text in _header_texts_list(header_cells)
+                ]
+            )
+            and (
+                _vision_header_cells_look_like_name_pack_four_qty(header_cells)
+                or _rows_look_like_name_pack_four_qty(table.get("rows") or [])
+            )
+        ):
             # Name|Pack|Opening|Receipt|Sales|Closing continuation page.
             # The first product row was used as headers. Hyphens are printed zeros.
             columns = _name_pack_four_qty_column_map(column_count)
@@ -14596,23 +15182,29 @@ def _map_single_table(
             )
             # Fanout ORIC qty+value uses cols 0..8; Vision often reports
             # column_count=8 (pack ate a slot). Widen so CLOSING VALUE maps.
-            if _columns_are_oric_qty_value_grid(columns):
-                max_idx = max(
-                    (
-                        int(c.get("col_index") or 0)
-                        for c in columns
-                        if isinstance(c, dict)
-                    ),
-                    default=-1,
+            # Also widen after synthetic Group Wise Purchase Rtn inserts so
+            # Closing Value keeps its own col_index instead of being truncated.
+            max_idx = max(
+                (
+                    int(c.get("col_index") or 0)
+                    for c in columns
+                    if isinstance(c, dict)
+                ),
+                default=-1,
+            )
+            need = max_idx + 1
+            if need > column_count and (
+                _columns_are_oric_qty_value_grid(columns)
+                or _synthetic_group_wise_rtn_col_index(columns) is not None
+                or _columns_look_like_group_wise_opvalue_layout(columns)
+            ):
+                logger.info(
+                    "VISION_TABLE COLUMN_COUNT_WIDEN from=%s to=%s "
+                    "reason=oric_or_group_wise_rtn",
+                    column_count,
+                    need,
                 )
-                need = max_idx + 1
-                if need > column_count:
-                    logger.info(
-                        "VISION_TABLE ORIC_QV_COLUMN_COUNT_WIDEN from=%s to=%s",
-                        column_count,
-                        need,
-                    )
-                    column_count = need
+                column_count = need
             header_used = {
                 "column_count": column_count,
                 "columns": columns,
@@ -14754,8 +15346,18 @@ def _map_single_table(
         cells, code_item_aligned = _align_cells_blank_code_holds_item(cells, columns)
         if code_item_aligned:
             errors.append("ALIGN_BLANK_CODE_ITEM")
+        # Restore omitted Purchase Rtn cell BEFORE end-padding so Closing Value
+        # is not left null while Sales digits sit under the wrong headers.
+        cells, column_count, rtn_inserted = _align_cells_insert_missing_group_wise_rtn(
+            cells, columns, column_count
+        )
+        if rtn_inserted:
+            errors.append("GROUP_WISE_RTN_CELL_INSERTED")
         if len(cells) < column_count:
+            # Still short after mid-column restore — trailing empties only.
             cells = cells + [None] * (column_count - len(cells))
+            if _columns_look_like_group_wise_opvalue_layout(columns):
+                errors.append("GROUP_WISE_CELL_COUNT_SHORT")
         elif len(cells) > column_count:
             cells = cells[:column_count]
         cells, _dropped_pair = _repair_cells_dropped_pair_value_shift(
@@ -14809,6 +15411,10 @@ def _map_single_table(
                 fields[canon] = None
         if _recover_product_name_from_serial_cell(fields, cells, columns):
             errors.append("SERIAL_PRODUCT_NAME_RECOVERED")
+        if _repair_group_wise_purchase_value_rtn_shift(fields, columns):
+            errors.append("GROUP_WISE_PURCHASE_VALUE_RTN_SHIFT")
+        if _flag_group_wise_collapsed_closing_slots(fields, columns):
+            errors.append("GROUP_WISE_COLLAPSED_CLOSING_FLAGGED")
         if _realign_group_wise_row_fields(fields, columns, cells):
             errors.append("GROUP_WISE_ROW_CLOSING_SHIFT")
 
@@ -14885,11 +15491,38 @@ def _map_single_table(
                 item.setdefault("extra", {})["y_center"] = float(row.get("y_center"))
             except (TypeError, ValueError):
                 pass
+        if fields.pop("_group_wise_collapse_sales_missing", None):
+            extra_flags = list((item.get("extra") or {}).get("flags") or [])
+            if "GROUP_WISE_SALES_QTY_MISSING" not in extra_flags:
+                extra_flags.append("GROUP_WISE_SALES_QTY_MISSING")
+            item.setdefault("extra", {})["flags"] = extra_flags
+            item["extra"]["column_assignment_suspected"] = True
+            item["extra"]["row_status"] = RowStatus.COLUMN_ASSIGNMENT_SUSPECTED.value
+        if rtn_inserted:
+            _row_flags = list((item.get("extra") or {}).get("flags") or [])
+            if "GROUP_WISE_RTN_CELL_INSERTED" not in _row_flags:
+                _row_flags.append("GROUP_WISE_RTN_CELL_INSERTED")
+            item.setdefault("extra", {})["flags"] = _row_flags
+            item["extra"]["missing_physical_column_recovered"] = "purchase_return_qty"
         if (
             row.get("is_total_row")
             or _is_lstsl_footer_label_name(str(item.get("product_name") or ""))
             or _is_vision_total_row_name(item.get("product_name"))
+            or _looks_like_blank_name_group_wise_total(item, columns)
         ):
+            if _looks_like_blank_name_group_wise_total(item, columns) and not str(
+                item.get("product_name") or ""
+            ).strip():
+                item["product_name"] = "TOTAL"
+                item["is_total_row"] = True
+                logger.info(
+                    "VISION_TABLE BLANK_NAME_GROUP_WISE_TOTAL "
+                    "opening=%s receipts=%s sales=%s closing=%s",
+                    item.get("opening_qty"),
+                    item.get("receipts_qty"),
+                    item.get("sales_qty"),
+                    item.get("closing_qty"),
+                )
             totals_rows.append(item)
         else:
             if _is_non_product_vision_row(item):

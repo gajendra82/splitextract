@@ -251,6 +251,34 @@ class NativeResolverSheetBuilderTests(unittest.TestCase):
         self.assertEqual(items[0]["sales_qty"], 3.0)
         self.assertEqual(items[0]["closing_qty"], 12.0)
 
+    def test_amount_i_ii_swap_follows_printed_sale_and_closing(self):
+        from services.stock_native_tables import resolver_ready
+
+        def canonicals(headers):
+            blocks = from_sheet([headers, ["ITEM A", 2, 20.0, 8, 80.0]])
+            ready = resolver_ready(blocks[0]["header_cells"])
+            return {
+                int(col["col_index"]): col.get("canonical")
+                for col in ready["columns"]
+                if isinstance(col, dict)
+            }
+
+        standard = canonicals(
+            ["Item", "SALE", "AMOUNT-I", "CL.STOCK", "AMOUNT-II"]
+        )
+        self.assertEqual(standard[2], "sales_value")
+        self.assertEqual(standard[4], "closing_value")
+        reversed_headers = canonicals(
+            ["Item", "SALE", "AMOUNT-II", "CL.STOCK", "AMOUNT-I"]
+        )
+        self.assertEqual(reversed_headers[2], "sales_value")
+        self.assertEqual(reversed_headers[4], "closing_value")
+        other_values = canonicals(
+            ["Item", "SALE", "Closing Amt", "CL.STOCK", "Sale Value"]
+        )
+        self.assertEqual(other_values[2], "closing_value")
+        self.assertEqual(other_values[4], "sales_value")
+
     def test_uncached_formula_missing_value(self):
         prev = os.environ.get("STOCK_NATIVE_RESOLVER")
         os.environ["STOCK_NATIVE_RESOLVER"] = "on"
