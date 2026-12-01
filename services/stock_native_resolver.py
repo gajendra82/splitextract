@@ -105,13 +105,19 @@ _SECTION_PACK_WORD = re.compile(
     r"(?i)\b(?:tabs?|syp|syup|syrup|ml|mg|gm|grm|caps?|gel|oint|cream|drops?|"
     r"inj|balm|soap|lozenges?)\b"
 )
-
-
+# Pack units glued to digits (120TAB / 100ml) — \b does not split digit→letter.
+_SECTION_PACK_GLUED = re.compile(
+    r"(?i)\d\s*(?:tabs?|syp|syup|syrup|ml|mg|gm|grm|caps?|gel|oint|cream|"
+    r"drops?|inj|balm|soap|lozenges?)\b"
+    r"|\d+(?:tabs?|ml|mg|gm|caps?)\b"
+)
 def _is_section_banner_item(item: Dict[str, Any]) -> bool:
     """Group label with no printed opening, issue, or closing quantity.
 
     Receipts of 0 do not make the row a product. A name that still carries a
-    pack word (TAB, ML, SYP) is left alone.
+    pack word (TAB, ML, SYP) — or a Packing-column size — is left alone.
+    Zero-movement SKUs must not be dropped when Particular/Packing print a
+    product with blank Op/Pur/Sl/Cl cells.
     """
     if not isinstance(item, dict):
         return False
@@ -123,12 +129,19 @@ def _is_section_banner_item(item: Dict[str, Any]) -> bool:
         return False
     if item.get("receipts_qty") not in (None, "", 0, 0.0):
         return False
+    pack_raw = str(item.get("packing") or "").strip()
+    if pack_raw and pack_raw not in {"0", "0.0", "0.00", "-", "--"}:
+        return False
     name = str(item.get("product_name") or "")
-    if _SECTION_PACK_WORD.search(name):
+    if _SECTION_PACK_WORD.search(name) or _SECTION_PACK_GLUED.search(name):
+        return False
+    # "N COMPANY M Prod." footer chrome is never a product.
+    if re.search(r"(?i)\b\d+\s+company\b.*\bprod\.?\b", name):
+        return True
+    # Multi-word Particular titles are zero-movement SKUs, not group banners.
+    if len(re.findall(r"[A-Za-z0-9]+", name)) >= 3:
         return False
     return bool(re.search(r"[A-Za-z]", name))
-
-
 def _brand_section_pending_skip_enabled() -> bool:
     """STOCK_PDF_WORDS_SKIP_BRAND_SECTION_PENDING — HIMALAYA ZENITH above SKUs.
 
@@ -155,6 +168,218 @@ def _is_brand_section_pending_name(frag: Any) -> bool:
         return False
     # HIMALAYA ZENITH / printed misspelling HIMALYA ZANDRA|DRUG|ZINDEL.
     return bool(_BRAND_SECTION_PREFIX_RE.match(s))
+
+
+def _parse_stock_report_arrow_footer(text: str) -> Dict[str, float]:
+    """Parse printed ``Value-> OB`` / ``Qnt-> OB`` STOCK REPORT footers.
+
+    Source-of-truth amounts from the page — never derived from line sums.
+    """
+    found: Dict[str, float] = {}
+    blob = str(text or "")
+    if not blob.strip():
+        return found
+
+    def _num(raw: str) -> Optional[float]:
+        try:
+            return float(str(raw).replace(",", "").strip())
+        except (TypeError, ValueError):
+            return None
+
+    value_m = re.search(
+        r"(?i)Value\s*->\s*OB\s*:?\s*([0-9,]+\.\d+)\s+"
+        r"Purchase\s*:?\s*([0-9,]+\.\d+)\s+"
+        r"Sale\s*:?\s*([0-9,]+\.\d+)\s+"
+        r"Closing\s*:?\s*([0-9,]+\.\d+)",
+        blob,
+    )
+    if value_m:
+        mapping = (
+            ("opening_value", value_m.group(1)),
+            ("purchase_value", value_m.group(2)),
+            ("receipts_value", value_m.group(2)),
+            ("sales_value", value_m.group(3)),
+            ("closing_value", value_m.group(4)),
+        )
+        for key, raw in mapping:
+            parsed = _num(raw)
+            if parsed is not None:
+                found[key] = parsed
+    qty_m = re.search(
+        r"(?i)Qnt\s*->\s*OB\s*:?\s*([0-9,]+\.?\d*)\s+"
+        r"Pur\s*:?\s*([0-9,]+\.?\d*)\s+"
+        r"Sale\s*:?\s*([0-9,]+\.?\d*)\s+"
+        r"Closing\s*:?\s*([0-9,]+\.?\d*)",
+        blob,
+    )
+    if qty_m:
+        mapping_q = (
+            ("opening_qty", qty_m.group(1)),
+            ("receipts_qty", qty_m.group(2)),
+            ("purchase_qty", qty_m.group(2)),
+            ("sales_qty", qty_m.group(3)),
+            ("closing_qty", qty_m.group(4)),
+        )
+        for key, raw in mapping_q:
+            parsed = _num(raw)
+            if parsed is not None:
+                found[key] = parsed
+    prod_m = re.search(
+        r"(?i)(\d+)\s+COMPANY\s+(\d+)\s+Prod\.?",
+        blob,
+    )
+    if prod_m:
+        found["company_count"] = float(prod_m.group(1))
+        found["product_count"] = float(prod_m.group(2))
+    return found
+
+
+def _parse_company_section_summaries(text: str) -> List[Dict[str, Any]]:
+    """Extract per-company printed ``COMPANY Total :`` rows with section names.
+
+    Each summary preserves the printed Op/Pur/Sl/Cl qty+value octets exactly.
+    """
+    summaries: List[Dict[str, Any]] = []
+    if not (text or "").strip():
+        return summaries
+    current: Optional[str] = None
+    total_re = re.compile(
+        r"(?i)^COMPANY\s+Total\s*:?\s*"
+        r"(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+"
+        r"(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+"
+        r"(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+"
+        r"(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s*$"
+    )
+    for raw in str(text).splitlines():
+        line = re.sub(r"\s+", " ", raw).strip()
+        if not line:
+            continue
+        if _is_brand_section_pending_name(line):
+            current = line
+            continue
+        # Continuation-page brand without being pending-shaped still allowed.
+        if (
+            _BRAND_SECTION_PREFIX_RE.match(line)
+            and not re.search(r"\d", line)
+            and "total" not in line.lower()
+            and 2 <= len(line.split()) <= 4
+        ):
+            current = line
+            continue
+        m = total_re.match(line)
+        if not m:
+            continue
+
+        def _f(g: str) -> float:
+            return float(g)
+
+        summaries.append(
+            {
+                "company_name": current,
+                "opening_qty": _f(m.group(1)),
+                "opening_value": _f(m.group(2)),
+                "receipts_qty": _f(m.group(3)),
+                "purchase_qty": _f(m.group(3)),
+                "purchase_value": _f(m.group(4)),
+                "receipts_value": _f(m.group(4)),
+                "sales_qty": _f(m.group(5)),
+                "sales_value": _f(m.group(6)),
+                "closing_qty": _f(m.group(7)),
+                "closing_value": _f(m.group(8)),
+                "source": "printed_company_total",
+            }
+        )
+    return summaries
+
+
+def _apply_company_names_from_sections(
+    items: List[Dict[str, Any]], text: str
+) -> None:
+    """Stamp ``company_name`` on products from printed brand section order."""
+    if not items or not (text or "").strip():
+        return
+    sections: List[Tuple[str, List[str]]] = []
+    current: Optional[str] = None
+    names_in_section: List[str] = []
+
+    def _flush() -> None:
+        nonlocal names_in_section
+        if current is not None:
+            sections.append((current, names_in_section))
+        names_in_section = []
+
+    for raw in str(text).splitlines():
+        line = re.sub(r"\s+", " ", raw).strip()
+        if not line:
+            continue
+        if (
+            _is_brand_section_pending_name(line)
+            or (
+                _BRAND_SECTION_PREFIX_RE.match(line)
+                and not re.search(r"\d", line)
+                and "total" not in line.lower()
+                and 2 <= len(line.split()) <= 4
+            )
+        ):
+            _flush()
+            current = line
+            continue
+        if re.match(r"(?i)^COMPANY\s+Total\b", line):
+            continue
+        if re.match(
+            r"(?i)^(?:Particular|Value\s*->|Qnt\s*->|\d+\s+COMPANY\b|_{3,})",
+            line,
+        ):
+            continue
+        if current is None:
+            continue
+        # Product title = text before the first movement number (or whole line).
+        name_m = re.match(
+            r"^(.+?)(?:\s+-?\d+(?:\.\d+)?(?:\s|$)|$)",
+            line,
+        )
+        pname = (name_m.group(1) if name_m else line).strip()
+        if pname:
+            names_in_section.append(pname)
+    _flush()
+    if not sections:
+        return
+    # Walk items in order; assign company when name matches next section product.
+    sec_i = 0
+    name_i = 0
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        if item.get("company_name"):
+            continue
+        pname = str(item.get("product_name") or "").strip()
+        if not pname:
+            continue
+        assigned = False
+        for try_sec in range(sec_i, len(sections)):
+            co, names = sections[try_sec]
+            start = name_i if try_sec == sec_i else 0
+            for j in range(start, len(names)):
+                cand = names[j]
+                cu = cand.upper()
+                pu = pname.upper()
+                if (
+                    pu == cu
+                    or pu in cu
+                    or cu in pu
+                    or (len(pu) >= 8 and (pu[:10] in cu or cu[:10] in pu))
+                ):
+                    item["company_name"] = co
+                    sec_i = try_sec
+                    name_i = j + 1
+                    assigned = True
+                    break
+            if assigned:
+                break
+            # Section exhausted — advance.
+            if try_sec == sec_i and name_i >= len(names):
+                sec_i = try_sec + 1
+                name_i = 0
 
 
 def _is_sheet_total_name(name: Any) -> bool:
@@ -532,6 +757,7 @@ def fields_to_line_item(
     item = _empty_line_item()
     extra = item["extra"]
     field_source: Dict[str, str] = {}
+    empty_printed: set = set()
     formula_tokens = formula_tokens or []
     dash_qty_zero = _native_dash_qty_zero_enabled()
 
@@ -552,12 +778,13 @@ def fields_to_line_item(
             item["packing"] = str(raw).strip() if raw not in (None, "") else None
             continue
         if raw is None or raw == "":
-            # Missing printed value.
+            # Blank printed cell in a present column — keep null, never invent 0.
             if into_extra:
                 extra[dest] = None
             else:
                 item[dest] = None
             field_source[dest] = "missing"
+            empty_printed.add(dest)
             continue
         raw_s = str(raw).strip()
         if dash_qty_zero and canon in _DASH_QTY_CANONS and _is_printed_dash_qty(raw_s):
@@ -592,9 +819,11 @@ def fields_to_line_item(
                 item["sale_return"] = number
         else:
             item[dest] = number
-            if dest == "receipts_value" and number is not None:
+            if dest == "receipts_value":
+                # Pur.Value stays distinct from Sl.Value — mirror for API readers.
                 extra["receipts_value"] = number
                 extra["purchase_value"] = number
+                item["purchase_value"] = number
 
     for tok in formula_tokens:
         if not isinstance(tok, dict) or not tok.get("formula"):
@@ -612,16 +841,19 @@ def fields_to_line_item(
 
     if field_source:
         extra["field_source"] = field_source
-        if any(v == "missing" for v in field_source.values()):
-            # Only force MISSING_VALUE when a qty column is missing.
-            qty_keys = {
-                "opening_qty",
-                "receipts_qty",
-                "sales_qty",
-                "closing_qty",
-            }
-            if any(k in field_source and field_source[k] == "missing" for k in qty_keys):
-                extra.setdefault("row_status", RowStatus.MISSING_VALUE.value)
+        # An empty cell under a printed column stays missing and null.
+        # It is not an extraction miss. Only an unreadable qty marks MISSING_VALUE.
+        qty_keys = {
+            "opening_qty",
+            "receipts_qty",
+            "sales_qty",
+            "closing_qty",
+        }
+        if any(
+            field_source.get(k) == "missing" and k not in empty_printed
+            for k in qty_keys
+        ):
+            extra.setdefault("row_status", RowStatus.MISSING_VALUE.value)
     _peel_leading_product_code(item)
     _peel_trailing_pack_from_product_code(item)
     _peel_trailing_rate_garbage_from_product_name(item)
@@ -928,6 +1160,8 @@ def _sum_sale_sub_tokens(
 def build_line_items_from_tokens(
     columns: List[Dict[str, Any]],
     token_rows: List[List[Dict[str, Any]]],
+    *,
+    current_company: Optional[List[Optional[str]]] = None,
 ) -> List[Dict[str, Any]]:
     from services.stock_header_resolver import assign_cells
     from services.stock_row_classifier import RowStatus, record_candidate
@@ -938,6 +1172,19 @@ def build_line_items_from_tokens(
     _sub_sale_indices = _sale_sub_column_indices(columns)
     _sub_x_centers = _sale_sub_x_centers(columns, _sub_sale_indices) if _sub_sale_indices else None
     pending_name: Optional[str] = None
+    # Mutable 1-slot so multi-page callers keep the active brand section.
+    company_slot: List[Optional[str]] = (
+        current_company if current_company is not None else [None]
+    )
+
+    def _stamp_company(row: Dict[str, Any]) -> None:
+        co = company_slot[0]
+        if co and not str(row.get("company_name") or "").strip():
+            row["company_name"] = co
+            extra = row.setdefault("extra", {})
+            if isinstance(extra, dict) and not extra.get("company_name"):
+                extra["company_name"] = co
+
     for tokens in token_rows:
         blob = " ".join(
             str(t.get("text") or "").strip()
@@ -1230,8 +1477,11 @@ def build_line_items_from_tokens(
             if _brand_section_pending_skip_enabled() and _is_brand_section_pending_name(
                 pending_name
             ):
+                company_slot[0] = pending_name
                 logger.info(
-                    "STOCK_PDF_WORDS_BRAND_SECTION_PENDING_DROP pending=%s",
+                    "STOCK_PDF_WORDS_BRAND_SECTION_PENDING_DROP pending=%s "
+                    "company=%s",
+                    pending_name[:60],
                     pending_name[:60],
                 )
                 pending_name = None
@@ -1247,6 +1497,7 @@ def build_line_items_from_tokens(
                 ):
                     empty = _empty_line_item()
                     empty["product_name"] = pending_name
+                    _stamp_company(empty)
                     items.append(empty)
                     logger.info(
                         "STOCK_PDF_WORDS_NAME_PENDING_EMIT pending=%s next=%s",
@@ -1312,13 +1563,20 @@ def build_line_items_from_tokens(
                 if _brand_section_pending_skip_enabled() and _is_brand_section_pending_name(
                     frag
                 ):
+                    company_slot[0] = frag
                     logger.info(
-                        "STOCK_PDF_WORDS_BRAND_SECTION_SKIP name=%s", frag[:60]
+                        "STOCK_PDF_WORDS_BRAND_SECTION_SKIP name=%s company=%s",
+                        frag[:60],
+                        frag[:60],
                     )
                     pending_name = None
                     continue
                 # Zero-movement product with a pack word (KARELA TAB) — keep row.
-                if len(frag.split()) >= 2 and _SECTION_PACK_WORD.search(frag):
+                # Multi-word Particular titles (GENTLE BABY WIPES) are SKUs too.
+                if (
+                    (len(frag.split()) >= 2 and _SECTION_PACK_WORD.search(frag))
+                    or len(re.findall(r"[A-Za-z0-9]+", frag)) >= 3
+                ):
                     logger.info(
                         "STOCK_PDF_WORDS_ZERO_NAME_KEEP name=%s", frag[:60]
                     )
@@ -1342,8 +1600,25 @@ def build_line_items_from_tokens(
             continue
         if not frag and has_code:
             item["product_name"] = str(item.get("product_code") or "").strip()
+        _recover_pack_from_row_tokens(item, tokens, columns)
         _peel_trailing_pack_into_packing(item, columns)
+        _stamp_company(item)
         items.append(item)
+    # Trailing zero-movement title left as pending (last SKU on last page).
+    if pending_name and (
+        _brand_section_pending_skip_enabled()
+        and _is_brand_section_pending_name(pending_name)
+    ):
+        company_slot[0] = pending_name
+        pending_name = None
+    if pending_name:
+        empty = _empty_line_item()
+        empty["product_name"] = pending_name
+        _stamp_company(empty)
+        items.append(empty)
+        logger.info(
+            "STOCK_PDF_WORDS_NAME_PENDING_FLUSH name=%s", pending_name[:60]
+        )
     return items
 
 
@@ -1625,10 +1900,15 @@ def build_items_from_pdf_page_results(
     from services.stock_native_tables import resolver_ready
 
     items: List[Dict[str, Any]] = []
+    company_slot: List[Optional[str]] = [None]
     for page in page_results or []:
         rows = page.get("data_rows") or []
         if page.get("structural"):
-            items.extend(build_line_items_from_tokens([], rows))
+            items.extend(
+                build_line_items_from_tokens(
+                    [], rows, current_company=company_slot
+                )
+            )
             continue
         header = page.get("header_cells") or []
         ready = resolver_ready(header)
@@ -1641,10 +1921,18 @@ def build_items_from_pdf_page_results(
                     row[0] = dict(row[0])
                     row[0]["_structural"] = True
                 tagged.append(row)
-            items.extend(build_line_items_from_tokens([], tagged))
+            items.extend(
+                build_line_items_from_tokens(
+                    [], tagged, current_company=company_slot
+                )
+            )
             continue
         items.extend(
-            build_line_items_from_tokens(ready.get("columns") or [], rows)
+            build_line_items_from_tokens(
+                ready.get("columns") or [],
+                rows,
+                current_company=company_slot,
+            )
         )
     return items
 
@@ -3863,7 +4151,7 @@ _GLUED_OR_PAREN_PACK_RE = re.compile(
 # the same size (often truncated: 100M / 30'S).
 _DUP_PACK_IN_NAME_RE = re.compile(
     r"(?i)^(?P<head>.+?)(?:[,\s]+)(?P<num>\d+(?:\.\d+)?)\s*"
-    r"(?P<unit>['’`]?S|ML|MG|GM|GRM|GR|KG|G|M)$"
+    r"(?P<unit>['’`]?S|ML|MG|GM|GRM|GR|KG|G|M)\.?$"
 )
 # "BONNISAN LIQ(200ML)" when Packing already holds 200M.
 _PAREN_PACK_IN_NAME_RE = re.compile(
@@ -3883,6 +4171,7 @@ def _normalize_pack_unit(unit: Any) -> str:
 def _pack_num_unit(pack: Any) -> Optional[Tuple[str, str]]:
     raw = re.sub(r"\s+", "", str(pack or "").strip())
     raw = re.sub(r"['’`´]", "", raw)
+    raw = raw.rstrip(".,;:")
     match = re.fullmatch(
         r"(?i)(\d+(?:\.\d+)?)(ML|MG|GM|GRM|KG|G|M|S)", raw
     )
@@ -3978,6 +4267,69 @@ def _peel_duplicate_pack_from_name(item: Dict[str, Any]) -> bool:
         if _apply_head(" ".join(parts), "peel_glued_pack"):
             return True
     return False
+
+
+def _recover_pack_from_row_tokens(
+    item: Dict[str, Any],
+    tokens: List[Dict[str, Any]],
+    columns: List[Dict[str, Any]],
+) -> None:
+    """When Packing is empty, recover a unit-pack token from the row words.
+
+    Dual pack prints (200G + 200GM) can land outside the Packing band and get
+    dropped as ambiguous; the printed size must still fill ``packing``.
+    """
+    if not isinstance(item, dict):
+        return
+    if str(item.get("packing") or "").strip():
+        return
+    if not any(str(c.get("canonical") or "") == "pack" for c in columns or []):
+        return
+    from services.stock_header_resolver import _unit_pack_token, parse_number
+
+    used_nums = set()
+    for key in (
+        "opening_qty",
+        "receipts_qty",
+        "sales_qty",
+        "closing_qty",
+        "opening_value",
+        "receipts_value",
+        "sales_value",
+        "closing_value",
+    ):
+        raw = item.get(key)
+        if raw in (None, ""):
+            continue
+        try:
+            used_nums.add(f"{float(raw):.4f}")
+        except (TypeError, ValueError):
+            used_nums.add(str(raw).strip())
+    packs: List[str] = []
+    for tok in tokens or []:
+        if not isinstance(tok, dict):
+            continue
+        text = str(tok.get("text") or "").strip()
+        if not text or not _unit_pack_token(text):
+            continue
+        num = parse_number(text)
+        if num is not None:
+            try:
+                if f"{float(num):.4f}" in used_nums:
+                    continue
+            except (TypeError, ValueError):
+                pass
+        packs.append(text)
+    if not packs:
+        return
+    # Prefer the longer / more specific pack token (200GM over 200G).
+    packs.sort(key=lambda p: (len(p), p), reverse=True)
+    item["packing"] = packs[0]
+    logger.info(
+        "STOCK_PDF_WORDS_PACK_TOKEN_RECOVER pack=%s name=%s",
+        packs[0],
+        str(item.get("product_name") or "")[:40],
+    )
 
 
 def _peel_trailing_pack_into_packing(
@@ -4386,15 +4738,22 @@ def _items_from_resolved_word_columns(
         if pack_raw in {"0", "0.0", "0.00"} and _BRAND_SECTION_PREFIX_RE.match(name):
             item["packing"] = None
             pack_raw = ""
-        # Brand/division line alone (no qtys). Do not drop a real SKU that still
-        # starts with HIMALAYA after a bad pending merge — strip the banner.
+        # Brand/division line alone (no qtys). Track as active company section.
         if _BRAND_SECTION_PREFIX_RE.match(name):
             if qty_blank or (
                 qty_all_zero
                 and not _SECTION_PACK_WORD.search(name)
                 and not pack_raw
             ):
-                logger.info("STOCK_PDF_WORDS_BRAND_BANNER_SKIP name=%s", name[:60])
+                if _is_brand_section_pending_name(name) or (
+                    2 <= len(name.split()) <= 4 and not re.search(r"\d", name)
+                ):
+                    division_company = name
+                logger.info(
+                    "STOCK_PDF_WORDS_BRAND_BANNER_SKIP name=%s company=%s",
+                    name[:60],
+                    (division_company or "")[:60],
+                )
                 continue
             if _brand_section_pending_skip_enabled():
                 # Only peel "HIMALAYA ZENITH " / "HIMALYA DRUG " (brand + line).
@@ -4420,11 +4779,24 @@ def _items_from_resolved_word_columns(
                     )
                     item["product_name"] = stripped
                     name = stripped
+        if division_company and not str(item.get("company_name") or "").strip():
+            item["company_name"] = division_company
+            extra_co = item.setdefault("extra", {})
+            if isinstance(extra_co, dict):
+                extra_co["company_name"] = division_company
         if qty_blank:
             extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
-            has_pack = bool(str(item.get("packing") or "").strip())
+            pack_txt = str(item.get("packing") or "").strip()
+            has_pack = bool(pack_txt) and pack_txt not in {"0", "0.0", "0.00", "-"}
+            name_has_pack = bool(
+                _SECTION_PACK_WORD.search(name) or _SECTION_PACK_GLUED.search(name)
+            )
+            name_tokens = len(re.findall(r"[A-Za-z0-9]+", name))
+            # Zero-movement Particular(+Packing) SKUs stay; bare chrome does not.
             if (
                 not has_pack
+                and not name_has_pack
+                and name_tokens < 3
                 and all(
                     extra.get(k) in (None, "", 0, 0.0)
                     for k in (
@@ -5228,8 +5600,10 @@ def apply_universal_stock_footer_financials(
     }
     if extra.get("qty_only") or footer.get("source") in _qty_only_sources:
         extra["qty_only"] = True
-        extra["no_sales_value"] = True
-        extra["no_closing_value"] = True
+        # Keep printed statement VALUE footer (VALUE in 1,000s / TOTAL VALUE).
+        if not extra.get("has_printed_sales_value"):
+            extra["no_sales_value"] = True
+            extra["no_closing_value"] = True
         for it in result.get("line_items") or []:
             if not isinstance(it, dict):
                 continue
@@ -6598,6 +6972,17 @@ def apply_sales_total_value_recovery_fallback(
     oric_qty_sheet = _method.startswith("ssa_oric_qty_only") or (
         "opening_receipt_issue_closing" in _layout
     )
+    # Marg OPENING|RECEIVE|ISSUE|CLOSING qty|value photos print money columns —
+    # never treat as qty-only / never map ISSUE qty into sales_value.
+    _main_stock_value_grid = (
+        _layout == "opening_receive_issue_closing"
+        or _method.startswith("main_stock")
+        or bool(extra.get("has_printed_sales_value"))
+    )
+    if _main_stock_value_grid:
+        oric_qty_sheet = False
+        extra.pop("qty_only", None)
+        extra.pop("no_sales_value", None)
     # Never bypass recovery when a TOTAL VALUE footer exists or qty/value
     # columns conflict (Sale Return ≠ sales; Total Received ≠ closing).
     footer_conflicts = _stvr_footer_field_conflicts(result)
@@ -9572,7 +9957,11 @@ def parse_pdf_free_column_statement(
                 _doc = fitz.open(stream=file_bytes, filetype="pdf")
                 from services.stock_header_resolver import decode_pdf_pseudo_digits
 
-                peek = decode_pdf_pseudo_digits(_doc[0].get_text("text") or peek)
+                # All pages — company totals / Value-> footer live on later pages.
+                peek = decode_pdf_pseudo_digits(
+                    "\n".join(_doc[i].get_text("text") or "" for i in range(_doc.page_count))
+                    or peek
+                )
                 _doc.close()
             except Exception:
                 pass
@@ -9581,7 +9970,9 @@ def parse_pdf_free_column_statement(
                 import fitz
 
                 _doc = fitz.open(stream=file_bytes, filetype="pdf")
-                peek = _doc[0].get_text("text") or ""
+                peek = "\n".join(
+                    _doc[i].get_text("text") or "" for i in range(_doc.page_count)
+                )
                 _doc.close()
             except Exception:
                 peek = ""
@@ -10026,6 +10417,37 @@ def parse_pdf_free_column_statement(
     footer = parsed.get("footer_totals")
     if not footer:
         footer = _footer_totals_from_page_results(page_results)
+    # Op.Qnt/Op.Value STOCK REPORT prints Value-> / Qnt-> OB footers.
+    arrow_footer = _parse_stock_report_arrow_footer(peek)
+    if arrow_footer:
+        footer = dict(footer or {})
+        for key, val in arrow_footer.items():
+            if key in {"company_count", "product_count"}:
+                continue
+            if footer.get(key) is None and val is not None:
+                footer[key] = val
+        if arrow_footer.get("product_count") is not None:
+            extra["printed_product_count"] = int(arrow_footer["product_count"])
+        if arrow_footer.get("company_count") is not None:
+            extra["printed_company_count"] = int(arrow_footer["company_count"])
+        logger.info(
+            "STOCK_PDF_WORDS_ARROW_FOOTER opening_qty=%s opening_value=%s "
+            "sales_value=%s closing_qty=%s products=%s",
+            arrow_footer.get("opening_qty"),
+            arrow_footer.get("opening_value"),
+            arrow_footer.get("sales_value"),
+            arrow_footer.get("closing_qty"),
+            arrow_footer.get("product_count"),
+        )
+    company_summaries = _parse_company_section_summaries(peek)
+    if company_summaries:
+        extra["company_summaries"] = company_summaries
+        extra["company_totals"] = company_summaries
+        logger.info(
+            "STOCK_PDF_WORDS_COMPANY_TOTALS count=%s",
+            len(company_summaries),
+        )
+    _apply_company_names_from_sections(result.get("line_items") or [], peek)
     if not footer and any(money_band.get(k) is not None for k in money_band):
         footer = {
             "lms_value": money_band.get("lms_value"),
@@ -10100,6 +10522,55 @@ def parse_pdf_free_column_statement(
                 extra["closing_value"] = footer["closing_value"]
             if extra.get("printed_closing_value") in (None, ""):
                 extra["printed_closing_value"] = footer["closing_value"]
+        # Printed snapshot for source reconciliation. Does not replace a total
+        # that is already on the statement.
+        printed_row = {
+            k: footer[k]
+            for k in (
+                "opening_qty",
+                "receipts_qty",
+                "purchase_qty",
+                "sales_qty",
+                "closing_qty",
+                "opening_value",
+                "purchase_value",
+                "receipts_value",
+                "sales_value",
+                "closing_value",
+            )
+            if footer.get(k) is not None
+        }
+        if printed_row and not keep_mfr_band:
+            extra["printed_total_row"] = printed_row
+            extra["printed_values_authoritative"] = True
+            if (
+                printed_row.get("purchase_value") is not None
+                and result["totals"].get("purchase_value") in (None, "")
+            ):
+                result["totals"]["purchase_value"] = printed_row["purchase_value"]
+            if (
+                printed_row.get("purchase_value") is not None
+                and extra.get("purchase_value") in (None, "")
+            ):
+                extra["purchase_value"] = printed_row["purchase_value"]
+            if extra.get("receipts_value") in (None, "") and printed_row.get(
+                "purchase_value"
+            ) is not None:
+                extra["receipts_value"] = printed_row.get(
+                    "receipts_value", printed_row["purchase_value"]
+                )
+            money_ok = all(
+                printed_row.get(k) is not None
+                for k in (
+                    "opening_value",
+                    "purchase_value",
+                    "sales_value",
+                    "closing_value",
+                )
+            )
+            if money_ok:
+                extra["footer_financial_complete"] = True
+                extra["footer_financial_source"] = "stock_report_arrow_footer"
     # Ensure period from peek survives the content-only finalize late pass.
     try:
         from services.sales_statement_extractor import (

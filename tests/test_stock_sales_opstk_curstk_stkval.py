@@ -7,7 +7,9 @@ from pathlib import Path
 
 from services.sales_statement_extractor import (
     _is_stock_and_sales_report_month_text,
+    _is_stock_sales_opstk_curstk_short_text,
     _is_stock_sales_opstk_curstk_stkval_text,
+    _parse_stock_sales_opstk_curstk_short_statement,
     _parse_stock_sales_opstk_curstk_stkval_statement,
     extract_sales_statement,
 )
@@ -105,6 +107,53 @@ class TestStockSalesOpstkCurstkStkval(unittest.TestCase):
         self.assertNotEqual(liv["sales_value"], liv["closing_value"])
         # Must not use Zandra vision path that swapped these columns.
         self.assertNotEqual(method, "zandra_stock_sale_vision")
+
+
+SHORT = """
+SRI SAKKTHI PHARMAA
+- 625001
+Date: 05-10-2026
+Stock & Sales Report From 01/09/2026 To 30/09/2026
+Company Name : HIMALAYA -
+No Product Name Pack Opstk Pur PFree Sale SFree SRet CurStk StkVal
+1 BRESOL SYP 200ML 200ML 21 - - 6 - - 15 2457.00
+2 GASEX TAB 100`S 2235 - - 6 - - 10 1569.60
+3 KOFLET LOZENGES MINI JAR 75` 122 - - 55 - - 67 6635.68
+4 RUMALAYA TAB 60S 165 - - 10 - - 155 23139.92
+Total 2543 - - 2296 - - 247 -
+Opg.Stk Val: 390961.60 Purc.Value: : 0.00 Sales Value:: 297121.61
+Cl.Stk Val: 33802.20 Pur.RetVal :: 0.00 SalRet Val: : 0.00
+"""
+
+
+class TestStockSalesOpstkCurstkShort(unittest.TestCase):
+    def test_short_grid_does_not_claim_salval_parser(self):
+        self.assertTrue(_is_stock_sales_opstk_curstk_short_text(SHORT))
+        self.assertFalse(_is_stock_sales_opstk_curstk_stkval_text(SHORT))
+        self.assertFalse(_is_stock_sales_opstk_curstk_short_text(SAMPLE))
+
+    def test_printed_sale_stays_and_stkval_is_closing_only(self):
+        result = _parse_stock_sales_opstk_curstk_short_statement(
+            SHORT, "304.jpg", "image"
+        )
+        self.assertIsNotNone(result)
+        self.assertEqual(
+            result["totals"]["extra"]["extraction_method"],
+            "stock_sales_opstk_curstk_stkval_short",
+        )
+        self.assertEqual(result["totals"]["sales_value"], 297121.61)
+        self.assertEqual(result["totals"]["closing_value"], 33802.20)
+        by_name = {i["product_name"]: i for i in result["line_items"]}
+        gasex = by_name["GASEX TAB"]
+        self.assertEqual(gasex["opening_qty"], 2235.0)
+        self.assertEqual(gasex["sales_qty"], 6.0)
+        self.assertEqual(gasex["closing_qty"], 10.0)
+        self.assertEqual(gasex["closing_value"], 1569.60)
+        self.assertIsNone(gasex["sales_value"])
+        self.assertEqual(
+            gasex["extra"]["field_source"]["sales_value"], "missing"
+        )
+        self.assertNotEqual(gasex["sales_qty"], 2225.0)
 
 
 if __name__ == "__main__":
