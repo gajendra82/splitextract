@@ -75812,6 +75812,11 @@ def _main_stock_normalize_product_name(name: str) -> str:
     fixed = re.sub(r"(?i)\bSTYPLOM\b", "STYPLON", fixed)
     fixed = re.sub(r"(?i)\bSRESUL\b", "BRESOL", fixed)
     fixed = re.sub(r"(?i)\bGUGGULE\b", "GUGGULU", fixed)
+    # ORIC Vision glyph swaps on Hiora-family toothpaste / Geriforte rows.
+    fixed = re.sub(r"(?i)\bODAK\b", "ORA K", fixed)
+    fixed = re.sub(r"(?i)\bBASTE\b", "PASTE", fixed)
+    fixed = re.sub(r"(?i)\bTOOTHPASTE\b", "TOOTH PASTE", fixed)
+    fixed = re.sub(r"(?i)^\s*ERIFORTE\b", "GERIFORTE", fixed)
     fixed = re.sub(r"(?i)\bTAB\.?\s*1[\*°]\s*GU\b", "TAB 1*60", fixed)
     fixed = re.sub(r"(?i)\b1[\*°]SO\b", "1*50", fixed)
     # Bottom row "V GEL 30gm" OCR crumbs (GEL BOgrr / GEL BOgm / GEL 30gm / CE 100).
@@ -75916,27 +75921,385 @@ def _main_stock_packless_stem(key: str) -> str:
     )
 
 
+_MAIN_STOCK_FORM_TOKEN_RE = re.compile(
+    r"(TAB|CAPS?|SYP|SYRUP|DROPS?|GEL|SOAP|PASTE|BASTE|WASH|LOTION|GRANULES?|GUMMIS?)"
+)
+
+
+def _main_stock_form_tokens(key: str) -> set:
+    return set(_MAIN_STOCK_FORM_TOKEN_RE.findall(str(key or "").upper()))
+
+
+def _main_stock_form_tokens_conflict(left: str, right: str) -> bool:
+    """True when both keys name different dosage forms (SYP vs TAB)."""
+    fa = _main_stock_form_tokens(left)
+    fb = _main_stock_form_tokens(right)
+    if not fa or not fb:
+        return False
+    # PASTE/BASTE are OCR twins of one form, not distinct SKUs.
+    if fa == {"PASTE"} and fb == {"BASTE"}:
+        return False
+    if fa == {"BASTE"} and fb == {"PASTE"}:
+        return False
+    return fa.isdisjoint(fb)
+
+
+def _main_stock_pack_cores_compatible(left: Dict[str, Any], right: Dict[str, Any]) -> bool:
+    """Missing pack is compatible; distinct numeric pack cores are not."""
+    pa = re.sub(r"[^A-Z0-9]", "", str(left.get("packing") or "").upper())
+    pb = re.sub(r"[^A-Z0-9]", "", str(right.get("packing") or "").upper())
+    if not pa or not pb:
+        return True
+    if pa == pb:
+        return True
+    na = re.sub(r"[^0-9.]", "", pa)
+    nb = re.sub(r"[^0-9.]", "", pb)
+    if na and nb and na == nb:
+        return True
+    return False
+
+
 def _main_stock_keys_match(left: str, right: str) -> bool:
     """True when two product keys are the same printed row under OCR noise.
 
     Different pack sizes (50ML vs 100ML) must stay distinct when both keys
-    still carry distinct pack digits after stem compare fails.
+    still carry distinct pack digits after stem compare fails. Different
+    dosage forms that share a brand stem (ERIFORTE SYP vs ERIFORTE TAB) stay
+    distinct.
     """
     if not left or not right:
         return False
     if left == right:
         return True
+    if _main_stock_form_tokens_conflict(left, right):
+        return False
     stem_l = _main_stock_packless_stem(left)
     stem_r = _main_stock_packless_stem(right)
     if stem_l and stem_r and stem_l == stem_r and len(stem_l) >= 8:
         return True
     shorter, longer = (left, right) if len(left) <= len(right) else (right, left)
-    # Allow trailing OCR crumbs / pack suffix after an otherwise identical key.
+    # Allow trailing pack digits after an otherwise identical key (…TAB + 100).
+    # Bare form suffixes (GERIFORTE + TAB) must NOT match — those are other SKUs.
     if longer.startswith(shorter) and len(longer) - len(shorter) <= 8:
         rest = longer[len(shorter) :]
-        if not rest or re.fullmatch(r"\d{0,4}(?:TAB|CAP|S|ML|GM|MG)?", rest):
+        if not rest or re.fullmatch(r"\d{1,4}(?:TAB|CAP|S|ML|GM|MG)?", rest):
             return True
     return False
+
+
+def _main_stock_ocr_name_keys_close(left_key: str, right_key: str) -> bool:
+    """OCR spelling / pack-suffix twins for the same ORIC product row."""
+    if not left_key or not right_key:
+        return False
+    if _main_stock_keys_match(left_key, right_key):
+        return True
+    if _main_stock_form_tokens_conflict(left_key, right_key):
+        return False
+    # Letter-level OCR drift (ODAK/ORA K, BASTE/PASTE) — ≤2 edits.
+    return _ssa_oric_names_near_duplicate(left_key, right_key)
+
+
+def _main_stock_ocr_near_dup_enabled() -> bool:
+    """Collapse OCR/pack twin rows on ORIC grids. Kill-switch: env false."""
+    return os.getenv(
+        "STOCK_MAIN_OCR_NEAR_DUP_DEDUP", "true"
+    ).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _main_stock_name_ocr_quality(name: str) -> int:
+    """Higher is cleaner; penalize known Vision glyph garbage."""
+    n = str(name or "")
+    score = n.count(" ") + len(re.findall(r"[A-Za-z]{3,}", n))
+    if re.search(r"(?i)\b(?:ODAK|BASTE|ONNISAN|ESOL\b|PTILIN|EMAN\b)\b", n):
+        score -= 8
+    if re.search(r"(?i)^\s*ERIFORTE\b", n):
+        score -= 2
+    return score
+
+
+def _main_stock_form_stem_key(key: str) -> str:
+    """Strip trailing pack digits only — keep TAB/SYP so forms stay distinct."""
+    return re.sub(r"\d{1,4}(?:TAB|CAP|S|ML|GM|MG)?$", "", str(key or ""))
+
+
+def _main_stock_repair_ocr_sibling_names(result: Dict[str, Any]) -> int:
+    """Rename OCR-garbled rows using a clearer same-family sibling stem.
+
+    Keeps each row's own packing / figures. Example: ODAK TOOTH BASTE 100GM
+    beside ORA K TOOTH PASTE 50GM → rename the 100GM row only. Never renames
+    across dosage forms (SYP vs TAB).
+    """
+    if not isinstance(result, dict) or not _main_stock_ocr_near_dup_enabled():
+        return 0
+    items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+    if len(items) < 2:
+        return 0
+    repaired = 0
+    for i, item in enumerate(items):
+        key_i = _main_stock_item_identity_key(item)
+        stem_i = _main_stock_form_stem_key(key_i)
+        if not stem_i or len(stem_i) < 8:
+            continue
+        best = None
+        best_q = _main_stock_name_ocr_quality(str(item.get("product_name") or ""))
+        for j, other in enumerate(items):
+            if i == j:
+                continue
+            key_j = _main_stock_item_identity_key(other)
+            stem_j = _main_stock_form_stem_key(key_j)
+            if not stem_j:
+                continue
+            if _main_stock_form_tokens_conflict(stem_i, stem_j):
+                continue
+            if not (
+                _main_stock_ocr_name_keys_close(stem_i, stem_j)
+                or _ssa_oric_names_near_duplicate(stem_i, stem_j)
+            ):
+                continue
+            # Different pack sizes of the same product may donate a cleaner name;
+            # identical pack cores are handled by near-dup collapse instead.
+            q = _main_stock_name_ocr_quality(str(other.get("product_name") or ""))
+            if q <= best_q:
+                continue
+            best = other
+            best_q = q
+        if best is None:
+            continue
+        donor = _main_stock_normalize_product_name(str(best.get("product_name") or ""))
+        # Strip donor pack token so we keep this row's packing field.
+        donor_name, _donor_pack = _ssa_oric_peel_trailing_pack(donor)
+        donor_name = _clean_name(donor_name) or donor
+        cur = str(item.get("product_name") or "")
+        if not donor_name or donor_name.upper() == cur.upper():
+            continue
+        prev = cur
+        item["product_name"] = donor_name
+        if not str(item.get("packing") or "").strip():
+            # Prefer donor packing only when this row had none (missing-pack twin).
+            pack = best.get("packing")
+            if pack not in (None, ""):
+                item["packing"] = pack
+        extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+        extra["ocr_sibling_name_repaired"] = {
+            "from": prev,
+            "to": item.get("product_name"),
+            "donor": best.get("product_name"),
+        }
+        item["extra"] = extra
+        repaired += 1
+        logger.info(
+            "MAIN_STOCK_OCR_SIBLING_NAME from=%s to=%s donor=%s",
+            prev[:48],
+            str(item.get("product_name") or "")[:48],
+            str(best.get("product_name") or "")[:48],
+        )
+    return repaired
+
+
+def _main_stock_optional_money(item: Dict[str, Any], field: str) -> Optional[float]:
+    """Printed money or None when the cell was never captured (not 0.0)."""
+    if not isinstance(item, dict):
+        return None
+    extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+    raw = item.get(field)
+    if raw in (None, "") and field in {"opening_value", "receipts_value", "purchase_value"}:
+        raw = extra.get(field)
+        if raw in (None, "") and field == "receipts_value":
+            raw = extra.get("purchase_value")
+    if raw in (None, ""):
+        return None
+    try:
+        return float(raw)
+    except (TypeError, ValueError):
+        return None
+
+
+def _main_stock_numeric_columns_similar(
+    left: Dict[str, Any], right: Dict[str, Any]
+) -> bool:
+    """True when printed ORIC qty (+ money when present) read as one statement line.
+
+    Requires all four qty columns to match. Does not merge on a single shared
+    number. All-zero twins need a strong name match (handled by caller).
+    """
+    qty_fields = ("opening_qty", "receipts_qty", "sales_qty", "closing_qty")
+    for field in qty_fields:
+        try:
+            a = float(left.get(field) or 0.0)
+            b = float(right.get(field) or 0.0)
+        except (TypeError, ValueError):
+            return False
+        if abs(a - b) > 0.51:
+            return False
+    for field in (
+        "opening_value",
+        "receipts_value",
+        "sales_value",
+        "closing_value",
+    ):
+        av = _main_stock_optional_money(left, field)
+        bv = _main_stock_optional_money(right, field)
+        if av is None or bv is None:
+            continue
+        if abs(float(av) - float(bv)) > 0.51:
+            scale = max(abs(float(av)), abs(float(bv)), 1.0)
+            if abs(float(av) - float(bv)) / scale > 0.02:
+                return False
+    return True
+
+
+def _main_stock_ocr_dup_rank(item: Dict[str, Any]) -> Tuple[Any, ...]:
+    """Prefer packed, identity-balanced, richer OCR reads."""
+    pack = 1 if str(item.get("packing") or "").strip() else 0
+    try:
+        oq = float(item.get("opening_qty") or 0.0)
+        rq = float(item.get("receipts_qty") or 0.0)
+        sq = float(item.get("sales_qty") or 0.0)
+        cq = float(item.get("closing_qty") or 0.0)
+        bal = 1 if _main_stock_oric_qty_balances(oq, rq, sq, cq) else 0
+    except (TypeError, ValueError):
+        bal = 0
+    name = str(item.get("product_name") or "")
+    tokens = len([t for t in name.split() if t])
+    src = _main_stock_source_row_key(item)
+    try:
+        src_i = int(src) if src is not None else 10**9
+    except (TypeError, ValueError):
+        src_i = 10**9
+    return (pack, bal, _main_stock_row_score(item), tokens, -src_i)
+
+
+def _main_stock_drop_ocr_near_duplicate_rows(result: Dict[str, Any]) -> int:
+    """Drop OCR spelling / missing-pack twins that reprint the same ORIC figures.
+
+    Uses product-key normalization, packing compatibility, optional nearby
+    source_row, and full qty-column similarity. Never invents values and never
+    merges distinct packs or dosage forms that only share one number.
+    """
+    if not isinstance(result, dict) or not _main_stock_ocr_near_dup_enabled():
+        return 0
+    items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+    if len(items) < 2:
+        return 0
+    drop: set = set()
+    for i in range(len(items)):
+        if i in drop:
+            continue
+        left = items[i]
+        left_key = _main_stock_item_identity_key(left)
+        if not left_key:
+            continue
+        for j in range(i + 1, len(items)):
+            if j in drop:
+                continue
+            right = items[j]
+            right_key = _main_stock_item_identity_key(right)
+            if not right_key:
+                continue
+            if not _main_stock_ocr_name_keys_close(left_key, right_key):
+                continue
+            if not _main_stock_pack_cores_compatible(left, right):
+                continue
+            if not _main_stock_numeric_columns_similar(left, right):
+                continue
+            # All-zero twins: only collapse pack-suffix / exact-key variants,
+            # never loose OCR letter-drift (too many idle SKUs share 0s).
+            try:
+                all_zero = all(
+                    abs(float(left.get(f) or 0.0)) <= 0.05
+                    for f in (
+                        "opening_qty",
+                        "receipts_qty",
+                        "sales_qty",
+                        "closing_qty",
+                    )
+                )
+            except (TypeError, ValueError):
+                all_zero = False
+            if all_zero and not _main_stock_keys_match(left_key, right_key):
+                continue
+            # Soft row-position gate: when both have source_row, allow distant
+            # pairs only when money also matches (strip-overlap re-reads).
+            src_a = _main_stock_source_row_key(left)
+            src_b = _main_stock_source_row_key(right)
+            if src_a is not None and src_b is not None:
+                try:
+                    gap = abs(int(src_a) - int(src_b))
+                except (TypeError, ValueError):
+                    gap = 0
+                if gap > 3:
+                    money_hit = False
+                    for field in (
+                        "opening_value",
+                        "sales_value",
+                        "closing_value",
+                    ):
+                        try:
+                            if field in {"opening_value"}:
+                                av = _main_stock_item_money(left, field)
+                                bv = _main_stock_item_money(right, field)
+                            else:
+                                ra, rb = left.get(field), right.get(field)
+                                av = float(ra) if ra not in (None, "") else None
+                                bv = float(rb) if rb not in (None, "") else None
+                        except (TypeError, ValueError):
+                            continue
+                        if av is None or bv is None:
+                            continue
+                        if abs(float(av) - float(bv)) <= 0.51:
+                            money_hit = True
+                            break
+                    if not money_hit:
+                        continue
+            keep_i, drop_i = (i, j)
+            if _main_stock_ocr_dup_rank(right) > _main_stock_ocr_dup_rank(left):
+                keep_i, drop_i = (j, i)
+            # Prefer filling packing onto the keeper from the twin.
+            keeper = items[keep_i]
+            loser = items[drop_i]
+            if not str(keeper.get("packing") or "").strip() and str(
+                loser.get("packing") or ""
+            ).strip():
+                keeper["packing"] = loser.get("packing")
+            drop.add(drop_i)
+            logger.info(
+                "MAIN_STOCK_OCR_NEAR_DUP drop product=%s keep=%s "
+                "reason=ocr_name_pack_numeric_twin",
+                str(loser.get("product_name") or "")[:48],
+                str(keeper.get("product_name") or "")[:48],
+            )
+            if drop_i == i:
+                break
+    if not drop:
+        return 0
+    dropped_sales = 0.0
+    for idx in drop:
+        try:
+            dropped_sales += float(items[idx].get("sales_value") or 0.0)
+        except (TypeError, ValueError):
+            pass
+    result["line_items"] = [it for idx, it in enumerate(items) if idx not in drop]
+    totals = result.get("totals") if isinstance(result.get("totals"), dict) else None
+    if isinstance(totals, dict):
+        extra = totals.setdefault("extra", {})
+        if isinstance(extra, dict):
+            if dropped_sales > 0.005:
+                prev = float(extra.get("duplicate_sales_value_excluded") or 0.0)
+                extra["duplicate_sales_value_excluded"] = round(
+                    prev + dropped_sales, 2
+                )
+            extra["duplicate_rows_removed"] = int(
+                extra.get("duplicate_rows_removed") or 0
+            ) + len(drop)
+            extra["ocr_near_dup_removed"] = int(
+                extra.get("ocr_near_dup_removed") or 0
+            ) + len(drop)
+    logger.info(
+        "MAIN_STOCK_OCR_NEAR_DUP_REMOVED count=%s excluded_sales_value=%s",
+        len(drop),
+        round(dropped_sales, 2),
+    )
+    return len(drop)
 
 
 def _main_stock_find_existing_key(
@@ -77569,7 +77932,15 @@ def _main_stock_finalize_oric_grid_totals(
     if not isinstance(result, dict):
         return
     _main_stock_scrub_misaligned_oric_rows(result)
+    for _item in result.get("line_items") or []:
+        if isinstance(_item, dict) and _item.get("product_name"):
+            _item["product_name"] = _main_stock_normalize_product_name(
+                str(_item.get("product_name") or "")
+            )
+            _main_stock_peel_pack_into_field(_item)
+    _main_stock_repair_ocr_sibling_names(result)
     _main_stock_drop_opening_as_sales_duplicates(result)
+    _main_stock_drop_ocr_near_duplicate_rows(result)
     _main_stock_clear_self_parked_opening_as_sales(result)
     _recover_source_verified_rejected_closing(result)
     extra_now = (
@@ -78957,14 +79328,44 @@ def _extract_main_stock_sales_vision(
                 extra["receipts_value"] = raw["receipts_value"]
                 raw["extra"] = extra
             score = _main_stock_row_score(raw)
-            if key in seen and score <= seen[key]:
+            # Fuzzy identity so pack-less OCR twins (ERIFORTE TAB vs … 100'S)
+            # and strip overlaps collapse before finalize.
+            existing_key = None
+            if key in seen:
+                existing_key = key
+            else:
+                for prev_key in list(seen.keys()):
+                    if _main_stock_ocr_name_keys_close(prev_key, key):
+                        # Only collapse during ingest when numbers already agree
+                        # (or prior row was a sparse pack-less twin).
+                        prev_item = next(
+                            (
+                                old
+                                for old in merged
+                                if _main_stock_item_identity_key(old) == prev_key
+                            ),
+                            None,
+                        )
+                        if prev_item is None:
+                            continue
+                        if not _main_stock_pack_cores_compatible(prev_item, raw):
+                            continue
+                        if _main_stock_numeric_columns_similar(prev_item, raw) or (
+                            _main_stock_keys_match(prev_key, key)
+                            and score > seen.get(prev_key, -1e18)
+                        ):
+                            existing_key = prev_key
+                            break
+            if existing_key is not None and score <= seen.get(existing_key, -1e18):
                 continue
+            if existing_key is not None:
+                seen.pop(existing_key, None)
+                merged = [
+                    old
+                    for old in merged
+                    if _main_stock_item_identity_key(old) != existing_key
+                ]
             seen[key] = score
-            merged = [
-                old
-                for old in merged
-                if _main_stock_item_identity_key(old) != key
-            ]
             merged.append(raw)
 
     for strip_index, strip in enumerate(strips):
@@ -79143,6 +79544,8 @@ _HIMALAYA_CLIPPED_PRODUCT_REPAIRS: Tuple[Tuple[re.Pattern, str], ...] = (
     (re.compile(r"^ONE\s+TAB\b", re.I), "GERIFORTE TAB"),
     (re.compile(r"^FORT\s+SYP\b", re.I), "GERIFORTE SYP"),
     (re.compile(r"^FORT\s+TAB\b", re.I), "GERIFORTE TAB"),
+    (re.compile(r"^ERIFORTE\s+SYP\b", re.I), "GERIFORTE SYP"),
+    (re.compile(r"^ERIFORTE\s+TAB\b", re.I), "GERIFORTE TAB"),
     (re.compile(r"^ATE\s+WASH\b", re.I), "NEEM FACE WASH"),
     (re.compile(r"^2\s*DS\s+SUGAR\s+FREE\b", re.I), "LIV.52 DS SUGAR FREE"),
     (re.compile(r"^2\s*DS\s+TAB\b", re.I), "LIV.52 DS TAB"),
