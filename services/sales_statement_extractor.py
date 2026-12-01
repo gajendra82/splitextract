@@ -73158,6 +73158,281 @@ def _parse_stock_sales_month_qty_rate_statement(
     return result
 
 
+_OPENI_MONTH_METHOD = "stock_sales_report_month_openi"
+_OPENI_MONTH_LAYOUT = "stock_sales_report_month_openi"
+_OPENI_QTY_ROLES = (
+    "opening_qty",
+    "receipts_qty",
+    "last_month",
+    "inst",
+    "sales_qty",
+    "closing_qty",
+)
+_OPENI_VALUE_ROLES = ("closing_value", "sales_value")
+
+
+def _stock_sales_report_month_openi_enabled() -> bool:
+    """STOCK_SALES_REPORT_MONTH_OPENI — Openi / Purcha / SaleQ / ClSto.
+
+    Default ON. The OpStk / Cl.Stk month report stays on its own reader.
+    A blank ClSto stays missing.
+    """
+    return True
+
+
+def _is_stock_sales_report_month_openi_text(text: str) -> bool:
+    """Header gate for the abbreviated Stock And Sales Report (Month)."""
+    if not _stock_sales_report_month_openi_enabled():
+        return False
+    blob = text or ""
+    if re.search(r"\bOpStk\b", blob):
+        return False
+    if not re.search(r"Stock\s+And\s+Sales\s+Report\s*\(\s*Month\s*\)", blob, re.I):
+        return False
+    if not re.search(r"\bOpeni", blob, re.I):
+        return False
+    if not re.search(r"Purcha", blob, re.I):
+        return False
+    if not re.search(r"SaleQ", blob, re.I):
+        return False
+    return bool(re.search(r"T\.?\s*SaleVal|StockValu", blob, re.I))
+
+
+def _openi_header_role(token: str) -> Optional[str]:
+    compact = re.sub(r"[^a-z0-9]", "", (token or "").lower())
+    if compact.startswith("product"):
+        return "name"
+    if compact == "pack" or compact.startswith("pack"):
+        return "pack"
+    if compact.startswith("openi"):
+        return "opening_qty"
+    if compact.startswith("purch"):
+        return "receipts_qty"
+    if compact.startswith("ilast"):
+        return "last_month"
+    if compact == "inst" or compact.startswith("inst"):
+        return "inst"
+    if compact.startswith("saleq"):
+        return "sales_qty"
+    if compact.startswith("clsto") or compact.startswith("clstk"):
+        return "closing_qty"
+    if compact.startswith("stockvalu"):
+        return "closing_value"
+    if "saleval" in compact:
+        return "sales_value"
+    return None
+
+
+def _openi_number(token: str) -> Optional[float]:
+    text = str(token or "").strip()
+    if text in {"-", "—", "–"}:
+        return 0.0
+    if re.fullmatch(r"-?\d+(?:,\d{3})*(?:\.\d+)?", text):
+        return _to_float(text)
+    return None
+
+
+def _openi_cluster_rows(
+    words: List[Tuple[float, float, float, str]],
+) -> List[List[Tuple[float, float, float, str]]]:
+    ordered = sorted(words, key=lambda word: (word[2], word[0]))
+    rows: List[List[Tuple[float, float, float, str]]] = []
+    for word in ordered:
+        if rows and abs(word[2] - rows[-1][0][2]) <= 14:
+            rows[-1].append(word)
+        else:
+            rows.append([word])
+    for row in rows:
+        row.sort(key=lambda word: word[0])
+    return rows
+
+
+def _parse_stock_sales_report_month_openi_words(
+    words: List[Tuple[float, float, float, str]],
+    filename: str,
+    source_format: str = "pdf",
+) -> Optional[Dict[str, Any]]:
+    """Assign Openi/Purcha/SaleQ/ClSto by header x. A blank cell stays missing."""
+    blob = " ".join(word[3] for word in words)
+    if not _is_stock_sales_report_month_openi_text(blob):
+        return None
+    rows = _openi_cluster_rows(words)
+    header = None
+    centers: Dict[str, float] = {}
+    for row in rows:
+        found: Dict[str, float] = {}
+        for x0, x1, _y, text in row:
+            role = _openi_header_role(text)
+            if role and role not in found:
+                found[role] = (float(x0) + float(x1)) / 2.0
+        if "opening_qty" in found and "sales_qty" in found and "sales_value" in found:
+            header = row
+            centers = found
+            break
+    if not header:
+        return None
+    ordered_centers = sorted(centers.items(), key=lambda item: item[1])
+    pack_x = centers.get("pack", centers["opening_qty"] - 40)
+
+    def nearest(x_center: float) -> Optional[str]:
+        best_role = None
+        best_distance = 10**9
+        for role, center in ordered_centers:
+            if role in {"name", "pack"}:
+                continue
+            distance = abs(x_center - center)
+            if distance < best_distance:
+                best_distance = distance
+                best_role = role
+        if best_role is None or best_distance > 70:
+            return None
+        return best_role
+
+    result = empty_result(filename, source_format)
+    result["report_title"] = "Stock And Sales Report(Month)"
+    month = re.search(r"\b([A-Za-z]{3,9})\s*(\d{4})\b", blob)
+    if month and re.search(r"sep|jan|feb|mar|apr|may|jun|jul|aug|oct|nov|dec", month.group(1), re.I):
+        period_from, period_to = _month_period(month.group(1), int(month.group(2)))
+        if period_from and period_to:
+            result["period_from"] = period_from
+            result["period_to"] = period_to
+    items: List[Dict[str, Any]] = []
+    header_y = header[0][2]
+    for row in rows:
+        if row[0][2] <= header_y + 8:
+            continue
+        cells: Dict[str, List[str]] = {}
+        name_parts: List[str] = []
+        for x0, x1, _y, text in row:
+            center = (float(x0) + float(x1)) / 2.0
+            if center < pack_x - 8 and _openi_header_role(text) is None:
+                name_parts.append(text)
+                continue
+            if abs(center - pack_x) <= 40 and center < centers["opening_qty"] - 15:
+                cells.setdefault("pack", []).append(text)
+                continue
+            role = nearest(center)
+            if role:
+                cells.setdefault(role, []).append(text)
+        values: Dict[str, Optional[float]] = {}
+        for role in _OPENI_QTY_ROLES + _OPENI_VALUE_ROLES:
+            parsed = None
+            for token in cells.get(role) or []:
+                parsed = _openi_number(token)
+                if parsed is not None:
+                    break
+            values[role] = parsed
+        name = _clean_name(" ".join(name_parts))
+        has_name = bool(name and re.search(r"[A-Za-z]{2,}", name))
+        if not has_name:
+            if values.get("sales_value") is not None:
+                result["totals"]["sales_value"] = values["sales_value"]
+                if values.get("closing_value") is not None:
+                    result["totals"]["closing_value"] = values["closing_value"]
+                result["totals"].setdefault("extra", {})["total_row_source"] = (
+                    "stock_sales_report_month_openi_footer"
+                )
+            continue
+        if values.get("sales_qty") is None and values.get("opening_qty") is None:
+            continue
+        item = empty_line_item()
+        item["product_name"] = name
+        pack_tokens = cells.get("pack") or []
+        if pack_tokens:
+            item["packing"] = " ".join(pack_tokens)
+        item["opening_qty"] = values["opening_qty"]
+        item["receipts_qty"] = values["receipts_qty"]
+        item["sales_qty"] = values["sales_qty"]
+        item["sales_value"] = values["sales_value"]
+        item["closing_qty"] = values["closing_qty"]
+        item["closing_value"] = values["closing_value"]
+        item["extra"]["layout"] = _OPENI_MONTH_LAYOUT
+        if values["last_month"] is not None:
+            item["extra"]["last_month_sale"] = values["last_month"]
+        if values["inst"] is not None:
+            item["extra"]["inst_qty"] = values["inst"]
+        item["extra"]["field_source"] = {
+            field: ("printed" if values[field] is not None else "missing")
+            for field in (
+                "opening_qty",
+                "receipts_qty",
+                "sales_qty",
+                "sales_value",
+                "closing_qty",
+                "closing_value",
+            )
+        }
+        items.append(item)
+    if len(items) < 1:
+        return None
+    result["line_items"] = items
+    extra = result.setdefault("totals", {}).setdefault("extra", {})
+    extra["extraction_method"] = _OPENI_MONTH_METHOD
+    extra["layout"] = _OPENI_MONTH_LAYOUT
+    logger.info(
+        "STOCK_SALES_REPORT_MONTH_OPENI file=%s rows=%s",
+        filename,
+        len(items),
+    )
+    return result
+
+
+def _parse_image_only_stock_sales_report_month_openi_pdf(
+    doc, filename: str
+) -> Optional[Dict[str, Any]]:
+    """One Tesseract word pass. Header miss leaves the file for other readers."""
+    if not _stock_sales_report_month_openi_enabled():
+        return None
+    try:
+        page_count = int(getattr(doc, "page_count", 0) or 0)
+    except Exception:
+        return None
+    if page_count != 1:
+        return None
+    try:
+        embedded = doc[0].get_text("text") or ""
+    except Exception:
+        return None
+    if len(re.sub(r"\s+", "", embedded)) >= 40:
+        return None
+    import fitz
+    from PIL import Image
+
+    try:
+        pytesseract = _a2z_tesseract()
+        from services.stock_ocr_policy import stock_ocr_context
+    except Exception:
+        return None
+    try:
+        pix = doc[0].get_pixmap(matrix=fitz.Matrix(1.6, 1.6), alpha=False)
+        image = Image.open(io.BytesIO(pix.tobytes("png")))
+        with stock_ocr_context(region="page", page="openi-month", scope="page"):
+            data = pytesseract.image_to_data(
+                image, config="--psm 6", output_type=pytesseract.Output.DICT
+            )
+    except Exception as exc:
+        logger.info(
+            "STOCK_SALES_REPORT_MONTH_OPENI status=ocr_skip file=%s error=%s",
+            filename,
+            type(exc).__name__,
+        )
+        return None
+    words: List[Tuple[float, float, float, str]] = []
+    for index, raw in enumerate(data.get("text") or []):
+        text = str(raw or "").strip()
+        if not text:
+            continue
+        try:
+            if float(data["conf"][index]) < 0:
+                continue
+        except (TypeError, ValueError, IndexError):
+            continue
+        x0 = float(data["left"][index])
+        top = float(data["top"][index])
+        words.append((x0, x0 + float(data["width"][index]), top, text))
+    return _parse_stock_sales_report_month_openi_words(words, filename, "pdf")
+
+
 def _parse_image_only_swil_receipt_pur_pdf(
     doc, filename: str
 ) -> Optional[Dict[str, Any]]:
@@ -73178,6 +73453,19 @@ def _parse_image_only_swil_receipt_pur_pdf(
         )
     if packg_prev and packg_prev.get("line_items"):
         return packg_prev
+    try:
+        openi_month = _parse_image_only_stock_sales_report_month_openi_pdf(
+            doc, filename
+        )
+    except Exception as exc:
+        openi_month = None
+        logger.info(
+            "STOCK_SALES_REPORT_MONTH_OPENI status=error file=%s error=%s",
+            filename,
+            type(exc).__name__,
+        )
+    if openi_month and openi_month.get("line_items"):
+        return openi_month
     import fitz
 
     page_count = doc.page_count
