@@ -29560,6 +29560,14 @@ def _ssa_parse_qty_body(values: List[str]) -> Optional[Dict[str, Any]]:
         body = body[1:]
     if len(body) < 9:
         return None
+    # Qty|VALUE DUMP rows alternate money decimals — never treat as qty-only
+    # PURCHASES/TOTAL STOCK body (that parks VALUE into opening/purchase qty).
+    moneyish = 0
+    for tok in body[:10]:
+        if re.fullmatch(r"-?\d+\.\d+", tok) and not re.fullmatch(r"-?\d+\.0+", tok):
+            moneyish += 1
+    if moneyish >= 3:
+        return None
 
     def _num(idx: int) -> Optional[float]:
         if idx >= len(body):
@@ -29828,6 +29836,234 @@ def _ssa_fix_spurious_zero_total_shift(
     return fixed, True
 
 
+def _item_looks_like_ssa_qty_value_dump(item: Dict[str, Any]) -> bool:
+    """True for OPENING/RECEIPT/ISSUE/CLOSING × QTY|VALUE (+ DUMP/SEP/AUG).
+
+    Distinct from qty-only PURCHASES/TOTAL STOCK SSA grids. Purchase-grid
+    physical remap must not run here — it parks VALUE money into qty fields.
+    """
+    if not isinstance(item, dict):
+        return False
+    extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+    if not isinstance(extra, dict):
+        return False
+    hdrs = extra.get("vision_column_headers") or []
+    blob = " ".join(str(h or "") for h in hdrs).upper()
+    if re.search(r"\bVALUE\b", blob) and re.search(
+        r"OPEN(?:ING)?|RECEIPT|ISSUE|CLOSING", blob
+    ):
+        return True
+    if re.search(r"\bDUMP\b", blob) and re.search(r"\bQTY\b|\bVALUE\b", blob):
+        return True
+    if re.search(r"\b(?:SEP|AUG|OCT|NOV|DEC|LMS)\b", blob) and re.search(
+        r"\b(?:QTY|VALUE|DUMP|OPEN|ISSUE)\b", blob
+    ):
+        return True
+    # Header-less continuation: alternating whole qty + money in physical_cells.
+    phys = extra.get("physical_cells")
+    if not isinstance(phys, dict) or len(phys) < 8:
+        return False
+    try:
+        ordered = sorted(
+            ((int(k), v) for k, v in phys.items()), key=lambda kv: kv[0]
+        )
+    except (TypeError, ValueError):
+        return False
+    nums: List[str] = []
+    for _k, v in ordered:
+        s = str(v or "").strip().replace(",", "")
+        if re.fullmatch(r"-?\d+(?:\.\d+)?", s) or s in {"-", "—", "–"}:
+            nums.append(s)
+    if len(nums) < 8:
+        return False
+    money_n = 0
+    qty_n = 0
+    for tok in nums[:12]:
+        if tok in {"-", "—", "–"}:
+            qty_n += 1
+            continue
+        try:
+            val = float(tok)
+        except (TypeError, ValueError):
+            continue
+        if abs(val - int(val)) > 0.001 and not re.fullmatch(r"-?\d+\.0+", tok):
+            money_n += 1
+        else:
+            qty_n += 1
+    return money_n >= 3 and qty_n >= 3
+
+
+def _ssa_qty_value_tokens_from_physical_or_raw(
+    item: Dict[str, Any],
+) -> Optional[List[str]]:
+    """Numeric tokens left-to-right from physical_cells / vision_raw_cells.
+
+    Preserves dash blanks as '-' so later columns do not shift left.
+    """
+    if not isinstance(item, dict):
+        return None
+    extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+    if not isinstance(extra, dict):
+        return None
+
+    def _collect(values: Sequence[Any]) -> List[str]:
+        out: List[str] = []
+        for cell in values:
+            text = str(cell or "").strip().replace(",", "")
+            if not text or text.lower() in {"none", "null"}:
+                continue
+            if text in {"-", "—", "–", "--"}:
+                out.append("-")
+                continue
+            if re.fullmatch(r"-?\d+(?:\.\d+)?", text):
+                out.append(text)
+        return out
+
+    tokens: List[str] = []
+    phys = extra.get("physical_cells")
+    if isinstance(phys, dict) and phys:
+        try:
+            ordered = sorted(
+                ((int(k), v) for k, v in phys.items()), key=lambda kv: kv[0]
+            )
+            tokens = _collect([v for _k, v in ordered])
+        except (TypeError, ValueError):
+            tokens = []
+    if len(tokens) < 9:
+        raw = extra.get("vision_raw_cells")
+        if isinstance(raw, (list, tuple)):
+            raw_tokens = _collect(raw)
+            if len(raw_tokens) >= len(tokens):
+                tokens = raw_tokens
+    return tokens if len(tokens) >= 9 else None
+
+
+def _repair_ssa_qty_value_item_from_physical_cells(item: Dict[str, Any]) -> bool:
+    """Map Opening..DUMP qty|value from physical/raw cells; drop SEP/AUG LMS.
+
+    Copies printed tokens only. Never invents. Never parks VALUE money in qty.
+    """
+    if not isinstance(item, dict):
+        return False
+    extra = item.setdefault("extra", {})
+    if not isinstance(extra, dict):
+        return False
+    if extra.get("ssa_contamination_cleared"):
+        return False
+    tokens = _ssa_qty_value_tokens_from_physical_or_raw(item)
+    if not tokens:
+        return False
+    selected = _ssa_ori_select_qty_value_tail(tokens)
+    if not selected:
+        return False
+    tail, _drop_n = selected
+    if not _ssa_ori_is_qty_value_dump_tail(tail):
+        return False
+
+    new_oq = _ssa_ori_number(tail[0])
+    new_ov = _ssa_ori_number(tail[1])
+    new_rq = _ssa_ori_number(tail[2])
+    new_rv = _ssa_ori_number(tail[3])
+    new_sq = _ssa_ori_number(tail[4])
+    new_sv = _ssa_ori_number(tail[5])
+    new_cq = _ssa_ori_number(tail[6])
+    new_cv = _ssa_ori_number(tail[7])
+    new_dump = _ssa_ori_number(tail[8])
+    if abs((new_oq + new_rq - new_sq) - new_cq) > 0.51:
+        return False
+
+    def _f(key: str) -> float:
+        try:
+            return float(item.get(key) or 0.0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    oq, rq, sq, cq = (
+        _f("opening_qty"),
+        _f("receipts_qty"),
+        _f("sales_qty"),
+        _f("closing_qty"),
+    )
+    identity_ok = abs((oq + rq - sq) - cq) <= 0.51
+    money_in_qty = any(
+        abs(v) >= 1.0 and abs(v - int(v)) > 0.001 for v in (oq, rq, sq, cq)
+    )
+    hollow = abs(oq) + abs(rq) + abs(sq) + abs(cq) < 0.01
+    same_qty = (
+        abs(new_oq - oq) <= 0.01
+        and abs(new_rq - rq) <= 0.01
+        and abs(new_sq - sq) <= 0.01
+        and abs(new_cq - cq) <= 0.01
+    )
+    try:
+        cur_ov = float(extra.get("opening_value") or item.get("opening_value") or 0)
+        cur_rv = float(extra.get("receipts_value") or item.get("receipts_value") or 0)
+        cur_sv = float(item.get("sales_value") or 0)
+        cur_cv = float(item.get("closing_value") or 0)
+    except (TypeError, ValueError):
+        cur_ov = cur_rv = cur_sv = cur_cv = 0.0
+    need_money_restore = (
+        abs(cur_ov - new_ov) > 0.05
+        or abs(cur_rv - new_rv) > 0.05
+        or abs(cur_sv - new_sv) > 0.05
+        or abs(cur_cv - new_cv) > 0.05
+    )
+    # Skip only when qty already correct, identity ok, and money already matches.
+    if same_qty and identity_ok and not money_in_qty and not hollow and not need_money_restore:
+        return False
+    if identity_ok and not money_in_qty and not hollow and not need_money_restore:
+        return False
+
+    logger.info(
+        "SSA_QTY_VALUE_PHYSICAL_REMAP product=%r opening=%s receipt=%s "
+        "sales=%s→%s closing=%s money_in_qty=%s hollow=%s",
+        str(item.get("product_name") or "")[:60],
+        new_oq,
+        new_rq,
+        sq,
+        new_sq,
+        new_cq,
+        money_in_qty,
+        hollow,
+    )
+    item["opening_qty"] = float(new_oq)
+    item["receipts_qty"] = float(new_rq)
+    item["sales_qty"] = float(new_sq)
+    item["sales_value"] = float(new_sv)
+    item["closing_qty"] = float(new_cq)
+    item["closing_value"] = float(new_cv)
+    item["opening_value"] = float(new_ov)
+    item["receipts_value"] = float(new_rv)
+    extra["opening_value"] = float(new_ov)
+    extra["receipts_value"] = float(new_rv)
+    extra["purchase_value"] = float(new_rv)
+    extra["dump_qty"] = float(new_dump)
+    extra["ssa_qty_value_physical_remap"] = True
+    fs = extra.setdefault("field_source", {})
+    if isinstance(fs, dict):
+        for key in (
+            "opening_qty",
+            "opening_value",
+            "receipts_qty",
+            "receipts_value",
+            "sales_qty",
+            "sales_value",
+            "closing_qty",
+            "closing_value",
+            "dump_qty",
+        ):
+            fs[key] = "printed"
+    flags = list(extra.get("flags") or [])
+    if "SSA_QTY_VALUE_PHYSICAL_REMAP" not in flags:
+        flags.append("SSA_QTY_VALUE_PHYSICAL_REMAP")
+    extra["flags"] = flags
+    # Clear prior false VALID / keep suspicious until classifier re-runs.
+    if money_in_qty or not identity_ok or hollow:
+        if extra.get("row_status") == "COLUMN_ASSIGNMENT_SUSPECTED":
+            extra["row_status"] = "VALID"
+    return True
+
+
 def _repair_ssa_analysis_item_from_physical_cells(item: Dict[str, Any]) -> bool:
     """Re-slot OPENING…CLOSING from vision physical_cells for SSA purchase grids.
 
@@ -29841,6 +30077,9 @@ def _repair_ssa_analysis_item_from_physical_cells(item: Dict[str, Any]) -> bool:
     # do not re-apply the contaminated physical_cells digits.
     if isinstance(extra, dict) and extra.get("ssa_contamination_cleared"):
         return False
+    # Qty|VALUE DUMP sheets: never use purchase-grid qty-only body parser.
+    if _item_looks_like_ssa_qty_value_dump(item):
+        return _repair_ssa_qty_value_item_from_physical_cells(item)
     body = _ssa_qty_tokens_from_physical(item)
     if not body:
         return False
@@ -30460,6 +30699,184 @@ def _result_looks_like_ssa_analysis(result: Dict[str, Any]) -> bool:
     return False
 
 
+def _ssa_qty_value_row_hollow(item: Dict[str, Any]) -> bool:
+    try:
+        return (
+            abs(float(item.get("opening_qty") or 0))
+            + abs(float(item.get("receipts_qty") or 0))
+            + abs(float(item.get("sales_qty") or 0))
+            + abs(float(item.get("closing_qty") or 0))
+        ) < 0.01
+    except (TypeError, ValueError):
+        return True
+
+
+def _ssa_qty_value_row_identity_err(item: Dict[str, Any]) -> Optional[float]:
+    try:
+        o = float(item.get("opening_qty") or 0)
+        r = float(item.get("receipts_qty") or 0)
+        s = float(item.get("sales_qty") or 0)
+        c = float(item.get("closing_qty") or 0)
+    except (TypeError, ValueError):
+        return None
+    if abs(o) + abs(r) + abs(s) + abs(c) < 0.01:
+        return None
+    return abs((o + r - s) - c)
+
+
+def _flag_ssa_qty_value_vertical_integrity(result: Dict[str, Any]) -> int:
+    """Flag cross-row steals / emptied bottom SKUs; never invent neighbor digits.
+
+    Clears only a failing row's sales when it exactly duplicates the next row's
+    balancing sales (shared-sales slide). Hollow neighbors stay hollow + flagged.
+    """
+    items = [it for it in (result.get("line_items") or []) if isinstance(it, dict)]
+    if len(items) < 2:
+        return 0
+    flagged = 0
+    for i in range(len(items) - 1):
+        a = items[i]
+        b = items[i + 1]
+        a_err = _ssa_qty_value_row_identity_err(a)
+        b_err = _ssa_qty_value_row_identity_err(b)
+        b_hollow = _ssa_qty_value_row_hollow(b)
+        try:
+            sa = float(a.get("sales_qty") or 0)
+            sb = float(b.get("sales_qty") or 0)
+        except (TypeError, ValueError):
+            continue
+        shared = sa >= 0.01 and abs(sa - sb) <= 0.01
+        bottom_band = i >= max(0, len(items) - 6)
+        suspect = False
+        if a_err is not None and a_err > 1.01 and shared and b_err is not None and b_err <= 0.51:
+            suspect = True
+            # Drop the duplicated sales on the failing prior row only.
+            extra_a = a.setdefault("extra", {})
+            if isinstance(extra_a, dict):
+                a["sales_qty"] = None
+                fs = extra_a.setdefault("field_source", {})
+                if isinstance(fs, dict):
+                    fs["sales_qty"] = "missing"
+                flags = list(extra_a.get("flags") or [])
+                if "SSA_QTY_VALUE_VERTICAL_SHARED_SALES" not in flags:
+                    flags.append("SSA_QTY_VALUE_VERTICAL_SHARED_SALES")
+                extra_a["flags"] = flags
+                extra_a["row_status"] = "COLUMN_ASSIGNMENT_SUSPECTED"
+                logger.info(
+                    "SSA_QTY_VALUE_VERTICAL_SHARED_SALES cleared_sales product=%r "
+                    "neighbor=%r sales=%s",
+                    str(a.get("product_name") or "")[:50],
+                    str(b.get("product_name") or "")[:50],
+                    sa,
+                )
+        if b_hollow and bottom_band and (a_err is None or a_err > 0.51):
+            suspect = True
+            for it in (a, b):
+                ex = it.setdefault("extra", {})
+                if not isinstance(ex, dict):
+                    continue
+                flags = list(ex.get("flags") or [])
+                if "SSA_QTY_VALUE_VERTICAL_BOTTOM_GAP" not in flags:
+                    flags.append("SSA_QTY_VALUE_VERTICAL_BOTTOM_GAP")
+                ex["flags"] = flags
+                ex["row_status"] = "COLUMN_ASSIGNMENT_SUSPECTED"
+            logger.info(
+                "SSA_QTY_VALUE_VERTICAL_BOTTOM_GAP prev=%r next=%r",
+                str(a.get("product_name") or "")[:50],
+                str(b.get("product_name") or "")[:50],
+            )
+        if suspect:
+            flagged += 1
+    if flagged:
+        extra_t = result.setdefault("totals", {}).setdefault("extra", {})
+        if isinstance(extra_t, dict):
+            extra_t["ssa_qty_value_vertical_flags"] = flagged
+    return flagged
+
+
+def _flag_ssa_qty_value_footer_line_mismatch(result: Dict[str, Any]) -> None:
+    """Compare line sums to printed footer; never overwrite printed totals."""
+    if not isinstance(result, dict):
+        return
+    items = [it for it in (result.get("line_items") or []) if isinstance(it, dict)]
+    if not items:
+        return
+    totals = result.setdefault("totals", {})
+    if not isinstance(totals, dict):
+        return
+    extra = totals.setdefault("extra", {})
+    if not isinstance(extra, dict):
+        return
+
+    def _sum_qty(key: str) -> float:
+        s = 0.0
+        for it in items:
+            try:
+                s += float(it.get(key) or 0)
+            except (TypeError, ValueError):
+                continue
+        return s
+
+    def _sum_money(key: str, extra_key: Optional[str] = None) -> float:
+        s = 0.0
+        for it in items:
+            ex = it.get("extra") if isinstance(it.get("extra"), dict) else {}
+            raw = it.get(key)
+            if raw in (None, "") and extra_key:
+                raw = ex.get(extra_key)
+            try:
+                s += float(raw or 0)
+            except (TypeError, ValueError):
+                continue
+        return s
+
+    line = {
+        "opening_qty": _sum_qty("opening_qty"),
+        "receipts_qty": _sum_qty("receipts_qty"),
+        "sales_qty": _sum_qty("sales_qty"),
+        "closing_qty": _sum_qty("closing_qty"),
+        "opening_value": _sum_money("opening_value", "opening_value"),
+        "receipts_value": _sum_money("receipts_value", "receipts_value"),
+        "sales_value": _sum_money("sales_value"),
+        "closing_value": _sum_money("closing_value"),
+    }
+    printed = {
+        "opening_qty": extra.get("opening_qty"),
+        "receipts_qty": extra.get("receipts_qty"),
+        "sales_qty": extra.get("sales_qty"),
+        "closing_qty": extra.get("closing_qty"),
+        "opening_value": extra.get("opening_value"),
+        "receipts_value": extra.get("receipts_value"),
+        "sales_value": totals.get("sales_value"),
+        "closing_value": totals.get("closing_value"),
+    }
+    mismatches: List[str] = []
+    for key, line_v in line.items():
+        p = printed.get(key)
+        if p in (None, ""):
+            continue
+        try:
+            pv = float(p)
+        except (TypeError, ValueError):
+            continue
+        tol = 1.0 if key.endswith("_qty") else 1.0
+        if abs(pv - line_v) > tol:
+            mismatches.append(f"{key}: printed={pv} line_sum={round(line_v, 2)}")
+    extra["line_item_field_sums"] = {k: round(v, 2) for k, v in line.items()}
+    if mismatches:
+        extra["ssa_qty_value_footer_line_mismatch"] = mismatches
+        extra["footer_line_reconcile"] = "mismatch"
+        logger.info(
+            "SSA_QTY_VALUE_FOOTER_LINE_MISMATCH count=%s detail=%s",
+            len(mismatches),
+            mismatches[:8],
+        )
+    else:
+        # Only mark ok when at least one printed footer field was present.
+        if any(v not in (None, "") for v in printed.values()):
+            extra["footer_line_reconcile"] = "ok"
+
+
 def _repair_ssa_analysis_result_from_physical_cells(
     result: Dict[str, Any], ocr_text: str = ""
 ) -> None:
@@ -30476,7 +30893,13 @@ def _repair_ssa_analysis_result_from_physical_cells(
     ):
         logger.info("SSA_PHYSICAL_REMAP_SKIP reason=group_wise_sales_headers")
         return
+    qty_value_dump = sum(
+        1
+        for it in items[:12]
+        if isinstance(it, dict) and _item_looks_like_ssa_qty_value_dump(it)
+    ) >= max(2, min(4, len([it for it in items[:12] if isinstance(it, dict)]) // 3))
     fixed = 0
+    qv_fixed = 0
     if _ssa_analysis_physical_remap_enabled():
         fp_owner: Dict[Tuple[Any, ...], str] = {}
         for item in result.get("line_items") or []:
@@ -30494,14 +30917,31 @@ def _repair_ssa_analysis_result_from_physical_cells(
                     )
                     continue
                 fp_owner.setdefault(fp, key)
+            # Qty|VALUE DUMP: always use qty|value remap (never purchase qty body).
+            if qty_value_dump or _item_looks_like_ssa_qty_value_dump(item):
+                if _repair_ssa_qty_value_item_from_physical_cells(item):
+                    qv_fixed += 1
+                    fixed += 1
+                continue
             if _repair_ssa_analysis_item_from_physical_cells(item):
                 fixed += 1
         if fixed:
-            result.setdefault("totals", {}).setdefault("extra", {})[
-                "ssa_physical_remap_rows"
-            ] = fixed
-            logger.info("SSA_PHYSICAL_REMAP_SUMMARY rows_fixed=%s", fixed)
-    if ocr_text:
+            extra_t = result.setdefault("totals", {}).setdefault("extra", {})
+            extra_t["ssa_physical_remap_rows"] = fixed
+            if qv_fixed:
+                extra_t["ssa_qty_value_physical_remap_rows"] = qv_fixed
+            logger.info(
+                "SSA_PHYSICAL_REMAP_SUMMARY rows_fixed=%s qty_value_rows=%s "
+                "qty_value_dump=%s",
+                fixed,
+                qv_fixed,
+                qty_value_dump,
+            )
+    if qty_value_dump:
+        _flag_ssa_qty_value_vertical_integrity(result)
+        _flag_ssa_qty_value_footer_line_mismatch(result)
+    # Purchase-grid OCR overlay must not run on qty|value DUMP sheets.
+    if ocr_text and not qty_value_dump:
         _repair_ssa_analysis_items_from_ocr(result, ocr_text)
 
 
@@ -43038,9 +43478,9 @@ def _ssa_ori_select_qty_value_tail(
     """Return (9 Opening..DUMP tokens, how many trailing tokens they consumed).
 
     Native SSA: OPENING/RECEIPT/ISSUE/CLOSING each QTY+VALUE, then DUMP QTY.
-    Some sheets print an extra unlabeled column after DUMP. When last-9 starts
-    on a VALUE cell and last-10 pairs as qty/value, drop that extra. Never
-    invents a digit — only re-windows printed tokens.
+    Some sheets print extra columns after DUMP (month LMS bands SEP|AUG, or an
+    unlabeled days/M.EXP crumb). Drop 0..3 trailing tokens until the Opening..DUMP
+    qty|value pattern fits. Never invents a digit — only re-windows printed tokens.
     """
     if len(tokens) < 9:
         return None
@@ -43051,16 +43491,22 @@ def _ssa_ori_select_qty_value_tail(
         return tail9, 9
     if _ssa_ori_is_qty_value_dump_tail(tail9):
         return tail9, 9
-    if len(tokens) >= 10:
-        tail10 = [str(t) for t in tokens[-10:]]
-        if all(_SSA_ORI_TOKEN_RE.match(tok) for tok in tail10):
-            candidate = tail10[:9]
-            if _ssa_ori_is_qty_value_dump_tail(candidate):
-                logger.info(
-                    "STOCK_SSA_ORI_QTY_VALUE_TAIL dropped extra col token=%r",
-                    tail10[-1],
-                )
-                return candidate, 10
+    # DUMP QTY + SEP + AUG (or one unlabeled crumb) — try dropping 1..3 trailers.
+    max_drop = min(3, len(tokens) - 9)
+    for drop_extra in range(1, max_drop + 1):
+        end = len(tokens) - drop_extra
+        if end < 9:
+            break
+        candidate = [str(t) for t in tokens[end - 9 : end]]
+        if not all(_SSA_ORI_TOKEN_RE.match(tok) for tok in candidate):
+            continue
+        if _ssa_ori_is_qty_value_dump_tail(candidate):
+            logger.info(
+                "STOCK_SSA_ORI_QTY_VALUE_TAIL dropped trailing cols n=%s tokens=%r",
+                drop_extra,
+                [str(t) for t in tokens[end:]],
+            )
+            return candidate, 9 + drop_extra
     return tail9, 9
 
 
@@ -65112,6 +65558,9 @@ Rules:
 - DUMP QTY is extra.dump_qty, not closing_qty and not sales_qty.
 - DUMP often repeats CLOSING QTY. Read ISSUE and CLOSING from their own columns;
   do not swap them because DUMP matches CLOSING.
+- After DUMP QTY, SEP/AUG (or other month labels) are last-month history only —
+  never sales_qty / closing_qty. Do not shift ISSUE left because those exist.
+- Never put a VALUE (money with decimals) into any QTY field.
 - Period range like 01-10-2026 - 31-10-2026 → period_to day is 31, never 11.
 - Skip the HIMALAYA ZEAL banner row and the TOTAL footer row as products.
 - When several TOTAL / GRAND TOTAL bands print, use ONLY the last GRAND TOTAL
@@ -66183,6 +66632,394 @@ def _ssa_qty_value_result_usable(result: Optional[Dict[str, Any]]) -> bool:
     return False
 
 
+def _ssa_qty_value_geometry_enabled() -> bool:
+    """Header-x OCR for OPENING/RECEIPT/ISSUE/CLOSING × QTY|VALUE (+ DUMP/SEP/AUG).
+
+    Default ON. Phone photos of this grid park SEP/AUG LMS into sales_qty and
+    money into qty slots when Vision/token-order wins. Kill switch:
+    STOCK_SSA_QTY_VALUE_GEOMETRY=false.
+    """
+    return os.getenv("STOCK_SSA_QTY_VALUE_GEOMETRY", "true").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+
+
+def _ssa_qty_value_geom_is_qty_label(text: str) -> bool:
+    tok = re.sub(r"[^A-Za-z]", "", str(text or "")).upper()
+    return tok in {"QTY", "OTY", "QNY", "QNTY", "QUANTITY", "ARY"}
+
+
+def _ssa_qty_value_geom_is_value_label(text: str) -> bool:
+    tok = re.sub(r"[^A-Za-z]", "", str(text or "")).upper()
+    return tok in {"VALUE", "VAWUE", "VAUUE", "VALLUE", "VAL"}
+
+
+def _ssa_qty_value_geometry_header_centres(
+    words: Sequence[Dict[str, Any]],
+) -> Optional[List[Tuple[str, float]]]:
+    """Return up to 8 (field, x-centre) pairs from QTY|VALUE child headers.
+
+    Trailing DUMP QTY / SEP / AUG are ignored here — data under them must not
+    steal ISSUE/CLOSING. Prefers the densest QTY/VALUE y-band.
+    """
+    hits: List[Dict[str, Any]] = []
+    for w in words:
+        text = str(w.get("text") or "")
+        kind = None
+        if _ssa_qty_value_geom_is_qty_label(text):
+            kind = "qty"
+        elif _ssa_qty_value_geom_is_value_label(text):
+            kind = "value"
+        if not kind:
+            continue
+        hits.append(
+            {
+                "kind": kind,
+                "cx": float(w["cx"]),
+                "cy": float(w["cy"]),
+            }
+        )
+    if len(hits) < 6:
+        return None
+    cys = sorted(h["cy"] for h in hits)
+    med_cy = cys[len(cys) // 2]
+    band = [h for h in hits if abs(h["cy"] - med_cy) <= 55]
+    if len(band) < 6:
+        band = hits
+    band = sorted(band, key=lambda h: h["cx"])
+    # Pair left-to-right as QTY,VALUE (skip a lone DUMP QTY after 4 pairs).
+    fields = (
+        "opening_qty",
+        "opening_value",
+        "receipts_qty",
+        "receipts_value",
+        "sales_qty",
+        "sales_value",
+        "closing_qty",
+        "closing_value",
+    )
+    centres: List[Tuple[str, float]] = []
+    i = 0
+    while i < len(band) and len(centres) < 8:
+        expect_qty = len(centres) % 2 == 0
+        h = band[i]
+        if expect_qty and h["kind"] == "qty":
+            centres.append((fields[len(centres)], h["cx"]))
+            i += 1
+            continue
+        if (not expect_qty) and h["kind"] == "value":
+            centres.append((fields[len(centres)], h["cx"]))
+            i += 1
+            continue
+        # OCR dropped a label — skip one token and keep scanning.
+        i += 1
+    if len(centres) < 6:
+        return None
+    # Guard left-to-right order.
+    xs = [cx for _f, cx in centres]
+    if any(xs[j] >= xs[j + 1] - 3 for j in range(len(xs) - 1)):
+        return None
+    return centres
+
+
+def _ssa_qty_value_geometry_parse(
+    file_bytes: bytes, filename: str
+) -> Optional[Dict[str, Any]]:
+    """Assign OPENING..CLOSING qty|value by header x — never by token order.
+
+    Dashes stay 0 in their column. Money (paisa) never maps into a qty field;
+    whole counts prefer qty centres. DUMP/SEP/AUG right of CLOSING are ignored.
+    """
+    if not _ssa_qty_value_geometry_enabled():
+        return None
+    from PIL import Image, ImageEnhance, ImageOps
+
+    try:
+        pytesseract = _a2z_tesseract()
+        from services.stock_ocr_policy import stock_ocr_context
+    except Exception:
+        return None
+
+    try:
+        image = ImageOps.exif_transpose(Image.open(io.BytesIO(file_bytes))).convert(
+            "RGB"
+        )
+    except Exception:
+        return None
+    gray = ImageOps.autocontrast(image.convert("L"))
+    up = gray.resize(
+        (max(1, gray.width * 2), max(1, gray.height * 2)),
+        Image.Resampling.LANCZOS,
+    )
+    up = ImageEnhance.Sharpness(up).enhance(2.0)
+    try:
+        with stock_ocr_context(region="page_ssa_qv_geom", page="1", scope="page"):
+            data = pytesseract.image_to_data(
+                up, config="--psm 6", output_type=pytesseract.Output.DICT
+            )
+    except Exception as exc:
+        logger.info(
+            "SSA_QV_GEOM file=%s status=ocr_failed error=%s",
+            filename,
+            type(exc).__name__,
+        )
+        return None
+
+    words: List[Dict[str, Any]] = []
+    for i, raw in enumerate(data.get("text") or []):
+        text = str(raw or "").strip()
+        if not text:
+            continue
+        try:
+            conf = float(data["conf"][i])
+        except Exception:
+            conf = -1.0
+        if conf < 0:
+            continue
+        left = float(data["left"][i])
+        top = float(data["top"][i])
+        width = float(data["width"][i])
+        words.append(
+            {
+                "text": text,
+                "left": left,
+                "top": top,
+                "cx": left + width / 2.0,
+                "cy": top + float(data["height"][i]) / 2.0,
+            }
+        )
+    if len(words) < 30:
+        return None
+
+    header_cols = _ssa_qty_value_geometry_header_centres(words)
+    if not header_cols or len(header_cols) < 6:
+        logger.info(
+            "SSA_QV_GEOM file=%s status=no_header_centres",
+            filename,
+        )
+        return None
+
+    centres = [cx for _f, cx in header_cols]
+    fields = [f for f, _cx in header_cols]
+    name_right = min(centres) - 35.0
+    # Anything right of closing_value centre + half gap is DUMP/SEP/AUG — ignore.
+    rightmost = max(centres)
+    if len(centres) >= 2:
+        avg_gap = (centres[-1] - centres[0]) / max(1, len(centres) - 1)
+    else:
+        avg_gap = 40.0
+    dump_left = rightmost + max(18.0, avg_gap * 0.45)
+
+    words_sorted = sorted(words, key=lambda w: (w["cy"], w["left"]))
+    rows: List[List[Dict[str, Any]]] = []
+    for w in words_sorted:
+        if not rows or abs(w["cy"] - rows[-1][0]["cy"]) > 26:
+            rows.append([w])
+        else:
+            rows[-1].append(w)
+
+    empty_like = frozenset(
+        {"-", "=", "~", "_", ".", "—", "–", "==", "ae", "ee", "se", "ss"}
+    )
+    items: List[Dict[str, Any]] = []
+    total_nums: Optional[List[str]] = None
+    for row in rows:
+        name_parts = [
+            w["text"]
+            for w in sorted(row, key=lambda x: x["left"])
+            if w["cx"] < name_right and re.search(r"[A-Za-z]", w["text"])
+        ]
+        name_blob = _clean_name(" ".join(name_parts))
+        row_blob = " ".join(w["text"] for w in row)
+        if re.match(r"^(?:GRAND\s+)?TOTAL\b", name_blob, re.I) or re.search(
+            r"(?i)\bTOTAL\b", row_blob
+        ) and not re.search(r"[A-Za-z]{4}", name_blob.replace("TOTAL", "")):
+            nums = []
+            for w in sorted(row, key=lambda x: x["left"]):
+                if w["cx"] < name_right:
+                    continue
+                if w["cx"] >= dump_left:
+                    continue
+                tok = w["text"].strip().replace(",", "")
+                if _SSA_ORI_TOKEN_RE.match(tok):
+                    nums.append(tok)
+            if len(nums) >= 8:
+                total_nums = nums[:8]
+            continue
+        if len(name_blob) < 4:
+            continue
+        if re.search(
+            r"^(ITEM|OPENING|STOCK|TOTAL|PHONE|GSTIN|PAGE|DESCRIPTION|"
+            r"ANALYSIS|QTY|VALUE|RECEIPT|ISSUE|CLOSING|DUMP|SEP|AUG)\b",
+            name_blob,
+            re.I,
+        ):
+            continue
+        if re.search(r"\bOPENING\b|\bRECEIPT\b|\bCLOSING\b|\bISSUE\b", name_blob, re.I):
+            continue
+        if _is_statement_division_banner(name_blob):
+            continue
+
+        slot: Dict[str, Optional[float]] = {f: None for f in fields}
+        for w in row:
+            if w["cx"] < name_right or w["cx"] >= dump_left:
+                continue
+            tok = w["text"].strip().replace(",", "")
+            if tok.lower() in empty_like:
+                nearest = min(range(len(centres)), key=lambda i: abs(w["cx"] - centres[i]))
+                field = fields[nearest]
+                if slot[field] is None and field.endswith("_qty"):
+                    slot[field] = 0.0
+                continue
+            if not re.fullmatch(r"-?\d+(?:\.\d+)?", tok):
+                continue
+            val = _to_float(tok)
+            is_money = abs(val - int(val)) > 0.001 if abs(val) >= 0.01 else (
+                "." in tok and not re.fullmatch(r"-?\d+\.0+", tok)
+            )
+            # Prefer value centres for money, qty centres for whole counts.
+            if is_money or ("." in tok and not re.fullmatch(r"-?\d+\.0+", tok)):
+                candidates = [
+                    i for i, f in enumerate(fields) if f.endswith("_value")
+                ]
+            else:
+                candidates = [
+                    i for i, f in enumerate(fields) if f.endswith("_qty")
+                ]
+            if not candidates:
+                candidates = list(range(len(centres)))
+            nearest = min(candidates, key=lambda i: abs(w["cx"] - centres[i]))
+            # Soft fallback: if far from preferred, use absolute nearest.
+            if abs(w["cx"] - centres[nearest]) > avg_gap * 0.85:
+                nearest = min(
+                    range(len(centres)), key=lambda i: abs(w["cx"] - centres[i])
+                )
+                # Still refuse money into a qty slot.
+                if fields[nearest].endswith("_qty") and (
+                    is_money or ("." in tok and not re.fullmatch(r"-?\d+\.0+", tok))
+                ):
+                    val_idxs = [
+                        i for i, f in enumerate(fields) if f.endswith("_value")
+                    ]
+                    if val_idxs:
+                        nearest = min(
+                            val_idxs, key=lambda i: abs(w["cx"] - centres[i])
+                        )
+            slot[fields[nearest]] = val
+
+        if all(v is None for v in slot.values()):
+            continue
+        if not re.search(r"[A-Za-z]{3}", name_blob):
+            continue
+        name, pack = _ssa_ori_split_pack(name_blob)
+        if not name or _ssa_skip_product(name):
+            continue
+        item = empty_line_item()
+        item["product_name"] = name
+        item["packing"] = pack or ("Pcs" if re.search(r"(?i)\bpcs\b", row_blob) else None)
+        item["opening_qty"] = float(slot.get("opening_qty") or 0.0)
+        item["receipts_qty"] = float(slot.get("receipts_qty") or 0.0)
+        item["sales_qty"] = float(slot.get("sales_qty") or 0.0)
+        item["closing_qty"] = float(slot.get("closing_qty") or 0.0)
+        item["sales_value"] = float(slot.get("sales_value") or 0.0)
+        item["closing_value"] = float(slot.get("closing_value") or 0.0)
+        extra = item.setdefault("extra", {})
+        if isinstance(extra, dict):
+            extra["opening_value"] = float(slot.get("opening_value") or 0.0)
+            extra["receipts_value"] = float(slot.get("receipts_value") or 0.0)
+            extra["purchase_value"] = extra["receipts_value"]
+            extra["layout"] = "ssa_qty_value_geometry"
+            fs = extra.setdefault("field_source", {})
+            if isinstance(fs, dict):
+                for f in fields:
+                    fs[f] = "printed" if slot.get(f) is not None else "missing"
+        items.append(item)
+
+    if len(items) < 5:
+        logger.info(
+            "SSA_QV_GEOM file=%s status=too_few items=%s cols=%s",
+            filename,
+            len(items),
+            fields,
+        )
+        return None
+
+    # Light repairs only — skip RECEIPT_AS_OPENING (destroys static open=close rows).
+    for item in items:
+        if isinstance(item, dict):
+            _ssa_dump_repair_money_parked_in_qty(item)
+    items = _ssa_dump_repair_opening_values(items)
+
+    result = empty_result(filename, "image")
+    result["report_title"] = "STOCK & SALES ANALYSIS"
+    result["line_items"] = items
+    if not _ssa_qty_value_result_usable(result):
+        logger.info(
+            "SSA_QV_GEOM file=%s status=unusable items=%s",
+            filename,
+            len(result.get("line_items") or []),
+        )
+        return None
+    # Reject weak phone-OCR geometry so Vision can still win (need high recon).
+    recon_total = 0
+    recon_ok = 0
+    for it in items:
+        op = _to_float(it.get("opening_qty"))
+        rec = _to_float(it.get("receipts_qty"))
+        sl = _to_float(it.get("sales_qty"))
+        cl = _to_float(it.get("closing_qty"))
+        if abs(op) + abs(rec) + abs(sl) + abs(cl) < 0.01:
+            continue
+        recon_total += 1
+        if abs((op + rec - sl) - cl) < 2.0:
+            recon_ok += 1
+    money_rows = _ssa_dump_money_in_qty_row_count(result)
+    if (
+        len(items) < 15
+        or money_rows > 0
+        or recon_total < 10
+        or (recon_ok / float(recon_total)) < 0.75
+    ):
+        logger.info(
+            "SSA_QV_GEOM file=%s status=weak_reject items=%s recon=%s/%s "
+            "money_in_qty=%s",
+            filename,
+            len(items),
+            recon_ok,
+            recon_total,
+            money_rows,
+        )
+        return None
+    extra = result["totals"]["extra"]
+    extra["extraction_method"] = "ssa_qty_value_geometry"
+    extra["layout"] = "ssa_opening_receipt_issue_value"
+    extra["rows_detected"] = len(result.get("line_items") or [])
+    extra["fallback_used"] = False
+    if total_nums and len(total_nums) >= 8:
+        extra["opening_qty"] = _ssa_ori_number(total_nums[0])
+        extra["opening_value"] = _ssa_ori_number(total_nums[1])
+        extra["receipts_qty"] = _ssa_ori_number(total_nums[2])
+        extra["receipts_value"] = _ssa_ori_number(total_nums[3])
+        extra["sales_qty"] = _ssa_ori_number(total_nums[4])
+        result["totals"]["sales_value"] = _ssa_ori_number(total_nums[5])
+        extra["closing_qty"] = _ssa_ori_number(total_nums[6])
+        result["totals"]["closing_value"] = _ssa_ori_number(total_nums[7])
+        extra["total_row_source"] = "ssa_qv_geometry_total"
+    logger.info(
+        "SSA_QV_GEOM file=%s items=%s cols=%s total=%s recon=%s/%s",
+        filename,
+        len(result.get("line_items") or []),
+        fields,
+        bool(total_nums),
+        recon_ok,
+        recon_total,
+    )
+    return result
+
+
 def _extract_ssa_opening_receipt_issue_dump_image(
     file_bytes: bytes,
     filename: str,
@@ -66401,6 +67238,25 @@ def _extract_ssa_opening_receipt_issue_dump_image(
 
     import os
 
+    # Prefer header-x OCR before Gemini: recovers SEP/AUG LMS misfiles and
+    # money-in-qty shifts without burning the vision budget.
+    geom = _ssa_qty_value_geometry_parse(vision_bytes, filename)
+    if geom and geom.get("line_items"):
+        if landscape_applied:
+            extra_g = geom.setdefault("totals", {}).setdefault("extra", {})
+            if isinstance(extra_g, dict):
+                extra_g["landscape_normalized"] = True
+        if cropped:
+            extra_g = geom.setdefault("totals", {}).setdefault("extra", {})
+            if isinstance(extra_g, dict):
+                extra_g["table_crop_applied"] = True
+        logger.info(
+            "SSA_DUMP_GEOMETRY_HIT file=%s rows=%s",
+            filename,
+            len(geom.get("line_items") or []),
+        )
+        return geom
+
     from services.sales_extraction_runtime import sales_generate_content_via_vertex as generate_content_via_vertex
 
     prompt = _SSA_QTY_VALUE_VISION_PROMPT + """
@@ -66415,8 +67271,10 @@ the printed CLOSING VALUE on that same row.
 A printed dash is 0. Do not shift later columns left to fill a dash.
 Keep each product's numbers on that same row.
 Never assign a number to a different column than the one it is printed under.
+Never put VALUE money into a QTY field.
 Always emit packing when printed (30GM, 1X60). Packing is never a quantity.
-Read EVERY product row on this page before the TOTAL / Continued footer.
+Read EVERY product row on this page before the TOTAL / Continued footer
+(including the last SKU above TOTAL).
 CLOSING QTY and CLOSING VALUE are the rightmost stock columns — never leave
 them 0 when the printed Closing cell is non-zero (e.g. ARJUNA Opening 26 /
 Issue 0 / Closing 26).
@@ -66427,7 +67285,9 @@ totals when the footer is absent or unreadable.
 Keep each product on its own row. Do not move one product's CLOSING onto the
 next product. Negative OPENING is allowed when printed (e.g. -3 / -610.98).
 DUMP QTY often repeats CLOSING QTY — still copy ISSUE and CLOSING from their
-own columns; never swap them. Period day 31 in 01-10-2026 - 31-10-2026 is 31,
+own columns; never swap them. After DUMP QTY, month bands SEP/AUG (or other
+calendar months) are last-month history — map to extra.lms / ignore, NEVER
+sales_qty or closing_qty. Period day 31 in 01-10-2026 - 31-10-2026 is 31,
 never 11.
 Continuation / page-2 grids: never slide one product's OPENING/RECEIVE/ISSUE/
 CLOSING block onto the next product name. An all-zero printed row stays all
