@@ -68,6 +68,7 @@ FIELD_ALIASES: Dict[str, Tuple[str, ...]] = {
     ),
     "free_in": (
         "free_in_qty",
+        "purchase_free_qty",
         "free_receipt_qty",
         "scheme_in_qty",
     ),
@@ -79,9 +80,13 @@ FIELD_ALIASES: Dict[str, Tuple[str, ...]] = {
         "issue",
     ),
     "free_out": (
-        # Set only when Br.Trf. participates in identity (see sync_br_trf_*).
-        "other_outward_qty",
+        # Sale Free / SAMPLE before generic other_outward so signed Others
+        # parked only on others_qty is not misread as free_out.
+        "sale_free_qty",
+        "sales_free_qty",
         "free_out_qty",
+        # Set when Br.Trf. participates in identity (see sync_br_trf_*).
+        "other_outward_qty",
         "sales_scheme_qty",
         "sales_scheme",
         "scheme_qty",

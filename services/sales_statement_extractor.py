@@ -2684,6 +2684,20 @@ def _is_marg_os_pur_sret_recv_sale_text(text: str) -> bool:
     return False
 
 
+def _blocks_ssa_oric_for_sale_and_stock_analysis_grid(text: str) -> bool:
+    """SALE AND STOCK ANALYSIS Item|Pack|Purchase Free… must not use ORIC."""
+    try:
+        from services.sale_and_stock_analysis_grid import (
+            blocks_ssa_oric_qty_only_reader,
+        )
+
+        return bool(blocks_ssa_oric_qty_only_reader(text or ""))
+    except Exception:
+        return bool(
+            re.search(r"SALE\s+(?:AND|&)\s+STOCK\s+ANALYSIS", text or "", re.I)
+        )
+
+
 def _is_ssa_oric_qty_only_text(text: str) -> bool:
     """Qty-only STOCK & SALES ANALYSIS: OPENING/RECEIPT/ISSUE/CLOSING, no VALUE/M.EXP.
 
@@ -2695,6 +2709,9 @@ def _is_ssa_oric_qty_only_text(text: str) -> bool:
         return False
     # Marg Opening|Purchase|SaleReturn|…|TOTAL QTY/VALUE is a different family.
     if _is_marg_os_pur_sret_recv_sale_text(text):
+        return False
+    # Phone Excel SALE AND STOCK ANALYSIS (Purchase Free / Others) is not ORIC.
+    if _blocks_ssa_oric_for_sale_and_stock_analysis_grid(text):
         return False
     if not re.search(r"STOCK\s*&\s*SALES\s+ANALYSIS", text, re.I):
         return False
@@ -2720,6 +2737,8 @@ def _is_ssa_oric_qty_only_text_fuzzy(text: str) -> bool:
     # "Total Received" / "Purchase" / dual TOTAL QTY+VALUE look like ORIC to
     # fuzzy OPENING/RECEIPT/ISSUE/CLOSING hits — reject before that matching.
     if _is_marg_os_pur_sret_recv_sale_text(text):
+        return False
+    if _blocks_ssa_oric_for_sale_and_stock_analysis_grid(text):
         return False
     if re.search(r"\bM\.?\s*EXP\b|\bDUMP\b|\bRATE\b", text, re.I):
         return False
@@ -4894,6 +4913,13 @@ def _extract_ssa_oric_qty_only_photo(
         return None
     hint = (ocr_hint or "").strip()
     source_fmt = (ext or ".jpg").lstrip(".") or "jpg"
+    if hint and _blocks_ssa_oric_for_sale_and_stock_analysis_grid(hint):
+        logger.info(
+            "SSA_ORIC_QTY_ONLY file=%s status=skip "
+            "reason=sale_and_stock_analysis_grid",
+            filename,
+        )
+        return None
     if hint and not (
         _is_ssa_oric_qty_only_text(hint) or _is_ssa_oric_qty_only_text_fuzzy(hint)
     ):
@@ -4956,6 +4982,13 @@ def _extract_ssa_oric_qty_only_photo(
                 type(exc).__name__,
             )
             text = ""
+        if text and _blocks_ssa_oric_for_sale_and_stock_analysis_grid(text):
+            logger.info(
+                "SSA_ORIC_QTY_ONLY file=%s status=skip "
+                "reason=sale_and_stock_analysis_grid_ocr",
+                filename,
+            )
+            return None
         chrome_ok = _is_ssa_oric_qty_only_text(text) or _is_ssa_oric_qty_only_text_fuzzy(
             text
         )
@@ -30107,8 +30140,40 @@ def _ssa_fix_spurious_zero_total_shift(
     return fixed, True
 
 
+def _headers_look_like_opening_stk_pur_free(hdrs: Any) -> bool:
+    """MR Report / Stock and Sales: OPENING STK|…|PUR FREE|SALE FREE|CLOSING.
+
+    Must never enter SSA qty|value DUMP physical remap — that path left-compacts
+    blank PUR FREE / SALE FREE cells and parks ABANA sale digits on AACTARIL.
+    Compact crops may omit FREE labels but keep Opening Value + Closing Value.
+    """
+    if not isinstance(hdrs, (list, tuple)) or not hdrs:
+        return False
+    blob = " ".join(str(h or "") for h in hdrs).lower()
+    has_open = bool(
+        re.search(r"opening\s*stk|opening\s*stock|opening\s*value|opening\s*qty", blob)
+    )
+    has_free = bool(
+        re.search(r"pur\s*free|purchase\s*free|sale\s*free|sales\s*free", blob)
+    )
+    has_close = bool(re.search(r"closing\s*stock|closing\s*value|closing\s*qty", blob))
+    has_pur_rate = bool(re.search(r"pur\s*rate|purchase\s*rate", blob))
+    if has_open and has_free and has_close:
+        return True
+    return bool(has_open and has_close and (has_pur_rate or "opening value" in blob))
+
+
+def _item_looks_like_opening_stk_pur_free(item: Dict[str, Any]) -> bool:
+    if not isinstance(item, dict):
+        return False
+    extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+    if not isinstance(extra, dict):
+        return False
+    return _headers_look_like_opening_stk_pur_free(extra.get("vision_column_headers"))
+
+
 def _item_looks_like_ssa_qty_value_dump(item: Dict[str, Any]) -> bool:
-    """True for OPENING/RECEIPT/ISSUE/CLOSING × QTY|VALUE (+ DUMP/SEP/AUG).
+    """True for OPENING/RECEIPT/ISSUE/CLOSING × QTY|VALUE (+ DUMP/SEP/AUG/AVG).
 
     Distinct from qty-only PURCHASES/TOTAL STOCK SSA grids. Purchase-grid
     physical remap must not run here — it parks VALUE money into qty fields.
@@ -30119,6 +30184,8 @@ def _item_looks_like_ssa_qty_value_dump(item: Dict[str, Any]) -> bool:
     if not isinstance(extra, dict):
         return False
     hdrs = extra.get("vision_column_headers") or []
+    if _headers_look_like_opening_stk_pur_free(hdrs):
+        return False
     blob = " ".join(str(h or "") for h in hdrs).upper()
     if re.search(r"\bVALUE\b", blob) and re.search(
         r"OPEN(?:ING)?|RECEIPT|ISSUE|CLOSING", blob
@@ -30126,7 +30193,7 @@ def _item_looks_like_ssa_qty_value_dump(item: Dict[str, Any]) -> bool:
         return True
     if re.search(r"\bDUMP\b", blob) and re.search(r"\bQTY\b|\bVALUE\b", blob):
         return True
-    if re.search(r"\b(?:SEP|AUG|OCT|NOV|DEC|LMS)\b", blob) and re.search(
+    if re.search(r"\b(?:SEP|AUG|AVG|OCT|NOV|DEC|LMS)\b", blob) and re.search(
         r"\b(?:QTY|VALUE|DUMP|OPEN|ISSUE)\b", blob
     ):
         return True
@@ -30271,18 +30338,45 @@ def _repair_ssa_qty_value_item_from_physical_cells(item: Dict[str, Any]) -> bool
         cur_rv = float(extra.get("receipts_value") or item.get("receipts_value") or 0)
         cur_sv = float(item.get("sales_value") or 0)
         cur_cv = float(item.get("closing_value") or 0)
+        cur_dump = float(extra.get("dump_qty") or 0)
     except (TypeError, ValueError):
-        cur_ov = cur_rv = cur_sv = cur_cv = 0.0
+        cur_ov = cur_rv = cur_sv = cur_cv = cur_dump = 0.0
     need_money_restore = (
         abs(cur_ov - new_ov) > 0.05
         or abs(cur_rv - new_rv) > 0.05
         or abs(cur_sv - new_sv) > 0.05
         or abs(cur_cv - new_cv) > 0.05
     )
+    dump_mismatch = abs(cur_dump - new_dump) > 0.01
+    # DUMP parked in CLOSING while physical window still has a distinct CLOSING.
+    dump_as_cq = (
+        (
+            _ssa_dump_item_has_trailing_lms_or_dump_headers(item)
+            or _item_looks_like_ssa_qty_value_dump(item)
+        )
+        and abs(cq - cur_dump) <= 0.51
+        and abs(cur_dump) >= 0.01
+        and abs(new_cq - new_dump) > 0.51
+    )
     # Skip only when qty already correct, identity ok, and money already matches.
-    if same_qty and identity_ok and not money_in_qty and not hollow and not need_money_restore:
+    if (
+        same_qty
+        and identity_ok
+        and not money_in_qty
+        and not hollow
+        and not need_money_restore
+        and not dump_mismatch
+        and not dump_as_cq
+    ):
         return False
-    if identity_ok and not money_in_qty and not hollow and not need_money_restore:
+    if (
+        identity_ok
+        and not money_in_qty
+        and not hollow
+        and not need_money_restore
+        and not dump_mismatch
+        and not dump_as_cq
+    ):
         return False
 
     logger.info(
@@ -30946,6 +31040,13 @@ def _result_looks_like_ssa_analysis(result: Dict[str, Any]) -> bool:
         if isinstance(it, dict)
     ):
         return False
+    # MR Report OPENING STK|PUR FREE|SALE FREE — not SSA (blank free cells must stay).
+    if any(
+        _item_looks_like_opening_stk_pur_free(it)
+        for it in items[:8]
+        if isinstance(it, dict)
+    ):
+        return False
     for item in items[:8]:
         if not isinstance(item, dict):
             continue
@@ -30956,6 +31057,8 @@ def _result_looks_like_ssa_analysis(result: Dict[str, Any]) -> bool:
                 return False
             # Portal Opening_bal Year|Month|Div — not TOTAL STOCK SSA.
             if _headers_look_like_zl_opening_bal_year_month(hdrs):
+                return False
+            if _headers_look_like_opening_stk_pur_free(hdrs):
                 return False
             joined = " ".join(str(h) for h in hdrs).upper()
             if re.search(
@@ -31163,6 +31266,13 @@ def _repair_ssa_analysis_result_from_physical_cells(
         if isinstance(it, dict)
     ):
         logger.info("SSA_PHYSICAL_REMAP_SKIP reason=group_wise_sales_headers")
+        return
+    if any(
+        _item_looks_like_opening_stk_pur_free(it)
+        for it in items[:8]
+        if isinstance(it, dict)
+    ):
+        logger.info("SSA_PHYSICAL_REMAP_SKIP reason=opening_stk_pur_free_grid")
         return
     qty_value_dump = sum(
         1
@@ -44166,9 +44276,10 @@ def _ssa_ori_select_qty_value_tail(
     """Return (9 Opening..DUMP tokens, how many trailing tokens they consumed).
 
     Native SSA: OPENING/RECEIPT/ISSUE/CLOSING each QTY+VALUE, then DUMP QTY.
-    Some sheets print extra columns after DUMP (month LMS bands SEP|AUG, or an
-    unlabeled days/M.EXP crumb). Drop 0..3 trailing tokens until the Opening..DUMP
-    qty|value pattern fits. Never invents a digit — only re-windows printed tokens.
+    Some sheets print extra columns after DUMP (month LMS bands SEP|AUG|AVG, or an
+    unlabeled days/M.EXP crumb). Prefer the Opening..DUMP window whose identity
+    balances and that keeps DUMP out of CLOSING when trailers exist. Never invents
+    a digit — only re-windows printed tokens.
     """
     if len(tokens) < 9:
         return None
@@ -44177,24 +44288,53 @@ def _ssa_ori_select_qty_value_tail(
         return None
     if not _ssa_ori_qty_value_tail_enabled():
         return tail9, 9
-    if _ssa_ori_is_qty_value_dump_tail(tail9):
-        return tail9, 9
-    # DUMP QTY + SEP + AUG (or one unlabeled crumb) — try dropping 1..3 trailers.
+
     max_drop = min(3, len(tokens) - 9)
-    for drop_extra in range(1, max_drop + 1):
+    scored: List[Tuple[float, int, List[str], int]] = []
+    for drop_extra in range(0, max_drop + 1):
         end = len(tokens) - drop_extra
         if end < 9:
             break
         candidate = [str(t) for t in tokens[end - 9 : end]]
         if not all(_SSA_ORI_TOKEN_RE.match(tok) for tok in candidate):
             continue
-        if _ssa_ori_is_qty_value_dump_tail(candidate):
+        if not _ssa_ori_is_qty_value_dump_tail(candidate):
+            continue
+        oq = _ssa_ori_number(candidate[0])
+        rq = _ssa_ori_number(candidate[2])
+        sq = _ssa_ori_number(candidate[4])
+        cq = _ssa_ori_number(candidate[6])
+        dump = _ssa_ori_number(candidate[8])
+        bal = abs((oq + rq - sq) - cq)
+        # When SEP/AUG/AVG (or extra crumbs) remain, do not accept a window that
+        # leaves those trailers unconsumed if a dropped window balances better.
+        # Penalize dump==closing only when trailers exist and another drop is
+        # available — DUMP must stay its own column, not replace CLOSING.
+        pen = 0.0
+        if drop_extra == 0 and len(tokens) >= 11:
+            pen += 50.0
+        if (
+            drop_extra == 0
+            and len(tokens) >= 10
+            and abs(dump - cq) <= 0.51
+            and bal > 0.51
+        ):
+            # Likely CLOSING was skipped and DUMP slid into cq.
+            pen += 80.0
+        scored.append((bal + pen, drop_extra, candidate, 9 + drop_extra))
+
+    if scored:
+        scored.sort(key=lambda row: (row[0], row[1]))
+        _bal_pen, drop_extra, candidate, consumed = scored[0]
+        if drop_extra:
             logger.info(
-                "STOCK_SSA_ORI_QTY_VALUE_TAIL dropped trailing cols n=%s tokens=%r",
+                "STOCK_SSA_ORI_QTY_VALUE_TAIL dropped trailing cols n=%s "
+                "tokens=%r score=%.2f",
                 drop_extra,
-                [str(t) for t in tokens[end:]],
+                [str(t) for t in tokens[len(tokens) - drop_extra :]],
+                _bal_pen,
             )
-            return candidate, 9 + drop_extra
+        return candidate, consumed
     return tail9, 9
 
 
@@ -66553,9 +66693,12 @@ Rules:
 - ISSUE QTY is sales_qty. ISSUE VALUE is sales_value.
 - DUMP QTY is extra.dump_qty, not closing_qty and not sales_qty.
 - DUMP often repeats CLOSING QTY. Read ISSUE and CLOSING from their own columns;
-  do not swap them because DUMP matches CLOSING.
-- After DUMP QTY, SEP/AUG (or other month labels) are last-month history only —
-  never sales_qty / closing_qty. Do not shift ISSUE left because those exist.
+  do not swap them because DUMP matches CLOSING. Never map DUMP into closing_qty.
+- After DUMP QTY, SEP/AUG/AVG (or other month labels) are last-month history only —
+  never sales_qty / closing_qty / dump_qty. Do not shift ISSUE or CLOSING left
+  because those trailers exist. Keep DUMP, SEP, and AVG out of stock math.
+- Assign every numeric cell by its column under the product row; never copy the
+  previous product's quantities onto the next product name.
 - Never put a VALUE (money with decimals) into any QTY field.
 - Period range like 01-10-2026 - 31-10-2026 → period_to day is 31, never 11.
 - Skip the HIMALAYA ZEAL banner row and the TOTAL footer row as products.
@@ -69299,15 +69442,35 @@ def _op_stk_result_should_defer_stock_and_sale_to_vt(
 
 
 def _ssa_dump_dump_as_closing_enabled() -> bool:
-    """STOCK_SSA_DUMP_DUMP_AS_CLOSING — DUMP QTY holds printed CLOSING QTY."""
+    """STOCK_SSA_DUMP_DUMP_AS_CLOSING — DUMP QTY holds printed CLOSING QTY.
+
+    Default OFF for HIM-ZEAL / DUMP+SEP|AVG sheets: DUMP is its own column and
+    must never replace CLOSING QTY. Enable only for layouts that omit CLOSING
+    and reprint it solely under DUMP.
+    """
     return os.getenv(
-        "STOCK_SSA_DUMP_DUMP_AS_CLOSING", "true"
+        "STOCK_SSA_DUMP_DUMP_AS_CLOSING", "false"
     ).strip().lower() in {
         "1",
         "true",
         "yes",
         "on",
     }
+
+
+def _ssa_dump_item_has_trailing_lms_or_dump_headers(item: Dict[str, Any]) -> bool:
+    """True when Vision headers include DUMP / SEP / AUG / AVG LMS trailers."""
+    if not isinstance(item, dict):
+        return False
+    extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+    hdrs = (extra or {}).get("vision_column_headers") or []
+    blob = " ".join(str(h or "") for h in hdrs).upper()
+    return bool(
+        re.search(r"\bDUMP\b", blob)
+        or re.search(
+            r"\b(?:SEP|SEPT|AUG|AVG|OCT|NOV|DEC|JAN|FEB|LMS)\b", blob
+        )
+    )
 
 
 def _ssa_dump_issue_closing_swap_enabled() -> bool:
@@ -70726,8 +70889,13 @@ def _ssa_dump_repair_dump_holds_closing(item: Dict[str, Any]) -> bool:
     into CLOSING. If opening+receipt-sales equals DUMP and not CLOSING, re-slot
     DUMP→closing_qty and clear the contaminated closing_value.
     Only when CLOSING looks contaminated (money, or next-row negative open).
+
+    Never runs when DUMP/SEP/AUG/AVG headers print — DUMP is its own column and
+    must not replace CLOSING QTY (HIM-ZEAL qty|value dumps).
     """
     if not _ssa_dump_dump_as_closing_enabled() or not isinstance(item, dict):
+        return False
+    if _ssa_dump_item_has_trailing_lms_or_dump_headers(item):
         return False
     extra = item.setdefault("extra", {})
     if not isinstance(extra, dict):
@@ -70786,10 +70954,15 @@ def _ssa_dump_repair_items(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         if item.get("receipts_value") is not None and extra.get("receipts_value") is None:
             extra["receipts_value"] = item.get("receipts_value")
         item["extra"] = extra
-        if _to_float(item.get("opening_qty")) == 0:
-            inferred = _ssa_dump_infer_opening_qty(item)
-            if inferred > 0:
-                item["opening_qty"] = inferred
+        # Qty|VALUE DUMP/SEP/AVG: never invent opening from identity math.
+        if not (
+            _item_looks_like_ssa_qty_value_dump(item)
+            or _ssa_dump_item_has_trailing_lms_or_dump_headers(item)
+        ):
+            if _to_float(item.get("opening_qty")) == 0:
+                inferred = _ssa_dump_infer_opening_qty(item)
+                if inferred > 0:
+                    item["opening_qty"] = inferred
         _ssa_dump_repair_dump_holds_closing(item)
         repaired.append(item)
     repaired = _ssa_dump_repair_issue_closing_swap(repaired)
@@ -70797,15 +70970,32 @@ def _ssa_dump_repair_items(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         if isinstance(item, dict):
             _ssa_dump_repair_money_parked_in_qty(item)
             _ssa_dump_repair_sales_qty_from_value(item)
-    # Row-association repairs BEFORE receipt-as-opening: a static block parked
-    # on the next product (open==close) must not be rewritten as a receipt.
-    repaired = _ssa_dump_move_opening_row_up(repaired)
-    # Hollow first so orphaned movement can use a still-empty trailing row
-    # (static-across-empty must not occupy that trailer beforehand).
-    repaired = _ssa_dump_pull_forward_hollow_absorb(repaired)
-    repaired = _ssa_dump_pull_orphaned_movement_after_hollow(repaired)
-    repaired = _ssa_dump_pull_static_then_movement_across_empties(repaired)
-    repaired = _ssa_dump_shift_sales_closing_cascade(repaired)
+    # Qty|VALUE + DUMP/SEP/AVG sheets: never pull numbers across product rows
+    # (LIV 52 TAB ↔ MANJISHTHA contamination). Keep per-row physical remap only.
+    _skip_cross_row = sum(
+        1
+        for it in repaired
+        if isinstance(it, dict)
+        and (
+            _item_looks_like_ssa_qty_value_dump(it)
+            or _ssa_dump_item_has_trailing_lms_or_dump_headers(it)
+        )
+    ) >= max(2, min(4, len(repaired) // 3 or 1))
+    if not _skip_cross_row:
+        # Row-association repairs BEFORE receipt-as-opening: a static block parked
+        # on the next product (open==close) must not be rewritten as a receipt.
+        repaired = _ssa_dump_move_opening_row_up(repaired)
+        # Hollow first so orphaned movement can use a still-empty trailing row
+        # (static-across-empty must not occupy that trailer beforehand).
+        repaired = _ssa_dump_pull_forward_hollow_absorb(repaired)
+        repaired = _ssa_dump_pull_orphaned_movement_after_hollow(repaired)
+        repaired = _ssa_dump_pull_static_then_movement_across_empties(repaired)
+        repaired = _ssa_dump_shift_sales_closing_cascade(repaired)
+    else:
+        logger.info(
+            "SSA_DUMP_SKIP_CROSS_ROW_ABSORB rows=%s reason=qty_value_dump_lms",
+            len(repaired),
+        )
     # Opening_bal|Primary|Closing sheets: never run RECEIPT_AS_OPENING (keeps
     # Opening_bal_qty / Primary_qty / Closing_bal_qty as source columns).
     _skip_receipt_as_open = sum(
@@ -70813,6 +71003,8 @@ def _ssa_dump_repair_items(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         for it in repaired
         if isinstance(it, dict) and _is_opening_bal_primary_closing_item(it)
     ) >= max(2, len([it for it in repaired if isinstance(it, dict)]) // 2)
+    if _skip_cross_row:
+        _skip_receipt_as_open = True
     for item in repaired:
         if not isinstance(item, dict):
             continue
@@ -87240,7 +87432,13 @@ def _maybe_early_vision_for_image(
     # Qty-only OPENING|RECEIPT|ISSUE|CLOSING ANALYSIS photos: OCR + ORIC parser
     # before qty/value Vision (that reader invents VALUE cols and shifts RECEIPT).
     oric_hint = "\n".join(t for t in (sample or "", header_hint or "") if t)
-    if (
+    if _blocks_ssa_oric_for_sale_and_stock_analysis_grid(oric_hint):
+        logger.info(
+            "[SalesStatement] file=%s SSA ORIC qty-only early skipped "
+            "reason=sale_and_stock_analysis_grid",
+            filename,
+        )
+    elif (
         _is_ssa_oric_qty_only_text(oric_hint)
         or _is_ssa_oric_qty_only_text_fuzzy(oric_hint)
         or (
@@ -90711,7 +90909,19 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
         # split). Phone peeks often miss OPENING|RECEIPT|ISSUE|CLOSING while
         # the ORIC up2+band reader still recovers the grid — also try on tall
         # stacked screenshots when peek chrome is weak.
-        _peek_blocks_oric = bool(
+        # SALE AND STOCK ANALYSIS (Purchase Free / Others) must go to VT grid,
+        # never tall-phone ORIC (that path mis-slots Sale* and invents Issue).
+        _peek_is_sale_stock_grid = _blocks_ssa_oric_for_sale_and_stock_analysis_grid(
+            _op_stk_peek or ""
+        )
+        if _peek_is_sale_stock_grid:
+            _defer_sale_and_stock_analysis_vt = True
+            logger.info(
+                "SALE_AND_STOCK_ANALYSIS_GRID layout=sale_and_stock_analysis_grid "
+                "stage=defer_vt_over_oric file=%s",
+                filename,
+            )
+        _peek_blocks_oric = _peek_is_sale_stock_grid or bool(
             re.search(
                 r"QTY\.?\s+VALUE|VALUE\s+QTY|\bDUMP\b|\bM\.?\s*EXP\b|\bRATE\b",
                 _op_stk_peek or "",

@@ -1818,25 +1818,39 @@ def apply_direct_stock_image_gemini(
     # (generic often invents VALUE columns / shifts RECEIPT).
     # Never prefer ORIC qty-only when Marg Opening|Purchase|SaleReturn|…
     # TOTAL QTY + TOTAL VALUE chrome is present — that path drops money.
+    # Also never prefer ORIC for SALE AND STOCK ANALYSIS phone Excel grids.
     _marg_dual_footer = False
+    _sale_stock_grid = False
     try:
         from services.sales_statement_extractor import (
             _is_marg_os_pur_sret_recv_sale_text,
+            _blocks_ssa_oric_for_sale_and_stock_analysis_grid,
         )
 
         _marg_dual_footer = _is_marg_os_pur_sret_recv_sale_text(peek_text or "")
+        _sale_stock_grid = _blocks_ssa_oric_for_sale_and_stock_analysis_grid(
+            peek_text or ""
+        )
     except Exception:
         _marg_dual_footer = False
+        _sale_stock_grid = False
     if _marg_dual_footer and method == "ssa_oric_qty_only_ocr":
         logger.info(
             "STOCK_IMAGE_GEMINI file=%s ssa_oric_qty_only preferred skipped "
             "reason=marg_os_pur_sret_dual_footer",
             filename,
         )
+    if _sale_stock_grid and method == "ssa_oric_qty_only_ocr":
+        logger.info(
+            "STOCK_IMAGE_GEMINI file=%s ssa_oric_qty_only preferred skipped "
+            "reason=sale_and_stock_analysis_grid",
+            filename,
+        )
     if (
         _enabled()
         and method == "ssa_oric_qty_only_ocr"
         and not _marg_dual_footer
+        and not _sale_stock_grid
         and (force_gemini or "oric_ocr_weak" in set(decision.get("reasons") or []))
     ):
         try:

@@ -794,6 +794,65 @@ def apply_printed_financial_validation(result: Dict[str, Any]) -> Dict[str, Any]
     )
     # Qty-only Op.Bal / Issue / Closing sheets have no money columns — never
     # treat Issue/Closing qty (or null money) as a passed financial validation.
+    # Phone SALE AND STOCK ANALYSIS: line cells are qty-only; Total/Grand Total
+    # are rupee footers. Never compare leftover line sales_value/closing_value
+    # zeros or parked Sale* qtys against those money footers.
+    if (
+        layout == "sale_and_stock_analysis_grid"
+        or bool(extra.get("sale_and_stock_analysis_grid"))
+    ) and (
+        bool(extra.get("footer_totals_are_value"))
+        or bool(extra.get("skip_footer_vs_line_qty_check"))
+        or bool(extra.get("qty_only") or extra.get("no_sales_value"))
+    ):
+        printed_sv = totals.get("sales_value")
+        printed_cv = totals.get("closing_value")
+        has_footer_money = printed_sv not in (None, "") or printed_cv not in (None, "")
+        extra["financial_validation"] = {
+            "kind": "printed_footer_vs_line_sums",
+            "printed_values_authoritative": True,
+            "value_identity_enforced": False,
+            "value_identity_applicable": False,
+            "line_sums": {
+                "opening_value": None,
+                "purchase_value": None,
+                "total_value": None,
+                "sales_value": None,
+                "closing_value": None,
+                "profit": None,
+            },
+            "printed_totals": {
+                "opening_value": extra.get("opening_value"),
+                "purchase_value": extra.get("purchase_value"),
+                "total_value": None,
+                "sales_value": None
+                if printed_sv in (None, "")
+                else round(_f(printed_sv), 2),
+                "closing_value": None
+                if printed_cv in (None, "")
+                else round(_f(printed_cv), 2),
+                "profit": None,
+            },
+            "mismatches": [],
+            "mismatch_count": 0,
+            "row_value_identity_break_count": 0,
+            # Footer money present + no line money columns → financially OK.
+            # Missing footer money on this layout stays invalid.
+            "is_valid": bool(has_footer_money),
+            "corrected_values": False,
+            "line_value_columns": False,
+            "unresolved_reason": None
+            if has_footer_money
+            else "qty_only_grid_missing_footer_money",
+        }
+        logger.info(
+            "STOCK_FINANCIAL_VALIDATION valid=%s unresolved=%s "
+            "method=sale_and_stock_analysis_grid",
+            bool(has_footer_money),
+            "none" if has_footer_money else "qty_only_grid_missing_footer_money",
+        )
+        return result
+
     _qty_only_unresolved = bool(extra.get("qty_only") or extra.get("no_sales_value")) and (
         str(extra.get("total_row_format") or "").startswith("opbal_")
         or str(extra.get("opbal_layout") or "")
@@ -1039,6 +1098,44 @@ def reconcile_row(item: Dict[str, Any]) -> Dict[str, Any]:
     purchase = _printed_or_zero(item, "receipts_qty", "purchase_qty")
     sales = _printed_or_zero(item, "sales_qty")
     closing = item.get("closing_qty")
+
+    # SALE AND STOCK ANALYSIS phone grid: unread Sale* must not validate as 0.
+    # Skip identity until Sale* is recovered from the source; do not invent it.
+    if (
+        str(extra.get("layout") or "") == "sale_and_stock_analysis_grid"
+        and fs.get("sales_qty") == "missing"
+        and item.get("sales_qty") in (None, "")
+        and (
+            item.get("opening_qty") not in (None, "")
+            or item.get("closing_qty") not in (None, "")
+        )
+    ):
+        closing_f = None if closing in (None, "") else _f(closing)
+        logger.info(
+            "STOCK_RECONCILIATION_SKIP reason=unread_sale_star_not_zero "
+            "product=%s opening_qty=%s closing_qty=%s",
+            str(item.get("product_name") or "")[:80],
+            item.get("opening_qty"),
+            closing_f,
+        )
+        return {
+            "expected_total_qty": None,
+            "expected_closing_qty": None,
+            "actual_closing_qty": closing_f,
+            "quantity_difference": None,
+            "total_ok": False,
+            "closing_ok": False,
+            "valid": False,
+            "skipped": "unread_sale_star_not_zero",
+            "opening_qty": item.get("opening_qty"),
+            "purchase_qty": item.get("purchase_qty"),
+            "sales_qty": None,
+            "extracted_closing_qty": closing_f,
+            "base_source": "unread_sale_star_not_zero",
+            "sales_return_in_total": False,
+            "base_qty": None,
+            "adjustments": {},
+        }
 
     # ORDER FORM Qty-only: closing identity does not apply.
     if _order_form_qty_only_row(item):

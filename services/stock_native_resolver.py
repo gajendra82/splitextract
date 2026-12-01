@@ -4975,6 +4975,34 @@ def _footer_financials_from_vision_total_rows(
     if sales is None and closing is None and opening is None:
         return out
 
+    # Reject last-SKU peel that copied a product opening_value into totals
+    # (e.g. TRIPHALA opening 11201.30 promoted to --Total-->> sales/opening).
+    flags = []
+    if isinstance(printed.get("extra"), dict):
+        flags = list(printed["extra"].get("flags") or [])
+    absorbed = "PACK_RATE_TOTAL_ABSORBED_PEEL" in flags or (
+        "PACK_RATE_TOTAL_ABSORBED_MERGE" in flags
+    )
+    sales_mirrors_open = (
+        opening is not None
+        and sales is not None
+        and abs(float(sales) - float(opening)) <= 0.05
+    )
+    no_movement_money = (closing is None or abs(float(closing or 0)) < 0.005) and (
+        inward is None or abs(float(inward)) < 0.005
+    )
+    if absorbed and opening is not None and no_movement_money and (
+        sales is None or sales_mirrors_open
+    ):
+        logger.info(
+            "STOCK_FOOTER_FINANCIALS reject_absorbed_product_opening "
+            "opening=%s sales=%s name=%r",
+            opening,
+            sales,
+            str(printed.get("product_name") or "")[:40],
+        )
+        return out
+
     out["opening_value"] = opening
     out["inward_value"] = inward
     out["receipts_value"] = inward
@@ -8200,6 +8228,15 @@ def _repair_missing_issue_from_printed_closing(item: Dict[str, Any]) -> bool:
     """
     if not isinstance(item, dict):
         return False
+    # SALE AND STOCK ANALYSIS grids print Sale* (and Sale Free/Return). Do not
+    # invent an Issue candidate from Opening+Receipt−Closing on that family.
+    _item_extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+    if str((_item_extra or {}).get("layout") or "") == "sale_and_stock_analysis_grid":
+        return False
+    if "SALE_AND_STOCK_ANALYSIS_GRID_RESLOT" in list(
+        (_item_extra or {}).get("flags") or []
+    ):
+        return False
     sq = _guard_as_float(item.get("sales_qty"))
     if sq is not None and abs(sq) > 0.001:
         return False
@@ -8271,6 +8308,11 @@ def repair_opbal_qty_only_fields(result: Dict[str, Any]) -> Dict[str, Any]:
     result = apply_universal_sales_qty_value_guard(result)
     totals = result.get("totals") if isinstance(result.get("totals"), dict) else {}
     extra = totals.get("extra") if isinstance(totals.get("extra"), dict) else {}
+    if (
+        str(extra.get("layout") or "") == "sale_and_stock_analysis_grid"
+        or extra.get("sale_and_stock_analysis_grid")
+    ):
+        return result
     qty_only = bool(extra.get("qty_only") or extra.get("no_sales_value"))
     if qty_only or result_looks_like_opbal_qty_only(result):
         for item in result.get("line_items") or []:
