@@ -8,6 +8,7 @@ from pathlib import Path
 from services.sales_statement_extractor import (
     _is_saleable_stock_report_text,
     _parse_saleable_stock_report,
+    _saleable_parse_qty_cell,
     _saleable_amt_pair_layout,
     _saleable_expand_metric_token,
     _saleable_image_ocr_usable,
@@ -804,6 +805,24 @@ class TestSaleableRad7B368Fixture(unittest.TestCase):
         self.assertEqual(self.extra.get("receipts_qty"), 5175.0)
         self.assertEqual(self.extra.get("sales_qty"), 298.0)
         self.assertEqual(self.extra.get("closing_qty"), 4894.0)
+
+
+class SaleableQtyCellTests(unittest.TestCase):
+    def test_colon_qf_is_the_printed_combined_qty(self):
+        value, status = _saleable_parse_qty_cell("37:0")
+        self.assertEqual(value, 37.0)
+        self.assertEqual(status, "printed")
+        value, status = _saleable_parse_qty_cell("37:5")
+        self.assertEqual(value, 42.0)
+        self.assertEqual(status, "printed")
+
+    def test_dash_is_printed_zero_and_replacement_char_is_unreadable(self):
+        value, status = _saleable_parse_qty_cell("---")
+        self.assertEqual(value, 0.0)
+        self.assertEqual(status, "printed")
+        value, status = _saleable_parse_qty_cell("\ufffd")
+        self.assertIsNone(value)
+        self.assertEqual(status, "uncertain")
 
 
 if __name__ == "__main__":
