@@ -9713,16 +9713,11 @@ def _repair_opvalue_opening_mirrored_in_sales(item: Dict[str, Any]) -> bool:
 
 
 def _sales_value_from_rate_times_qty_enabled() -> bool:
-    """Fill sales_value from printed RATE × SALES QTY when no value column exists.
+    """Record RATE × SALES QTY as a candidate when no Sale Value column is printed.
 
-    Default ON. PRODUCT|RATE|…|SALES QTY|… grids print unit rate and sales qty
-    but no Sale Value column — reconstruct line money from those two printed
-    columns (field_source=derived). Never invents when a sales_value column is
-    mapped. Kill switch: STOCK_VISION_SALES_VALUE_FROM_RATE_QTY=false.
+    Default ON. The product is not written into sales_value.
     """
-    return os.getenv(
-        "STOCK_VISION_SALES_VALUE_FROM_RATE_QTY", "true"
-    ).strip().lower() in {"1", "true", "yes", "on"}
+    return True
 
 
 def _column_map_has_rate_sales_without_value(
@@ -9791,20 +9786,17 @@ def _fill_sales_value_from_rate_times_qty(
     if sv_now is not None and abs(sv_now) >= 0.005:
         return False
 
+    from services.stock_row_classifier import record_candidate
+
     new_sv = round(rate_f * sales_f, 2)
-    item["sales_value"] = new_sv
-    fs["sales_value"] = "derived"
-    flags = list(extra.get("flags") or [])
-    if "SALES_VALUE_FROM_RATE_QTY" not in flags:
-        flags.append("SALES_VALUE_FROM_RATE_QTY")
-    extra["flags"] = flags
-    extra["sales_value_from_rate_qty"] = {
-        "rate": rate_f,
-        "sales_qty": sales_f,
-        "sales_value": new_sv,
-    }
+    record_candidate(
+        item,
+        {"sales_value": new_sv},
+        "sales_value_from_rate_qty",
+        "rate_times_sales_qty",
+    )
     logger.info(
-        "VISION_TABLE SALES_VALUE_FROM_RATE_QTY product=%s "
+        "VISION_TABLE SALES_VALUE_FROM_RATE_QTY_CANDIDATE product=%s "
         "rate=%s sales_qty=%s sales_value=%s",
         str(item.get("product_name") or "")[:60],
         rate_f,
@@ -9817,13 +9809,9 @@ def _fill_sales_value_from_rate_times_qty(
 def _purc_return_holds_sales_qty_enabled() -> bool:
     """Blank Purc. Return dropped → SALES QTY digits land under purchase_return.
 
-    Default ON. PRODUCT|RATE|Opening|…|L.M.S.|Purc.|SALES QTY|SALES Free|Closing
-    grids: Vision left-shifts SALES QTY into the empty Purc cell. Kill switch:
-    STOCK_VISION_PURC_RETURN_HOLDS_SALES=false.
+    Default ON. The shifted reading is a candidate. Printed cells stay.
     """
-    return os.getenv(
-        "STOCK_VISION_PURC_RETURN_HOLDS_SALES", "true"
-    ).strip().lower() in {"1", "true", "yes", "on"}
+    return True
 
 
 def _repair_purc_return_holds_sales_qty(item: Dict[str, Any]) -> bool:
@@ -9865,20 +9853,19 @@ def _repair_purc_return_holds_sales_qty(item: Dict[str, Any]) -> bool:
     if abs(expected - float(close_n)) > 0.51:
         return False
 
-    item["sales_qty"] = float(pret_n)
-    fs["sales_qty"] = "printed"
-    item["purchase_return_qty"] = None
-    fs["purchase_return_qty"] = "missing"
-    if isinstance(extra, dict) and "purchase_return_qty" in extra:
-        extra["purchase_return_qty"] = None
-    flags = extra.setdefault("flags", [])
-    if isinstance(flags, list):
-        flags.append("purc_return_holds_sales_qty")
+    from services.stock_row_classifier import record_candidate
+
+    record_candidate(
+        item,
+        {"sales_qty": float(pret_n)},
+        "purc_return_holds_sales_qty",
+        "opening_plus_purchase_minus_return_matches_closing",
+    )
     logger.info(
-        "VISION_TABLE PURC_RETURN_HOLDS_SALES product=%s sales_qty=%s "
-        "opening=%s closing=%s",
+        "VISION_TABLE PURC_RETURN_HOLDS_SALES_CANDIDATE product=%s "
+        "sales_qty=%s opening=%s closing=%s",
         str(item.get("product_name") or "")[:60],
-        item.get("sales_qty"),
+        pret_n,
         open_n,
         close_n,
     )
@@ -10927,10 +10914,10 @@ def _sales_value_slot_needs_physical_money(item: Dict[str, Any]) -> bool:
 
 
 def _repair_sval_money_from_physical_cells(item: Dict[str, Any]) -> bool:
-    """Recover SVal from physical_cells when Sale|SVal headers collapsed.
+    """Note SVal from physical_cells when Sale|SVal headers collapsed.
 
-    Copies a printed money token already present in physical_cells — never
-    invents digits. Prefer mid-band Issue columns (after Sale qty).
+    A printed money token already present in physical_cells is a candidate
+    only. Printed sales_value stays. Prefer mid-band Issue columns.
     """
     if not _sales_value_slot_needs_physical_money(item):
         return False
@@ -10996,17 +10983,16 @@ def _repair_sval_money_from_physical_cells(item: Dict[str, Any]) -> bool:
     candidates.sort(key=lambda x: x[0])
     mid = [c for c in candidates if 5 <= c[0] <= 12]
     pick = mid[-1] if mid else candidates[-1]
-    fs = extra.setdefault("field_source", {})
-    if not isinstance(fs, dict):
-        return False
-    item["sales_value"] = pick[1]
-    fs["sales_value"] = "printed"
-    flags = list(extra.get("flags") or [])
-    if "SVAL_FROM_PHYSICAL_CELLS" not in flags:
-        flags.append("SVAL_FROM_PHYSICAL_CELLS")
-    extra["flags"] = flags
+    from services.stock_row_classifier import record_candidate
+
+    record_candidate(
+        item,
+        {"sales_value": pick[1]},
+        "sval_from_physical_cells",
+        "money_token_in_physical_cells",
+    )
     logger.info(
-        "VISION_TABLE SVAL_FROM_PHYSICAL_CELLS product=%s "
+        "VISION_TABLE SVAL_FROM_PHYSICAL_CELLS_CANDIDATE product=%s "
         "sales_value=%s physical_col=%s",
         str(item.get("product_name") or "")[:60],
         pick[1],
@@ -13715,10 +13701,9 @@ def _repair_ssa_purchase_grid_footers_from_physical(
 def _remap_items_or_total_value_rate_slot_money(printed: Dict[str, Any]) -> bool:
     """TOTAL VALUE IN Rs. under RATE parks in opening_qty when the label is omitted.
 
-    Items: N / TOTAL VALUE footers on PRODUCT|RATE|…|SALES QTY|Closing grids leave
-    rate empty and put the printed TOTAL VALUE money under opening. Closing stock
-    value often lands under closing_qty with paisa. Re-slot into sales_value /
-    closing_value only — never invent digits.
+    Items: N footers keep that printed money on extra.total_value, off sales_value.
+    Other TOTAL VALUE rows may re-slot it into sales_value. Paisa under closing_qty
+    moves to closing_value. Never invent digits.
     """
     if not isinstance(printed, dict):
         return False
@@ -13746,13 +13731,16 @@ def _remap_items_or_total_value_rate_slot_money(printed: Dict[str, Any]) -> bool
     changed = False
     oq = _f("opening_qty")
     sv = _f("sales_value")
+    items_footer = _is_items_count_footer_name(name)
     # Multi-column Value in Rs. (opening+purchases+…) — opening is not a lone
     # TOTAL VALUE under RATE. Stealing it into sales_value is the 57.png bug.
+    # Items: N still keeps the opening cell as the printed TOTAL VALUE.
     pq = _f("receipts_qty")
     if pq is None:
         pq = _f("purchase_qty")
     if (
-        oq is not None
+        not items_footer
+        and oq is not None
         and pq is not None
         and abs(float(oq)) >= 100.0
         and abs(float(pq)) >= 100.0
@@ -13764,17 +13752,26 @@ def _remap_items_or_total_value_rate_slot_money(printed: Dict[str, Any]) -> bool
         and abs(oq) >= 100.0
         and (sv is None or abs(sv) < 0.005)
     ):
-        printed["sales_value"] = float(oq)
-        printed["opening_qty"] = None
         ex = printed.setdefault("extra", {})
-        if isinstance(ex, dict):
-            # Clear mistaken opening_value if the money was also mirrored there.
-            try:
-                ov = float(ex.get("opening_value")) if ex.get("opening_value") not in (None, "") else None
-            except (TypeError, ValueError):
-                ov = None
-            if ov is not None and abs(ov - float(oq)) < 0.01:
-                ex["opening_value"] = None
+        if items_footer and isinstance(ex, dict):
+            ex["total_value"] = float(oq)
+            ex["total_value_source"] = "rate_column_total_value"
+            printed["opening_qty"] = None
+        else:
+            printed["sales_value"] = float(oq)
+            printed["opening_qty"] = None
+            if isinstance(ex, dict):
+                # Clear mistaken opening_value if the money was also mirrored there.
+                try:
+                    ov = (
+                        float(ex.get("opening_value"))
+                        if ex.get("opening_value") not in (None, "")
+                        else None
+                    )
+                except (TypeError, ValueError):
+                    ov = None
+                if ov is not None and abs(ov - float(oq)) < 0.01:
+                    ex["opening_value"] = None
         changed = True
 
     cq = _f("closing_qty")
@@ -14288,6 +14285,22 @@ def _promote_printed_total_row_money(
                 extra["inward_value"] = float(val)
     if sale_ret_val is not None and extra.get("sale_return_value") in (None, ""):
         extra["sale_return_value"] = sale_ret_val
+    # Items: N keeps RATE-column TOTAL VALUE off sales_value.
+    try:
+        rate_total = (
+            float(printed_extra["total_value"])
+            if printed_extra.get("total_value") not in (None, "")
+            else None
+        )
+    except (TypeError, ValueError):
+        rate_total = None
+    if rate_total is not None and extra.get("total_value") in (None, ""):
+        extra["total_value"] = rate_total
+        src = printed_extra.get("total_value_source")
+        if src and extra.get("total_value_source") in (None, ""):
+            extra["total_value_source"] = src
+        if "total_value" not in promoted:
+            promoted.append("total_value")
     if promoted_qty:
         for key in promoted_qty:
             if key not in promoted:
@@ -15365,6 +15378,14 @@ def _merge_pack_rate_absorbed_total_into(
         if "PACK_RATE_TOTAL_ABSORBED_MERGE" not in flags:
             flags.append("PACK_RATE_TOTAL_ABSORBED_MERGE")
         ex_extra["flags"] = flags
+        if (
+            ab_extra.get("total_value") not in (None, "")
+            and ex_extra.get("total_value") in (None, "")
+        ):
+            ex_extra["total_value"] = ab_extra.get("total_value")
+            src = ab_extra.get("total_value_source")
+            if src and ex_extra.get("total_value_source") in (None, ""):
+                ex_extra["total_value_source"] = src
     existing["is_total_row"] = True
     logger.info(
         "VISION_TABLE PACK_RATE_TOTAL_ABSORBED_MERGE into=%s "

@@ -40,9 +40,14 @@ class PurcReturnHoldsSalesQtyTests(unittest.TestCase):
             },
         }
         self.assertTrue(_repair_purc_return_holds_sales_qty(item))
-        self.assertEqual(item["sales_qty"], 34.0)
-        self.assertIsNone(item["purchase_return_qty"])
-        self.assertIn("purc_return_holds_sales_qty", item["extra"]["flags"])
+        self.assertEqual(item["sales_qty"], 0.0)
+        self.assertEqual(item["purchase_return_qty"], 34.0)
+        cand = next(
+            c
+            for c in item["extra"]["candidates"]
+            if c.get("source") == "purc_return_holds_sales_qty"
+        )
+        self.assertEqual(cand["fields"]["sales_qty"], 34.0)
 
     def test_does_not_steal_real_purchase_return(self):
         # open 100 + pur 0 - pret 5 = 95 != closing 90 (and sales already 10)
@@ -99,9 +104,13 @@ class RateTimesSalesQtyValueTests(unittest.TestCase):
         self.assertTrue(
             _fill_sales_value_from_rate_times_qty(item, columns=self._COLS)
         )
-        self.assertEqual(item["sales_value"], 2465.0)
-        self.assertEqual(item["extra"]["field_source"]["sales_value"], "derived")
-        self.assertIn("SALES_VALUE_FROM_RATE_QTY", item["extra"]["flags"])
+        self.assertEqual(item["sales_value"], 0.0)
+        cand = next(
+            c
+            for c in item["extra"]["candidates"]
+            if c.get("source") == "sales_value_from_rate_qty"
+        )
+        self.assertEqual(cand["fields"]["sales_value"], 2465.0)
 
     def test_skips_when_sales_value_column_mapped(self):
         cols = self._COLS + [
@@ -304,8 +313,17 @@ class ItemsTotalValueFooterTests(unittest.TestCase):
         self.assertEqual(len(mapped["line_items"]), 1)
         item = mapped["line_items"][0]
         self.assertEqual(item["sales_qty"], 34.0)
-        self.assertEqual(item["sales_value"], 2465.0)
-        self.assertEqual(item["extra"]["field_source"]["sales_value"], "derived")
+        self.assertTrue(item.get("sales_value") in (None, "", 0, 0.0))
+        cand = next(
+            c
+            for c in item["extra"]["candidates"]
+            if c.get("source") == "sales_value_from_rate_qty"
+        )
+        self.assertEqual(cand["fields"]["sales_value"], 2465.0)
+        self.assertNotEqual(
+            (item["extra"].get("field_source") or {}).get("sales_value"),
+            "derived",
+        )
         self.assertTrue(mapped["totals_rows"])
         tot = mapped["totals_rows"][0]
         self.assertTrue(tot.get("sales_value") in (None, "", 0, 0.0))

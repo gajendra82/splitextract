@@ -4925,13 +4925,8 @@ def _peel_pharmassist_footer_money(text: str) -> Dict[str, float]:
 
 
 def _ssa_analysis_mexp_scanned_early_enabled() -> bool:
-    """STOCK_SSA_ANALYSIS_MEXP_SCANNED_EARLY — default ON."""
-    return os.getenv("STOCK_SSA_ANALYSIS_MEXP_SCANNED_EARLY", "true").strip().lower() not in {
-        "0",
-        "false",
-        "no",
-        "off",
-    }
+    """Read a scanned analysis grid before the generic text path. Default ON."""
+    return True
 
 
 def extract_ssa_analysis_mexp_scanned_pdf(

@@ -3618,10 +3618,16 @@ def _ssa_oric_repair_row_qtys(item: Dict[str, Any]) -> None:
             and abs(derived_s - round(derived_s)) < 0.01
             and _ps_pharma_oric_balances(o, r, derived_s, c)
         ):
-            item["sales_qty"] = float(round(derived_s))
-            fs["sales_qty"] = "oric_closing_copied_to_issue"
+            from services.stock_row_classifier import record_candidate
+
+            record_candidate(
+                item,
+                {"sales_qty": float(round(derived_s))},
+                "oric_closing_copied_to_issue",
+                "opening_plus_receipt_minus_closing",
+            )
             logger.info(
-                "SSA_ORIC_CLOSING_COPIED_TO_ISSUE product=%s from=%s to=%s",
+                "SSA_ORIC_CLOSING_COPIED_TO_ISSUE_CANDIDATE product=%s from=%s to=%s",
                 str(item.get("product_name") or "")[:40],
                 s,
                 derived_s,
@@ -7224,14 +7230,9 @@ def _swil_retrn_star_pack_enabled() -> bool:
 def _swil_retrn_surplus_shortage_enabled() -> bool:
     """Claim Op.Bal Retrn + Surplus/Shortage/Expiry grids (10 qty columns).
 
-    Flag default ON — reusable for any SwilERP sheet with that header family.
+    Default ON for Op.Bal + Retrn + Surplus/Shortage/Expiry header grids.
     """
-    return os.getenv("STOCK_SWIL_RETRN_SURPLUS_SHORTAGE", "true").strip().lower() in {
-        "1",
-        "true",
-        "yes",
-        "on",
-    }
+    return True
 
 
 def _is_swil_retrn_packing_line(ln: str) -> bool:

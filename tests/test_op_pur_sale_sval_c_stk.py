@@ -170,10 +170,13 @@ class OpPurSaleSvalCStkTests(unittest.TestCase):
             },
         }
         self.assertTrue(_repair_sval_money_from_physical_cells(item))
-        self.assertEqual(item["sales_value"], 26892.0)
-        self.assertIn(
-            "SVAL_FROM_PHYSICAL_CELLS", (item.get("extra") or {}).get("flags") or []
+        self.assertEqual(item["sales_value"], 0.0)
+        cand = next(
+            c
+            for c in item["extra"]["candidates"]
+            if c.get("source") == "sval_from_physical_cells"
         )
+        self.assertEqual(cand["fields"]["sales_value"], 26892.0)
 
     def test_sval_not_recovered_when_sale_qty_zero(self):
         item = {
@@ -207,7 +210,13 @@ class OpPurSaleSvalCStkTests(unittest.TestCase):
             },
         }
         self.assertTrue(_repair_sval_money_from_physical_cells(item))
-        self.assertEqual(item["sales_value"], 4174.0)
+        self.assertEqual(item["sales_value"], 56.0)
+        cand = next(
+            c
+            for c in item["extra"]["candidates"]
+            if c.get("source") == "sval_from_physical_cells"
+        )
+        self.assertEqual(cand["fields"]["sales_value"], 4174.0)
 
     def test_resolve_sale_sval_c_stk_c_val(self):
         cells = [

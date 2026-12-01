@@ -2248,25 +2248,19 @@ def _free_skip_ignore_neighbour_enabled() -> bool:
 def _order_value_after_closing_enabled() -> bool:
     """ORDER VALUE right of closing_qty → closing_value (printed stock money).
 
-    Default ON. SALE+FREE|CL STCK|ORDER VALUE grids print rate×closing under
-    ORDER VALUE — never sales_value. Kill switch:
-    STOCK_HEADER_ORDER_VALUE_AFTER_CLOSING=false.
+    Default ON. SALE+FREE|CL STCK|ORDER VALUE grids print stock money under
+    ORDER VALUE.
     """
-    return os.getenv(
-        "STOCK_HEADER_ORDER_VALUE_AFTER_CLOSING", "true"
-    ).strip().lower() in {"1", "true", "yes", "on"}
+    return True
 
 
 def _lms_sales_return_sales_free_sequence_enabled() -> bool:
     """Sales|L.M.S.|Purc.|SALES|SALES|Closing truncated-header remap.
 
     Default ON. Vision often emits bare Sales / Purc. / SALES instead of
-    Sales Return / Purc. Return / SALES QTY / SALES Free. Kill switch:
-    STOCK_HEADER_LMS_SALES_RETURN_SALES_FREE=false.
+    Sales Return / Purc. Return / SALES QTY / SALES Free.
     """
-    return os.getenv(
-        "STOCK_HEADER_LMS_SALES_RETURN_SALES_FREE", "true"
-    ).strip().lower() in {"1", "true", "yes", "on"}
+    return True
 
 
 def _header_is_sales_like(norm: str) -> bool:
