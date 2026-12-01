@@ -380,6 +380,46 @@ def _score_financial_extraction(result: Dict[str, Any], extra: Dict[str, Any]) -
     missing = list(extra.get("footer_financial_missing_columns") or [])
     footer = extra.get("footer_financials") if isinstance(extra.get("footer_financials"), dict) else {}
     qty_only = bool(extra.get("qty_only"))
+    fv_early = extra.get("financial_validation")
+    _sv_src_fin = str(extra.get("sales_value_source") or "")
+    # Issue-slot Sales Value Total is real aggregate money — score normally.
+    if (
+        _sv_src_fin == "swilerp_retrn_sales_value_total"
+        or bool(extra.get("issue_slot_sales_value_total"))
+    ):
+        return {
+            "score": 100 if totals.get("sales_value") not in (None, "") else 70,
+            "detected_columns": ["sales_value"],
+            "present_columns": 1 if totals.get("sales_value") not in (None, "") else 0,
+            "missing_columns": [],
+            "complete": totals.get("sales_value") not in (None, ""),
+            "qty_only": bool(extra.get("qty_only")),
+            "qty_derived_sales_value": False,
+            "applicable": True,
+            "footer_mismatch_count": 0,
+            "source": "swilerp_retrn_sales_value_total",
+        }
+    _qty_derived_sv = (
+        _sv_src_fin == "swilerp_retrn_sales_qty_total"
+        or bool(extra.get("sales_value_derived_from_qty_total"))
+        or (
+            isinstance(fv_early, dict)
+            and fv_early.get("unresolved_reason") == "qty_derived_sales_value_not_money"
+        )
+    )
+    # Legacy qty→value mirror is not independent money — treat as qty-only N/A.
+    if _qty_derived_sv:
+        return {
+            "score": 100,
+            "detected_columns": [],
+            "present_columns": 0,
+            "missing_columns": [],
+            "complete": True,
+            "qty_only": True,
+            "qty_derived_sales_value": True,
+            "applicable": False,
+            "footer_mismatch_count": 0,
+        }
 
     # Detected source columns from footer, else infer from present aggregate keys.
     if not detected and footer.get("detected_columns"):
@@ -448,17 +488,29 @@ def _score_financial_extraction(result: Dict[str, Any], extra: Dict[str, Any]) -
 
     if not detected:
         # Qty-only sheets without a Values footer: financial N/A, not a fail.
-        score = 100 if qty_only else 50
-        if mismatch_n > 0 and fv.get("is_valid") is False:
+        # Qty-derived Sales Qty→Sales Value is also not independent money.
+        _qty_derived = (
+            str(extra.get("sales_value_source") or "")
+            == "swilerp_retrn_sales_qty_total"
+            or bool(extra.get("sales_value_derived_from_qty_total"))
+            or (
+                isinstance(fv, dict)
+                and fv.get("unresolved_reason") == "qty_derived_sales_value_not_money"
+            )
+        )
+        score = 100 if qty_only or _qty_derived else 50
+        if mismatch_n > 0 and isinstance(fv, dict) and fv.get("is_valid") is False:
             score = min(score, 40)
         return {
             "score": score,
             "detected_columns": [],
             "present_columns": present,
             "missing_columns": missing,
-            "complete": qty_only and mismatch_n == 0,
+            "complete": (qty_only or _qty_derived) and mismatch_n == 0,
             "qty_only": qty_only,
+            "qty_derived_sales_value": _qty_derived,
             "footer_mismatch_count": mismatch_n,
+            "applicable": not _qty_derived,
         }
 
     score = int(round(100.0 * present / max(len(detected), 1)))
@@ -497,11 +549,16 @@ def _score_financial_extraction(result: Dict[str, Any], extra: Dict[str, Any]) -
     }
 
 
-def _score_quantity_extraction(items: List[Dict[str, Any]]) -> Dict[str, Any]:
+def _score_quantity_extraction(
+    items: List[Dict[str, Any]],
+    totals_extra: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
     """Independent quantity completeness across opening/receipts/sales/closing.
 
     Rows whose field_source marks every qty as missing (printed blank product
     lines) are completeness-neutral — they are not treated as failed numerics.
+    Aggregate footer-vs-line qty mismatch caps the score without treating rows
+    as identity failures.
     """
     if not items:
         return {"score": 0, "numeric_pct": 0.0, "movement_pct": 0.0}
@@ -510,8 +567,12 @@ def _score_quantity_extraction(items: List[Dict[str, Any]]) -> Dict[str, Any]:
     scored_rows = 0
     blank_rows = 0
     for item in items:
-        extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
-        fs = extra.get("field_source") if isinstance(extra.get("field_source"), dict) else {}
+        row_extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+        fs = (
+            row_extra.get("field_source")
+            if isinstance(row_extra.get("field_source"), dict)
+            else {}
+        )
         qty_keys = ("opening_qty", "receipts_qty", "sales_qty", "closing_qty")
         if fs and all(fs.get(k) in {"missing", "blank"} for k in qty_keys):
             blank_rows += 1
@@ -529,12 +590,30 @@ def _score_quantity_extraction(items: List[Dict[str, Any]]) -> Dict[str, Any]:
         score = 100
     else:
         score = int(round(0.7 * numeric_pct + 0.3 * min(100.0, movement_pct * 1.2)))
+    footer_mismatch_fields: List[str] = []
+    tex = totals_extra if isinstance(totals_extra, dict) else {}
+    raw_fields = tex.get("footer_line_qty_mismatch_fields")
+    if isinstance(raw_fields, list) and raw_fields:
+        footer_mismatch_fields = [str(x) for x in raw_fields]
+    elif tex.get("total_mismatch") or tex.get("TOTAL_MISMATCH"):
+        fqv = tex.get("footer_qty_validation")
+        if isinstance(fqv, dict) and fqv.get("is_valid") is False:
+            footer_mismatch_fields = [
+                str(x) for x in (fqv.get("mismatch_fields") or [])
+            ] or ["footer_vs_line"]
+        elif tex.get("total_mismatch_reason") == "footer_vs_line_qty_mismatch":
+            footer_mismatch_fields = ["footer_vs_line"]
+    if footer_mismatch_fields:
+        # Unresolved aggregate footer≠line: never claim a perfect qty score.
+        # Keep product-row completeness intact — only cap the aggregate dim.
+        score = min(score, 85)
     return {
         "score": max(0, min(100, score)),
         "numeric_pct": round(numeric_pct, 2),
         "movement_pct": round(movement_pct, 2),
         "blank_printed_rows": blank_rows,
         "scored_rows": scored_rows,
+        "footer_vs_line_mismatch_fields": footer_mismatch_fields or None,
     }
 
 
@@ -848,7 +927,9 @@ def evaluate_extraction_quality(
 
     # Independent dimension scores (always computed).
     financial_dim = _score_financial_extraction(result, extra if isinstance(extra, dict) else {})
-    quantity_dim = _score_quantity_extraction(items)
+    quantity_dim = _score_quantity_extraction(
+        items, extra if isinstance(extra, dict) else {}
+    )
     identity_dim = _score_identity_extraction(
         items,
         extra if isinstance(extra, dict) else {},
@@ -906,6 +987,21 @@ def evaluate_extraction_quality(
             if "footer_totals_mismatch" not in reasons:
                 reasons.append("footer_totals_mismatch")
 
+    # Aggregate footer≠line qty is independent of product-row identity fails.
+    _footer_qty_mismatch = False
+    if isinstance(extra, dict):
+        _fqv = extra.get("footer_qty_validation")
+        _mm_fields = extra.get("footer_line_qty_mismatch_fields")
+        if isinstance(_mm_fields, list) and _mm_fields:
+            _footer_qty_mismatch = True
+        elif isinstance(_fqv, dict) and _fqv.get("is_valid") is False:
+            _footer_qty_mismatch = True
+        elif extra.get("total_mismatch") and str(
+            extra.get("total_mismatch_reason") or ""
+        ) in {"footer_vs_line_qty_mismatch", "footer_vs_line_mismatch"}:
+            _footer_qty_mismatch = True
+    if _footer_qty_mismatch and "footer_vs_line_qty_mismatch" not in reasons:
+        reasons.append("footer_vs_line_qty_mismatch")
     # Source / company mapping failures always fail quality (never hide behind
     # arithmetic identity). Blank printed stock rows are not source misses.
     src_recon = extra.get("source_reconciliation") if isinstance(extra, dict) else None
@@ -987,6 +1083,7 @@ def evaluate_extraction_quality(
     )
     imperfect = (
         _fail_n > 0
+        or _footer_qty_mismatch
         or int(row_dim.get("missing_source_rows") or 0) > 0
         or column_assignment_count > 0
         or (suspect_row_pct is not None and float(suspect_row_pct) > 5)

@@ -5369,6 +5369,34 @@ def _footer_financials_from_vision_total_rows(
     if sales is None and closing is None and opening is None:
         return out
 
+    # Reject last-SKU peel that copied a product opening_value into totals
+    # (e.g. TRIPHALA opening 11201.30 promoted to --Total-->> sales/opening).
+    flags = []
+    if isinstance(printed.get("extra"), dict):
+        flags = list(printed["extra"].get("flags") or [])
+    absorbed = "PACK_RATE_TOTAL_ABSORBED_PEEL" in flags or (
+        "PACK_RATE_TOTAL_ABSORBED_MERGE" in flags
+    )
+    sales_mirrors_open = (
+        opening is not None
+        and sales is not None
+        and abs(float(sales) - float(opening)) <= 0.05
+    )
+    no_movement_money = (closing is None or abs(float(closing or 0)) < 0.005) and (
+        inward is None or abs(float(inward)) < 0.005
+    )
+    if absorbed and opening is not None and no_movement_money and (
+        sales is None or sales_mirrors_open
+    ):
+        logger.info(
+            "STOCK_FOOTER_FINANCIALS reject_absorbed_product_opening "
+            "opening=%s sales=%s name=%r",
+            opening,
+            sales,
+            str(printed.get("product_name") or "")[:40],
+        )
+        return out
+
     out["opening_value"] = opening
     out["inward_value"] = inward
     out["receipts_value"] = inward
@@ -5808,6 +5836,17 @@ def force_total_value_into_line_sales_sum(result: Dict[str, Any]) -> Dict[str, A
         return result
     extra = totals.setdefault("extra", {})
     if not isinstance(extra, dict):
+        return result
+
+    # SwilERP Retrn qty-only: Sales Qty Total is already mirrored as sales_value.
+    # Never remap Surplus/Shortage/Opening footer digits via TOTAL VALUE peel.
+    _method0 = str(extra.get("extraction_method") or "")
+    _layout0 = str(extra.get("layout") or "")
+    if (
+        _method0 == "swilerp_retrn_sales_stock"
+        or _layout0 == "swilerp_retrn_sales_stock"
+        or str(extra.get("total_row_format") or "").startswith("swilerp_retrn")
+    ):
         return result
 
     def _as_f(v: Any) -> Optional[float]:
@@ -7091,6 +7130,11 @@ def apply_sales_total_value_recovery_fallback(
     )
     # Op.Bal qty sheets print qty TOTAL only. A bare qty_only flag on other
     # layouts must not clear a printed sales value.
+    _swil_retrn_qty = (
+        _method == "swilerp_retrn_sales_stock"
+        or _layout == "swilerp_retrn_sales_stock"
+        or str(extra.get("total_row_format") or "").startswith("swilerp_retrn")
+    )
     opbal_qty_only = (
         _method
         in {
@@ -7104,6 +7148,7 @@ def apply_sales_total_value_recovery_fallback(
             "issue_closing_dump",
         }
         or str(extra.get("total_row_format") or "").startswith("opbal_")
+        or _swil_retrn_qty
     )
     oric_qty_sheet = _method.startswith("ssa_oric_qty_only") or (
         "opening_receipt_issue_closing" in _layout
@@ -7136,13 +7181,26 @@ def apply_sales_total_value_recovery_fallback(
             "swilerp_page_split_vision",
             "swilerp_opbal_ocr_pages",
             "opbal_issue_closing_parser",
+            "swilerp_retrn_sales_stock",
         }
         or str(extra.get("total_row_format") or "").startswith("opbal_")
+        or str(extra.get("total_row_format") or "").startswith("swilerp_retrn")
+        or _swil_retrn_qty
     )
+    _swil_retrn_conflict_ok = {
+        "footer_vs_line_qty_mismatch",
+        "sales_value_equals_sales_qty",
+        # Qty-only Retrn sheets flag TOTAL vs line sums; not a money footer.
+        "vision_footer_mismatch",
+    }
     if footer_conflicts and not (
         _opbal_qty_layout_early
         and set(footer_conflicts)
-        <= {"footer_vs_line_qty_mismatch", "sales_value_equals_sales_qty"}
+        <= (
+            _swil_retrn_conflict_ok
+            if _swil_retrn_qty
+            else {"footer_vs_line_qty_mismatch", "sales_value_equals_sales_qty"}
+        )
     ):
         logger.info(
             "STOCK_SALES_TOTAL_VALUE_RECOVERY footer_conflicts=%s "
@@ -7196,8 +7254,11 @@ def apply_sales_total_value_recovery_fallback(
                 "swilerp_page_split_vision",
                 "swilerp_opbal_ocr_pages",
                 "opbal_issue_closing_parser",
+                "swilerp_retrn_sales_stock",
             }
             or str(extra.get("total_row_format") or "").startswith("opbal_")
+            or str(extra.get("total_row_format") or "").startswith("swilerp_retrn")
+            or _swil_retrn_qty
         )
         _himalaya_qty = bool(
             extra.get("sale_return") is not None
@@ -7213,8 +7274,73 @@ def apply_sales_total_value_recovery_fallback(
             if cq is not None:
                 totals["closing_qty"] = cq
                 extra["closing_qty"] = cq
-            totals["sales_value"] = None
             totals["closing_value"] = None
+            # SwilERP Retrn: TOTAL Issue slot > Total Qty ⇒ Sales Value Total.
+            # Park on sales_value + line_sales_value_sum; restore sales_qty
+            # from product Issue sum. Never keep the value figure in qty.
+            if _swil_retrn_qty and sq is not None:
+                _sur = _as_f(totals.get("surplus_qty"))
+                if _sur is None:
+                    _sur = _as_f(extra.get("surplus_qty"))
+                _sho = _as_f(totals.get("shortage_qty"))
+                if _sho is None:
+                    _sho = _as_f(extra.get("shortage_qty"))
+                _tot = _as_f(totals.get("total_stock_qty"))
+                if _tot is None:
+                    _tot = _as_f(extra.get("total_stock_qty"))
+                _banned = (
+                    (_sur is not None and abs(_sur - sq) < 0.01)
+                    or (_sho is not None and abs(_sho - sq) < 0.01)
+                    or (cq is not None and abs(cq - sq) < 0.01)
+                )
+                _issue_is_value = (
+                    not _banned
+                    and _tot is not None
+                    and _tot > 0
+                    and sq > _tot + 0.51
+                )
+                if _issue_is_value:
+                    totals["sales_value"] = sq
+                    extra["sales_value"] = sq
+                    extra["line_sales_value_sum"] = sq
+                    extra["product_line_sales_value_sum"] = None
+                    extra["line_sales_value_sum_source"] = (
+                        "swilerp_retrn_sales_value_total"
+                    )
+                    extra["sales_value_source"] = "swilerp_retrn_sales_value_total"
+                    extra["has_printed_sales_value"] = True
+                    extra["sales_value_derived_from_qty_total"] = False
+                    extra["issue_slot_sales_value_total"] = sq
+                    extra["qty_only"] = True
+                    extra["no_sales_value"] = False
+                    extra["line_closing_value_sum"] = None
+                    extra["product_line_closing_value_sum"] = None
+                    _line_sq = _as_f(extra.get("line_sales_qty_sum"))
+                    if _line_sq is not None:
+                        totals["sales_qty"] = _line_sq
+                        extra["sales_qty"] = _line_sq
+                    extra["sales_total_value_recovery"] = {
+                        "status": "issue_slot_sales_value_total",
+                        "reason": "swilerp_retrn_issue_exceeds_total_qty",
+                        "sales_value": sq,
+                        "closing_value": None,
+                        "sales_qty": totals.get("sales_qty"),
+                        "closing_qty": cq,
+                        "total_stock_qty": _tot,
+                        "derived_from": "printed_issue_slot_sales_value_total",
+                        "independently_printed_sales_value": True,
+                        "monetary_validation_applicable": True,
+                    }
+                    logger.info(
+                        "STOCK_SALES_TOTAL_VALUE_RECOVERY "
+                        "status=issue_slot_sales_value_total method=%s "
+                        "sales_value=%s sales_qty=%s",
+                        _method or _layout or "swilerp_retrn",
+                        sq,
+                        totals.get("sales_qty"),
+                    )
+                    return result
+            totals["sales_value"] = None
             extra["sales_total_value_recovery"] = {
                 "status": "secondary_qty_as_total",
                 "reason": "qty_only_opbal",
@@ -8712,6 +8838,15 @@ def _repair_missing_issue_from_printed_closing(item: Dict[str, Any]) -> bool:
     """
     if not isinstance(item, dict):
         return False
+    # SALE AND STOCK ANALYSIS grids print Sale* (and Sale Free/Return). Do not
+    # invent an Issue candidate from Opening+Receipt−Closing on that family.
+    _item_extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+    if str((_item_extra or {}).get("layout") or "") == "sale_and_stock_analysis_grid":
+        return False
+    if "SALE_AND_STOCK_ANALYSIS_GRID_RESLOT" in list(
+        (_item_extra or {}).get("flags") or []
+    ):
+        return False
     sq = _guard_as_float(item.get("sales_qty"))
     if sq is not None and abs(sq) > 0.001:
         return False
@@ -8783,6 +8918,11 @@ def repair_opbal_qty_only_fields(result: Dict[str, Any]) -> Dict[str, Any]:
     result = apply_universal_sales_qty_value_guard(result)
     totals = result.get("totals") if isinstance(result.get("totals"), dict) else {}
     extra = totals.get("extra") if isinstance(totals.get("extra"), dict) else {}
+    if (
+        str(extra.get("layout") or "") == "sale_and_stock_analysis_grid"
+        or extra.get("sale_and_stock_analysis_grid")
+    ):
+        return result
     qty_only = bool(extra.get("qty_only") or extra.get("no_sales_value"))
     if qty_only or result_looks_like_opbal_qty_only(result):
         for item in result.get("line_items") or []:
@@ -9275,6 +9415,22 @@ def apply_universal_sales_qty_value_fallback(
     if not isinstance(extra, dict):
         extra = {}
         totals["extra"] = extra
+
+    # SwilERP double-Retrn: Issue Qty already mapped from the TOTAL row.
+    # Generic footer digit scrape often parks Opening/Surplus as sales_qty.
+    _method_u = str(extra.get("extraction_method") or "")
+    _layout_u = str(extra.get("layout") or "")
+    if (
+        _method_u == "swilerp_retrn_sales_stock"
+        or _layout_u == "swilerp_retrn_sales_stock"
+        or str(extra.get("total_row_format") or "").startswith("swilerp_retrn")
+    ):
+        logger.info(
+            "STOCK_UNIVERSAL_SALES_QTY_VALUE_FALLBACK status=skipped "
+            "reason=swilerp_retrn_sales_stock receipt_fixed=%s",
+            receipt_fixed,
+        )
+        return result
 
     log_base: Dict[str, Any] = {
         "status": "not_needed",

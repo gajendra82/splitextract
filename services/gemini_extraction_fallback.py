@@ -1231,6 +1231,35 @@ def maybe_apply_gemini_fallback(
     ):
         return result
 
+    # SwilERP double-Retrn Sales & Stock (7 or 10 qty). Dedicated stacked
+    # parser already mapped Issue/Closing/both Retrn columns — keep even when
+    # identity veto would otherwise prefer Gemini (Gemini shifts Surplus/
+    # Shortage into money and drops packing boundaries).
+    _swil_retrn_keep = (
+        str(extra.get("extraction_method") or "") == "swilerp_retrn_sales_stock"
+        or str(extra.get("layout") or "") == "swilerp_retrn_sales_stock"
+        or str(extra.get("total_row_format") or "").startswith("swilerp_retrn")
+    ) and len(result.get("line_items") or []) >= 3
+    if _swil_retrn_keep:
+        if force_veto:
+            _log_identity_veto_override(
+                result, "swilerp_retrn_sales_stock", "KEEP_PARSER", veto_info
+            )
+        logger.info(
+            "[SalesStatement] file=%s GEMINI_FALLBACK skipped reason=%s",
+            filename,
+            "swilerp_retrn_sales_stock",
+        )
+        _log_fallback_decision_current(
+            filename,
+            "swilerp_retrn_sales_stock",
+            "KEEP_PARSER",
+            "swilerp_retrn_sales_stock",
+            result=result,
+        )
+        _stamp(result, quality, "not_called")
+        return result
+
     if _allowlist_skip(
         "header_driven_stock_photo",
         str(extra.get("extraction_method") or "") == "header_driven_stock_photo"

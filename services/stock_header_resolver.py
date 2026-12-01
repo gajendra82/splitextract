@@ -969,6 +969,12 @@ def _alias_hits(norm: str) -> List[Tuple[str, str, float]]:
 def _has_value_marker(norm: str) -> bool:
     tokens = _tokens(norm)
     compact = re.sub(r"\s+", "", norm)
+    # Saleable Stock Report sub-header Amt(Q+F): normalize keeps parens so the
+    # token is "amt(q" / compact "amt(qf)", not bare "amt". Still a value column.
+    if re.fullmatch(r"amt\(\s*q\s*\+?\s*f\s*\)", norm) or re.fullmatch(
+        r"amt\(?q\+?f\)?", compact
+    ):
+        return True
     for marker in _VALUE_MARKERS:
         m = normalize_header(marker)
         m_compact = re.sub(r"\s+", "", m)
@@ -1101,6 +1107,9 @@ _DIRECT_VALUE_FIELDS = {
     "opn amt": "opening_value",
     "opn amt q f": "opening_value",
     "opn amt(q+f)": "opening_value",
+    "opn amt(q f)": "opening_value",
+    "opening amount": "opening_value",
+    "opening amt": "opening_value",
     "pur val": "purchase_value",
     "pur. value": "purchase_value",
     "pur.value": "purchase_value",
@@ -1120,6 +1129,12 @@ _DIRECT_VALUE_FIELDS = {
     "rec value": "purchase_value",
     "recvalue": "purchase_value",
     "rec val": "purchase_value",
+    # Saleable Stock Report: Rec Amt(Q+F).
+    "rec amt": "purchase_value",
+    "rec amt q f": "purchase_value",
+    "rec amt(q+f)": "purchase_value",
+    "receipt amount": "purchase_value",
+    "receipt amt": "purchase_value",
     "receipt value": "purchase_value",
     "receipts value": "purchase_value",
     # COMPANY STOCK STATEMENT (SR): RCV-AMT / ISSUE-AMT / BAL-AMT / RTN-AMT.
@@ -1135,6 +1150,10 @@ _DIRECT_VALUE_FIELDS = {
     "issue value": "sales_value",
     "issue amt": "sales_value",
     "issueamt": "sales_value",
+    # Saleable Stock Report: Issue Amt(Q+F).
+    "issue amt q f": "sales_value",
+    "issue amt(q+f)": "sales_value",
+    "issue amount": "sales_value",
     # Semantic export headers: iss_value / issvalue beside iss_qty.
     "iss value": "sales_value",
     "issvalue": "sales_value",
@@ -1152,6 +1171,8 @@ _DIRECT_VALUE_FIELDS = {
     # Saleable Stock Report: Bal Amt(Q+F).
     "bal amt q f": "closing_value",
     "bal amt(q+f)": "closing_value",
+    "balance amount": "closing_value",
+    "balance amt": "closing_value",
     # Semantic export headers: clos_value / closvalue beside clos_qty.
     "clos value": "closing_value",
     "closvalue": "closing_value",
@@ -1704,7 +1725,7 @@ def _promote_adjacent_same_group_qty_to_value(
         # Exception: identical bare OPENING|OPENING or PURCHASE|PURCHASE (MR
         # Report two-line headers flattened to parent band only) → qty|value.
         bare_same_band = (
-            group in {"opening", "purchase", "closing"}
+            group in {"opening", "purchase", "sales", "closing"}
             and norm_left == norm_right
             and norm_left
             in {
@@ -1717,6 +1738,16 @@ def _promote_adjacent_same_group_qty_to_value(
                 "pur",
                 "purc",
                 "purch",
+                # Saleable Stock Report: Rec|Rec / Issue|Issue / Bal|Bal bands
+                # flattened without Amt on the second parent header.
+                "rec",
+                "receipt",
+                "receipts",
+                "issue",
+                "sale",
+                "sales",
+                "bal",
+                "balance",
                 "closing",
                 "close",
                 "clos",

@@ -68,6 +68,7 @@ FIELD_ALIASES: Dict[str, Tuple[str, ...]] = {
     ),
     "free_in": (
         "free_in_qty",
+        "purchase_free_qty",
         "free_receipt_qty",
         "scheme_in_qty",
     ),
@@ -79,9 +80,13 @@ FIELD_ALIASES: Dict[str, Tuple[str, ...]] = {
         "issue",
     ),
     "free_out": (
-        # Set only when Br.Trf. participates in identity (see sync_br_trf_*).
-        "other_outward_qty",
+        # Sale Free / SAMPLE before generic other_outward so signed Others
+        # parked only on others_qty is not misread as free_out.
+        "sale_free_qty",
+        "sales_free_qty",
         "free_out_qty",
+        # Set when Br.Trf. participates in identity (see sync_br_trf_*).
+        "other_outward_qty",
         "sales_scheme_qty",
         "sales_scheme",
         "scheme_qty",
@@ -93,6 +98,8 @@ FIELD_ALIASES: Dict[str, Tuple[str, ...]] = {
         "stock_adj_qty",
         # MediVision Sale/WSale: WSale depletes stock with Sale.
         "wholesale_qty",
+        # Shortage Qty — independent of Expiry/Breakage.
+        "shortage_qty",
     ),
     "sales_return": (
         "sales_return_qty",
@@ -118,10 +125,12 @@ FIELD_ALIASES: Dict[str, Tuple[str, ...]] = {
         "exp_dmg",
         "expdmg",
         "breakage_qty",
-        "shortage_qty",
+        "expiry_breakage_qty",
     ),
     "others": (
         "others_qty",
+        # SwilERP Surplus Qty (inward adjustment inside / beside Total).
+        "surplus_qty",
     ),
     "closing": (
         "closing_qty",
@@ -133,6 +142,7 @@ FIELD_ALIASES: Dict[str, Tuple[str, ...]] = {
     ),
     "total": (
         "total_qty",
+        "total_stock_qty",
         "total_stock",
         "total",
     ),
@@ -559,6 +569,10 @@ def expected_closing(fields: Dict[str, Optional[float]]) -> Optional[float]:
     When printed ``total`` is present it is used as the inward base.
     If total ≈ opening+purchase+sales_return (Total In), do not add
     sales_return again. If total ≈ opening+purchase only, add sales_return.
+
+    SwilERP double-Retrn sheets print First Retrn / Surplus inside Total Qty
+    (inward). When total ≈ opening+purchase+purchase_return[+others], do not
+    subtract purchase_return again.
     """
     opening = fields.get("opening")
     purchase = fields.get("purchase")
@@ -566,7 +580,10 @@ def expected_closing(fields: Dict[str, Optional[float]]) -> Optional[float]:
     total = fields.get("total")
     sales_return = fields.get("sales_return")
     free_in = fields.get("free_in")
+    purchase_return = fields.get("purchase_return")
+    others = fields.get("others")
 
+    pret_in_total = False
     if total is not None:
         derived = float(total)
         open_pur = 0.0
@@ -577,6 +594,8 @@ def expected_closing(fields: Dict[str, Optional[float]]) -> Optional[float]:
         if free_in is not None:
             open_pur += float(free_in)
         sret = float(sales_return) if sales_return is not None else 0.0
+        pret_f = float(purchase_return) if purchase_return is not None else 0.0
+        others_f = float(others) if others is not None else 0.0
         tol = _valid_tolerance(float(total), open_pur or float(total))
         in_total = abs(float(total) - (open_pur + sret)) <= tol and (
             abs(float(total) - open_pur) > tol or abs(sret) > tol
@@ -585,6 +604,15 @@ def expected_closing(fields: Dict[str, Optional[float]]) -> Optional[float]:
             in_total = True
         if sales_return is not None and not in_total:
             derived += float(sales_return)
+        # First Retrn / Surplus already inside printed Total Qty (inward).
+        if purchase_return is not None and abs(pret_f) > 1e-9:
+            base_with_pret = open_pur + pret_f + others_f
+            if abs(float(total) - base_with_pret) <= tol or abs(
+                float(total) - (base_with_pret + sret)
+            ) <= tol:
+                # total exceeds open+purchase without pret (tol-equal counts).
+                if abs(float(total) - (open_pur + others_f)) >= tol - 1e-9:
+                    pret_in_total = True
     else:
         if opening is None:
             return None
@@ -598,18 +626,34 @@ def expected_closing(fields: Dict[str, Optional[float]]) -> Optional[float]:
         if sales_return is not None:
             derived += float(sales_return)
 
-    others = fields.get("others")
-    if others is not None:
+    if others is not None and total is None:
         derived += float(others)
+    elif others is not None and total is not None and not pret_in_total:
+        # Surplus not already absorbed into Total — add once.
+        open_pur_chk = 0.0
+        if opening is not None:
+            open_pur_chk += float(opening)
+        if purchase is not None:
+            open_pur_chk += float(purchase)
+        if free_in is not None:
+            open_pur_chk += float(free_in)
+        tol_o = _valid_tolerance(float(total), open_pur_chk or float(total))
+        if abs(float(total) - (open_pur_chk + float(others))) > tol_o:
+            derived += float(others)
     for sub_key in ("sales", "free_out", "purchase_return", "expiry_damage"):
         value = fields.get(sub_key)
         if value is not None:
+            if sub_key == "purchase_return" and pret_in_total:
+                continue
             derived -= float(value)
     return round(derived, 4)
 
 
 def total_identity_ok(fields: Dict[str, Optional[float]]) -> Optional[bool]:
     """When total is printed: total ≈ opening + purchase (+ free_in).
+
+    Also accepts First Retrn / Surplus when those inward columns sit inside
+    Total Qty (SwilERP Retrn+Surplus family): total ≈ open+purchase+pret+others.
 
     Returns None when total (or opening) is absent so the check does not apply.
     """
@@ -625,7 +669,18 @@ def total_identity_ok(fields: Dict[str, Optional[float]]) -> Optional[bool]:
     if free_in is not None:
         expected += float(free_in)
     tol = _valid_tolerance(float(opening), float(total))
-    return _diff_ok(expected, float(total), tol)
+    if _diff_ok(expected, float(total), tol):
+        return True
+    # Inward Retrn / Surplus already folded into printed Total Qty.
+    pret = fields.get("purchase_return")
+    others = fields.get("others")
+    if pret is not None:
+        expected += float(pret)
+    if others is not None:
+        expected += float(others)
+    if pret is not None or others is not None:
+        return _diff_ok(expected, float(total), tol)
+    return False
 
 
 def _valid_tolerance(opening: float, closing: float) -> float:
