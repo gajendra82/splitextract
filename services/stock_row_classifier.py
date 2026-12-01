@@ -540,7 +540,7 @@ def read_row_fields(line_item: Dict[str, Any]) -> Dict[str, Optional[float]]:
     fs = extra.get("field_source") if isinstance(extra.get("field_source"), dict) else {}
     fields: Dict[str, Optional[float]] = {}
     for canonical, aliases in FIELD_ALIASES.items():
-        if any(fs.get(name) == "missing" for name in aliases):
+        if any(fs.get(name) in {"missing", "blank"} for name in aliases):
             fields[canonical] = None
             continue
         fields[canonical] = _lookup_alias(line_item, aliases)
@@ -853,6 +853,40 @@ def classify_row(
         info["total_identity_ok"] = bool(tot_ok)
         info["checks"] = list(info.get("checks") or []) + ["total=opening+purchase"]
 
+    # Printed blank stock row (SKU listed, all movement cells empty) — not an
+    # extraction miss. Keep nulls; never invent zeros for classification.
+    if (
+        opening is None
+        and purchase is None
+        and sales is None
+        and closing is None
+    ):
+        info["reason"] = "blank_printed_stock"
+        info["checks"] = list(info.get("checks") or []) + ["blank_printed_stock"]
+        return RowStatus.VALID, info
+
+    # Closing absent: blank purchase with opening≈sales often prints blank Cl=0.
+    if (
+        closing is None
+        and opening is not None
+        and sales is not None
+        and purchase is None
+    ):
+        trial = dict(fields)
+        trial["purchase"] = 0.0
+        expected_blank_cl = expected_closing(trial)
+        if expected_blank_cl is not None:
+            tol_blank = _valid_tolerance(float(opening), float(expected_blank_cl) or 0.0)
+            if abs(float(expected_blank_cl)) <= tol_blank:
+                info["reason"] = "blank_closing_zero_identity"
+                info["assumed_purchase"] = 0.0
+                info["assumed_closing"] = 0.0
+                info["expected_closing"] = expected_blank_cl
+                info["checks"] = list(info.get("checks") or []) + [
+                    "blank_closing_zero_identity"
+                ]
+                return RowStatus.VALID, info
+
     # Closing absent: derive when opening + purchase + sales are all present.
     if closing is None:
         if opening is None or purchase is None or sales is None:
@@ -925,6 +959,54 @@ def classify_row(
                 return RowStatus.VALID, info
         info["reason"] = "missing_required_field"
         return RowStatus.MISSING_VALUE, info
+
+    # Blank Pur+Sl with opening=closing (no movement) — printed empties, not misses.
+    if (
+        purchase is None
+        and sales is None
+        and opening is not None
+        and closing is not None
+    ):
+        trial = dict(fields)
+        trial["purchase"] = 0.0
+        trial["sales"] = 0.0
+        expected_ps = expected_closing(trial)
+        if expected_ps is not None:
+            diff_ps = abs(float(expected_ps) - float(closing))
+            if diff_ps <= _valid_tolerance(float(opening), float(closing)):
+                info["reason"] = "blank_purchase_sales_zero_identity"
+                info["assumed_purchase"] = 0.0
+                info["assumed_sales"] = 0.0
+                info["expected_closing"] = expected_ps
+                info["diff"] = round(diff_ps, 4)
+                info["checks"] = list(info.get("checks") or []) + [
+                    "blank_purchase_sales_zero_identity"
+                ]
+                return RowStatus.VALID, info
+
+    # Blank opening+sales with purchase=closing (receipt held).
+    if (
+        opening is None
+        and sales is None
+        and purchase is not None
+        and closing is not None
+    ):
+        trial = dict(fields)
+        trial["opening"] = 0.0
+        trial["sales"] = 0.0
+        expected_os = expected_closing(trial)
+        if expected_os is not None:
+            diff_os = abs(float(expected_os) - float(closing))
+            if diff_os <= _valid_tolerance(float(purchase), float(closing)):
+                info["reason"] = "blank_opening_sales_zero_identity"
+                info["assumed_opening"] = 0.0
+                info["assumed_sales"] = 0.0
+                info["expected_closing"] = expected_os
+                info["diff"] = round(diff_os, 4)
+                info["checks"] = list(info.get("checks") or []) + [
+                    "blank_opening_sales_zero_identity"
+                ]
+                return RowStatus.VALID, info
 
     if opening is None or (purchase is None and sales is None):
         info["reason"] = "missing_required_field"
@@ -1034,6 +1116,25 @@ def apply_closing_derived(
             fields["total"] = float(extra["total_stock"])
         except (TypeError, ValueError):
             pass
+
+    # All-blank printed stock row: keep nulls and classify before any 0 coerce
+    # so blank_printed_stock stays VALID (never MISSING_VALUE / invented zeros).
+    _movement = (
+        fields.get("opening"),
+        fields.get("purchase"),
+        fields.get("sales"),
+        fields.get("closing"),
+    )
+    if all(v is None for v in _movement):
+        status, info = classify_row(fields)
+        extra = line_item.setdefault("extra", {})
+        if not isinstance(extra, dict):
+            extra = {}
+            line_item["extra"] = extra
+        extra["row_status"] = status.value
+        if info.get("reason"):
+            extra["row_status_reason"] = info.get("reason")
+        return status
 
     # Empty cells in a printed movement column count as 0 for derive/identity,
     # not "column absent". Column-absent fields stay None (not in printed).
