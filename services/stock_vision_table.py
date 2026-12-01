@@ -7826,6 +7826,29 @@ def _repair_pack_shifted_open_issue_close(item: Dict[str, Any]) -> bool:
     # All-zero rows satisfy 0-0≈0 but must not mark closing as printed 0.
     if abs(opening) < 0.01 and abs(parked_issue) < 0.01 and abs(parked_close) < 0.01:
         return False
+    # Printed closing already balances (including a printed zero on a full
+    # sell-through). A zero here is a printed qty, not a missing column.
+    if fs.get("closing_qty") == "printed" and item.get("closing_qty") not in (
+        None,
+        "",
+    ):
+        try:
+            closing_printed = float(item.get("closing_qty"))
+        except (TypeError, ValueError):
+            closing_printed = None
+        if closing_printed is not None and abs(
+            (opening + parked_issue - parked_close) - closing_printed
+        ) <= 0.51:
+            logger.info(
+                "VISION_TABLE PACK_QTY_REALIGN_SKIP_BALANCED product=%s "
+                "opening=%s receipts=%s sales=%s closing=%s",
+                str(item.get("product_name") or "")[:60],
+                opening,
+                parked_issue,
+                parked_close,
+                closing_printed,
+            )
+            return False
     # opening - issue ≈ closing (receipts column was blank on the sheet).
     if abs((opening - parked_issue) - parked_close) > 0.51:
         return False
