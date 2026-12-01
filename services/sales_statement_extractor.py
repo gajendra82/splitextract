@@ -42396,7 +42396,7 @@ def _saleable_parse_qty_cell(token: str) -> Tuple[Optional[float], str]:
     raw = str(token or "").strip()
     if not raw:
         return None, "missing"
-    if re.fullmatch(r"[—–\-\s]+", raw):
+    if re.fullmatch("[—–\\-\\s�]+", raw):
         return 0.0, "printed"
     compact = raw.replace(",", "").replace(" ", "")
     if compact.count(".") > 1:
@@ -42405,6 +42405,9 @@ def _saleable_parse_qty_cell(token: str) -> Tuple[Optional[float], str]:
         return None, "uncertain"
     if re.fullmatch(r"-?\d+(?:\.\d+)?", compact):
         return float(compact), "printed"
+    m_qf = re.fullmatch(r"(-?\d+):(\d+)", compact)
+    if m_qf:
+        return float(m_qf.group(1)) + float(m_qf.group(2)), "printed"
     return None, "uncertain"
 
 
