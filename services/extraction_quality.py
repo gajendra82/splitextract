@@ -466,14 +466,24 @@ def _score_financial_extraction(result: Dict[str, Any], extra: Dict[str, Any]) -
         score = min(score, max(0, 100 - 20 * len(missing)))
     if extra.get("footer_financial_complete") is False:
         score = min(score, 70)
-    # Printed footer vs line-sum mismatch: never claim a perfect financial score.
-    if isinstance(fv, dict) and fv.get("is_valid") is False and mismatch_n > 0:
+    printed_auth = bool(extra.get("printed_values_authoritative"))
+    footer_complete = extra.get("footer_financial_complete") is True or (
+        isinstance(fv, dict) and fv.get("printed_footer_complete") is True
+    )
+    # When printed footer values were extracted completely, line-sum cent drift
+    # is diagnostic only — do not fail financial completeness on it.
+    if (
+        isinstance(fv, dict)
+        and fv.get("is_valid") is False
+        and mismatch_n > 0
+        and not (printed_auth and footer_complete)
+    ):
         score = min(score, 40)
     complete = bool(
         (not missing and present >= len(detected))
-        or extra.get("footer_financial_complete") is True
+        or footer_complete
     )
-    if mismatch_n > 0:
+    if mismatch_n > 0 and not (printed_auth and footer_complete):
         complete = False
     return {
         "score": max(0, min(100, score)),
@@ -503,7 +513,7 @@ def _score_quantity_extraction(items: List[Dict[str, Any]]) -> Dict[str, Any]:
         extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
         fs = extra.get("field_source") if isinstance(extra.get("field_source"), dict) else {}
         qty_keys = ("opening_qty", "receipts_qty", "sales_qty", "closing_qty")
-        if fs and all(fs.get(k) == "missing" for k in qty_keys):
+        if fs and all(fs.get(k) in {"missing", "blank"} for k in qty_keys):
             blank_rows += 1
             continue
         scored_rows += 1
@@ -882,9 +892,59 @@ def evaluate_extraction_quality(
             _mm = int(fv_extra.get("mismatch_count") or 0)
         except (TypeError, ValueError):
             _mm = 0
-        if fv_extra.get("is_valid") is False and _mm > 0:
+        _footer_ok = (
+            extra.get("footer_financial_complete") is True
+            or fv_extra.get("printed_footer_complete") is True
+        )
+        if (
+            fv_extra.get("is_valid") is False
+            and _mm > 0
+            and not (
+                extra.get("printed_values_authoritative") and _footer_ok
+            )
+        ):
             if "footer_totals_mismatch" not in reasons:
                 reasons.append("footer_totals_mismatch")
+
+    # Source / company mapping failures always fail quality (never hide behind
+    # arithmetic identity). Blank printed stock rows are not source misses.
+    src_recon = extra.get("source_reconciliation") if isinstance(extra, dict) else None
+    if isinstance(src_recon, dict) and src_recon.get("is_valid") is False:
+        if "source_reconciliation_failed" not in reasons:
+            reasons.append("source_reconciliation_failed")
+        hard_fail = True
+        protected = False
+    co_val = (
+        extra.get("company_total_validation") if isinstance(extra, dict) else None
+    )
+    if isinstance(co_val, dict):
+        if int(co_val.get("unassigned_product_count") or 0) > 0:
+            if "unassigned_company_mapping" not in reasons:
+                reasons.append("unassigned_company_mapping")
+            hard_fail = True
+            protected = False
+        if co_val.get("incomplete_companies"):
+            if "incomplete_company_subtotals" not in reasons:
+                reasons.append("incomplete_company_subtotals")
+            hard_fail = True
+            protected = False
+        if co_val.get("is_valid") is False and co_val.get("missing_company_summaries"):
+            if "missing_company_subtotals" not in reasons:
+                reasons.append("missing_company_subtotals")
+            hard_fail = True
+            protected = False
+    missing_source_rows = 0
+    for _it in items:
+        _ex = _it.get("extra") if isinstance(_it.get("extra"), dict) else {}
+        if str(_ex.get("row_status") or "") == "MISSING_VALUE":
+            # blank_printed_stock is VALID; true MISSING_VALUE fails quality.
+            if str(_ex.get("row_status_reason") or "") != "blank_printed_stock":
+                missing_source_rows += 1
+    if missing_source_rows > 0:
+        if "missing_source_values" not in reasons:
+            reasons.append("missing_source_values")
+        hard_fail = True
+        protected = False
 
     try:
         _fail_n = int(fail_count) if fail_count is not None else 0
