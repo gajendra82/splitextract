@@ -1548,8 +1548,13 @@ def _ssa_garbled_pack_repair_enabled() -> bool:
 
 
 def _ssa_focused_reread_enabled() -> bool:
-    """STOCK_VISION_SSA_FOCUSED_REREAD — tight high-res crops for neighbor qty steals."""
-    return os.getenv("STOCK_VISION_SSA_FOCUSED_REREAD", "false").strip().lower() in {
+    """STOCK_VISION_SSA_FOCUSED_REREAD — tight high-res crops for neighbor qty steals.
+
+    Default ON. DUMP+SEP/AUG SSA qty|value photos often park LMS into sales_qty
+    or shift receipt-heavy rows; focused crops re-read those rows by geometry.
+    Kill switch: STOCK_VISION_SSA_FOCUSED_REREAD=false.
+    """
+    return os.getenv("STOCK_VISION_SSA_FOCUSED_REREAD", "true").strip().lower() in {
         "1",
         "true",
         "yes",
@@ -1701,6 +1706,25 @@ def _headers_look_like_ssa_oric_qty_grid(columns: Sequence[Dict[str, Any]]) -> b
     if any("val" in t for t in texts):
         return False
     return bool(has_open and has_close and has_mid)
+
+
+def _headers_look_like_ssa_qty_value_dump(columns: Sequence[Dict[str, Any]]) -> bool:
+    """OPENING/RECEIPT/ISSUE/CLOSING × QTY|VALUE (+ DUMP/SEP LMS)."""
+    blob = " ".join(
+        str(c.get("header_text") or "")
+        for c in (columns or [])
+        if isinstance(c, dict)
+    ).upper()
+    if not blob.strip():
+        return False
+    if not re.search(r"VALUE", blob):
+        return False
+    hits = sum(
+        1
+        for pat in (r"OPEN", r"RECE", r"ISSUE", r"CLOS", r"\bDUMP\b", r"\bQTY\b")
+        if re.search(pat, blob)
+    )
+    return hits >= 3
 
 def _missing_box_before_opstk_enabled() -> bool:
     """STOCK_VISION_MISSING_BOX_BEFORE_OPSTK — insert ignore BOX when Vision drops it.
@@ -2435,6 +2459,34 @@ def _headers_are_bare_qty_value_oric(columns: Sequence[Dict[str, Any]]) -> bool:
     return bare_qty >= 3 and bare_val >= 3 and movement < 2
 
 
+def _headers_look_like_pharmassist_op_pur_bal(
+    columns: Sequence[Dict[str, Any]],
+) -> bool:
+    """PharmAssist Stock and Sale: Op.|Pur|Sale|Bal.|BVal|SVal.
+
+    Sep/Aug are prior months. SP/SS resolve to free in/out, and that free
+    column must not force cell_layout qty|value pairing. Pairing parks BVal
+    under sales_qty and leaves Bal, BVal, and SVal ignored.
+    """
+    compacts = set()
+    for col in columns or []:
+        if not isinstance(col, dict):
+            continue
+        compact = re.sub(
+            r"[\s.]+", "", normalize_header(col.get("header_text") or "")
+        )
+        if compact:
+            compacts.add(compact)
+    return bool(
+        "op" in compacts
+        and "pur" in compacts
+        and "sale" in compacts
+        and "bal" in compacts
+        and "bval" in compacts
+        and "sval" in compacts
+    )
+
+
 def _apply_cell_layout_qty_value_repair(
     columns: List[Dict[str, Any]],
     rows: Sequence[Dict[str, Any]],
@@ -2466,6 +2518,13 @@ def _apply_cell_layout_qty_value_repair(
         logger.info(
             "VISION_TABLE cell_layout_qty_value_repair skipped "
             "reason=medica_opstk_sale_val"
+        )
+        return columns
+    # PharmAssist Op.|Pur|Sale|Bal.|BVal|SVal. SP free-in must not remap BVal.
+    if _headers_look_like_pharmassist_op_pur_bal(columns):
+        logger.info(
+            "VISION_TABLE cell_layout_qty_value_repair skipped "
+            "reason=pharmassist_op_pur_bal_bval"
         )
         return columns
     # Group Wise Sales Free/Ret columns: free_in_qty would otherwise force a
@@ -2712,9 +2771,12 @@ def build_table_prompt() -> str:
         "When RATE sits between ITEM DESCRIPTION and OPENING: cells are "
         "ITEM, RATE, OPENING QTY, OPENING VALUE, RECEIPT QTY, RECEIPT VALUE, "
         "ISSUE QTY, ISSUE VALUE, CLOSING QTY, CLOSING VALUE, then DUMP QTY "
-        "if printed. Never skip OPENING QTY after RATE — a small integer "
+        "if printed, then SEP/AUG (or other month) LMS history if printed. "
+        "Never skip OPENING QTY after RATE — a small integer "
         "after the rate is opening quantity, not a value. Never emit 0 for "
         "a visible qty digit (unread/empty is null). DUMP is not closing. "
+        "SEP/AUG month columns are last-month history (lms/ignore) — never "
+        "sales_qty or closing_qty. Never put VALUE money into a QTY cell. "
         "STOCK & SALES ANALYSIS purchase grids (ITEM DESCRIPTION | OPENING STOCK | "
         "PURCHASES | SALE RETURN | REPL./OTHERS | TOTAL STOCK | SALES | "
         "PURCHASE RETURN | REPL./OTHERS | CLOSING STOCK | RE-ORDER | AVG N/EXP): "
@@ -4285,6 +4347,55 @@ def _phone_portrait_split_min_height() -> int:
         return max(_split_min_height(), 4000)
 
 
+def _ssa_qty_value_phone_split_enabled() -> bool:
+    """Split tall phone photos of OPENING/RECEIPT × QTY|VALUE (+ DUMP) grids.
+
+    Default ON. One full-frame call on ~2448×3264 dumps slides bottom SKUs
+    (TRIPHALA/YASHTI) into neighbors. LstSL qty-only phones stay on the
+    phone-portrait skip — this gate requires VALUE (+ DUMP/RECEIPT) chrome.
+    """
+    return True
+
+
+def _image_header_looks_like_ssa_qty_value_dump(img: bytes) -> bool:
+    """Cheap header OCR: OPENING/RECEIPT/ISSUE with VALUE (optional DUMP)."""
+    try:
+        import io
+
+        from PIL import Image, ImageEnhance, ImageOps
+        import pytesseract
+    except Exception:
+        return False
+    try:
+        with Image.open(io.BytesIO(img)) as im:
+            rgb = ImageOps.exif_transpose(im).convert("RGB")
+            w, h = rgb.size
+            if w <= 0 or h <= 0 or h <= w:
+                return False
+            band = rgb.crop((0, 0, w, max(40, int(h * 0.22))))
+            band = ImageEnhance.Contrast(
+                band.resize((band.width * 2, band.height * 2))
+            ).enhance(1.35)
+            text = pytesseract.image_to_string(band, config="--psm 6") or ""
+    except Exception:
+        return False
+    blob = text.upper()
+    if not re.search(r"VALUE", blob):
+        return False
+    hits = 0
+    if re.search(r"OPEN", blob):
+        hits += 1
+    if re.search(r"RECE|RECET", blob):
+        hits += 1
+    if re.search(r"ISSUE|ISHUE", blob):
+        hits += 1
+    if re.search(r"CLOS", blob):
+        hits += 1
+    if re.search(r"\bDUMP\b", blob):
+        hits += 1
+    return hits >= 3
+
+
 def _image_is_clean_text_document(img: bytes) -> bool:
     """True for a white page of black text, not a photo of a screen or desk.
 
@@ -4358,6 +4469,19 @@ def _needs_vertical_split(img: bytes) -> bool:
                     h,
                 )
                 return True
+            # Dense qty|VALUE DUMP phone photos: full-frame slides bottom rows.
+            if (
+                _ssa_qty_value_phone_split_enabled()
+                and h >= 2800
+                and _image_header_looks_like_ssa_qty_value_dump(img)
+            ):
+                logger.info(
+                    "VISION_TABLE need_vertical_split ssa_qty_value_phone "
+                    "w=%s h=%s",
+                    w,
+                    h,
+                )
+                return True
             logger.info(
                 "VISION_TABLE skip_vertical_split phone_portrait w=%s h=%s "
                 "phone_min_h=%s",
@@ -4398,7 +4522,14 @@ def _vertical_halves(img: bytes) -> List[bytes]:
             aspect = (h / float(w)) if w > 0 else 0.0
             # Tall stacked OKEN strips: slightly larger overlap for middle block
             # without flooding CROP_OVERLAP_CONFLICT twins (18% was too wide).
-            overlap_frac = 0.12 if aspect >= 2.0 else 0.10
+            # Phone qty|VALUE dumps (~1.3 aspect, h≥2800): keep bottom SKUs in
+            # both halves so TRIPHALA/YASHTI are not cut at the seam.
+            if aspect >= 2.0:
+                overlap_frac = 0.12
+            elif w < h and h >= 2800 and w < 2800:
+                overlap_frac = 0.16
+            else:
+                overlap_frac = 0.10
             overlap = int(h * overlap_frac)
             mid = h // 2
             top_box = (0, 0, w, min(h, mid + overlap))
@@ -4618,7 +4749,8 @@ def _try_fanout_group_qty_value_header_rows(
         # Need a qty+value pair per parent band (Opening…Closing).
         if len(qv_children) < 2 * len(group_parents):
             continue
-        qv_children = qv_children[: 2 * len(group_parents)]
+        paired_n = 2 * len(group_parents)
+        paired_children = qv_children[:paired_n]
         first_parent_idx = int(
             group_parents[0].get("col_index")
             if group_parents[0].get("col_index") is not None
@@ -4637,8 +4769,8 @@ def _try_fanout_group_qty_value_header_rows(
             "STOCK_VISION_FANOUT_CHILD_LEADING", "true"
         ).strip().lower() in {"1", "true", "yes", "on"}:
             first_qv_idx = int(
-                qv_children[0].get("col_index")
-                if qv_children[0].get("col_index") is not None
+                paired_children[0].get("col_index")
+                if paired_children[0].get("col_index") is not None
                 else 0
             )
             leading = [
@@ -4668,7 +4800,7 @@ def _try_fanout_group_qty_value_header_rows(
             col_i += 1
         for gi, parent in enumerate(group_parents):
             parent_text = str(parent.get("text") or "")
-            for child in qv_children[2 * gi : 2 * gi + 2]:
+            for child in paired_children[2 * gi : 2 * gi + 2]:
                 child_text = str(child.get("text") or "")
                 # Child as text + parent as subheader: "OPENIN QTY" falsely
                 # matches total alias "in qty"; "QTY"/"OPENIN" resolves opening.
@@ -4681,6 +4813,43 @@ def _try_fanout_group_qty_value_header_rows(
                     }
                 )
                 col_i += 1
+        # Keep trailing DUMP QTY / SEP / AUG so LMS months never steal ISSUE.
+        last_paired_idx = int(
+            paired_children[-1].get("col_index")
+            if paired_children[-1].get("col_index") is not None
+            else -1
+        )
+        trailing = [
+            c
+            for c in children
+            if int(c.get("col_index") if c.get("col_index") is not None else -1)
+            > last_paired_idx
+        ]
+        for cell in trailing:
+            raw = str(cell.get("text") or "").strip()
+            if not raw:
+                continue
+            norm = normalize_header(raw)
+            if re.fullmatch(
+                r"(?i)jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec|lms",
+                norm,
+            ):
+                label, sub = "LMS", "LMS"
+            elif re.search(r"(?i)\bdump\b", norm) or _header_cell_is_qty_value_child(
+                raw
+            ):
+                label, sub = "DUMP QTY", "DUMP"
+            else:
+                label, sub = raw, "LMS"
+            out.append(
+                {
+                    "text": label,
+                    "col_index": col_i,
+                    "x_center": cell.get("x_center"),
+                    "subheader_text": sub,
+                }
+            )
+            col_i += 1
         if len(out) < 6:
             continue
         logger.info(
@@ -7856,6 +8025,29 @@ def _repair_pack_shifted_open_issue_close(item: Dict[str, Any]) -> bool:
     # All-zero rows satisfy 0-0≈0 but must not mark closing as printed 0.
     if abs(opening) < 0.01 and abs(parked_issue) < 0.01 and abs(parked_close) < 0.01:
         return False
+    # Printed closing already balances (including a printed zero on a full
+    # sell-through). A zero here is a printed qty, not a missing column.
+    if fs.get("closing_qty") == "printed" and item.get("closing_qty") not in (
+        None,
+        "",
+    ):
+        try:
+            closing_printed = float(item.get("closing_qty"))
+        except (TypeError, ValueError):
+            closing_printed = None
+        if closing_printed is not None and abs(
+            (opening + parked_issue - parked_close) - closing_printed
+        ) <= 0.51:
+            logger.info(
+                "VISION_TABLE PACK_QTY_REALIGN_SKIP_BALANCED product=%s "
+                "opening=%s receipts=%s sales=%s closing=%s",
+                str(item.get("product_name") or "")[:60],
+                opening,
+                parked_issue,
+                parked_close,
+                closing_printed,
+            )
+            return False
     # opening - issue ≈ closing (receipts column was blank on the sheet).
     if abs((opening - parked_issue) - parked_close) > 0.51:
         return False
@@ -11159,6 +11351,158 @@ def _repair_rate_truncated_zero_row(item: Dict[str, Any]) -> bool:
         str(item.get("product_name") or "")[:60],
         rate,
         ov_f,
+    )
+    return True
+
+
+def _ssa_qty_value_dump_tail_repair_enabled() -> bool:
+    """Re-window Opening..DUMP qty|value from raw cells; drop SEP/AUG LMS.
+
+    Default ON. STOCK & SALES ANALYSIS sheets print DUMP QTY then month LMS
+    (SEP|AUG). Token-order mapping parks LMS into sales_qty / closing_qty.
+    The alternate window is a candidate. Printed cells are not overwritten.
+    """
+    return True
+
+
+def _repair_ssa_qty_value_dump_tail_from_raw(item: Dict[str, Any]) -> bool:
+    """Re-slot Opening..DUMP from raw numeric cells when identity fails.
+
+    Uses the shared SSA tail selector (drops trailing SEP/AUG). Never invents
+    a digit — only re-windows printed tokens already on the row.
+    """
+    if not _ssa_qty_value_dump_tail_repair_enabled() or not isinstance(item, dict):
+        return False
+    extra = item.setdefault("extra", {})
+    if not isinstance(extra, dict):
+        return False
+    headers = extra.get("vision_column_headers") or []
+    header_blob = " ".join(str(h or "") for h in headers).upper()
+    layout = str(extra.get("layout") or "")
+    # qty|value SSA chrome: VALUE children, ORIC parents, DUMP/SEP LMS, or layout.
+    ssa_chrome = bool(
+        re.search(r"VALUE", header_blob)
+        or re.search(
+            r"OPEN(?:ING)?|RECEIPT|ISSUE|CLOSING|\bDUMP\b|\bSEP\b|\bAUG\b|\bLMS\b",
+            header_blob,
+        )
+        or layout.startswith("ssa_")
+        or extra.get("dump_qty") not in (None, "")
+        or extra.get("lms") not in (None, "")
+    )
+    if not ssa_chrome and not re.search(r"QTY", header_blob):
+        return False
+
+    def _f(key: str) -> float:
+        try:
+            return float(item.get(key) or 0.0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    oq, rq, sq, cq = (
+        _f("opening_qty"),
+        _f("receipts_qty"),
+        _f("sales_qty"),
+        _f("closing_qty"),
+    )
+    identity_ok = abs((oq + rq - sq) - cq) <= 0.51
+    hollow = abs(oq) + abs(rq) + abs(sq) + abs(cq) < 0.01
+    # Proceed when identity fails, money sits in a qty slot, or the row is an
+    # all-zero hollow while raw cells still hold Opening..DUMP digits.
+    money_in_qty = any(
+        abs(v) >= 1.0 and abs(v - int(v)) > 0.001 for v in (oq, rq, sq, cq)
+    )
+    if identity_ok and not money_in_qty and not hollow:
+        return False
+
+    tokens: List[str] = []
+    raw = extra.get("vision_raw_cells")
+    if isinstance(raw, (list, tuple)):
+        for cell in raw:
+            text = str(cell or "").strip().replace(",", "")
+            if not text or text in {"-", "—", "–", "--"}:
+                if text in {"-", "—", "–", "--"}:
+                    tokens.append("-")
+                continue
+            if re.fullmatch(r"-?\d+(?:\.\d+)?", text):
+                tokens.append(text)
+    if len(tokens) < 9:
+        phys = extra.get("physical_cells")
+        if isinstance(phys, dict):
+            ordered = []
+            for k in sorted(
+                phys.keys(),
+                key=lambda x: int(x) if str(x).lstrip("-").isdigit() else 999,
+            ):
+                text = str(phys.get(k) or "").strip().replace(",", "")
+                if text in {"-", "—", "–", "--"}:
+                    ordered.append("-")
+                elif re.fullmatch(r"-?\d+(?:\.\d+)?", text):
+                    ordered.append(text)
+            if len(ordered) >= len(tokens):
+                tokens = ordered
+    if len(tokens) < 9:
+        return False
+
+    try:
+        from services.sales_statement_extractor import (
+            _ssa_ori_number,
+            _ssa_ori_select_qty_value_tail,
+        )
+    except Exception:
+        return False
+
+    selected = _ssa_ori_select_qty_value_tail(tokens)
+    if not selected:
+        return False
+    tail, _drop_n = selected
+    new_oq = _ssa_ori_number(tail[0])
+    new_ov = _ssa_ori_number(tail[1])
+    new_rq = _ssa_ori_number(tail[2])
+    new_rv = _ssa_ori_number(tail[3])
+    new_sq = _ssa_ori_number(tail[4])
+    new_sv = _ssa_ori_number(tail[5])
+    new_cq = _ssa_ori_number(tail[6])
+    new_cv = _ssa_ori_number(tail[7])
+    new_dump = _ssa_ori_number(tail[8])
+    if abs((new_oq + new_rq - new_sq) - new_cq) > 0.51:
+        return False
+    # Must change something meaningful (avoid no-op / worse money-in-qty).
+    if (
+        abs(new_oq - oq) <= 0.01
+        and abs(new_rq - rq) <= 0.01
+        and abs(new_sq - sq) <= 0.01
+        and abs(new_cq - cq) <= 0.01
+    ):
+        return False
+
+    from services.stock_row_classifier import record_candidate
+
+    record_candidate(
+        item,
+        {
+            "opening_qty": float(new_oq),
+            "opening_value": float(new_ov),
+            "receipts_qty": float(new_rq),
+            "receipts_value": float(new_rv),
+            "sales_qty": float(new_sq),
+            "sales_value": float(new_sv),
+            "closing_qty": float(new_cq),
+            "closing_value": float(new_cv),
+            "extra.dump_qty": float(new_dump),
+        },
+        "ssa_qty_value_dump_tail",
+        "printed_opening_dump_window",
+    )
+    logger.info(
+        "VISION_TABLE SSA_QTY_VALUE_DUMP_TAIL_CANDIDATE product=%s "
+        "sales %s→%s closing %s→%s dump=%s",
+        str(item.get("product_name") or "")[:60],
+        sq,
+        new_sq,
+        cq,
+        new_cq,
+        new_dump,
     )
     return True
 
@@ -15399,9 +15743,18 @@ def _map_single_table(
                 column_count,
                 request_id,
             )
-        elif _vision_header_cells_look_like_name_pack_four_qty(
-            header_cells
-        ) or _rows_look_like_name_pack_four_qty(table.get("rows") or []):
+        elif (
+            not _headers_look_like_pharmassist_op_pur_bal(
+                [
+                    {"header_text": text}
+                    for text in _header_texts_list(header_cells)
+                ]
+            )
+            and (
+                _vision_header_cells_look_like_name_pack_four_qty(header_cells)
+                or _rows_look_like_name_pack_four_qty(table.get("rows") or [])
+            )
+        ):
             # Name|Pack|Opening|Receipt|Sales|Closing continuation page.
             # The first product row was used as headers. Hyphens are printed zeros.
             columns = _name_pack_four_qty_column_map(column_count)
@@ -15859,6 +16212,8 @@ def _map_single_table(
             # Pair-shift before paisa: blank receipt VALUE must not be cleared
             # as money-in-qty (issue value parked in sales_qty).
             _repair_qty_value_pair_left_shift(item)
+            # DUMP+SEP/AUG: re-window Opening..DUMP from raw cells (drop LMS).
+            _repair_ssa_qty_value_dump_tail_from_raw(item)
             # OPSTK/OPV grids: dropped blank PURCV left-shifts SALE into PURCV.
             _repair_dropped_pair_value_left_shift(item)
             # SALE|SALEV zeroed; sale money parked under STOCKV (rate mismatch).
@@ -15876,6 +16231,7 @@ def _map_single_table(
             _repair_qty_copied_into_value_fields(item)
             _repair_missing_pair_null_shift(item)
             _repair_qty_value_pair_left_shift(item)
+            _repair_ssa_qty_value_dump_tail_from_raw(item)
             _repair_issue_value_left_shift(item)
             _repair_purchase_sale_stock_left_shift(item, columns)
             _repair_sales_money_parked_in_qty(item)
@@ -16550,6 +16906,44 @@ def detect_ssa_neighbor_contamination_indices(
                 str(b.get("product_name") or "")[:40],
                 sa,
                 ob,
+            )
+            continue
+
+        # Pattern 4: qty|VALUE dump vertical slide — a fails identity while
+        # sharing sales with b, or the next named row is emptied (bottom page).
+        b_err = _ssa_simple_identity_error(b)
+        shared_sales = sa >= 0.01 and abs(sa - sb) <= 0.01
+        if (
+            a_err is not None
+            and a_err > 1.01
+            and shared_sales
+            and b_err is not None
+            and b_err <= 0.51
+            and oa >= 1.0
+        ):
+            out.extend([i, i + 1])
+            logger.info(
+                "STOCK_VISION_SSA_CONTAMINATION kind=shared_sales_slide "
+                "prev=%r next=%r sales=%s",
+                str(a.get("product_name") or "")[:40],
+                str(b.get("product_name") or "")[:40],
+                sa,
+            )
+            continue
+        if (
+            b_emptied
+            and oa >= 1.0
+            and ob >= 1.0
+            and (a_err is None or a_err > 0.51)
+            and i >= max(0, len(items) - 6)
+        ):
+            # Bottom-of-page emptied neighbor — force focused reread of both.
+            out.extend([i, i + 1])
+            logger.info(
+                "STOCK_VISION_SSA_CONTAMINATION kind=bottom_row_emptied "
+                "prev=%r next=%r",
+                str(a.get("product_name") or "")[:40],
+                str(b.get("product_name") or "")[:40],
             )
     return sorted(set(out))
 
@@ -18874,9 +19268,11 @@ def run_vision_table_path(
                 contamination_idxs = detect_ssa_neighbor_contamination_indices(
                     line_items_now
                 )
-                ssa_like = _headers_look_like_ssa_purchase_qty_grid(
-                    column_map
-                ) or _headers_look_like_ssa_oric_qty_grid(column_map)
+                ssa_like = (
+                    _headers_look_like_ssa_purchase_qty_grid(column_map)
+                    or _headers_look_like_ssa_oric_qty_grid(column_map)
+                    or _headers_look_like_ssa_qty_value_dump(column_map)
+                )
                 if not ssa_like:
                     # Continuation pages often lack headers; detect SSA-like
                     # physical grids from line items instead.

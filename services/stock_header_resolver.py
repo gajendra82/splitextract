@@ -3861,6 +3861,88 @@ def _is_bare_value_header(norm: str, col: Dict[str, Any]) -> bool:
     return compact in {"value", "val", "amt", "amount", "rs"}
 
 
+def _repair_closing_band_on_sales_value(prelim: List[Dict[str, Any]]) -> bool:
+    """Parent Closing band sat on the sales-value cell; the next Qty is closing.
+
+    Printed grid: OP, receipts qty, receipts value, sales qty, sales value,
+    closing qty, closing value. OCR leaves the Closing parent on the sales
+    value and a bare Qty plus Value after it. Renames those columns only.
+    """
+    changed = False
+    for i, col in enumerate(prelim):
+        if not isinstance(col, dict) or col.get("canonical") != "closing_qty":
+            continue
+        if i < 2 or i + 2 >= len(prelim):
+            continue
+        norm = normalize_header(col.get("header_text"))
+        compact = re.sub(r"[^a-z]", "", norm)
+        if "clos" not in compact or re.search(r"qty|quantity|qnty", norm):
+            continue
+        purchase_val = prelim[i - 2]
+        prev = prelim[i - 1]
+        qty_col = prelim[i + 1]
+        val_col = prelim[i + 2]
+        if not all(isinstance(c, dict) for c in (purchase_val, prev, qty_col, val_col)):
+            continue
+        if purchase_val.get("canonical") != "purchase_value":
+            continue
+        if not any(
+            isinstance(c, dict) and c.get("canonical") == "opening_qty"
+            for c in prelim[:i]
+        ):
+            continue
+        prev_canon = str(prev.get("canonical") or "ignore")
+        if prev_canon not in {"sales_qty", "ignore"}:
+            continue
+        if prev_canon == "ignore":
+            prev_compact = re.sub(
+                r"[^a-z]", "", normalize_header(prev.get("header_text"))
+            )
+            if prev_compact and "sale" not in prev_compact:
+                continue
+        qty_norm = normalize_header(qty_col.get("header_text"))
+        if not _is_bare_qty_header(qty_norm):
+            continue
+        if str(qty_col.get("canonical") or "ignore") not in {"ignore", "value_marker"}:
+            continue
+        val_canon = str(val_col.get("canonical") or "")
+        val_norm = normalize_header(val_col.get("header_text"))
+        if val_canon != "closing_value" and not (
+            val_canon in {"ignore", "value_marker"}
+            and _is_bare_value_header(val_norm, val_col)
+        ):
+            continue
+        if prev_canon == "ignore":
+            prev["canonical"] = "sales_qty"
+            prev["group"] = "sales"
+            prev["is_value"] = False
+            prev["confidence"] = max(float(prev.get("confidence") or 0.0), 0.9)
+            prev["reason"] = "closing_band_on_sales_value"
+        col["canonical"] = "sales_value"
+        col["group"] = "sales"
+        col["is_value"] = True
+        col["confidence"] = max(float(col.get("confidence") or 0.0), 0.9)
+        col["reason"] = "closing_band_on_sales_value"
+        qty_col["canonical"] = "closing_qty"
+        qty_col["group"] = "closing"
+        qty_col["is_value"] = False
+        qty_col["confidence"] = max(float(qty_col.get("confidence") or 0.0), 0.9)
+        qty_col["reason"] = "closing_band_on_sales_value"
+        val_col["canonical"] = "closing_value"
+        val_col["group"] = "closing"
+        val_col["is_value"] = True
+        val_col["confidence"] = max(float(val_col.get("confidence") or 0.0), 0.9)
+        val_col["reason"] = "closing_band_on_sales_value"
+        logger.info(
+            "STOCK_HEADER_CLOSING_BAND_ON_SALES_VALUE sales_value_col=%s "
+            "closing_qty_col=%s",
+            col.get("col_index"),
+            qty_col.get("col_index"),
+        )
+        changed = True
+    return changed
+
+
 def _apply_bare_qty_value_sequence(
     prelim: List[Dict[str, Any]],
     errors: List[Dict[str, Any]],
@@ -4653,6 +4735,8 @@ def resolve_columns(
     _promote_sales_free_before_value(prelim)
     # Op-St.|amount, Receipt|amount, Sale|amount, Cl. Stock|AMOUNT.
     _promote_movement_value_followers(prelim)
+    # Closing parent band sat on the sales value; the following Qty is closing.
+    _repair_closing_band_on_sales_value(prelim)
 
     # Deduplicate canonical fields: keep higher confidence.
     # lms may appear twice (Previous Last Sale | Previous Sale) — both history.

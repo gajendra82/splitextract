@@ -194,6 +194,56 @@ class OricGridTotalsScrubTests(unittest.TestCase):
         self.assertNotEqual(float(result["totals"].get("opening_qty") or 0), 173.0)
         self.assertGreaterEqual(float(result["totals"].get("opening_qty") or 0), 400.0)
 
+    def test_opening_copy_in_issue_stays_printed(self):
+        from services.sales_statement_extractor import (
+            _main_stock_clear_self_parked_opening_as_sales,
+        )
+
+        result = empty_result("oric.jpg", "jpg")
+        item = empty_line_item()
+        item["product_name"] = "ASHWAGANDHA CAP"
+        item["opening_qty"] = 10.0
+        item["receipts_qty"] = 0.0
+        item["sales_qty"] = 10.0
+        item["closing_qty"] = 10.0
+        item["opening_value"] = 100.0
+        item["sales_value"] = 100.0
+        item["extra"]["opening_value"] = 100.0
+        result["line_items"].append(item)
+        self.assertEqual(_main_stock_clear_self_parked_opening_as_sales(result), 1)
+        kept = result["line_items"][0]
+        self.assertEqual(kept["sales_qty"], 10.0)
+        self.assertEqual(kept["sales_value"], 100.0)
+        cand = next(
+            c
+            for c in kept["extra"]["candidates"]
+            if c.get("source") == "main_stock_opening_parked_as_sales"
+        )
+        self.assertEqual(cand["fields"]["sales_qty"], 0.0)
+        self.assertEqual(cand["fields"]["sales_value"], 0.0)
+
+    def test_line_sum_is_not_written_into_sales_value(self):
+        result = empty_result("oric.jpg", "jpg")
+        result["totals"]["sales_value"] = None
+        result["totals"]["closing_value"] = None
+        for i, sv in enumerate((60000.0, 50000.0)):
+            item = empty_line_item()
+            item["product_name"] = f"SKU-{i}"
+            item["opening_qty"] = 10.0
+            item["receipts_qty"] = 0.0
+            item["sales_qty"] = 1.0
+            item["closing_qty"] = 9.0
+            item["opening_value"] = 80000.0
+            item["sales_value"] = sv
+            item["closing_value"] = 70000.0
+            item["extra"]["opening_value"] = 80000.0
+            result["line_items"].append(item)
+        _main_stock_finalize_oric_grid_totals(result, file_bytes=None)
+        self.assertIsNone(result["totals"].get("sales_value"))
+        extra = result["totals"]["extra"]
+        self.assertNotEqual(extra.get("sales_value_source"), "line_sales_value_sum_after_dedupe")
+        self.assertFalse(extra.get("has_printed_sales_value"))
+
 
 if __name__ == "__main__":
     unittest.main()

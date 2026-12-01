@@ -182,9 +182,16 @@ class TestStockAndSalesCategoryBanner(unittest.TestCase):
             },
         }
         self.assertTrue(_repair_barcode_sale_value_from_physical_cells(item))
-        self.assertAlmostEqual(item["sales_value"], 9531.54, places=2)
-        self.assertAlmostEqual(item["closing_value"], 1059.06, places=2)
-        self.assertAlmostEqual(float(item.get("purchase_value") or 0), 0.0, places=2)
+        self.assertAlmostEqual(item["sales_value"], 1059.06, places=2)
+        self.assertIsNone(item["closing_value"])
+        self.assertAlmostEqual(item["purchase_value"], 9531.54, places=2)
+        cand = next(
+            c
+            for c in item["extra"]["candidates"]
+            if c.get("source") == "barcode_pur_sale_close_value_shift"
+        )
+        self.assertAlmostEqual(cand["fields"]["sales_value"], 9531.54, places=2)
+        self.assertAlmostEqual(cand["fields"]["closing_value"], 1059.06, places=2)
 
     def test_repair_zero_sale_closing_value_in_sales_value(self):
         item = {
@@ -211,8 +218,14 @@ class TestStockAndSalesCategoryBanner(unittest.TestCase):
             },
         }
         self.assertTrue(_repair_barcode_sale_value_from_physical_cells(item))
-        self.assertAlmostEqual(item["closing_value"], 2038.64, places=2)
-        self.assertAlmostEqual(float(item.get("sales_value") or 0), 0.0, places=2)
+        self.assertAlmostEqual(item["sales_value"], 2038.64, places=2)
+        self.assertIsNone(item["closing_value"])
+        cand = next(
+            c
+            for c in item["extra"]["candidates"]
+            if c.get("source") == "barcode_zero_sale_closing_in_sales_value"
+        )
+        self.assertAlmostEqual(cand["fields"]["closing_value"], 2038.64, places=2)
 
     def test_repair_closing_money_parked_in_closing_qty(self):
         # Sale qty is closing; Closing cell holds Closing Value (AYURSLIM-style).
@@ -240,10 +253,17 @@ class TestStockAndSalesCategoryBanner(unittest.TestCase):
             },
         }
         self.assertTrue(_repair_barcode_sale_value_from_physical_cells(item))
-        self.assertEqual(item["sales_qty"], 0.0)
-        self.assertEqual(item["closing_qty"], 24.0)
+        self.assertEqual(item["sales_qty"], 24.0)
+        self.assertIsNone(item["closing_qty"])
+        self.assertAlmostEqual(item["sales_value"], 4921.84, places=2)
         self.assertAlmostEqual(item["closing_value"], 4921.84, places=2)
-        self.assertAlmostEqual(float(item.get("sales_value") or 0), 0.0, places=2)
+        cand = next(
+            c
+            for c in item["extra"]["candidates"]
+            if c.get("source") == "barcode_close_money_in_qty"
+        )
+        self.assertEqual(cand["fields"]["closing_qty"], 24.0)
+        self.assertEqual(cand["fields"]["sales_qty"], 0.0)
 
 
 if __name__ == "__main__":
