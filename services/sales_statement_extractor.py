@@ -58116,6 +58116,14 @@ def _parse_pdf(file_bytes: bytes, filename: str) -> Dict[str, Any]:
         for page_index in range(min(int(getattr(doc, "page_count", 0) or 0), 3)):
             peek_parts.append(doc[page_index].get_text("text") or "")
         peek = "\n".join(peek_parts)
+        # Qty-only STOCK & SALES STATEMENT: PACKG, OPENING, PURCHASE, SALES,
+        # CLOSING, EXPIRY, PREV. SALES. Receipt/Pur vision stores closing as sales.
+        packg_prev = _parse_stock_sales_packg_opening_prev_statement(
+            peek, filename, "pdf"
+        )
+        if packg_prev and packg_prev.get("line_items"):
+            packg_prev["totals"]["extra"]["statement_count"] = 1
+            return packg_prev
         if _is_product_wise_stock_statement_format(peek):
             pwss = _parse_product_wise_stock_statement_pdf(doc, filename)
             if pwss and pwss.get("line_items"):
@@ -72489,6 +72497,257 @@ def _parse_image_only_opbal_issue_pdf(
     return result
 
 
+_STOCK_SALES_PACKG_PREV_METHOD = "stock_sales_packg_opening_prev"
+_STOCK_SALES_PACKG_PREV_LAYOUT = "stock_sales_packg_opening_prev"
+_PACKG_PREV_UNIT_RE = re.compile(r"^(?:ML|GM|MG|S|'S|`S|TAB|TABS)$", re.I)
+_PACKG_PREV_PACK_RE = re.compile(
+    r"^\d+(?:[.'`]S|ML|GM|MG|TAB|TABS)?$", re.I
+)
+_PACKG_PREV_NUM_RE = re.compile(r"^-?\d+(?:,\d{3})*(?:\.\d+)?$")
+
+
+def _stock_sales_packg_prev_enabled() -> bool:
+    """STOCK_SALES_PACKG_PREV — qty-only STOCK & SALES STATEMENT.
+
+    Columns are PACKG, OPENING, PURCHASE, SALES, CLOSING, EXPIRY, PREV. SALES.
+    Default ON. No value-pair columns, so Receipt/Pur vision must not claim it.
+    """
+    return True
+
+
+def _is_stock_sales_packg_opening_prev_text(text: str) -> bool:
+    """Header gate for the qty-only stock and sales statement."""
+    if not _stock_sales_packg_prev_enabled():
+        return False
+    blob = text or ""
+    if re.search(r"STOCK\s*&\s*SALES\s+ANALYSIS", blob, re.I):
+        return False
+    if not re.search(r"STOCK\s*&\s*SALES\s+STATEMENT", blob, re.I):
+        return False
+    if not re.search(r"\bPACKG\b|\bPACKING\b", blob, re.I):
+        return False
+    if not re.search(r"\bOPENING\b", blob, re.I):
+        return False
+    if not re.search(r"PURC+H", blob, re.I):
+        return False
+    if not re.search(r"\bSALES\b", blob, re.I):
+        return False
+    if not re.search(r"\bCLOSING\b", blob, re.I):
+        return False
+    if not re.search(r"\bPREV\b", blob, re.I):
+        return False
+    if re.search(
+        r"Opening\s+Bal|Receipt/?Pur|Issue/?Sales|Sal\s*Val|Opening\s+Value",
+        blob,
+        re.I,
+    ):
+        return False
+    return True
+
+
+def _packg_prev_split_packing(tokens: List[str]) -> Tuple[str, List[str]]:
+    """Pack size sits immediately before the four quantity columns."""
+    if not tokens:
+        return "", []
+    if (
+        len(tokens) >= 2
+        and _PACKG_PREV_UNIT_RE.match(tokens[-1])
+        and re.match(r"^\d+$", tokens[-2])
+    ):
+        return f"{tokens[-2]} {tokens[-1]}", tokens[:-2]
+    if _PACKG_PREV_PACK_RE.match(tokens[-1]) or re.search(r"\d", tokens[-1]):
+        return tokens[-1], tokens[:-1]
+    return "", tokens
+
+
+def _parse_stock_sales_packg_opening_prev_row(line: str) -> Optional[Dict[str, Any]]:
+    """One product row: slno, name, pack, four qtys, expiry, previous sales."""
+    raw = re.sub(
+        r"(\d{1,2})\s*[-/]\s*(\d{4})",
+        r"\1-\2",
+        (line or "").strip(),
+    )
+    if not raw or re.match(r"^total\b", raw, re.I):
+        return None
+    if not re.match(r"^\d+\s+", raw):
+        return None
+    toks = re.sub(r"^\d+\s+", "", raw).split()
+    expiry_at = None
+    for index, tok in enumerate(toks):
+        if re.fullmatch(r"\d{1,2}-\d{4}", tok):
+            expiry_at = index
+            break
+    if expiry_at is None or expiry_at < 5 or expiry_at + 1 >= len(toks):
+        return None
+    prev = toks[expiry_at + 1]
+    qty_toks = toks[expiry_at - 4 : expiry_at]
+    if not _PACKG_PREV_NUM_RE.match(prev):
+        return None
+    if len(qty_toks) != 4 or any(
+        not _PACKG_PREV_NUM_RE.match(tok) for tok in qty_toks
+    ):
+        return None
+    packing, name_toks = _packg_prev_split_packing(toks[: expiry_at - 4])
+    name = _clean_name(" ".join(name_toks))
+    if not name or not packing or not re.search(r"[A-Za-z]{2,}", name):
+        return None
+    item = empty_line_item()
+    item["product_name"] = name
+    item["packing"] = packing
+    item["opening_qty"] = _to_float(qty_toks[0])
+    item["receipts_qty"] = _to_float(qty_toks[1])
+    item["sales_qty"] = _to_float(qty_toks[2])
+    item["sales_value"] = None
+    item["closing_qty"] = _to_float(qty_toks[3])
+    item["closing_value"] = None
+    item["extra"]["layout"] = _STOCK_SALES_PACKG_PREV_LAYOUT
+    item["extra"]["expiry"] = toks[expiry_at]
+    item["extra"]["last_month_sale"] = _to_float(prev)
+    item["extra"]["field_source"] = {
+        "opening_qty": "printed",
+        "receipts_qty": "printed",
+        "sales_qty": "printed",
+        "sales_value": "missing",
+        "closing_qty": "printed",
+        "closing_value": "missing",
+    }
+    return item
+
+
+def _attach_stock_sales_packg_prev_total(result: Dict[str, Any], line: str) -> None:
+    """Total: is a money footer. Five printed amounts stay on the statement."""
+    if not re.match(r"^total\b", (line or "").strip(), re.I):
+        return
+    nums = re.findall(r"-?\d+(?:,\d{3})*(?:\.\d+)?", line)
+    if len(nums) != 5:
+        logger.info(
+            "STOCK_SALES_PACKG_PREV status=footer_unparsed count=%s",
+            len(nums),
+        )
+        return
+    extra = result.setdefault("totals", {}).setdefault("extra", {})
+    extra["opening_value"] = _to_float(nums[0])
+    extra["receipts_value"] = _to_float(nums[1])
+    result["totals"]["sales_value"] = _to_float(nums[2])
+    result["totals"]["closing_value"] = _to_float(nums[3])
+    extra["last_month_sale_value"] = _to_float(nums[4])
+    extra["total_row_source"] = "stock_sales_packg_prev_footer"
+
+
+def _parse_stock_sales_packg_opening_prev_statement(
+    text: str, filename: str, source_format: str = "pdf"
+) -> Optional[Dict[str, Any]]:
+    """Parse qty columns and leave the Total: money on statement totals."""
+    if not _is_stock_sales_packg_opening_prev_text(text):
+        return None
+    result = empty_result(filename, source_format)
+    result["report_title"] = "STOCK & SALES STATEMENT"
+    items: List[Dict[str, Any]] = []
+    for ln in (text or "").splitlines():
+        stripped = ln.strip()
+        if not stripped:
+            continue
+        if re.match(r"^total\b", stripped, re.I):
+            _attach_stock_sales_packg_prev_total(result, stripped)
+            continue
+        if re.search(r"HIMALAYA", stripped, re.I) and re.search(
+            r"WELLNESS|COMPANY", stripped, re.I
+        ):
+            result["company_name"] = _clean_name(stripped)
+        month = re.search(
+            r"Month\s+of\s+([A-Za-z]{3,9})\s*[-/]\s*(\d{4})", stripped, re.I
+        )
+        if month:
+            months = {
+                "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
+                "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12,
+            }
+            mon = months.get(month.group(1).lower()[:3])
+            if mon:
+                import calendar
+                year = int(month.group(2))
+                last = calendar.monthrange(year, mon)[1]
+                result["period_from"] = f"{year:04d}-{mon:02d}-01"
+                result["period_to"] = f"{year:04d}-{mon:02d}-{last:02d}"
+        row = _parse_stock_sales_packg_opening_prev_row(stripped)
+        if row:
+            items.append(row)
+            continue
+        if (
+            not result.get("stockist_name")
+            and not re.match(r"^\d+\b", stripped)
+            and not re.search(
+                r"STOCK\s*&\s*SALES|PRODUCT\s+NAME|Sl\s*no|Page\b",
+                stripped,
+                re.I,
+            )
+            and re.search(r"[A-Za-z]{3,}", stripped)
+        ):
+            result["stockist_name"] = _clean_name(stripped)
+    if len(items) < 1:
+        return None
+    result["line_items"] = items
+    extra = result.setdefault("totals", {}).setdefault("extra", {})
+    extra["extraction_method"] = _STOCK_SALES_PACKG_PREV_METHOD
+    extra["layout"] = _STOCK_SALES_PACKG_PREV_LAYOUT
+    extra["qty_only"] = True
+    logger.info(
+        "STOCK_SALES_PACKG_PREV file=%s rows=%s",
+        filename,
+        len(items),
+    )
+    return result
+
+
+def _parse_image_only_stock_sales_packg_prev_pdf(
+    doc, filename: str
+) -> Optional[Dict[str, Any]]:
+    """Scanned STOCK & SALES STATEMENT before Receipt/Pur vision.
+
+    One Tesseract pass. A header miss returns None so other image-only
+    readers still run.
+    """
+    if not _stock_sales_packg_prev_enabled():
+        return None
+    try:
+        page_count = int(getattr(doc, "page_count", 0) or 0)
+    except Exception:
+        return None
+    if page_count != 1:
+        return None
+    try:
+        embedded = doc[0].get_text("text") or ""
+    except Exception:
+        return None
+    if len(re.sub(r"\s+", "", embedded)) >= 40:
+        return _parse_stock_sales_packg_opening_prev_statement(
+            embedded, filename, "pdf"
+        )
+    import fitz
+
+    try:
+        pix = doc[0].get_pixmap(matrix=fitz.Matrix(2.0, 2.0), alpha=False)
+        ocr = (
+            _ocr_image_to_text(
+                pix.tobytes("png"),
+                psm=6,
+                enhance=False,
+                page="packg-prev",
+            )
+            or ""
+        )
+    except Exception as exc:
+        logger.info(
+            "STOCK_SALES_PACKG_PREV status=ocr_skip file=%s error=%s",
+            filename,
+            type(exc).__name__,
+        )
+        return None
+    if not _is_stock_sales_packg_opening_prev_text(ocr):
+        return None
+    return _parse_stock_sales_packg_opening_prev_statement(ocr, filename, "pdf")
+
+
 def _parse_image_only_swil_receipt_pur_pdf(
     doc, filename: str
 ) -> Optional[Dict[str, Any]]:
@@ -72498,6 +72757,17 @@ def _parse_image_only_swil_receipt_pur_pdf(
     otherwise returns zeroed receipts/opening. Reuse the dedicated Swil
     Receipt/Pur vision reader instead.
     """
+    try:
+        packg_prev = _parse_image_only_stock_sales_packg_prev_pdf(doc, filename)
+    except Exception as exc:
+        packg_prev = None
+        logger.info(
+            "STOCK_SALES_PACKG_PREV status=error file=%s error=%s",
+            filename,
+            type(exc).__name__,
+        )
+    if packg_prev and packg_prev.get("line_items"):
+        return packg_prev
     import fitz
 
     page_count = doc.page_count
