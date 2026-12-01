@@ -31913,6 +31913,50 @@ def _parse_stock_sales_analysis_words(
     return result
 
 
+def _is_column_sequential_text_layer(text: str) -> bool:
+    """Detect image-based PDFs whose text layer stores data column-by-column.
+
+    Some scanned PDFs embed OCR text in column-major order: all item names
+    first, then all packing values, then all op_stock numbers, etc.  The
+    text has enough characters to look "real" but is completely unusable
+    for row-by-row parsing.  Detect the pattern so we can skip the text
+    path and fall through to vision/image extraction.
+    """
+    if not text:
+        return False
+    lines = text.split("\n")
+    if len(lines) < 30:
+        return False
+    # Pattern: a column header on the first non-blank line, followed by
+    # many non-numeric lines (product names), then another column header.
+    _COL_HDR = re.compile(
+        r"^(?:item[\s_]*(?:name|op[\s_]*stock)|op[\s_]*(?:stock|value|val)"
+        r"|rec[\s_]*(?:qty|value|val)|iss[\s_]*(?:qty|value|val)"
+        r"|clos[\s_]*(?:qty|value|val|stock|stk)"
+        r"|packing|pack|unit)\s*$",
+        re.I,
+    )
+    hdr_positions: list = []
+    for i, raw in enumerate(lines):
+        line = raw.strip()
+        if not line:
+            continue
+        if _COL_HDR.match(line):
+            hdr_positions.append(i)
+    # Need at least 3 column headers (item_name + 2 numeric columns)
+    # spread over the text to confirm column-sequential layout.
+    if len(hdr_positions) < 3:
+        return False
+    # Check that the first header appears near the top and there's a gap
+    # (product name lines) between first and second header.
+    if hdr_positions[0] > 5:
+        return False
+    gap = hdr_positions[1] - hdr_positions[0]
+    if gap < 8:
+        return False
+    return True
+
+
 def _pdf_text_reconciliation_is_garbled(result: Optional[Dict[str, Any]]) -> bool:
     """Detect garbled PDF text extraction where numbers are misassigned to wrong rows.
 
@@ -38548,10 +38592,17 @@ def _extract_statement_from_pdf_group(
         if qty_value and qty_value.get("line_items"):
             result = qty_value
 
+    # Column-sequential text layers (image PDFs with OCR stored column-by-
+    # column instead of row-by-row) produce garbled Gemini results.  Detect
+    # early so we skip the expensive text→Gemini call and fall through to
+    # per-page image extraction.
+    _col_seq_text = _is_column_sequential_text_layer(combined_text)
+
     # Scanned grids: Tesseract+Gemini-text often returns names with qty=0.
     if (
         result is None
         and not image_only
+        and not _col_seq_text
         and len(re.sub(r"\s+", "", combined_text)) >= 80
     ):
         result = _structure_sales_text(combined_text, filename, "pdf")
@@ -38567,6 +38618,7 @@ def _extract_statement_from_pdf_group(
     text_weak = (
         image_only
         or zandra_hint
+        or _col_seq_text
         or not result
         or not result.get("line_items")
         or _statement_numbers_are_blank(result)
@@ -58378,6 +58430,7 @@ def _parse_pdf(file_bytes: bytes, filename: str) -> Dict[str, Any]:
         marg_analysis_text = "\n".join(
             (page.get_text("text") or "") for page in doc
         )
+        _col_seq_pdf = _is_column_sequential_text_layer(marg_analysis_text)
         marg_analysis = _parse_marg_sale_purchase_analysis_text(
             marg_analysis_text, filename, "pdf"
         )
@@ -59516,8 +59569,9 @@ def _parse_pdf(file_bytes: bytes, filename: str) -> Dict[str, Any]:
             pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False)
             image_bytes = pix.tobytes("png")
             text = embedded
-            if len(re.sub(r"\s+", "", embedded)) < 40:
-                # Image-only statements: ~300 DPI helps Group Wise Sales digit columns
+            if _col_seq_pdf or len(re.sub(r"\s+", "", embedded)) < 40:
+                # Image-only / column-sequential text layers: OCR the page
+                # image instead of using the garbled embedded text.
                 render_zoom = max(zoom, 300.0 / 72.0)
                 text, image_bytes = _ocr_pdf_page_text(page, zoom=render_zoom)
             else:
