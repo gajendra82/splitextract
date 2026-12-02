@@ -14098,13 +14098,31 @@ def _remap_total_values_money_parked_in_qty(printed: Dict[str, Any]) -> None:
     # (OpValue, Purchase Value, …). Large whole qtys like Pur=2176 must stay
     # in qty slots — never promote them into receipts_value.
     ex0 = printed.get("extra") if isinstance(printed.get("extra"), dict) else {}
-    has_paired_money = any(
-        printed.get(k) not in (None, "")
-        for k in ("opening_value", "sales_value", "closing_value", "receipts_value")
-    ) or any(
-        ex0.get(k) not in (None, "")
-        for k in ("opening_value", "purchase_value", "receipts_value")
-    )
+    def _nonzero_money(v: Any) -> bool:
+        # A 0.0 placeholder is an empty paired-money cell, not printed money.
+        if v in (None, ""):
+            return False
+        try:
+            return abs(float(v)) >= 0.005
+        except (TypeError, ValueError):
+            return True
+
+    if looks_values_footer:
+        has_paired_money = any(
+            _nonzero_money(printed.get(k))
+            for k in ("opening_value", "sales_value", "closing_value", "receipts_value")
+        ) or any(
+            _nonzero_money(ex0.get(k))
+            for k in ("opening_value", "purchase_value", "receipts_value")
+        )
+    else:
+        has_paired_money = any(
+            printed.get(k) not in (None, "")
+            for k in ("opening_value", "sales_value", "closing_value", "receipts_value")
+        ) or any(
+            ex0.get(k) not in (None, "")
+            for k in ("opening_value", "purchase_value", "receipts_value")
+        )
     moved = False
     for qty_k, val_k in pairs:
         try:
@@ -15130,7 +15148,45 @@ def _realign_cells_skipping_absent_pack(
         ),
         None,
     )
-    if pack_idx is None or pack_idx >= len(cells):
+    if pack_idx is None:
+        # No PACK column: Vision sometimes emits a stray blank cell right after
+        # the label ("Quantity", null, 1966, ...) which pushes every figure one
+        # column right. Shift left only when the identity proves it:
+        # the Total column then equals the sum of the columns before it.
+        def _canon_idx(name: str) -> Optional[int]:
+            for c in columns:
+                if isinstance(c, dict) and c.get("canonical") == name:
+                    try:
+                        return int(c["col_index"])
+                    except (TypeError, ValueError, KeyError):
+                        return None
+            return None
+
+        open_i = _canon_idx("opening_qty")
+        total_i = _canon_idx("total_qty")
+        if (
+            open_i is not None
+            and total_i is not None
+            and open_i < total_i < len(cells)
+            and cells[open_i] in (None, "")
+        ):
+            def _n(v: Any) -> Optional[float]:
+                try:
+                    return float(str(v).replace(",", ""))
+                except (TypeError, ValueError):
+                    return None
+
+            shifted = list(cells[:open_i]) + list(cells[open_i + 1 :]) + [None]
+            parts = [_n(shifted[i]) for i in range(open_i, total_i)]
+            total_v = _n(shifted[total_i])
+            if (
+                total_v is not None
+                and all(p is not None for p in parts)
+                and abs(sum(parts) - total_v) < 0.5
+            ):
+                return shifted
+        return cells
+    if pack_idx >= len(cells):
         return cells
     kind = _classify_layout_cell(cells[pack_idx])
     if kind not in {"number", "serial_or_small_int"}:
@@ -16053,8 +16109,29 @@ def _is_stock_and_sales_category_section_banner(item: Dict[str, Any]) -> bool:
     if re.match(r"(?i)^\s*total\b", name):
         return False
     extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+    # A row read from printed qty/amount cells (native grid/text parsers) is a
+    # product even when every printed number is zero — never a grey banner.
     hdrs = extra.get("vision_column_headers") if isinstance(extra, dict) else None
     hdr_blob = " ".join(str(h or "") for h in (hdrs or [])).lower()
+    # Grey category banners exist only on the vision Barcode|…|Sale Value grid.
+    # Rows from a native text/grid parser (no vision headers, but a parser
+    # layout or printed qty cells) are products even when every qty is zero.
+    if not hdr_blob and isinstance(extra, dict):
+        _fs_banner = extra.get("field_source")
+        if (
+            str(extra.get("values_source") or "") == "printed"
+            or str(extra.get("layout") or "")
+            or (
+                isinstance(_fs_banner, dict)
+                and any(
+                    str(v) == "printed"
+                    for k, v in _fs_banner.items()
+                    if k
+                    in ("opening_qty", "receipts_qty", "sales_qty", "closing_qty")
+                )
+            )
+        ):
+            return False
     # Prefer barcode Sale Value chrome; also allow when headers absent but the
     # row itself has no barcode/pack (caller still gates on zero movement).
     if hdr_blob and not (

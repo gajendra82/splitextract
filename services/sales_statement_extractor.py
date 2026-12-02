@@ -1225,8 +1225,20 @@ def _merge_footer_total_into_text(page_text: str, image_bytes: Optional[bytes]) 
         if re.match(r"^\s*TOTAL\b", ln.strip(), re.I)
     ]
     if not total_lines:
-        # keep whole footer band — may still help parsers
-        return text + "\n" + footer
+        # keep the footer band — may still help parsers — but never re-add
+        # product rows the text layer already has (OCR copies duplicate rows).
+        def _row_key(raw: str) -> str:
+            lead = re.split(r"\d", raw.strip(), maxsplit=1)[0]
+            return re.sub(r"[^a-z]", "", lead.lower())
+
+        have = {k for k in (_row_key(ln) for ln in text.splitlines()) if len(k) >= 6}
+        extra_lines = [
+            ln
+            for ln in footer.splitlines()
+            if len(_row_key(ln)) < 6 or _row_key(ln) not in have
+        ]
+        extra = "\n".join(extra_lines).strip()
+        return text + "\n" + extra if extra else text
     return text + "\n" + "\n".join(total_lines)
 
 
@@ -1421,17 +1433,26 @@ def _pack_mexp_apply_printed_total_values(
     """
     if not preview_text:
         return
-    match = re.search(
-        r"(?im)^\s*TOTAL\s+"
-        r"(-?\d[\d,]*(?:\.\d+)?)\s+"
-        r"(-?\d[\d,]*(?:\.\d+)?)\s+"
-        r"(-?\d[\d,]*(?:\.\d+)?)\s+"
-        r"(-?\d[\d,]*(?:\.\d+)?)\s*$",
+    # OCR often prefixes junk ("‘TOTAL") or inserts a stray digit; read every
+    # TOTAL line seen (page + footer crops) and keep the value seen most often.
+    _num = r"(-?\d[\d,]*(?:\.\d+)?)"
+    candidates: List[Tuple[float, ...]] = []
+    for m_tot in re.finditer(
+        rf"(?im)^[^\w\n]*TOTAL[^\w\n-]+{_num}[^\w\n-]+{_num}[^\w\n-]+{_num}[^\w\n-]+{_num}[^\w\n]*$",
         preview_text,
-    )
-    if not match:
+    ):
+        candidates.append(
+            tuple(_to_float(str(g).replace(",", "")) for g in m_tot.groups())
+        )
+    if not candidates:
         return
-    vals = [_to_float(str(g).replace(",", "")) for g in match.groups()]
+    from collections import Counter
+
+    counts = Counter(candidates)
+    best_n = max(counts.values())
+    tied = [c for c, n in counts.items() if n == best_n]
+    # Ties: the shorter digit string (a stray inserted digit is the likelier error).
+    vals = list(min(tied, key=lambda c: sum(len(str(int(abs(v)))) for v in c)))
     totals = result.setdefault("totals", {})
     if not isinstance(totals, dict):
         return
@@ -1458,11 +1479,45 @@ def _pack_mexp_apply_printed_total_values(
     )
 
 
+def _repair_mexp_closing_from_identity(items: List[Dict[str, Any]]) -> int:
+    """Restore a closing qty dropped next to its printed M.EXP date.
+
+    A row that prints an M.EXP date still has stock on hand, so a 0 closing
+    with opening + receipt - issue > 0 is a dropped cell ("5 9/27" read as
+    expiry only). Only that exact case is repaired; nothing else is touched.
+    """
+    fixed = 0
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+        expiry = str(extra.get("m_exp") or extra.get("expiry") or "").strip()
+        if not re.fullmatch(r"\d{1,2}/\d{2,4}", expiry):
+            continue
+        if _to_float(item.get("closing_qty")) != 0:
+            continue
+        expected = (
+            _to_float(item.get("opening_qty"))
+            + _to_float(item.get("receipts_qty"))
+            - _to_float(item.get("sales_qty"))
+        )
+        if expected > 0:
+            item["closing_qty"] = float(expected)
+            fs = extra.setdefault("field_source", {})
+            if isinstance(fs, dict):
+                fs["closing_qty"] = "identity_from_printed_mexp"
+            fixed += 1
+    if fixed:
+        logger.info("PACK_MEXP_CLOSING_IDENTITY_REPAIR rows=%s", fixed)
+    return fixed
+
+
 def _pack_mexp_finish(
     result: Dict[str, Any],
     items: List[Dict[str, Any]],
     preview_text: Optional[str] = None,
 ) -> Dict[str, Any]:
+    _repair_mexp_closing_from_identity(items)
     result["line_items"] = items
     opening_sum = sum(_to_float(item.get("opening_qty")) for item in items)
     receipt_sum = sum(_to_float(item.get("receipts_qty")) for item in items)
@@ -2312,12 +2367,13 @@ def _parse_ps_pharma_statement(text: str, filename: str) -> Optional[Dict[str, A
         rf"^({qty_tok})\s+({qty_tok})\s+({qty_tok})\s+({qty_tok})\s*$"
     )
     # OCR keeps quotes/spaces: 60 'S, 60'S, 100 TA (truncated TAB).
-    pack_unit = re.compile(r"^(?:ML|MG|GM|G|TAB|TABS|TA|CAP|CAPS|SYP|S|PS|PCS)$", re.I)
+    pack_unit = re.compile(r"^(?:ML|MG|GM|G|TAB|TABS|TA|CAP|CAPS|SYP|S|PS|PCS|UNIT|UNITS|KIT|KITS)$", re.I)
     pack_token = re.compile(
         r"^(?:\d+\s*\*\s*\d+S?|"
         r"\d+X\d+(?:\.\d+)?(?:ML|MG|GM|G|TAB|TABS|TA|CAP|CAPS|SYP|S|PS|PCS)?|"
         r"\d+(?:\.\d+)?[`']?(?:ML|MG|GM|G|TAB|TABS|TA|CAP|CAPS|SYP|S|PS|PCS)|"
         r"\d+(?:PS|PCS)|"
+        r"\d+(?:UNIT|UNITS|KIT|KITS)|"
         r"\d+ML|\d+MG|\d+GM|0\.\d+ML)$",
         re.I,
     )
@@ -3736,6 +3792,9 @@ def _ssa_oric_clean_product_fields(item: Dict[str, Any]) -> None:
     packing = str(item.get("packing") or "").strip()
     if packing:
         return
+    _extra = item.get("extra")
+    if isinstance(_extra, dict) and _extra.get("packing_printed_blank"):
+        return
     # Bare trailing size left on the name: "LIV.52 TAB 100" → pack 100 TAB.
     # Only form words that commonly print size without a unit token.
     m = re.match(
@@ -4218,8 +4277,13 @@ def _apply_ssa_oric_qty_only_vision_fields(
             continue
         item = empty_line_item()
         packing = raw.get("packing")
+        packing_blank_printed = False
         if packing not in (None, ""):
             item["packing"] = _clean_name(str(packing))
+        elif parsed.get("_packing_explicit"):
+            # Column-wise read already separated the packing column; a blank
+            # cell means no pack is printed, so the name stays whole.
+            packing_blank_printed = True
         else:
             name, peeled = _ssa_oric_peel_trailing_pack(name)
             if peeled:
@@ -4233,8 +4297,10 @@ def _apply_ssa_oric_qty_only_vision_fields(
         item["closing_value"] = None
         item["opening_value"] = None
         item["receipts_value"] = None
-        _ssa_oric_clean_product_fields(item)
         extra = item.setdefault("extra", {})
+        if isinstance(extra, dict) and packing_blank_printed:
+            extra["packing_printed_blank"] = True
+        _ssa_oric_clean_product_fields(item)
         if isinstance(extra, dict):
             extra["layout"] = "opening_receipt_issue_closing_qty"
             extra["qty_only"] = True
@@ -4713,6 +4779,729 @@ def _ssa_oric_vision_call_once(
     return None
 
 
+_SSA_ORIC_COLUMNWISE_VISION_PROMPT = """
+This photo shows a printed stock statement table with columns
+ITEM DESCRIPTION | packing | OPENING | RECEIPT | ISSUE | CLOSING.
+The photo is skewed, so each numeric column drifts vertically relative to the
+product names. DO NOT pair numbers with names by vertical alignment. Read ONE
+COLUMN AT A TIME from top to bottom and list every cell of that column (a
+printed dash "-" is 0 and still counts as one cell; never skip a dash or a
+blank-looking cell between numbers).
+
+Return ONLY JSON:
+{"stockist_name": string|null, "stockist_address": string|null,
+ "company_name": string|null (the name in parentheses on the STOCK & SALES
+   ANALYSIS title line), "period_from": "YYYY-MM-DD"|null,
+ "period_to": "YYYY-MM-DD"|null,
+ "names": [every product name top to bottom exactly as printed, excluding the
+   division banner line and the TOTAL line],
+ "packs": [packing text per name, null when none is printed on that name's line],
+ "opening": [one number per cell], "receipt": [...], "issue": [...],
+ "closing": [...],
+ "total_row": [the 4 numbers printed on the TOTAL line, as printed]}
+Every numeric list must have exactly as many entries as names. For each
+position i verify opening[i]+receipt[i]-issue[i]=closing[i]; if it fails,
+re-read that column cell by cell. Never invent or adjust a printed number.
+""".strip()
+
+
+def _ssa_oric_columnwise_vision_enabled() -> bool:
+    return os.getenv(
+        "STOCK_SSA_ORIC_COLUMNWISE_VISION", "true"
+    ).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _ssa_oric_columnwise_vision_call(
+    file_bytes: bytes, *, filename: str, mime: str
+) -> Optional[Dict[str, Any]]:
+    """Column-by-column Vision read paired by order (skew-robust).
+
+    Returns a parsed dict shaped like the row reader (line_items + totals) or
+    None when the lists do not line up or too many rows break the identity
+    OPENING + RECEIPT - ISSUE = CLOSING (caller then uses the band reader).
+    """
+    from services.sales_extraction_runtime import (
+        sales_generate_content_via_vertex as generate_content_via_vertex,
+    )
+
+    from concurrent.futures import ThreadPoolExecutor
+
+    slices = _ssa_oric_columnwise_slice_jpegs(file_bytes)
+    if len(slices) >= 2:
+        # Smaller crops give each printed cell more pixels, which is what
+        # separates a lone "1" from a "-" in a skewed numeric column.
+        def _slice(chunk: bytes) -> Optional[Dict[str, Any]]:
+            reads_s = _ssa_oric_columnwise_consensus_reads(
+                chunk, filename=filename, mime="image/jpeg"
+            )
+            return (
+                _ssa_oric_columnwise_merge_reads(reads_s, filename=filename)
+                if reads_s
+                else None
+            )
+
+        with ThreadPoolExecutor(max_workers=len(slices)) as pool:
+            parts = list(pool.map(_slice, slices))
+        if all(parts):
+            stitched = _ssa_oric_columnwise_stitch_slices(
+                [p for p in parts if p], filename=filename
+            )
+            if stitched:
+                return stitched
+    reads = _ssa_oric_columnwise_consensus_reads(
+        file_bytes, filename=filename, mime=mime
+    )
+    if not reads:
+        return None
+    return _ssa_oric_columnwise_merge_reads(reads, filename=filename)
+
+
+def _ssa_oric_columnwise_slice_jpegs(
+    file_bytes: bytes, parts: int = 3
+) -> List[bytes]:
+    """Header + overlapping body slices of a tall table photo."""
+    from PIL import Image, ImageOps
+
+    try:
+        image = ImageOps.exif_transpose(Image.open(io.BytesIO(file_bytes)))
+        if image is None:
+            return []
+        image = image.convert("RGB")
+    except Exception:
+        return []
+    width, height = image.size
+    if width < 400 or height < 1900:
+        return []
+    header = image.crop((0, int(height * 0.02), width, int(height * 0.18)))
+    start, end = 0.14 * height, 0.98 * height
+    slice_h = (end - start) / float(parts)
+    overlap = 0.06 * height
+    out: List[bytes] = []
+    for i in range(parts):
+        top = start + i * slice_h - (overlap if i > 0 else 0.0)
+        bottom = start + (i + 1) * slice_h + (overlap if i < parts - 1 else 0.0)
+        body = image.crop((0, int(top), width, int(min(bottom, height))))
+        canvas = Image.new("RGB", (width, header.height + body.height), "white")
+        canvas.paste(header, (0, 0))
+        canvas.paste(body, (0, header.height))
+        buf = io.BytesIO()
+        canvas.save(buf, format="JPEG", quality=92)
+        out.append(buf.getvalue())
+    return out
+
+
+def _ssa_oric_columnwise_stitch_slices(
+    parts: List[Dict[str, Any]], *, filename: str
+) -> Optional[Dict[str, Any]]:
+    """Join slice reads by matching the overlapped rows (name + pack)."""
+    import difflib
+
+    def _key(it: Dict[str, Any]) -> Tuple[str, str]:
+        return (
+            re.sub(r"[^A-Z0-9]", "", str(it.get("product_name") or "").upper()),
+            re.sub(r"[^A-Z0-9]", "", str(it.get("packing") or "").upper()),
+        )
+
+    def _same(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
+        (na, pa), (nb, pb) = _key(a), _key(b)
+        if not na or not nb:
+            return False
+        if difflib.SequenceMatcher(None, na, nb).ratio() < 0.88:
+            return False
+        return pa == pb or not pa or not pb
+
+    def _balances(it: Dict[str, Any]) -> bool:
+        return (
+            abs(
+                _to_float(it.get("opening_qty"))
+                + _to_float(it.get("receipts_qty"))
+                - _to_float(it.get("sales_qty"))
+                - _to_float(it.get("closing_qty"))
+            )
+            <= 0.01
+        )
+
+    merged: List[Dict[str, Any]] = [
+        dict(i) for i in (parts[0].get("line_items") or [])
+    ]
+    for part in parts[1:]:
+        nxt = [dict(i) for i in (part.get("line_items") or [])]
+        if not nxt:
+            continue
+        # Rows cut by a slice edge may be half-read: allow trimming up to two
+        # rows from the joined edges while searching for the overlapped rows.
+        best: Optional[Tuple[int, int, int]] = None  # (overlap, trim_tail, trim_head)
+        for trim_tail in range(3):
+            for trim_head in range(3):
+                tail = merged[: len(merged) - trim_tail]
+                head = nxt[trim_head:]
+                for m in range(min(len(tail), len(head), 14), 0, -1):
+                    hits = sum(1 for j in range(m) if _same(tail[-m + j], head[j]))
+                    # Tiny-print photos misspell an occasional name: tolerate
+                    # a minority of unmatched names on longer overlaps.
+                    need = m if m < 4 else int(0.75 * m + 0.999)
+                    if hits >= need:
+                        cand = (m, trim_tail, trim_head)
+                        if best is None or (cand[0], -(cand[1] + cand[2])) > (
+                            best[0],
+                            -(best[1] + best[2]),
+                        ):
+                            best = cand
+                        break
+        if best is None:
+            logger.warning(
+                "SSA_ORIC_COLUMNWISE file=%s status=slice_no_overlap", filename
+            )
+            return None
+        overlap, trim_tail, trim_head = best
+        tail = merged[: len(merged) - trim_tail]
+        head = nxt[trim_head:]
+        for j in range(overlap):
+            if not _balances(tail[-overlap + j]) and _balances(head[j]):
+                tail[-overlap + j] = head[j]
+        merged = tail + head[overlap:]
+    out = dict(parts[0])
+    out["line_items"] = merged
+    last_tot = parts[-1].get("totals")
+    if last_tot:
+        out["totals"] = last_tot
+    else:
+        out.pop("totals", None)
+    return out
+
+
+def _ssa_oric_columnwise_consensus_reads(
+    file_bytes: bytes, *, filename: str, mime: str, reader: Any = None
+) -> List[Dict[str, Any]]:
+    """Two parallel reads; a third only when they disagree on any cell."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    read_fn = reader or _ssa_oric_columnwise_read_once
+
+    def _one() -> Optional[Dict[str, Any]]:
+        return read_fn(file_bytes, filename=filename, mime=mime)
+
+    reads: List[Dict[str, Any]] = []
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(_one), pool.submit(_one)]
+        for fut in futures:
+            try:
+                got = fut.result()
+            except Exception:
+                got = None
+            if got:
+                reads.append(got)
+    if len(reads) == 2 and _ssa_oric_columnwise_signature(
+        reads[0]
+    ) == _ssa_oric_columnwise_signature(reads[1]):
+        return reads
+    extra = _one()
+    if extra:
+        reads.append(extra)
+    return reads
+
+
+def _ssa_oric_columnwise_signature(read: Dict[str, Any]) -> Tuple[Any, ...]:
+    return tuple(
+        (
+            re.sub(r"[^A-Z0-9]", "", str(it.get("product_name") or "").upper()),
+            re.sub(r"[^A-Z0-9]", "", str(it.get("packing") or "").upper()),
+            it.get("opening_qty"),
+            it.get("receipts_qty"),
+            it.get("sales_qty"),
+            it.get("closing_qty"),
+            it.get("sales_value"),
+            it.get("closing_value"),
+            it.get("receipts_value"),
+        )
+        for it in (read.get("line_items") or [])
+    )
+
+
+def _ssa_oric_columnwise_merge_reads(
+    reads: List[Dict[str, Any]], *, filename: str
+) -> Optional[Dict[str, Any]]:
+    """Per-row majority across independent reads (same row count only)."""
+    from collections import Counter
+
+    if len(reads) == 1:
+        return reads[0]
+    size = Counter(len(r.get("line_items") or []) for r in reads).most_common(1)[0][0]
+    pool = [r for r in reads if len(r.get("line_items") or []) == size]
+    if len(pool) < 2:
+        # No two reads agree on the number of rows; keep the first usable one.
+        return reads[0]
+    base = pool[0]
+    merged_items: List[Dict[str, Any]] = []
+    disputed = 0
+    for i in range(size):
+        cands = [r["line_items"][i] for r in pool]
+        keys = [_ssa_oric_columnwise_signature({"line_items": [c]})[0] for c in cands]
+        top, cnt = Counter(keys).most_common(1)[0]
+        if cnt >= 2:
+            pick = cands[keys.index(top)]
+        else:
+            disputed += 1
+            pick = cands[0]
+
+        def _bal(it: Dict[str, Any]) -> bool:
+            return (
+                abs(
+                    _to_float(it.get("opening_qty"))
+                    + _to_float(it.get("receipts_qty"))
+                    - _to_float(it.get("sales_qty"))
+                    - _to_float(it.get("closing_qty"))
+                )
+                <= 0.01
+            )
+
+        # A row whose stock arithmetic breaks is a misread cell: prefer an
+        # independent read of the same row that balances.
+        if not _bal(pick):
+            for cand in cands:
+                if _bal(cand):
+                    pick = cand
+                    break
+        merged_items.append(pick)
+    if disputed:
+        logger.warning(
+            "SSA_ORIC_COLUMNWISE file=%s status=no_majority rows=%s", filename, disputed
+        )
+    out = dict(base)
+    out["line_items"] = merged_items
+    # Header/footer: take the value that most reads agree on, else the first.
+    tot_votes = Counter(
+        tuple(sorted((r.get("totals") or {}).items())) for r in pool if r.get("totals")
+    )
+    if tot_votes:
+        out["totals"] = dict(tot_votes.most_common(1)[0][0])
+    return out
+
+
+def _ssa_oric_columnwise_read_once(
+    file_bytes: bytes, *, filename: str, mime: str
+) -> Optional[Dict[str, Any]]:
+    from services.sales_extraction_runtime import (
+        sales_generate_content_via_vertex as generate_content_via_vertex,
+    )
+
+    model = os.getenv("ORIC_COLUMNWISE_VISION_MODEL", "gemini-2.5-pro").strip()
+    b64 = base64.b64encode(file_bytes).decode("ascii")
+    payload = {
+        "contents": [
+            {
+                "role": "user",
+                "parts": [
+                    {"text": _SSA_ORIC_COLUMNWISE_VISION_PROMPT},
+                    {"inline_data": {"mime_type": mime, "data": b64}},
+                ],
+            }
+        ],
+        "generationConfig": {"temperature": 0.0, "maxOutputTokens": 32000},
+    }
+    parsed: Optional[Dict[str, Any]] = None
+    for attempt in range(2):
+        try:
+            response = generate_content_via_vertex(
+                model=model, payload=payload, timeout=400
+            )
+            parsed = _extract_json_object(_gemini_response_text(response))
+            if isinstance(parsed, dict) and parsed.get("names"):
+                break
+        except Exception as exc:
+            logger.warning(
+                "SSA_ORIC_COLUMNWISE file=%s attempt=%s error=%s",
+                filename,
+                attempt,
+                type(exc).__name__,
+            )
+            time.sleep(min(2 ** attempt, 4))
+    if not isinstance(parsed, dict):
+        return None
+    names = [str(n or "").strip() for n in (parsed.get("names") or [])]
+    cols = {
+        key: list(parsed.get(key) or [])
+        for key in ("opening", "receipt", "issue", "closing")
+    }
+    n = len(names)
+    if n < 5 or any(len(v) != n for v in cols.values()):
+        logger.info(
+            "SSA_ORIC_COLUMNWISE file=%s status=length_mismatch names=%s cols=%s",
+            filename,
+            n,
+            {k: len(v) for k, v in cols.items()},
+        )
+        return None
+    packs = list(parsed.get("packs") or [])
+    if len(packs) != n:
+        packs = (packs + [None] * n)[:n]
+    line_items: List[Dict[str, Any]] = []
+    bad = 0
+    for i, name in enumerate(names):
+        qty = []
+        for key in ("opening", "receipt", "issue", "closing"):
+            raw = cols[key][i]
+            qty.append(0.0 if raw in (None, "", "-") else _to_float(raw))
+        if abs(qty[0] + qty[1] - qty[2] - qty[3]) > 0.01:
+            bad += 1
+        line_items.append(
+            {
+                "product_name": name,
+                "packing": (str(packs[i]).strip() if packs[i] else None),
+                "opening_qty": qty[0],
+                "receipts_qty": qty[1],
+                "sales_qty": qty[2],
+                "closing_qty": qty[3],
+            }
+        )
+    if bad > max(1, int(0.10 * n)):
+        logger.info(
+            "SSA_ORIC_COLUMNWISE file=%s status=identity_fail bad=%s of=%s",
+            filename,
+            bad,
+            n,
+        )
+        return None
+    out: Dict[str, Any] = {
+        key: parsed.get(key)
+        for key in (
+            "stockist_name",
+            "stockist_address",
+            "company_name",
+            "period_from",
+            "period_to",
+        )
+    }
+    out["report_title"] = "STOCK & SALES ANALYSIS"
+    out["line_items"] = line_items
+    out["_packing_explicit"] = True
+    total_row = parsed.get("total_row")
+    if isinstance(total_row, list) and len(total_row) == 4:
+        try:
+            tr = [_to_float(x) for x in total_row]
+            out["totals"] = {
+                "opening_qty": tr[0],
+                "receipts_qty": tr[1],
+                "sales_qty": tr[2],
+                "closing_qty": tr[3],
+            }
+        except Exception:
+            pass
+    return out
+
+
+_GRID_COLUMNWISE_PROMPT = """
+This photo (possibly skewed, possibly only part of a page) shows rows of a
+printed stock statement table. The numeric columns, left to right after the
+product name and packing, are: {headings}.
+Because of skew each numeric column drifts vertically against the names, so DO
+NOT pair numbers with names by vertical alignment. Read ONE COLUMN AT A TIME
+from top to bottom and list every cell of that column; an empty or dashed cell
+is 0 and still counts as one cell. Ignore anything that is not a product row
+(page chrome, headings, company banners, TOTAL lines). If no product rows are
+visible return {{"names": []}}.
+
+Return ONLY JSON:
+{{"names": [product names exactly as printed, top to bottom],
+ "packs": [packing text per name, null when none],
+ "opening_qty": [...], "receipts_qty": [...], "sales_qty": [...],
+ "sales_value": [...], "closing_qty": [...], "closing_value": [...]}}
+Every list must have exactly as many entries as names. For each position i
+verify opening_qty[i]+receipts_qty[i]-sales_qty[i]=closing_qty[i]; if it fails,
+re-read that column cell by cell. Use 0 for a column that is not printed. Never
+invent or adjust a printed number.
+""".strip()
+
+
+def _grid_columnwise_read_once(
+    chunk: bytes, *, filename: str, mime: str, headings: str = ""
+) -> Optional[Dict[str, Any]]:
+    from services.sales_extraction_runtime import (
+        sales_generate_content_via_vertex as generate_content_via_vertex,
+    )
+
+    model = os.getenv("ORIC_COLUMNWISE_VISION_MODEL", "gemini-2.5-pro").strip()
+    payload = {
+        "contents": [
+            {
+                "role": "user",
+                "parts": [
+                    {"text": _GRID_COLUMNWISE_PROMPT.format(headings=headings)},
+                    {
+                        "inline_data": {
+                            "mime_type": mime,
+                            "data": base64.b64encode(chunk).decode("ascii"),
+                        }
+                    },
+                ],
+            }
+        ],
+        "generationConfig": {"temperature": 0.0, "maxOutputTokens": 32000},
+    }
+    parsed: Optional[Dict[str, Any]] = None
+    for attempt in range(2):
+        try:
+            response = generate_content_via_vertex(
+                model=model, payload=payload, timeout=400
+            )
+            parsed = _extract_json_object(_gemini_response_text(response))
+            if isinstance(parsed, dict) and "names" in parsed:
+                break
+        except Exception as exc:
+            logger.warning(
+                "GRID_COLUMNWISE file=%s attempt=%s error=%s",
+                filename,
+                attempt,
+                type(exc).__name__,
+            )
+            time.sleep(min(2 ** attempt, 4))
+    if not isinstance(parsed, dict):
+        return None
+    names = [str(n or "").strip() for n in (parsed.get("names") or [])]
+    n = len(names)
+    if n == 0:
+        return {"line_items": []}
+    keys = (
+        "opening_qty",
+        "receipts_qty",
+        "sales_qty",
+        "sales_value",
+        "closing_qty",
+        "closing_value",
+    )
+    cols = {k: list(parsed.get(k) or []) for k in keys}
+    if any(len(v) != n for v in cols.values()):
+        logger.info(
+            "GRID_COLUMNWISE file=%s status=length_mismatch names=%s cols=%s",
+            filename,
+            n,
+            {k: len(v) for k, v in cols.items()},
+        )
+        return None
+    packs = (list(parsed.get("packs") or []) + [None] * n)[:n]
+    items: List[Dict[str, Any]] = []
+    bad = 0
+    for i, name in enumerate(names):
+        vals = {
+            k: (0.0 if cols[k][i] in (None, "", "-") else _to_float(cols[k][i]))
+            for k in keys
+        }
+        if (
+            abs(
+                vals["opening_qty"]
+                + vals["receipts_qty"]
+                - vals["sales_qty"]
+                - vals["closing_qty"]
+            )
+            > 0.01
+        ):
+            bad += 1
+        row: Dict[str, Any] = {
+            "product_name": name,
+            "packing": (str(packs[i]).strip() if packs[i] else None),
+        }
+        row.update(vals)
+        items.append(row)
+    if bad:
+        # Kept (majority voting across reads can still repair these rows); the
+        # caller rejects the whole re-read when too many rows stay unbalanced.
+        logger.info(
+            "GRID_COLUMNWISE file=%s unbalanced_rows=%s of=%s", filename, bad, n
+        )
+    return {"line_items": items}
+
+
+def _grid_columnwise_slices(file_bytes: bytes) -> List[bytes]:
+    """Overlapping full-width horizontal slices of a tall photo."""
+    from PIL import Image, ImageOps
+
+    try:
+        image = ImageOps.exif_transpose(Image.open(io.BytesIO(file_bytes)))
+        if image is None:
+            return []
+        image = image.convert("RGB")
+    except Exception:
+        return []
+    width, height = image.size
+    if width < 800 or height < 2400:
+        return []
+    out: List[bytes] = []
+    for top_f, bot_f in ((0.0, 0.36), (0.26, 0.62), (0.52, 0.88), (0.78, 1.0)):
+        crop = image.crop((0, int(height * top_f), width, int(height * bot_f)))
+        buf = io.BytesIO()
+        crop.save(buf, format="JPEG", quality=92)
+        out.append(buf.getvalue())
+    return out
+
+
+def _columnwise_grid_reread(
+    result: Dict[str, Any],
+    file_bytes: Optional[bytes],
+    filename: str,
+    ext: str,
+) -> Dict[str, Any]:
+    """Re-read a skewed photographed value grid column by column.
+
+    Replaces the row-by-row Vision table only when the column-wise read stitches
+    cleanly, balances OPENING + RECEIPTS - SALES = CLOSING on (almost) every row
+    and has a plausible row count versus the first read.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+    from functools import partial
+
+    if not isinstance(result, dict) or not file_bytes or ext not in IMAGE_EXTENSIONS:
+        return result
+    if os.getenv("STOCK_GRID_COLUMNWISE_REREAD", "true").strip().lower() not in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }:
+        return result
+    totals = result.get("totals") if isinstance(result.get("totals"), dict) else {}
+    extra = totals.get("extra") if isinstance(totals.get("extra"), dict) else {}
+    if str(extra.get("extraction_method") or "") not in {
+        "vision_table",
+        "op_stk_rcpts_stock_sale_vision",
+    }:
+        return result
+    items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+    if len(items) < 15:
+        return result
+    slices = _grid_columnwise_slices(file_bytes)
+    if len(slices) < 2:
+        return result
+    cmap = extra.get("column_map") if isinstance(extra.get("column_map"), list) else []
+    heads = [
+        str(c.get("header_text") or "").strip()
+        for c in cmap
+        if isinstance(c, dict)
+        and str(c.get("canonical") or "") not in {"product_name", "pack"}
+        and str(c.get("header_text") or "").strip()
+    ]
+    headings = ", ".join(heads) or "Opening qty, Purchase qty, Sales qty, Sales value, Closing qty, Closing value"
+    reader = partial(_grid_columnwise_read_once, headings=headings)
+
+    def _slice(chunk: bytes) -> Optional[Dict[str, Any]]:
+        reads = _ssa_oric_columnwise_consensus_reads(
+            chunk, filename=filename, mime="image/jpeg", reader=reader
+        )
+        return _ssa_oric_columnwise_merge_reads(reads, filename=filename) if reads else None
+
+    with ThreadPoolExecutor(max_workers=len(slices)) as pool:
+        parts = list(pool.map(_slice, slices))
+    if any(p is None for p in parts):
+        return result
+    parts = [p for p in parts if p and p.get("line_items")]
+    if not parts:
+        return result
+    stitched = _ssa_oric_columnwise_stitch_slices(parts, filename=filename)
+    if not stitched:
+        return result
+    new_items = stitched.get("line_items") or []
+    if not (0.7 * len(items) <= len(new_items) <= 1.4 * len(items)):
+        return result
+    unbalanced = sum(
+        1
+        for i in new_items
+        if abs(
+            _to_float(i.get("opening_qty"))
+            + _to_float(i.get("receipts_qty"))
+            - _to_float(i.get("sales_qty"))
+            - _to_float(i.get("closing_qty"))
+        )
+        > 0.01
+    )
+    if unbalanced > max(1, int(0.10 * len(new_items))):
+        logger.info(
+            "GRID_COLUMNWISE_REREAD file=%s rejected unbalanced=%s of=%s",
+            filename,
+            unbalanced,
+            len(new_items),
+        )
+        return result
+    for it in new_items:
+        it.setdefault("product_code", None)
+        it["opening_value"] = None
+        it["receipts_value"] = None
+        it["extra"] = {"field_source": "grid_columnwise_vision"}
+    result["line_items"] = new_items
+    sums = {
+        k: round(sum(_to_float(i.get(k)) for i in new_items), 2)
+        for k in (
+            "opening_qty",
+            "receipts_qty",
+            "sales_qty",
+            "closing_qty",
+            "sales_value",
+            "closing_value",
+        )
+    }
+    for k in ("opening_qty", "receipts_qty", "sales_qty", "closing_qty"):
+        totals[k] = sums[k]
+    totals["sales_value"] = sums["sales_value"]
+    totals["closing_value"] = sums["closing_value"]
+    extra["extraction_method"] = "vision_table"
+    extra["grid_columnwise_reread"] = True
+    extra["total_row_source"] = "line_sum_fallback"
+    extra["line_sales_value_sum"] = sums["sales_value"]
+    extra["line_closing_value_sum"] = sums["closing_value"]
+    extra["line_opening_qty_sum"] = sums["opening_qty"]
+    extra["line_receipts_qty_sum"] = sums["receipts_qty"]
+    extra["line_sales_qty_sum"] = sums["sales_qty"]
+    extra["line_closing_qty_sum"] = sums["closing_qty"]
+    extra.pop("line_item_row_issues", None)
+    printed = _read_printed_footer_totals(file_bytes, filename, ext)
+    if isinstance(printed, dict):
+
+        def _pf(key: str) -> Optional[float]:
+            try:
+                raw = printed.get(key)
+                return float(str(raw).replace(",", "")) if raw not in (None, "") else None
+            except (TypeError, ValueError):
+                return None
+
+        pq = {k: _pf(k) for k in ("opening_qty", "receipts_qty", "sales_qty", "closing_qty")}
+        mism = {
+            k: {"printed": v, "line_sum": sums[k]}
+            for k, v in pq.items()
+            if v is not None and abs(v - sums[k]) > 0.5
+        }
+        if any(v is not None for v in pq.values()):
+            extra["printed_footer_qty"] = {k: v for k, v in pq.items() if v is not None}
+            extra["printed_footer_qty_mismatch"] = mism
+        # Printed money authoritative only when the printed qty agree with the
+        # re-read rows (otherwise the page is a partial one and no footer applies).
+        if any(v is not None for v in pq.values()):
+            if mism:
+                # The footer of a multi-page report is cumulative: this page's
+                # rows are a subset. Printed totals still belong on the report.
+                extra["footer_cumulative_partial_page"] = True
+            for k, v in pq.items():
+                if v is not None:
+                    totals[k] = v
+            for src_key, dst in (
+                ("sales_value", "sales_value"),
+                ("closing_value", "closing_value"),
+            ):
+                val = _pf(src_key)
+                if val is not None and val > 0:
+                    totals[dst] = val
+                    extra[dst] = val
+            ov, rv = _pf("opening_value"), _pf("receipts_value")
+            if ov:
+                extra["opening_value"] = ov
+            if rv:
+                extra["receipts_value"] = rv
+            extra["total_row_source"] = "footer_total"
+            extra["has_printed_sales_value"] = True
+    result["totals"] = totals
+    logger.info(
+        "GRID_COLUMNWISE_REREAD file=%s rows=%s->%s", filename, len(items), len(new_items)
+    )
+    return result
+
+
 def _extract_ssa_oric_qty_only_vision(
     file_bytes: bytes,
     filename: str,
@@ -4762,7 +5551,28 @@ def _extract_ssa_oric_qty_only_vision(
 
     parsed_parts: List[Dict[str, Any]] = []
     gemini_calls = 0
-    for idx, chunk in enumerate(payloads[:2]):
+    columnwise_used = False
+    # Skewed phone photos drift each numeric column vertically against the
+    # product names; row-by-row reading then mixes neighbours. Read column by
+    # column and pair by order first; fall back to the band reader on failure.
+    if _ssa_oric_columnwise_vision_enabled():
+        cw_parsed = _ssa_oric_columnwise_vision_call(
+            file_bytes, filename=filename, mime=_image_mime(ext)
+        )
+        gemini_calls += 1
+        if cw_parsed:
+            part = empty_result(filename, source_fmt)
+            part = _apply_ssa_oric_qty_only_vision_fields(part, cw_parsed)
+            if part.get("line_items"):
+                parsed_parts.append(part)
+                columnwise_used = True
+                payloads = [file_bytes]
+                logger.info(
+                    "SSA_ORIC_QTY_ONLY_VISION file=%s columnwise items=%s",
+                    filename,
+                    len(part.get("line_items") or []),
+                )
+    for idx, chunk in enumerate([] if columnwise_used else payloads[:2]):
         parsed = _ssa_oric_vision_call_once(
             chunk, filename=filename, mime=mime, model=model
         )
@@ -4792,7 +5602,7 @@ def _extract_ssa_oric_qty_only_vision(
         if len(parsed_parts) > 1
         else parsed_parts[0]
     )
-    if result and len(parsed_parts) == 1:
+    if result and len(parsed_parts) == 1 and not columnwise_used:
         for item in result.get("line_items") or []:
             if isinstance(item, dict):
                 _ssa_oric_repair_row_qtys(item)
@@ -4827,7 +5637,11 @@ def _extract_ssa_oric_qty_only_vision(
     # Always merge geometry digits — text OCR is often empty/shifted on photos,
     # and even when present it misses RECEIPT/ISSUE on some SKUs.
     try:
-        geom = _ssa_oric_geometry_parse(file_bytes, filename)
+        geom = (
+            None
+            if columnwise_used
+            else _ssa_oric_geometry_parse(file_bytes, filename)
+        )
     except Exception:
         geom = None
     if geom and geom.get("line_items"):
@@ -4843,11 +5657,16 @@ def _extract_ssa_oric_qty_only_vision(
                 len(geom_rows),
                 len(overlay_rows),
             )
-    if overlay_rows:
-        _ssa_oric_overlay_ocr_movement(items, overlay_rows)
-    _ssa_oric_clear_consecutive_qty_clones(items)
-    for item in items:
-        _ssa_oric_repair_row_qtys(item)
+    if columnwise_used:
+        # Column-wise read is order-paired and identity-checked; OCR overlay,
+        # clone clearing and qty "repair" would only overwrite printed cells.
+        overlay_rows = []
+    else:
+        if overlay_rows:
+            _ssa_oric_overlay_ocr_movement(items, overlay_rows)
+        _ssa_oric_clear_consecutive_qty_clones(items)
+        for item in items:
+            _ssa_oric_repair_row_qtys(item)
     result["line_items"] = items
 
     # Qty-only: keep printed TOTAL when present; compare to line sums; never
@@ -5341,6 +6160,9 @@ def _looks_like_packing_token(tok: str) -> bool:
         t,
         re.I,
     ):
+        return True
+    # Combi / kit packs print "1KIT", "1 KIT", "1UNIT", "1WASH", "1JAR".
+    if re.fullmatch(r"\d+\s*(?:KIT|KITS|UNIT|UNITS|WASH|JAR)", t, re.I):
         return True
     # SwilERP: "50 S", "60'S", "30ML", "50 GR", "100GR", "30g", "1PIC", "60 PIC"
     if re.fullmatch(
@@ -6849,6 +7671,9 @@ def _parse_opbal_receipt_issue_row(
     qtys: List[float] = []
     i = len(tokens) - 1
     while i >= 0 and len(qtys) < 8:
+        # "1KIT" / "30G" are packing, not a tolerant-OCR qty (K→noise).
+        if len(qtys) >= 5 and _looks_like_packing_token(tokens[i]):
+            break
         val = _ocr_qty_token(tokens[i])
         if val is None:
             break
@@ -6871,7 +7696,7 @@ def _parse_opbal_receipt_issue_row(
         len(left) >= 2
         and re.fullmatch(r"\(?[A-Z]?\d+(?:\.\d+)?", left[-2] or "", re.I)
         and re.fullmatch(
-            r"(?:TAB|TABS|ML|MG|CAP|SYP|INJ|DS|S|'S|GR|GM|PH|UNT)\)?\.?",
+            r"(?:TAB|TABS|ML|MG|CAP|SYP|INJ|DS|S|'S|GR|GM|G|GRM|PH|UNT|KIT|UNIT|WASH|JAR)\)?\.?",
             left[-1] or "",
             re.I,
         )
@@ -6881,7 +7706,11 @@ def _parse_opbal_receipt_issue_row(
     elif (
         len(left) >= 2
         and re.fullmatch(r"\d+(?:\.\d+)?", left[-2] or "")
-        and re.fullmatch(r"(?:TAB|TABS|ML|MG|CAP|SYP|INJ|DS|UNT)\.?", left[-1] or "", re.I)
+        and re.fullmatch(
+            r"(?:TAB|TABS|ML|MG|CAP|SYP|INJ|DS|UNT|G|GRM|KIT|UNIT|WASH|JAR)\.?",
+            left[-1] or "",
+            re.I,
+        )
     ):
         packing = f"{left[-2]} {left[-1]}".strip().rstrip(".,-_")
         left = left[:-2]
@@ -8144,6 +8973,41 @@ def _parse_statement_total_row(text: str) -> Optional[Dict[str, Any]]:
         )
         return parsed
 
+    # OpBal Receipt [Retrn] Total Issue Retrn Closing [Reorder] Dump Near: the
+    # printed Total column equals OpBal + Receipt (- purchase Retrn). That
+    # identity pins down where the Retrn columns sit when OCR drops a "0" cell.
+    if (
+        re.search(r"Op\.?\s*Bal", header_blob, re.I)
+        and len(re.findall(r"\bRet(?:rn?|urn)?\b", header_blob, re.I)) >= 2
+        and len(nums) in (8, 9)
+    ):
+        _ret_layout = None
+        if len(nums) == 9 and abs(nums[3] - (nums[0] + nums[1] - nums[2])) <= 1.0:
+            _ret_layout = 9
+        elif len(nums) == 8 and abs(nums[2] - (nums[0] + nums[1])) <= 1.0:
+            _ret_layout = 8
+        if _ret_layout:
+            off = 1 if _ret_layout == 9 else 0
+            parsed.update(
+                {
+                    "opening_qty": nums[0],
+                    "receipts_qty": nums[1],
+                    "total_stock_qty": nums[2 + off],
+                    "sales_qty": nums[3 + off],  # ISSUE
+                    "sales_return_qty": nums[4 + off],
+                    "closing_qty": nums[5 + off],
+                    "dump_qty": nums[6 + off],
+                    "near_expiry_qty": nums[7 + off],
+                    "total_row_format": "opbal_receipt_total_issue_closing",
+                    "total_row_labels": ["OpBal", "Receipt"]
+                    + (["PurRetrn"] if off else [])
+                    + ["Total", "Issue", "SalesRetrn", "Closing", "Dump", "NearExpiry"],
+                }
+            )
+            if off:
+                parsed["purchase_return_qty"] = nums[2]
+            return parsed
+
     # Mahajan Associates: OpBal Receipt Total Issue Closing [Dump] [Near Expiry]
     if re.search(r"Op\.?\s*Bal|Receipt|Issue|Closing", header_blob, re.I) and len(nums) >= 5:
         parsed.update(
@@ -8692,6 +9556,29 @@ def _apply_total_row_to_result(result: Dict[str, Any], text: str) -> Dict[str, A
         "swilerp_retrn_surplus_shortage_expiry",
     }
     _fmt = str(parsed.get("total_row_format") or "")
+
+    def _footer_is_clearly_money() -> bool:
+        # Both Issue and Closing footers dwarf the line qty sums (>=20x): the
+        # TOTAL row prints Amt per column, not a multi-division qty total.
+        for key in ("sales_qty", "closing_qty"):
+            fv = parsed.get(key)
+            lv = float(line_sums.get(key) or 0)
+            try:
+                fv = float(fv)
+            except (TypeError, ValueError):
+                return False
+            if lv <= 0 or abs(fv) < 20.0 * lv:
+                return False
+        return True
+
+    if (
+        reject_reason
+        and _fmt == "opbal_receipt_total_issue_closing"
+        and _footer_is_clearly_money()
+    ):
+        return _apply_oric_value_scale_footer_totals(
+            result, parsed, line_sums, reject_reason=reject_reason
+        )
     # Phone OCR glue (e.g. s7isel → opening=7) must not keep a tiny fragment
     # over healthy line sums — fall through to value-scale / line_item_sum.
     _ocr_glue_open = False
@@ -12277,6 +13164,15 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
                 "STOCK_LMS_NEAREXP_FALLBACK failed file=%s", name
             )
         try:
+            result = _recover_value_scale_total_row_vision(
+                result, file_bytes, name, ext
+            )
+            result = _repair_op_receipt_slip_from_footer(
+                result, file_bytes, name, ext
+            )
+        except Exception:
+            logger.exception("VALUE_SCALE_TOTAL_VISION failed file=%s", name)
+        try:
             from services.stock_native_resolver import (
                 apply_universal_stock_footer_financials,
                 apply_sales_total_value_recovery_fallback,
@@ -12303,6 +13199,19 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
         # Non-PDF: footer money from parked OCR/page text only (never feed
         # XLSX/ZIP bytes to the PDF text reader). Sales Total Value Recovery
         # still scans Excel sheets via file_bytes.
+        try:
+            result = _columnwise_grid_reread(result, file_bytes, name, ext)
+        except Exception:
+            logger.exception("GRID_COLUMNWISE_REREAD failed file=%s", name)
+        try:
+            result = _recover_value_scale_total_row_vision(
+                result, file_bytes, name, ext
+            )
+            result = _repair_op_receipt_slip_from_footer(
+                result, file_bytes, name, ext
+            )
+        except Exception:
+            logger.exception("VALUE_SCALE_TOTAL_VISION failed file=%s", name)
         try:
             from services.stock_native_resolver import (
                 apply_universal_stock_footer_financials,
@@ -12349,6 +13258,10 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
             result = _force_tv_line_sum(result)
         except Exception:
             pass
+    try:
+        result = _peel_name_merged_packing(result)
+    except Exception:
+        logger.exception("PEEL_NAME_MERGED_PACKING failed file=%s", name)
     return _group_statements_by_stockist_month(result)
 
 
@@ -21494,6 +22407,12 @@ _XLS_HEADER_ALIASES = {
     "valueofsales": "sval",
     "salval": "sval",
     "openingvalue": "opval",
+    # Swil-style Excel: Opening Balance Value | Receipt/Purchase Value |
+    # Issue/Sales Value | Closing Balance Value (each paired with a qty column).
+    "openingbalancevalue": "opval",
+    "receiptpurchasevalue": "purval",
+    "issuesalesvalue": "sval",
+    "closingbalancevalue": "bval",
     "openingvalue1": "opval",
     "openingval": "opval",
     "opvalue": "opval",
@@ -24875,6 +25794,7 @@ def _normalize_marg_mexp_vision_items(
                 extra["m_exp"] = str(expiry).strip()
                 extra["expiry"] = extra["m_exp"]
         items.append(item)
+    _repair_mexp_closing_from_identity(items)
     return items
 
 
@@ -25193,20 +26113,22 @@ def _extract_marg_closing_mexp_photo(
             result["stockist_name"] = None
     if not result.get("company_name") and re.search(r"ZANDRA", preview, re.I):
         result["company_name"] = "ZANDRA HIMALAYA"
-    if not result.get("period_from") or not result.get("period_to"):
-        period = re.search(
-            r"(\d{1,2}[./-]\d{1,2}[./-]\d{2,4})\s*[-–—to]+\s*"
-            r"(\d{1,2}[./-]\d{1,2}[./-]\d{2,4})",
-            preview,
-            re.I,
-        )
-        if period:
-            result["period_from"] = result.get("period_from") or _normalize_date(
-                period.group(1)
-            )
-            result["period_to"] = result.get("period_to") or _normalize_date(
-                period.group(2)
-            )
+    period = re.search(
+        r"(\d{1,2}[./-]\d{1,2}[./-]\d{2,4})\s*[-–—to]+\s*"
+        r"(\d{1,2}[./-]\d{1,2}[./-]\d{2,4})",
+        preview,
+        re.I,
+    )
+    if period:
+        printed_from = _normalize_date(period.group(1))
+        printed_to = _normalize_date(period.group(2))
+        # The printed header range beats Vision (which can misread a year).
+        if printed_from and printed_to and printed_from <= printed_to:
+            result["period_from"] = printed_from
+            result["period_to"] = printed_to
+        else:
+            result["period_from"] = result.get("period_from") or printed_from
+            result["period_to"] = result.get("period_to") or printed_to
 
     extra = result.setdefault("totals", {}).setdefault("extra", {})
     extra["extraction_method"] = "marg_closing_mexp_photo"
@@ -26876,11 +27798,125 @@ def _company_summary_op_in_out_role_map(header: List[Any]) -> Dict[str, int]:
     return roles
 
 
+_CS_PDF_HEADER_RE = re.compile(
+    r"PRODUCT\s*/\s*COMPANY\s+OP\s*QTY\s+OP\s*AMT\s+IN\s*QTY\s+IN\s*AMT\s+"
+    r"OUT\s*QTY\s+OUT\s*AMT\s+CL\s*QTY\s+CL\s*AMT",
+    re.I,
+)
+_CS_PDF_NUM = r"-?\d[\d,]*(?:\.\d+)?"
+_CS_PDF_ROW_RE = re.compile(
+    r"^\s*(?P<name>\S.*?)\s+" + r"\s+".join([f"(?P<n{i}>{_CS_PDF_NUM})" for i in range(8)]) + r"\s*$"
+)
+_CS_PDF_TOTAL_RE = re.compile(
+    r"^\s*(?P<name>(?:GRAND\s+)?TOTAL\s*:?\s*\d*)\s+"
+    r"(?P<a>" + _CS_PDF_NUM + r")\s+(?P<b>" + _CS_PDF_NUM + r")\s+"
+    r"(?P<c>" + _CS_PDF_NUM + r")\s+(?P<d>" + _CS_PDF_NUM + r")\s*$",
+    re.I,
+)
+
+
+def _is_company_summary_op_in_out_pdf_text(text: str) -> bool:
+    return bool(text and _CS_PDF_HEADER_RE.search(re.sub(r"\s+", " ", text)))
+
+
+def _parse_company_summary_op_in_out_pdf_doc(
+    doc: Any, filename: str
+) -> Optional[Dict[str, Any]]:
+    """PDF print of Sales & Stock Company [Summary] (OP/IN/OUT/CL qty + amt).
+
+    Reads printed text lines into the same grid the XLS parser consumes so PDF
+    and XLS prints of this report map identically. Every printed product row
+    is kept (including all-zero rows); company banners and TOTAL rows are
+    never turned into products.
+    """
+    lines: List[str] = []
+    for page in doc:
+        lines.extend((page.get_text("text", sort=True) or "").splitlines())
+    header = [
+        "PRODUCT / COMPANY", "OP QTY", "OP AMT", "IN QTY", "IN AMT",
+        "OUT QTY", "OUT AMT", "CL QTY", "CL AMT",
+    ]
+    rows: List[List[Any]] = []
+    head_lines: List[str] = []
+    seen_header = False
+    for raw in lines:
+        ln = raw.strip()
+        if not ln:
+            continue
+        flat = re.sub(r"\s+", " ", ln)
+        if _CS_PDF_HEADER_RE.search(flat):
+            if not seen_header:
+                rows.append(list(header))
+            seen_header = True
+            continue
+        if re.search(r"Sales\s*&{1,2}\s*Stock\s*Statement", ln, re.I):
+            if not any(
+                re.search(r"Sales\s*&", str(r[0] or ""), re.I) for r in rows if r
+            ):
+                rows.insert(0, [ln])
+            continue
+        if not seen_header:
+            head_lines.append(ln)
+            continue
+        if re.match(r"^Page\s+\d+\s+of\s+\d+$", flat, re.I):
+            continue
+        mt = _CS_PDF_TOTAL_RE.match(ln)
+        if mt:
+            rows.append(
+                [
+                    re.sub(r"\s+", " ", mt.group("name")).strip(),
+                    None, _to_float(mt.group("a").replace(",", "")),
+                    None, _to_float(mt.group("b").replace(",", "")),
+                    None, _to_float(mt.group("c").replace(",", "")),
+                    None, _to_float(mt.group("d").replace(",", "")),
+                ]
+            )
+            continue
+        mr = _CS_PDF_ROW_RE.match(ln)
+        if mr:
+            rows.append(
+                [mr.group("name").strip()]
+                + [_to_float(mr.group(f"n{i}").replace(",", "")) for i in range(8)]
+            )
+            continue
+        # Company banners print as "NAME [code]"; any other name-only line is
+        # a repeated letterhead / page furniture, never a product.
+        if re.search(r"\[\s*\d+\s*\]\s*$", ln):
+            rows.append([re.sub(r"\s+", " ", ln)])
+    if not seen_header:
+        return None
+    result = _parse_company_summary_op_in_out_xls(
+        rows, filename, ".pdf", "pdf", keep_zero_rows=True
+    )
+    if not result or not result.get("line_items"):
+        return None
+    result["source_format"] = "pdf"
+    # Stockist / address from the letterhead above the table.
+    letter = [
+        h for h in head_lines
+        if not re.search(r"Sales\s*&|^Page\b|^\W+$", h, re.I)
+    ]
+    if letter:
+        result["stockist_name"] = _clean_name(letter[0])
+        addr = [
+            h for h in letter[1:]
+            if not re.fullmatch(r"[\d,\s/\-+]+(?:Pa\w*)?", h)
+        ]
+        if addr:
+            result["stockist_address"] = _clean_name(", ".join(addr))
+    extra = result["totals"]["extra"]
+    extra["extraction_method"] = "company_summary_op_in_out_pdf"
+    extra["total_row_source"] = "pdf_grand_total"
+    extra["statement_count"] = 1
+    return result
+
+
 def _parse_company_summary_op_in_out_xls(
     rows: List[List[Any]],
     filename: str,
     ext: str,
     sheet_name: str,
+    keep_zero_rows: bool = False,
 ) -> Optional[Dict[str, Any]]:
     """Native openpyxl/xlrd parse for Sales && Stock Company [Summary] grids.
 
@@ -27008,16 +28044,20 @@ def _parse_company_summary_op_in_out_xls(
 
         if not name or len(name) < 2:
             continue
-        if not code and all(
-            qty_or_missing(row, role)[0] in (None, 0.0)
-            for role in (
-                "opening_qty",
-                "receipts_qty",
-                "sales_qty",
-                "closing_qty",
-                "opening_value",
-                "sales_value",
-                "closing_value",
+        if (
+            not keep_zero_rows
+            and not code
+            and all(
+                qty_or_missing(row, role)[0] in (None, 0.0)
+                for role in (
+                    "opening_qty",
+                    "receipts_qty",
+                    "sales_qty",
+                    "closing_qty",
+                    "opening_value",
+                    "sales_value",
+                    "closing_value",
+                )
             )
         ):
             continue
@@ -28379,6 +29419,11 @@ def _result_looks_like_item_pack_free_return(result: Dict[str, Any]) -> bool:
         return True
     if str(extra.get("stock_identity_kind") or "") == "item_pack_free_return":
         return True
+    # ORIC STOCK & SALES ANALYSIS prints ITEM|OPENING|RECEIPT|ISSUE|CLOSING and
+    # has no FREE / RETURN columns; its TOTAL cells map positionally, never
+    # through the FREE/P.RETURN SALE/CLOSING slot remap.
+    if str(extra.get("extraction_method") or "").startswith("ssa_oric"):
+        return False
     items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
     if len(items) < 5:
         return False
@@ -28451,6 +29496,404 @@ Rules:
 - Never invent amounts. Null when unreadable.
 - Do not return product line items.
 """.strip()
+
+
+_NAME_MERGED_PACK_RE = re.compile(
+    r"(?i)^(?P<name>.*?[A-Za-z\)].*?)\s+"
+    r"(?P<pack>\d+(?:\.\d+)?\s*(?:ML|GM|GMS|G|S|KITS?|TABS?|CAPS?|PCS|UNITS?|LTR|L)"
+    r"|\d+\s*[xX×]\s*\d+(?:\.\d+)?\s*[A-Za-z]*)\s*$"
+)
+
+
+def _peel_name_merged_packing(result: Dict[str, Any]) -> Dict[str, Any]:
+    """Split a pack that a reader glued onto the product name.
+
+    Only runs on statements that really have a packing column (most rows carry
+    one); a row with an empty pack whose name ends in a size token has the pack
+    merged into the name (name text runs into the pack column). Sheets with no
+    packing column are left untouched so printed names stay as printed.
+    """
+    if not isinstance(result, dict):
+        return result
+    if result.get("multi_statement") and isinstance(result.get("statements"), list):
+        for stmt in result["statements"]:
+            _peel_name_merged_packing(stmt)
+        return result
+    items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+    if len(items) < 5:
+        return result
+    packed = sum(1 for i in items if str(i.get("packing") or "").strip())
+    if packed < 0.5 * len(items):
+        return result
+    for item in items:
+        if str(item.get("packing") or "").strip():
+            continue
+        extra = item.get("extra")
+        if isinstance(extra, dict) and extra.get("packing_printed_blank"):
+            continue
+        name = str(item.get("product_name") or "").strip()
+        m = _NAME_MERGED_PACK_RE.match(name)
+        if not m:
+            continue
+        head = m.group("name").strip()
+        if sum(1 for c in head if c.isalpha()) < 4:
+            continue
+        item["product_name"] = head
+        item["packing"] = re.sub(r"\s+", " ", m.group("pack")).strip().upper()
+    return result
+
+
+_PRINTED_TOTAL_ROW_VISION_PROMPT = """
+This is a printed stock statement. Find the single line labelled TOTAL (or
+GRAND TOTAL) under the product table and copy the numbers printed on that line,
+LEFT TO RIGHT, exactly as printed (digits only, keep decimals; no thousands
+separators). Also copy the printed column headings of the table.
+Return ONLY JSON:
+{"column_headings": [strings left to right],
+ "total_row": [numbers on the TOTAL line, left to right] | null}
+If there is no TOTAL line, return {"total_row": null}. Never compute, add, or
+guess a number.
+""".strip()
+
+
+def _render_pdf_last_page_jpeg(file_bytes: bytes, dpi: int = 170) -> Optional[bytes]:
+    try:
+        import fitz  # type: ignore
+
+        doc = fitz.open(stream=file_bytes, filetype="pdf")
+        if not len(doc):
+            return None
+        pix = doc[len(doc) - 1].get_pixmap(dpi=dpi)
+        return pix.tobytes("jpeg")
+    except Exception:
+        return None
+
+
+_PRINTED_FOOTER_QTY_VISION_PROMPT = """
+This is a printed stock statement. Copy the printed footer totals of the table:
+the line labelled COMPANY Total / TOTAL / GRAND TOTAL under the product rows
+and, when present, the text line "Qnt-> OB … Pur … Sale … Closing …".
+Return ONLY JSON with numbers exactly as printed (null when not printed):
+{"opening_qty": n, "opening_value": n, "receipts_qty": n, "receipts_value": n,
+ "sales_qty": n, "sales_value": n, "closing_qty": n, "closing_value": n}
+Never compute, add or guess a number.
+""".strip()
+
+
+def _read_printed_footer_totals(
+    file_bytes: bytes, filename: str, ext: str
+) -> Optional[Dict[str, Any]]:
+    """One focused Vision read of the printed footer totals (qty + values)."""
+    if ext == ".pdf":
+        page_bytes = _render_pdf_last_page_jpeg(file_bytes)
+        mime = "image/jpeg"
+    elif ext in IMAGE_EXTENSIONS:
+        page_bytes, mime = file_bytes, _image_mime(ext)
+    else:
+        return None
+    if not page_bytes:
+        return None
+    try:
+        from services.sales_extraction_runtime import (
+            gemini_call_slot,
+            sales_gemini_timeout_seconds,
+            sales_generate_content_via_vertex as generate_content_via_vertex,
+        )
+
+        model = os.getenv("TOTAL_ROW_VISION_MODEL", "gemini-2.5-pro").strip()
+        payload = {
+            "contents": [
+                {
+                    "role": "user",
+                    "parts": [
+                        {"text": _PRINTED_FOOTER_QTY_VISION_PROMPT},
+                        {
+                            "inline_data": {
+                                "mime_type": mime,
+                                "data": base64.b64encode(page_bytes).decode("ascii"),
+                            }
+                        },
+                    ],
+                }
+            ],
+            "generationConfig": {"temperature": 0.0, "maxOutputTokens": 8192},
+        }
+        with gemini_call_slot("footer_qty_totals_vision"):
+            response = generate_content_via_vertex(
+                model=model,
+                payload=payload,
+                timeout=sales_gemini_timeout_seconds(180),
+            )
+        parsed = _extract_json_object(_gemini_response_text(response))
+        return parsed if isinstance(parsed, dict) else None
+    except Exception as exc:
+        logger.info(
+            "FOOTER_TOTALS_VISION file=%s skipped error=%s", filename, type(exc).__name__
+        )
+        return None
+
+
+def _repair_op_receipt_slip_from_footer(
+    result: Dict[str, Any],
+    file_bytes: Optional[bytes],
+    filename: str,
+    ext: str,
+) -> Dict[str, Any]:
+    """Fix a single row whose Vision read put a purchase under OPENING.
+
+    On skewed scans one row's Pur.Qnt/Pur.Value can be read as its Op.Qnt. The
+    printed footer exposes it: line OPENING is too high by d, RECEIPTS too low
+    by the same d, while SALES and CLOSING agree. Only when exactly one row is
+    a pure hold (opening == closing == d, no receipt, no sale) is it moved.
+    """
+    if not isinstance(result, dict) or not file_bytes:
+        return result
+    totals = result.get("totals") if isinstance(result.get("totals"), dict) else {}
+    extra = totals.get("extra") if isinstance(totals.get("extra"), dict) else {}
+    if str(extra.get("extraction_method") or "") != "swil_receipt_pur_value_vision":
+        return result
+    items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+    if len(items) < 5:
+        return result
+    if ext == ".pdf":
+        page_bytes = _render_pdf_last_page_jpeg(file_bytes)
+        mime = "image/jpeg"
+    elif ext in IMAGE_EXTENSIONS:
+        page_bytes, mime = file_bytes, _image_mime(ext)
+    else:
+        return result
+    if not page_bytes:
+        return result
+    try:
+        from services.sales_extraction_runtime import (
+            gemini_call_slot,
+            sales_gemini_timeout_seconds,
+            sales_generate_content_via_vertex as generate_content_via_vertex,
+        )
+
+        model = os.getenv("TOTAL_ROW_VISION_MODEL", "gemini-2.5-pro").strip()
+        payload = {
+            "contents": [
+                {
+                    "role": "user",
+                    "parts": [
+                        {"text": _PRINTED_FOOTER_QTY_VISION_PROMPT},
+                        {
+                            "inline_data": {
+                                "mime_type": mime,
+                                "data": base64.b64encode(page_bytes).decode("ascii"),
+                            }
+                        },
+                    ],
+                }
+            ],
+            "generationConfig": {"temperature": 0.0, "maxOutputTokens": 8192},
+        }
+        with gemini_call_slot("footer_qty_totals_vision"):
+            response = generate_content_via_vertex(
+                model=model,
+                payload=payload,
+                timeout=sales_gemini_timeout_seconds(180),
+            )
+        printed = _extract_json_object(_gemini_response_text(response))
+    except Exception as exc:
+        logger.info(
+            "FOOTER_QTY_SLIP file=%s skipped error=%s", filename, type(exc).__name__
+        )
+        return result
+    if not isinstance(printed, dict):
+        return result
+
+    def _p(key: str) -> Optional[float]:
+        raw = printed.get(key)
+        try:
+            return float(str(raw).replace(",", "")) if raw not in (None, "") else None
+        except (TypeError, ValueError):
+            return None
+
+    def _s(key: str) -> float:
+        return sum(_to_float(i.get(key)) for i in items)
+
+    p_open, p_rec = _p("opening_qty"), _p("receipts_qty")
+    p_sale, p_close = _p("sales_qty"), _p("closing_qty")
+    if None in (p_open, p_rec, p_sale, p_close):
+        return result
+    if abs(_s("sales_qty") - p_sale) > 0.5 or abs(_s("closing_qty") - p_close) > 0.5:
+        return result
+    d_open = _s("opening_qty") - p_open
+    d_rec = p_rec - _s("receipts_qty")
+    if d_open < 0.5 or abs(d_open - d_rec) > 0.5:
+        return result
+    cands = [
+        i
+        for i in items
+        if abs(_to_float(i.get("opening_qty")) - d_open) <= 0.5
+        and _to_float(i.get("receipts_qty")) == 0
+        and _to_float(i.get("sales_qty")) == 0
+        and abs(_to_float(i.get("closing_qty")) - d_open) <= 0.5
+    ]
+    if len(cands) != 1:
+        return result
+    row = cands[0]
+    row["receipts_qty"] = _to_float(row.get("opening_qty"))
+    row["opening_qty"] = 0.0
+    if isinstance(row.get("extra"), dict):
+        row["extra"]["purchase_qty"] = row["receipts_qty"]
+        row["extra"]["field_source"] = "footer_qty_slip_repair"
+    p_rv = _p("receipts_value")
+    if p_rv is not None:
+        sum_rv = sum(
+            _to_float(i.get("receipts_value"))
+            for i in items
+            if i is not row
+        )
+        delta_rv = round(p_rv - sum_rv, 2)
+        if delta_rv > 0 and _to_float(row.get("receipts_value")) == 0:
+            row["receipts_value"] = delta_rv
+            if isinstance(row.get("extra"), dict):
+                row["extra"]["receipts_value"] = delta_rv
+                row["extra"]["purchase_value"] = delta_rv
+    extra["line_opening_qty_sum"] = round(_s("opening_qty"), 2)
+    extra["line_receipts_qty_sum"] = round(_s("receipts_qty"), 2)
+    extra["footer_qty_slip_repaired"] = str(row.get("product_name") or "")
+    logger.info(
+        "FOOTER_QTY_SLIP file=%s repaired=%s qty=%s",
+        filename,
+        row.get("product_name"),
+        d_open,
+    )
+    return result
+
+
+def _recover_value_scale_total_row_vision(
+    result: Dict[str, Any],
+    file_bytes: Optional[bytes],
+    filename: str,
+    ext: str,
+) -> Dict[str, Any]:
+    """Qty-only grids whose printed TOTAL row carries VALUES (rupees).
+
+    Some Op.Bal / Receipt / Total / Issue / Closing prints put the money totals
+    on the TOTAL line while every product row stays quantity-only. Vision rows
+    never carry that line, so read it once and promote it only when it is
+    clearly value-scale versus the line sums (never when it just repeats qty).
+    """
+    if not isinstance(result, dict) or not file_bytes:
+        return result
+    if result.get("multi_statement") and isinstance(result.get("statements"), list):
+        return result
+    items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+    totals = result.get("totals") if isinstance(result.get("totals"), dict) else {}
+    extra = totals.get("extra") if isinstance(totals.get("extra"), dict) else {}
+    if len(items) < 3 or not extra.get("qty_only"):
+        return result
+    if totals.get("sales_value") not in (None, "") or totals.get(
+        "closing_value"
+    ) not in (None, ""):
+        return result
+    if extra.get("has_printed_sales_value") or extra.get("total_value_row_source"):
+        return result
+    if os.getenv("STOCK_VALUE_SCALE_TOTAL_VISION", "true").strip().lower() not in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }:
+        return result
+    if ext == ".pdf":
+        page_bytes = _render_pdf_last_page_jpeg(file_bytes)
+        mime = "image/jpeg"
+    elif ext in IMAGE_EXTENSIONS:
+        page_bytes = file_bytes
+        mime = _image_mime(ext)
+    else:
+        return result
+    if not page_bytes:
+        return result
+    try:
+        from services.sales_extraction_runtime import (
+            gemini_call_slot,
+            sales_gemini_timeout_seconds,
+            sales_generate_content_via_vertex as generate_content_via_vertex,
+        )
+
+        model = os.getenv("TOTAL_ROW_VISION_MODEL", "gemini-2.5-pro").strip()
+        payload = {
+            "contents": [
+                {
+                    "role": "user",
+                    "parts": [
+                        {"text": _PRINTED_TOTAL_ROW_VISION_PROMPT},
+                        {
+                            "inline_data": {
+                                "mime_type": mime,
+                                "data": base64.b64encode(page_bytes).decode("ascii"),
+                            }
+                        },
+                    ],
+                }
+            ],
+            "generationConfig": {"temperature": 0.0, "maxOutputTokens": 8192},
+        }
+        with gemini_call_slot("value_scale_total_row_vision"):
+            response = generate_content_via_vertex(
+                model=model,
+                payload=payload,
+                timeout=sales_gemini_timeout_seconds(180),
+            )
+        parsed = _extract_json_object(_gemini_response_text(response))
+    except Exception as exc:
+        logger.info(
+            "VALUE_SCALE_TOTAL_VISION file=%s skipped error=%s",
+            filename,
+            type(exc).__name__,
+        )
+        return result
+    row = parsed.get("total_row") if isinstance(parsed, dict) else None
+    if not isinstance(row, list):
+        return result
+    try:
+        nums = [float(str(x).replace(",", "")) for x in row]
+    except (TypeError, ValueError):
+        return result
+    # Op.Bal | Receipt | Total | Issue | Closing  (Total = Op.Bal + Receipt)
+    if len(nums) == 5 and abs(nums[0] + nums[1] - nums[2]) <= 1.5:
+        op_v, rec_v, issue_v, close_v = nums[0], nums[1], nums[3], nums[4]
+    elif len(nums) == 4:
+        op_v, rec_v, issue_v, close_v = nums
+    else:
+        return result
+
+    def _sum(key: str) -> float:
+        return sum(_to_float(i.get(key)) for i in items)
+
+    close_qty, open_qty = _sum("closing_qty"), _sum("opening_qty")
+    # Value-scale only: a qty TOTAL would sit on (or near) the line sums.
+    if not (
+        close_v > max(5.0 * close_qty, 100.0) and op_v > max(5.0 * open_qty, 100.0)
+    ):
+        return result
+    totals["sales_value"] = issue_v
+    totals["closing_value"] = close_v
+    extra["opening_value"] = op_v
+    extra["receipts_value"] = rec_v
+    extra["sales_value"] = issue_v
+    extra["closing_value"] = close_v
+    extra["has_printed_sales_value"] = True
+    extra["total_value_row_source"] = "footer_total_as_value"
+    extra["total_row_source"] = "footer_total"
+    extra["value_scale_total_vision"] = True
+    extra.pop("no_sales_value", None)
+    result["totals"] = totals
+    logger.info(
+        "VALUE_SCALE_TOTAL_VISION file=%s opening=%s receipts=%s issue=%s closing=%s",
+        filename,
+        op_v,
+        rec_v,
+        issue_v,
+        close_v,
+    )
+    return result
 
 
 def _extract_free_return_total_value_vision(
@@ -35438,6 +36881,17 @@ def _drop_promotional_footer_line_items(result: Dict[str, Any]) -> Dict[str, Any
         name = str(item.get("product_name") or "")
         software_ad = is_software_price_ad_name(name)
         promo = flag_on and _is_promotional_footer_line_item(item)
+        # The company / division banner printed above the product list is not a
+        # product: same name as the statement company, no pack, no quantity.
+        _co = re.sub(r"\W+", "", str(result.get("company_name") or "")).lower()
+        if (
+            not promo
+            and _co
+            and re.sub(r"\W+", "", name).lower() == _co
+            and not str(item.get("packing") or "").strip()
+            and not _line_item_has_stock_qty_signal(item)
+        ):
+            promo = True
         if software_ad or promo:
             dropped += 1
             logger.info(
@@ -44493,7 +45947,9 @@ def _saleable_match_row(
         if not name:
             return None
         # Packing | OpnQ | OpnAmt | RecQ | RecAmt | IssueQ | IssueAmt | BalQ | BalAmt
-        if len(parts) >= 10:
+        if len(parts) >= 10 and all(
+            (c or "").strip() for c in parts[2:10]
+        ):
             mapped = _saleable_from_metric_cells(
                 name, parts[1], parts[2:10], amt_pairs=True
             )
@@ -45596,6 +47052,28 @@ def _parse_saleable_stock_report(
     )
     extra["rows_detected"] = len(items)
     extra["fallback_used"] = False
+    # Publish the printed Company/Firm Total row (qty + Amt) for reconciliation.
+    _printed = {
+        "label": "Firm Total",
+        "opening_qty": extra.get("opening_qty"),
+        "receipts_qty": extra.get("receipts_qty"),
+        "purchase_qty": extra.get("receipts_qty"),
+        "sales_qty": extra.get("sales_qty"),
+        "closing_qty": extra.get("closing_qty"),
+        "opening_value": extra.get("opening_value"),
+        "receipts_value": extra.get("receipts_value"),
+        "purchase_value": extra.get("receipts_value"),
+        "sales_value": extra.get("printed_sales_value"),
+        "closing_value": extra.get("printed_closing_value"),
+    }
+    _printed = {k: v for k, v in _printed.items() if v is not None}
+    if (
+        not pair_fields
+        and _printed.get("sales_value") is not None
+        and _printed.get("closing_value") is not None
+        and not extra.get("printed_total_row")
+    ):
+        extra["printed_total_row"] = _printed
     return result
 
 
@@ -61716,6 +63194,22 @@ def _parse_pdf(file_bytes: bytes, filename: str) -> Dict[str, Any]:
             marg_analysis["totals"]["extra"]["statement_count"] = 1
             return marg_analysis
 
+        # Group Wise Sales Op.Qty / Recevied / Issue Value / Cl.Stock Value.
+        # Must beat Swil Receipt/Pur vision (which invents purchase values and
+        # mis-maps company subtotals) and LMS Near-Expiry money fallback.
+        if _is_group_wise_received_issue_value_text(marg_analysis_text):
+            gw_recv = _parse_group_wise_received_issue_value_doc(doc, filename)
+            if gw_recv and gw_recv.get("line_items"):
+                gw_recv["totals"]["extra"]["statement_count"] = 1
+                return gw_recv
+
+        # Sales & Stock Statement Company [Summary] PDF print (OP/IN/OUT/CL
+        # qty + amt): same native grid parse as the XLSX, keeps zero rows.
+        if _is_company_summary_op_in_out_pdf_text(marg_analysis_text):
+            cs_pdf = _parse_company_summary_op_in_out_pdf_doc(doc, filename)
+            if cs_pdf and cs_pdf.get("line_items"):
+                return cs_pdf
+
         # Tally Stock Category Summary / Opening Balance|Inwards|Outwards|
         # Closing Balance × Qty/Rate/Value — prefer native group_qty_value
         # (layout family, not stockist). Kill switch: STOCK_PDF_GROUP_QTY_VALUE=false.
@@ -64640,7 +66134,6 @@ def _is_stock_register_summary_text(text: str) -> bool:
         and re.search(r"S\.RTN", text)
         and re.search(r"\bP\.RTN", text)
         and re.search(r"\bC\.B\.", text)
-        and re.search(r"\bExpir", text, re.I)
     )
 
 
@@ -64682,7 +66175,6 @@ def _stock_register_buckets(
         "sales_qty",
         "purchase_return",
         "closing_qty",
-        "expiry",
     }
     if not needed.issubset({field for field, _x0, _x1 in spans}):
         return None
@@ -64704,6 +66196,30 @@ def _stock_register_buckets(
 def _stock_register_money(row: Dict[str, Any]) -> Dict[str, float]:
     """Grand value line sits further left than the qty columns."""
     found: Dict[str, float] = {}
+    # Full value line (O.B. | PUR.VAL | SAL.RTN | SALE | PUR.RTN | C.B.): six
+    # printed amounts map by left-to-right order, independent of page margins.
+    ordered = sorted(
+        (
+            (xc, float(str(token).replace(",", "").strip()))
+            for _x0, _x1, xc, token in row.get("words") or []
+            if re.fullmatch(r"-?\d+\.\d+", str(token).replace(",", "").strip())
+        ),
+        key=lambda item: item[0],
+    )
+    if len(ordered) == 6:
+        for key, (_xc, number) in zip(
+            (
+                "opening_value",
+                "purchase_value",
+                "sale_return_value",
+                "sales_value",
+                "purchase_return_value",
+                "closing_value",
+            ),
+            ordered,
+        ):
+            found[key] = number
+        return found
     for _x0, _x1, xc, token in row.get("words") or []:
         raw = str(token).replace(",", "").strip()
         if not re.fullmatch(r"-?\d+\.\d+", raw):
@@ -64777,6 +66293,9 @@ def _parse_stock_register_summary(doc, filename: str) -> Optional[Dict[str, Any]
                 continue
             if expect_value:
                 money = _stock_register_money(row)
+                if not money:
+                    # Caption row (O.B. | PUR.VAL. | ...) — amounts follow.
+                    continue
                 expect_value = False
                 if money.get("sales_value") is not None:
                     result["totals"]["sales_value"] = money["sales_value"]
@@ -64789,6 +66308,39 @@ def _parse_stock_register_summary(doc, filename: str) -> Optional[Dict[str, Any]
                 continue
             cells = _daxin_row_cells(row, buckets)
             name = _clean_name(" ".join(cells.get("name") or []))
+            if not name and not any(
+                re.search(r"[A-Za-z]", str(w[3])) for w in (row.get("words") or [])
+            ):
+                # Unlabeled printed grand-total qty row (no TOTAL caption).
+                tot_nums = {
+                    key: _daxin_cell_number(cells.get(key) or [])
+                    for key in (
+                        "opening_qty",
+                        "receipts_qty",
+                        "sale_return",
+                        "sales_qty",
+                        "purchase_return",
+                        "closing_qty",
+                    )
+                }
+                if (
+                    items
+                    and sum(1 for v in tot_nums.values() if v is not None) >= 4
+                ):
+                    extra = result["totals"]["extra"]
+                    for src, dest in (
+                        ("opening_qty", "opening_qty"),
+                        ("receipts_qty", "receipts_qty"),
+                        ("sale_return", "sale_return_qty"),
+                        ("sales_qty", "sales_qty"),
+                        ("purchase_return", "purchase_return_qty"),
+                        ("closing_qty", "closing_qty"),
+                    ):
+                        if tot_nums[src] is not None:
+                            extra[dest] = tot_nums[src]
+                    extra["total_row_source"] = "stock_register_footer"
+                    expect_value = True
+                continue
             if not name or not re.search(r"[A-Za-z]", name):
                 continue
             if re.match(r"^(ITEM|PAGE|STOCK|PERIOD|QNTY|DATE|O\.B)\b", name, re.I):
@@ -64851,6 +66403,8 @@ def _parse_stock_register_summary(doc, filename: str) -> Optional[Dict[str, Any]
     if not items:
         return None
     result["line_items"] = items
+    if manufacturer and not result.get("company_name"):
+        result["company_name"] = manufacturer
     extra = result["totals"]["extra"]
     extra["extraction_method"] = "stock_register_summary"
     extra["layout"] = "ob_pur_srtn_sale_prtn_cb"
@@ -73129,6 +74683,46 @@ def _try_pack_mexp_photo_before_lstsl(
             type(exc).__name__,
         )
         a2z = None
+    def _identity_fail_count(res: Optional[Dict[str, Any]]) -> int:
+        fails = 0
+        for it in (res or {}).get("line_items") or []:
+            if not isinstance(it, dict):
+                continue
+            o = _to_float(it.get("opening_qty"))
+            r_ = _to_float(it.get("receipts_qty"))
+            s_ = _to_float(it.get("sales_qty"))
+            c_ = _to_float(it.get("closing_qty"))
+            if abs(o + r_ - s_ - c_) > 0.01:
+                fails += 1
+        return fails
+
+    a2z_fails = _identity_fail_count(a2z) if a2z and a2z.get("line_items") else 0
+    if a2z and a2z.get("line_items") and a2z_fails:
+        # OCR dropped cells (stock identity breaks): the Marg M.EXP reader can
+        # often read the same photo cleanly. Prefer it only when it validates better.
+        try:
+            marg_alt = _extract_marg_closing_mexp_photo(file_bytes, filename, ext)
+        except Exception:
+            marg_alt = None
+        if (
+            marg_alt
+            and marg_alt.get("line_items")
+            and _identity_fail_count(marg_alt) < a2z_fails
+            and len(marg_alt["line_items"]) >= len(a2z["line_items"])
+        ):
+            extra = marg_alt.setdefault("totals", {}).setdefault("extra", {})
+            if isinstance(extra, dict):
+                extra["early_vision_reason"] = reason
+            logger.info(
+                "[STOCK_EXTRACTION_PATH] stage=pack_mexp_ocr_before_lstsl "
+                "file=%s line_items=%s reason=%s method=marg_closing_mexp_photo "
+                "a2z_identity_fails=%s",
+                filename,
+                len(marg_alt.get("line_items") or []),
+                reason,
+                a2z_fails,
+            )
+            return marg_alt
     if a2z and a2z.get("line_items"):
         extra = a2z.setdefault("totals", {}).setdefault("extra", {})
         if isinstance(extra, dict):
@@ -87170,12 +88764,12 @@ def _enrich_pack_mexp_photo_meta(result: Dict[str, Any], preview: str) -> None:
             not result.get("stockist_name")
             and cleaned
             and re.search(
-                r"\bPHARMA\b|\bMEDICAL\b|\bAGENC|\bDISTRIBUT|\bMEDICO\b|\bCHEMIST\b",
+                r"\bPHARMA|\bMEDICAL\b|\bAGENC|\bDISTRIBUT|\bMEDICO\b|\bCHEMIST\b",
                 cleaned,
                 re.I,
             )
         ):
-            result["stockist_name"] = cleaned
+            result["stockist_name"] = cleaned.strip("|[]{}()!:;,. ")
             continue
         if (
             not result.get("stockist_address")
@@ -87189,6 +88783,16 @@ def _enrich_pack_mexp_photo_meta(result: Dict[str, Any], preview: str) -> None:
         ):
             result["stockist_address"] = cleaned
             continue
+    if not result.get("company_name"):
+        for ln in lines[:14]:
+            m_title = re.search(
+                r"STOCK\s*&\s*SALES\s*ANALYS\w*\s*\(\s*((?:THE\s+)?HIMALAYA\b[^()]*)\)",
+                ln,
+                re.I,
+            )
+            if m_title:
+                result["company_name"] = _clean_name(m_title.group(1))
+                break
     if not result.get("company_name"):
         for ln in lines:
             if re.fullmatch(r"HIMALAYA(?:\s+[A-Z0-9./#-]+)?", ln.strip(), re.I):
@@ -87253,7 +88857,13 @@ def _parse_a2z_opening_mexp_image(
             result["period_from"] = _normalize_date(period_line[0]["t"])
             result["period_to"] = _normalize_date(period_line[1]["t"])
     result["report_title"] = "STOCK & SALES ANALYSIS"
-    return _pack_mexp_finish(result, items, preview_text=preview)
+    try:
+        footer_ocr = _ocr_marg_mexp_footer_text(file_bytes) or ""
+    except Exception:
+        footer_ocr = ""
+    return _pack_mexp_finish(
+        result, items, preview_text=(preview or "") + "\n" + footer_ocr
+    )
 
 
 def _datewise_photo_openings_missing(result: Optional[Dict[str, Any]]) -> bool:
@@ -92143,7 +93753,7 @@ Return ONLY valid JSON (no markdown) with this exact shape:
       "sales_value": null,
       "closing_qty": number,
       "closing_value": null,
-      "extra": {"total_stock_qty": number|null, "dump_qty": number|null, "near_expiry_qty": number|null, "remain_day_stock": number|null}
+      "extra": {"total_stock_qty": number|null, "dump_qty": number|null, "near_expiry_qty": number|null, "remain_day_stock": number|null, "purchase_return_qty": number|null, "sales_return_qty": number|null, "reorder_qty": number|null}
     }
   ],
   "totals": {
@@ -92171,6 +93781,15 @@ CRITICAL column mapping (left → right; PACKING may be absent — packing can s
 7) Near Expiry -> extra.near_expiry_qty when printed (dedicated field; never omit zeros)
 8) Remain Day Stock -> extra.remain_day_stock when printed
 9) MSR Price -> ignore for qty fields (money only; often 0.00)
+10) Some sheets print two "Retrn Qty" columns: the first (between Receipt and Total)
+    -> extra.purchase_return_qty; the second (between Issue and Closing)
+    -> extra.sales_return_qty. sales_qty is ALWAYS the printed Issue Qty — never net
+    it against a return and never make it negative. A row can legitimately print
+    Total=39, Issue=21, sales Retrn=38, Closing=56 (closing = total - issue + return).
+11) "Reorder Qty" (may be negative, e.g. -23) -> extra.reorder_qty ONLY. It is neither
+    Dump Stock nor Closing. When Reorder is printed, Dump Stock is the NEXT column
+    to its right and Near Expiry the one after; a blank Dump cell is 0, never the
+    Reorder digits.
 
 Rules:
 - Qty-only statement: sales_value=null and closing_value=null on every line and in totals.
@@ -92231,6 +93850,75 @@ def _stacked_statement_split_min_ratio() -> float:
     return 1.55
 
 
+def _stacked_split_blank_cuts(
+    image: Any, page_count: int, bounds_out: Optional[Dict[str, int]] = None
+) -> Optional[List[int]]:
+    """Row indices of blank whitespace bands nearest each equal-split line.
+
+    Returns None when any split line has no blank band within +/-12% of the
+    image height (the "pages" are really one table). Falls back to the equal
+    split when numpy is unavailable so behavior stays unchanged there.
+    """
+    height = image.size[1]
+    page_h = height // page_count
+    equal = [page_h * k for k in range(1, page_count)]
+    try:
+        import numpy as np
+    except Exception:
+        return equal
+    try:
+        gray = image.convert("L")
+        small_w = 400
+        small = gray.resize((small_w, max(1, int(height * small_w / image.size[0]))))
+        arr = np.asarray(small, dtype="float32")
+        row_std = arr.std(axis=1)
+        scale = small.size[1] / float(height)
+        ref = float(np.percentile(row_std, 95)) or 1.0
+        blank = row_std < (0.25 * ref)
+        min_run = max(2, int(0.012 * small.size[1]))
+        # Collect blank runs (start, end) on the downscaled grid.
+        runs: List[Tuple[int, int]] = []
+        start = None
+        for i, flag in enumerate(blank):
+            if flag and start is None:
+                start = i
+            elif not flag and start is not None:
+                if i - start >= min_run:
+                    runs.append((start, i))
+                start = None
+        if start is not None and len(blank) - start >= min_run:
+            runs.append((start, len(blank)))
+        # A tall photo whose printed content (between blank top/bottom margins)
+        # is not itself tall is ONE page — splitting it would cut the table.
+        c_start, c_end = 0, len(blank)
+        if runs and runs[0][0] == 0:
+            c_start = runs[0][1]
+        if runs and runs[-1][1] == len(blank):
+            c_end = runs[-1][0]
+        content_h = max(0, c_end - c_start) / scale
+        if bounds_out is not None:
+            bounds_out["top"] = int(c_start / scale)
+            bounds_out["bottom"] = int(c_end / scale)
+        if content_h < image.size[0] * _stacked_statement_split_min_ratio():
+            return None
+        window = 0.12 * height
+        cuts: List[int] = []
+        for target in equal:
+            best = None
+            for s0, s1 in runs:
+                mid = ((s0 + s1) / 2.0) / scale
+                if abs(mid - target) <= window and (
+                    best is None or abs(mid - target) < abs(best - target)
+                ):
+                    best = mid
+            if best is None:
+                return None
+            cuts.append(int(best))
+        return cuts
+    except Exception:
+        return equal
+
+
 def _split_stacked_statement_image_pages(file_bytes: bytes) -> List[bytes]:
     """Split a tall multi-page statement scan into approx equal vertical pages."""
     try:
@@ -92269,10 +93957,33 @@ def _split_stacked_statement_image_pages(file_bytes: bytes) -> List[bytes]:
     # Prefer 2 pages for typical phone captures of page1+page2 stacked
     page_count = 2 if height < int(width * 2.6) else 3
     page_h = height // page_count
+    # Cut only through blank whitespace so a table is never sliced mid-row
+    # (a half-table page loses its header and Vision shifts columns).
+    _content: Dict[str, int] = {}
+    cuts = _stacked_split_blank_cuts(image, page_count, _content)
+    if cuts is None:
+        buf = io.BytesIO()
+        single = image
+        if _content and _content.get("bottom", 0) > _content.get("top", 0):
+            # Crop the blank margins so the table fills the Vision frame.
+            pad = max(8, int(height * 0.01))
+            top_px = max(0, _content["top"] - pad)
+            bot_px = min(height, _content["bottom"] + pad)
+            if bot_px - top_px >= 200:
+                single = image.crop((0, top_px, width, bot_px))
+        single.save(buf, format="JPEG", quality=95)
+        logger.info(
+            "STOCK_SWILERP_PAGE_SPLIT skipped=true reason=no_blank_gap "
+            "width=%s height=%s pages=1",
+            width,
+            height,
+        )
+        return [buf.getvalue()]
+    bounds = [0] + cuts + [height]
     pages: List[bytes] = []
     for idx in range(page_count):
-        top = idx * page_h
-        bottom = height if idx == page_count - 1 else (idx + 1) * page_h
+        top = bounds[idx]
+        bottom = bounds[idx + 1]
         crop = image.crop((0, top, width, bottom))
         buf = io.BytesIO()
         crop.save(buf, format="JPEG", quality=95)
@@ -92349,6 +94060,20 @@ def _repair_swilerp_vision_item(item: Dict[str, Any]) -> None:
     remain = extra.get("remain_day_stock")
     dump_f = _to_float(dump) if dump is not None else None
     remain_f = _to_float(remain) if remain is not None else None
+
+    # A printed sales "Retrn Qty" column explains Closing > Total: Issue stays the
+    # printed Issue (Closing = Total - Issue + Retrn). Never net it to negative.
+    sal_ret = _to_float(extra.get("sales_return_qty"))
+    pur_ret = _to_float(extra.get("purchase_return_qty"))
+    if sal_ret > 0:
+        printed_issue = op + rec - pur_ret + sal_ret - cl
+        if printed_issue >= 0 and abs(sl - printed_issue) > 0.01 and (
+            sl < 0 or abs(sl - (printed_issue - sal_ret)) <= 0.01
+        ):
+            item["sales_qty"] = printed_issue
+            return
+        if printed_issue >= 0 and abs(sl - printed_issue) <= 0.01:
+            return
 
     # Lost sign on Issue when Closing rose above Opening (return / credit note)
     if dump_f is not None and abs(dump_f - cl) <= 0.01 and cl > op + rec + 0.01:

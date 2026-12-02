@@ -5515,6 +5515,11 @@ def apply_universal_stock_footer_financials(
         extra0.get("qty_only")
         or extra0.get("no_sales_value")
         or not extra0.get("has_printed_sales_value")
+    ) and not (
+        # A value-scale TOTAL row was already promoted to printed money
+        # (ISSUE -> sales_value, CLOSING -> closing_value): keep it.
+        extra0.get("has_printed_sales_value")
+        and str(extra0.get("total_value_row_source") or "") == "footer_total_as_value"
     ):
         totals0 = result.get("totals") if isinstance(result.get("totals"), dict) else {}
         if isinstance(totals0, dict):
@@ -5606,9 +5611,23 @@ def apply_universal_stock_footer_financials(
     if str(extra.get("sales_value_source") or "") == "line_item_sum":
         sales_is_line_sum_placeholder = True
 
+    def _zero_placeholder(cur: Any, printed: Any) -> bool:
+        # A 0.0 left by a qty-only grid is not printed money when the footer
+        # prints a real (non-zero) amount.
+        try:
+            return (
+                cur not in (None, "")
+                and abs(float(cur)) < 0.005
+                and printed not in (None, "")
+                and abs(float(printed)) >= 1.0
+            )
+        except (TypeError, ValueError):
+            return False
+
     if footer.get("sales_value") is not None and (
         _missing(totals.get("sales_value"))
         or sales_is_qty_sum
+        or _zero_placeholder(totals.get("sales_value"), footer.get("sales_value"))
         or sales_is_line_sum_placeholder
     ):
         totals["sales_value"] = float(footer["sales_value"])
@@ -5621,7 +5640,10 @@ def apply_universal_stock_footer_financials(
         extra["has_printed_sales_value"] = True
         if _missing(extra.get("sales_value")):
             extra["sales_value"] = float(footer["sales_value"])
-    if footer.get("closing_value") is not None and _missing(totals.get("closing_value")):
+    if footer.get("closing_value") is not None and (
+        _missing(totals.get("closing_value"))
+        or _zero_placeholder(totals.get("closing_value"), footer.get("closing_value"))
+    ):
         totals["closing_value"] = float(footer["closing_value"])
         extra["closing_value_source"] = str(
             footer.get("source") or "universal_stock_footer_financials"
@@ -6434,6 +6456,35 @@ def _stvr_header_sale_close_indices(header_cells: List[Any]) -> Tuple[Optional[i
     close_qty_idx: Optional[int] = None
     has_mid_movement = False
     num_i = 0
+    # Op.Bal | Receipt | [LastPurc Date] | Total | Issue | [Expiry] | Closing |
+    # [Dump] | [Near]: every one of these cells prints a figure on TOTAL, so
+    # Issue / Closing are located by position among them (the generic regex
+    # below skips Op.Bal and Total and would shift both indices).
+    _opbal_cols = [
+        re.sub(r"[^a-z]", "", str(c or "").lower())
+        for c in (header_cells or [])
+    ]
+    _opbal_cols = [
+        c
+        for c in _opbal_cols
+        if c
+        in {
+            "opbal",
+            "receipt",
+            "total",
+            "issue",
+            "expiry",
+            "closing",
+            "dump",
+            "near",
+            "nearexpiry",
+        }
+    ]
+    if (
+        {"opbal", "receipt", "total", "issue", "closing"} <= set(_opbal_cols)
+        and _opbal_cols.index("issue") < _opbal_cols.index("closing")
+    ):
+        return _opbal_cols.index("issue"), _opbal_cols.index("closing")
     for cell in _stvr_coalesce_header_tokens(header_cells):
         text = str(cell or "").replace("\n", " ").strip()
         if not text:
@@ -6524,6 +6575,25 @@ def extract_sales_total_value_from_text(text: str) -> Dict[str, Any]:
     candidates: List[Tuple[int, int, Dict[str, Any]]] = []
     sale_idx: Optional[int] = None
     close_idx: Optional[int] = None
+    # Op.Bal | Receipt | Total | Issue | [Expiry] | Closing | [Dump] | [Near]
+    # header split over several text lines (PyMuPDF): locate Issue / Closing
+    # among the figure columns so TOTAL VALUE is not read from the last cells.
+    _hm = re.search(r"(?i)PRODUCT\s*NAME", str(text))
+    if _hm:
+        _order: List[str] = []
+        for _tok in re.findall(
+            r"(?i)Op\.?\s*Bal|Receipt|Total|Issue|Expiry|Closing|Dump|Near",
+            str(text)[_hm.start() : _hm.start() + 420],
+        ):
+            _key = re.sub(r"[^a-z]", "", _tok.lower())
+            if _key not in _order:
+                _order.append(_key)
+        if (
+            {"opbal", "receipt", "total", "issue", "closing"} <= set(_order)
+            and _order.index("issue") < _order.index("closing")
+        ):
+            sale_idx = _order.index("issue")
+            close_idx = _order.index("closing")
     # Track a recent header for column geometry (PyMuPDF often splits Closing).
     for i, ln in enumerate(lines):
         headerish = bool(
@@ -7083,6 +7153,23 @@ def apply_sales_total_value_recovery_fallback(
     if not isinstance(extra, dict):
         extra = {}
         totals["extra"] = extra
+
+    # Saleable Stock Report prints Opn/Rec/Issue/<age buckets>/Bal amounts; the
+    # parser already read Issue and Bal amounts from the labelled columns. The
+    # generic "last two numbers" recovery would pick an age bucket instead.
+    if str(extra.get("extraction_method") or "") == "saleable_stock_report":
+        _ps = extra.get("printed_sales_value")
+        _pc = extra.get("printed_closing_value")
+        if _ps is not None and _pc is not None:
+            totals["sales_value"] = _ps
+            totals["closing_value"] = _pc
+            extra["sales_value"] = _ps
+            extra["closing_value"] = _pc
+            extra["sales_total_value_recovery"] = {
+                "status": "skipped",
+                "reason": "saleable_printed_issue_bal_amounts",
+            }
+            return result
 
     # Qty-only OPENING|RECEIPT|ISSUE|CLOSING: printed TOTAL digits stay in qty
     # columns — unless a value-scale TOTAL was already remapped to money.
@@ -10884,8 +10971,8 @@ def parse_pdf_free_column_statement(
                 extra["closing_value"] = footer["closing_value"]
             if extra.get("printed_closing_value") in (None, ""):
                 extra["printed_closing_value"] = footer["closing_value"]
-        # Printed snapshot for source reconciliation. Does not replace a total
-        # that is already on the statement.
+        # Authoritative printed snapshot for source reconciliation (never rewritten).
+        # Does not replace a total that is already on the statement.
         printed_row = {
             k: footer[k]
             for k in (
