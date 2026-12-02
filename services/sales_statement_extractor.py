@@ -43760,6 +43760,12 @@ def _saleable_leading_pack_cell(cell: str) -> bool:
         r"|T\b"
         r"|JAR\b.*"
         r"|(?:PH\s*)?\d{1,4}\s*['\"]?\s*S\b.*"
+        r"|BOTT(?:LE)?\b.*"
+        r"|BOX\b.*"
+        r"|PC\b.*"
+        r"|PECS?\b.*"
+        r"|PCE\b.*"
+        r"|\d{1,4}\s*PEC\b.*"
         r")",
         tok,
         re.I,
@@ -89637,6 +89643,47 @@ def _maybe_early_vision_for_image(
             )
             return oric_early, True
 
+    # Fallback: monitor/desktop screenshot photos often produce garbage OCR that
+    # misses the STOCK & SALES ANALYSIS header entirely. When partial cues hint
+    # at an OPENING/RECEIPT/ISSUE/CLOSING layout (e.g. "ISSUE" + "CLOSING" in
+    # the noisy text), skip OCR and go straight to the ORIC Vision extractor.
+    if not _blocks_ssa_oric_for_sale_and_stock_analysis_grid(oric_hint):
+        _partial_oric = oric_hint or sample or ""
+        _has_issue_closing = (
+            re.search(r"\bISSUE\b", _partial_oric, re.I)
+            and re.search(r"\bCLOSING\b", _partial_oric, re.I)
+        )
+        _has_receipt_issue = (
+            re.search(r"ECEIPT|RECEIPT", _partial_oric, re.I)
+            and re.search(r"\bISSUE\b", _partial_oric, re.I)
+        )
+        if (
+            _has_issue_closing or _has_receipt_issue
+        ) and _ssa_oric_qty_only_vision_enabled():
+            try:
+                oric_vision_direct = _extract_ssa_oric_qty_only_vision(
+                    file_bytes, filename, ext
+                )
+                if oric_vision_direct and oric_vision_direct.get("line_items"):
+                    extra = oric_vision_direct.setdefault("totals", {}).setdefault(
+                        "extra", {}
+                    )
+                    extra["early_vision_reason"] = (
+                        "ssa_oric_vision_direct_ocr_header_unreadable"
+                    )
+                    logger.info(
+                        "[SalesStatement] file=%s decision=SSA_ORIC_VISION_DIRECT rows=%s",
+                        filename,
+                        len(oric_vision_direct.get("line_items") or []),
+                    )
+                    return oric_vision_direct, True
+            except Exception as exc:
+                logger.info(
+                    "[SalesStatement] file=%s SSA ORIC vision direct failed: %s",
+                    filename,
+                    type(exc).__name__,
+                )
+
     # Stock and Sales Detail Op.Qty|Op.Val must beat phone SSA force.
     # SSA invents OPENING/RECEIPT/DUMP and zeros the upper Op.Qty/P.Qty grid.
     _detail_early_peek = "\n".join(t for t in (sample or "", header_hint or "") if t)
@@ -93248,6 +93295,88 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
                         _oric_method,
                     )
                     return _oric_vt
+        # Monitor/desktop screenshot photos with low-resolution OCR: headers are
+        # unreadable but partial column cues (ISSUE + CLOSING) survive. Go straight
+        # to the SSA ORIC Vision extractor which uses Gemini to read the table.
+        if (
+            not _oric_try
+            and not _peek_blocks_oric
+            and _ssa_oric_qty_only_vision_enabled()
+        ):
+            _partial_oric_peek = _op_stk_peek or ""
+            _has_partial_oric_cues = (
+                re.search(r"\bISSUE\b", _partial_oric_peek, re.I)
+                and re.search(r"\bCLOSING\b", _partial_oric_peek, re.I)
+            ) or (
+                re.search(r"ECEIPT|RECEIPT", _partial_oric_peek, re.I)
+                and re.search(r"\bISSUE\b", _partial_oric_peek, re.I)
+            ) or (
+                re.search(r"\bISSUE\b", _partial_oric_peek, re.I)
+                and len(re.findall(r"\d{3,}", _partial_oric_peek)) >= 4
+                and not re.search(
+                    r"\bOPSTK\b|\bPURCH\b|\bOp[_.\s]*Stk\b|\bRcpts?\b",
+                    _partial_oric_peek, re.I,
+                )
+            )
+            if _has_partial_oric_cues:
+                try:
+                    _oric_vd_bytes = file_bytes
+                    try:
+                        from PIL import Image as _PilOricVD, ImageEnhance as _IEOricVD
+                        _oric_vd_im = _PilOricVD.open(io.BytesIO(file_bytes))
+                        _oric_vd_w, _oric_vd_h = _oric_vd_im.size
+                        if max(_oric_vd_w, _oric_vd_h) < 1500:
+                            _oric_vd_scale = 3
+                            _oric_vd_up = _oric_vd_im.resize(
+                                (_oric_vd_w * _oric_vd_scale, _oric_vd_h * _oric_vd_scale),
+                                _PilOricVD.LANCZOS,
+                            )
+                            _oric_vd_up = _IEOricVD.Contrast(_oric_vd_up).enhance(1.3)
+                            _oric_vd_up = _IEOricVD.Sharpness(_oric_vd_up).enhance(1.5)
+                            _oric_vd_buf = io.BytesIO()
+                            _oric_vd_up.save(_oric_vd_buf, format="JPEG", quality=95)
+                            _oric_vd_bytes = _oric_vd_buf.getvalue()
+                            logger.info(
+                                "[SalesStatement] file=%s oric_vision_direct upscaled "
+                                "%dx%d -> %dx%d",
+                                filename, _oric_vd_w, _oric_vd_h,
+                                _oric_vd_w * _oric_vd_scale, _oric_vd_h * _oric_vd_scale,
+                            )
+                    except Exception:
+                        _oric_vd_bytes = file_bytes
+                    _oric_vd_prev_bands = os.environ.get(
+                        "STOCK_SSA_ORIC_QTY_ONLY_VISION_BANDS"
+                    )
+                    try:
+                        from PIL import Image as _PilBandGate
+                        _oric_vd_probe = _PilBandGate.open(io.BytesIO(_oric_vd_bytes))
+                        if _oric_vd_probe.size[1] <= 2200:
+                            os.environ["STOCK_SSA_ORIC_QTY_ONLY_VISION_BANDS"] = "false"
+                    except Exception:
+                        pass
+                    try:
+                        _oric_vision_direct = _extract_ssa_oric_qty_only_vision(
+                            _oric_vd_bytes, filename, ext
+                        )
+                    finally:
+                        if _oric_vd_prev_bands is None:
+                            os.environ.pop("STOCK_SSA_ORIC_QTY_ONLY_VISION_BANDS", None)
+                        else:
+                            os.environ["STOCK_SSA_ORIC_QTY_ONLY_VISION_BANDS"] = _oric_vd_prev_bands
+                    if _oric_vision_direct and _oric_vision_direct.get("line_items"):
+                        logger.info(
+                            "[STOCK_EXTRACTION_PATH] stage=ssa_oric_vision_direct "
+                            "file=%s line_items=%s reason=partial_ocr_cues",
+                            filename,
+                            len(_oric_vision_direct.get("line_items") or []),
+                        )
+                        return _oric_vision_direct
+                except Exception as _oric_vd_exc:
+                    logger.info(
+                        "[SalesStatement] file=%s SSA ORIC vision-direct failed: %s",
+                        filename,
+                        type(_oric_vd_exc).__name__,
+                    )
         _main_stock_oric_peek = _peek_is_main_stock_oric_statement(_op_stk_peek or "")
         _ssa_sheets_qty_value = bool(
             (
