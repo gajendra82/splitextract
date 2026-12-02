@@ -112,6 +112,86 @@ class MrReportOpeningStkQtyValueTests(unittest.TestCase):
         self.assertEqual(by[9]["canonical"], "closing_qty")
         self.assertEqual(by[10]["canonical"], "closing_value")
 
+    def test_mr_report_aliases_survive_group_wise_flags(self):
+        """Qty|Value|Free MR headers must not be rewritten as OpValue mid roles.
+
+        Regression: STOCK_HEADER_GROUP_WISE_* flags remapped PURCHASE VALUE →
+        free_in_qty and SALE VALUE → free_out_qty after consolidation.
+        """
+        with patch.dict(
+            os.environ,
+            {
+                "STOCK_HEADER_GROUP_WISE_SEQUENCE": "true",
+                "STOCK_HEADER_GROUP_WISE_OPVALUE_SEQUENCE": "true",
+            },
+            clear=False,
+        ):
+            result = resolve_columns(
+                _cells(
+                    "SNO.",
+                    "ITEM NAME",
+                    "PACK/SIZE",
+                    "OPENING STK QTY",
+                    "OPENING VALUE",
+                    "PURCHASE QTY",
+                    "PURCHASE VALUE",
+                    "PUR FREE QTY",
+                    "SALE QTY",
+                    "SALE VALUE",
+                    "SALE FREE QTY",
+                    "CLOSING STOCK",
+                    "CLOSING VALUE (PUR RATE)",
+                )
+            )
+        by = {c["col_index"]: c["canonical"] for c in result["columns"]}
+        self.assertEqual(by[6], "purchase_value")
+        self.assertEqual(by[7], "free_in_qty")
+        self.assertEqual(by[9], "sales_value")
+        self.assertEqual(by[10], "free_out_qty")
+        codes = {
+            e.get("code")
+            for e in (result.get("errors") or [])
+            if isinstance(e, dict)
+        }
+        self.assertNotIn("GROUP_WISE_OPVALUE_SEQUENCE", codes)
+        self.assertNotIn("GROUP_WISE_OPVALUE_INSERT_RTN", codes)
+
+    def test_opvalue_free_mid_still_remaps_when_pairs_look_present(self):
+        """Purchase|Free|Value OpValue grids must keep Sahil Free-mid remap."""
+        with patch.dict(
+            os.environ,
+            {
+                "STOCK_HEADER_GROUP_WISE_OPVALUE_SEQUENCE": "true",
+            },
+            clear=False,
+        ):
+            result = resolve_columns(
+                _cells(
+                    "Product",
+                    "Op.Stock",
+                    "OpValue",
+                    "Purchase",
+                    "Free",
+                    "Purchase",
+                    "Sales",
+                    "Free",
+                    "Sales",
+                    "Cl.Stock",
+                    "Cl Value",
+                )
+            )
+        canons = [c["canonical"] for c in result["columns"]]
+        self.assertIn("opening_value", canons)
+        self.assertIn("purchase_qty", canons)
+        self.assertIn("free_in_qty", canons)
+        self.assertIn("purchase_value", canons)
+        # Free must sit between purchase qty and purchase value after remap.
+        pq = canons.index("purchase_qty")
+        fi = canons.index("free_in_qty")
+        pv = canons.index("purchase_value")
+        self.assertLess(pq, fi)
+        self.assertLess(fi, pv)
+
     def test_exif_skips_landscape_buffer_that_would_become_portrait(self):
         raw = _jpeg_with_orientation(800, 600, orientation=6)
         with patch.dict(

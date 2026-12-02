@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 
 from services.stock_header_resolver import (
     ALIASES,
+    _merge_sl_iss_header_cells,
     decode_pdf_pseudo_digits,
     normalize_header,
     parse_number,
@@ -840,6 +841,30 @@ def _exact_header_alias(text: str) -> bool:
     return False
 
 
+def _prefix_of_longer_exact_alias(text: str) -> bool:
+    """True when *text* is a proper prefix of a longer exact primary alias.
+
+    Three-line wrapped headers print OPENIN / RECEIV / CLOSI on the parent
+    row; wrap-glue then appends G / E / NG. Unglue must not split OPENIN into
+    OPEN|IN just because IN is also a short purchase alias — that leaves a
+    stray ignore column and OPENG VALUE instead of OPENING VALUE.
+    """
+    norm = normalize_header(text)
+    compact = re.sub(r"\s+", "", norm)
+    # Tiny stems ("op", "in") are real aliases or too ambiguous to protect.
+    if len(compact) < 4:
+        return False
+    for aliases in ALIASES.values():
+        for alias in aliases:
+            a_norm = normalize_header(alias)
+            if not a_norm:
+                continue
+            a_compact = re.sub(r"\s+", "", a_norm)
+            if len(a_compact) > len(compact) and a_compact.startswith(compact):
+                return True
+    return False
+
+
 def _keep_delimited_movement_headers_enabled() -> bool:
     """STOCK_PDF_KEEP_DELIMITED_MOVEMENT_HEADERS — keep OP_QNTY / OP-AMT whole.
 
@@ -870,6 +895,13 @@ def _split_glued_header_text(text: str) -> Optional[Tuple[str, str]]:
     if parse_number(text) is not None:
         return None
     if _exact_header_alias(text):
+        return None
+    # Truncated wrap fragment (OPENIN ⊂ OPENING): leave for wrap-glue, do not
+    # split on a short secondary alias such as purchase "IN".
+    if _prefix_of_longer_exact_alias(text):
+        logger.info(
+            "STOCK_PDF_KEEP_WRAP_PREFIX_ALIAS token=%r", text.strip()
+        )
         return None
     # OP_QNTY / RCV-QNT / ISSUE-AMT / BAL-AMT — already one printed header.
     if _keep_delimited_movement_headers_enabled() and _DELIMITED_MOVEMENT_HEADER_RE.fullmatch(
@@ -3531,12 +3563,14 @@ def resolver_ready(header_cells: List[Dict[str, Any]]) -> Dict[str, Any]:
     """Run resolve_columns; return {resolved, columns, errors}."""
     if not header_cells:
         return {"resolved": False, "columns": [], "errors": ["NO_HEADER"]}
-    resolved = resolve_columns(header_cells)
+    # Merge SL+/Iss before resolve so col_index geometry stays aligned.
+    merged_headers = _merge_sl_iss_header_cells(header_cells)
+    resolved = resolve_columns(merged_headers)
     columns = list(resolved.get("columns") or [])
-    # Preserve geometry from the builder so assign_cells can use x centres.
+    # Preserve geometry from the (merged) builder so assign_cells can use x centres.
     by_idx = {
         int(h.get("col_index") or 0): h
-        for h in header_cells
+        for h in merged_headers
         if isinstance(h, dict)
     }
     for col in columns:

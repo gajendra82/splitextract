@@ -1071,6 +1071,12 @@ def _has_order_form_headers(text: str) -> bool:
     """ORDER FORM / SAP Qty sheet — not a SaleRet/ClosStock stock grid."""
     if not text or _has_saleret_headers(text):
         return False
+    # Medica Ultimate STOCK STATEMENT (OPSTK|PURCH|SALE VAL) is never an order form.
+    if re.search(r"STOCK\s+STATEMENT", text or "", re.I) and (
+        re.search(r"\bOPSTK\b|\bPURCH\b|SALE\s*VAL|\bSTK\s*VAL\b|From\s*Date", text or "", re.I)
+        or re.search(r"PRODUCT\s+DESCRIPTION", text or "", re.I)
+    ):
+        return False
     if re.search(r"\bOPSTK\b|\bPURCH\b", text or "", re.I) and re.search(
         r"STOCK\s+STATEMENT", text or "", re.I
     ):
@@ -2437,10 +2443,13 @@ def classify_stock_direct_vision(
             "reason": "opstk_purch_headers",
         }
 
-    if re.search(r"STOCK\s+STATEMENT", compact, re.I) and not re.search(
-        r"Normal\s+Stock\s+Statement", compact, re.I
-    ) and re.search(
-        r"OPSTK|PURCH|SALE\s*VAL|STK\s*VAL|IN/OT", compact, re.I
+    # Medica OPSTK/PURCH/IN/OT — not PROMPT Datewise (OpStk/Pur/Sales/ClStk).
+    # re.I makes OPSTK match OpStk, which previously stole Datewise screenshots.
+    if (
+        re.search(r"STOCK\s+STATEMENT", compact, re.I)
+        and not re.search(r"Normal\s+Stock\s+Statement", compact, re.I)
+        and not re.search(r"Date\s*wise|Datewise", compact, re.I)
+        and re.search(r"\bPURCH\b|SALE\s*VAL|STK\s*VAL|IN/OT", compact, re.I)
     ):
         return {
             "layout": "medica_opstk",
@@ -10825,7 +10834,9 @@ def try_stock_direct_vision(
         )
         try:
             from services.sales_statement_extractor import (
+                _extract_medica_opstk_ocr_photo,
                 _extract_medica_stock_statement_vision,
+                _medica_result_looks_usable,
             )
 
             medica = _extract_medica_stock_statement_vision(file_bytes, filename, ext)
@@ -10840,9 +10851,55 @@ def try_stock_direct_vision(
                 elapsed_ms=int((time.time() - started) * 1000),
                 error_type=type(exc).__name__,
             )
-            return None
+            medica = None
         elapsed_ms = int((time.time() - started) * 1000)
         if not medica or not medica.get("line_items"):
+            try:
+                medica = _extract_medica_opstk_ocr_photo(
+                    file_bytes, filename, ext
+                )
+            except Exception as ocr_exc:
+                _log(
+                    "STOCK_DIRECT_VISION_FALLBACK",
+                    filename=filename,
+                    detected_layout=layout,
+                    schema=schema,
+                    reason="medica_ocr_error",
+                    gemini_called="true",
+                    elapsed_ms=int((time.time() - started) * 1000),
+                    error_type=type(ocr_exc).__name__,
+                )
+                medica = None
+            if medica and medica.get("line_items") and _medica_result_looks_usable(
+                medica
+            ):
+                elapsed_ms = int((time.time() - started) * 1000)
+                lock_stock_vision_result(
+                    medica,
+                    early_vision_reason="stock_direct_vision_medica_ocr",
+                    stock_direct_vision_route="medica_opstk",
+                    stock_direct_vision_candidate=1,
+                    gemini_input={
+                        "original_sha256": hashlib.sha256(file_bytes).hexdigest(),
+                        "gemini_input_sha256": hashlib.sha256(file_bytes).hexdigest(),
+                        "normalized": False,
+                        "normalization_reason": "medica_opstk_ocr",
+                        "byte_length": len(file_bytes),
+                    },
+                )
+                _log(
+                    "STOCK_DIRECT_VISION_END",
+                    filename=filename,
+                    route="medica_opstk",
+                    reason=reason,
+                    gemini_model=model,
+                    candidate=1,
+                    elapsed_ms=elapsed_ms,
+                    status="ok",
+                    row_count=len(medica.get("line_items") or []),
+                    numeric_source="ocr_geometry",
+                )
+                return medica
             _log(
                 "STOCK_DIRECT_VISION_FALLBACK",
                 filename=filename,

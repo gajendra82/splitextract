@@ -832,6 +832,9 @@ class AssignCellsTests(unittest.TestCase):
         self.assertEqual(out["fields"]["closing_qty"], "9")
 
     def test_cell_collision(self):
+        # Two whole qty tokens in an opening band: RIGHTMOST_IN_BAND keeps the
+        # rightmost printed qty (PTR rate bleed / dual-token bands). Do not
+        # blank the column with CELL_COLLISION — that drops a readable qty.
         columns = self._qty_columns([0, 100, 200, 300, 400])
         tokens = [
             {"x": 100, "text": "1"},
@@ -839,8 +842,43 @@ class AssignCellsTests(unittest.TestCase):
             {"x": 400, "text": "9"},
         ]
         out = assign_cells(tokens, columns)
+        self.assertEqual(out["fields"]["opening_qty"], "2")
+        self.assertEqual(out["fields"]["closing_qty"], "9")
+        self.assertFalse(any(e["code"] == "CELL_COLLISION" for e in out["errors"]))
+
+    def test_cell_collision_non_qty_still_errors(self):
+        """Non-qty columns still emit CELL_COLLISION when two tokens collide."""
+        columns = [
+            {
+                "canonical": "product_name",
+                "x_center": 0,
+                "col_index": 0,
+                "is_value": False,
+                "group": "product",
+            },
+            {
+                "canonical": "opening_value",
+                "x_center": 100,
+                "col_index": 1,
+                "is_value": True,
+                "group": "opening",
+            },
+            {
+                "canonical": "closing_qty",
+                "x_center": 400,
+                "col_index": 2,
+                "is_value": False,
+                "group": "closing",
+            },
+        ]
+        tokens = [
+            {"x": 100, "text": "10.5"},
+            {"x": 105, "text": "20.5"},
+            {"x": 400, "text": "9"},
+        ]
+        out = assign_cells(tokens, columns)
         self.assertTrue(any(e["code"] == "CELL_COLLISION" for e in out["errors"]))
-        self.assertIsNone(out["fields"]["opening_qty"])
+        self.assertIsNone(out["fields"]["opening_value"])
 
     def test_pack_token_in_opening_band_does_not_null_qty(self):
         columns = self._qty_columns([15, 119, 157, 295, 374])
