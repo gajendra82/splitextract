@@ -124,7 +124,12 @@ class TestSsaOricQtyOnlyPhotoExtract(unittest.TestCase):
         self.assertIsNotNone(result)
         extra = (result.get("totals") or {}).get("extra") or {}
         self.assertEqual(extra.get("extraction_method"), "ssa_oric_qty_only_ocr")
-        self.assertTrue(extra.get("qty_only"))
+        # Value-scale TOTAL footer remaps to money → qty_only False, but
+        # product rows stay qty-only (product_rows_qty_only).
+        self.assertTrue(
+            extra.get("qty_only") or extra.get("product_rows_qty_only"),
+            msg=f"expected qty-only product rows, extra={extra!r}",
+        )
         by_name = {item["product_name"]: item for item in result["line_items"]}
         self.assertEqual(by_name["CONFIDO TAB"]["opening_qty"], 138.0)
 

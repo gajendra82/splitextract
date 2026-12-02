@@ -4924,6 +4924,222 @@ def _peel_pharmassist_footer_money(text: str) -> Dict[str, float]:
     return out
 
 
+def _ssa_analysis_mexp_scanned_early_enabled() -> bool:
+    """Read a scanned analysis grid before the generic text path. Default ON."""
+    return True
+
+
+def extract_ssa_analysis_mexp_scanned_pdf(
+    file_bytes: bytes,
+    filename: str,
+) -> Optional[Dict[str, Any]]:
+    """STOCK & SALES ANALYSIS OPENING|RECEIPT|ISSUE|CLOSING|M.EXP scanned PDF.
+
+    Qty-only grid (ISSUE→sales_qty). Printed TOTAL under those columns is money
+    (ISSUE→sales_value). Runs before PharmAssist empty-OCR probes that burn the
+    Gemini budget on Op/Pur/Sale/Bal. Works without Tesseract (skip_ocr_gate).
+    Budget: max 2 Gemini page calls.
+    """
+    if not _ssa_analysis_mexp_scanned_early_enabled():
+        return None
+    # zoom=3.5 — dense phone scans need DPI so one table-cropped shot keeps ISSUE.
+    images = _render_pdf_page_pngs(file_bytes, max_pages=2, zoom=3.5)
+    if not images:
+        try:
+            from services.gemini_extraction_fallback import _pdf_images
+
+            images = _pdf_images(file_bytes, max_pages=2) or []
+        except Exception:
+            images = []
+    if not images:
+        return None
+
+    try:
+        from services.sales_statement_extractor import (
+            _extract_marg_closing_mexp_photo,
+            _ssa_oric_item_balances,
+            _ssa_oric_item_key,
+            _ssa_oric_find_near_dup_key,
+            empty_result,
+        )
+    except Exception as exc:
+        logger.info(
+            "STOCK_SSA_ANALYSIS_MEXP_SCANNED file=%s status=skip import=%s",
+            filename,
+            type(exc).__name__,
+        )
+        return None
+
+    seed: Optional[Dict[str, Any]] = None
+    money_page: Optional[Dict[str, Any]] = None
+    by_key: Dict[str, Dict[str, Any]] = {}
+    order: List[str] = []
+    calls = 0
+    for page_index, image in enumerate(images[:2]):
+        if calls >= 2:
+            break
+        page = _extract_marg_closing_mexp_photo(
+            image,
+            f"{filename}#page{page_index + 1}",
+            ".png",
+            skip_ocr_gate=True,
+            max_bands=1,
+        )
+        calls += 1
+        if not page or not page.get("line_items"):
+            logger.info(
+                "STOCK_SSA_ANALYSIS_MEXP_SCANNED file=%s page=%s status=empty",
+                filename,
+                page_index + 1,
+            )
+            continue
+        # TOTAL money prints on the last sheet only — drop mid-page Vision
+        # hallucinations so continuation-page ISSUE money wins.
+        if page_index < len(images) - 1:
+            totals = page.setdefault("totals", {})
+            totals["sales_value"] = None
+            totals["closing_value"] = None
+            money_extra = totals.setdefault("extra", {})
+            if isinstance(money_extra, dict):
+                for key in (
+                    "opening_value",
+                    "receipts_value",
+                    "purchase_value",
+                    "sales_value",
+                    "closing_value",
+                    "line_sales_value_sum",
+                    "line_closing_value_sum",
+                    "has_printed_sales_value",
+                    "footer_financial_complete",
+                    "printed_sales_value",
+                    "printed_closing_value",
+                ):
+                    money_extra.pop(key, None)
+                money_extra["total_row_source"] = "deferred_to_last_page"
+        if seed is None:
+            seed = page
+        else:
+            seed_stockist = str(seed.get("stockist_name") or "")
+            page_stockist = str(page.get("stockist_name") or "")
+            if re.search(
+                r"PHARMA|MEDICAL|AGENC|DISTRIBUT|STORE|COMPLEX",
+                page_stockist,
+                re.I,
+            ) and re.search(r"HIMALAYA|ZANDRA", seed_stockist, re.I):
+                seed = page
+        if (page.get("totals") or {}).get("sales_value") not in (None, ""):
+            money_page = page
+        for item in page.get("line_items") or []:
+            if not isinstance(item, dict):
+                continue
+            key = _ssa_oric_item_key(item)
+            if not key:
+                continue
+            hit = key if key in by_key else _ssa_oric_find_near_dup_key(by_key, item)
+            if hit is None:
+                by_key[key] = item
+                order.append(key)
+            else:
+                prev = by_key[hit]
+                if _ssa_oric_item_balances(item) and not _ssa_oric_item_balances(prev):
+                    by_key[hit] = item
+                elif _ssa_oric_item_balances(item) == _ssa_oric_item_balances(prev):
+                    by_key[hit] = item
+        logger.info(
+            "STOCK_SSA_ANALYSIS_MEXP_SCANNED file=%s page=%s rows=%s",
+            filename,
+            page_index + 1,
+            len(page.get("line_items") or []),
+        )
+
+    if seed is None or not order:
+        logger.info(
+            "STOCK_SSA_ANALYSIS_MEXP_SCANNED file=%s status=skip rows=0",
+            filename,
+        )
+        return None
+
+    merged = [by_key[k] for k in order if k in by_key]
+    if len(merged) < 5:
+        return None
+
+    result = empty_result(filename, "pdf")
+    for key in (
+        "stockist_name",
+        "stockist_address",
+        "company_name",
+        "period_from",
+        "period_to",
+        "report_title",
+    ):
+        if seed.get(key) not in (None, ""):
+            result[key] = seed.get(key)
+    result["report_title"] = result.get("report_title") or "STOCK & SALES ANALYSIS"
+    result["line_items"] = merged
+    line_sums = {
+        "opening_qty": sum(float(it.get("opening_qty") or 0) for it in merged),
+        "receipts_qty": sum(float(it.get("receipts_qty") or 0) for it in merged),
+        "sales_qty": sum(float(it.get("sales_qty") or 0) for it in merged),
+        "closing_qty": sum(float(it.get("closing_qty") or 0) for it in merged),
+    }
+    for key, val in line_sums.items():
+        result["totals"][key] = val
+    extra = result.setdefault("totals", {}).setdefault("extra", {})
+    money_src = money_page or seed
+    money_extra = ((money_src.get("totals") or {}).get("extra") or {})
+    for key in (
+        "opening_value",
+        "receipts_value",
+        "purchase_value",
+        "sales_value",
+        "closing_value",
+        "line_sales_value_sum",
+        "line_closing_value_sum",
+        "line_sales_value_sum_source",
+        "line_closing_value_sum_source",
+        "total_value_row_source",
+        "sales_value_source",
+        "closing_value_source",
+        "has_printed_sales_value",
+        "footer_financial_complete",
+        "footer_financial_source",
+        "total_row_source",
+        "printed_sales_value",
+        "printed_closing_value",
+    ):
+        if money_extra.get(key) not in (None, ""):
+            extra[key] = money_extra.get(key)
+    if (money_src.get("totals") or {}).get("sales_value") not in (None, ""):
+        result["totals"]["sales_value"] = money_src["totals"]["sales_value"]
+    if (money_src.get("totals") or {}).get("closing_value") not in (None, ""):
+        result["totals"]["closing_value"] = money_src["totals"]["closing_value"]
+    extra["extraction_method"] = "marg_closing_mexp_photo"
+    extra["layout"] = "marg_closing_mexp"
+    extra["qty_only"] = True
+    extra["no_sales_value"] = True
+    extra["stock_vision_locked"] = True
+    extra["statement_count"] = 1
+    extra["early_vision_reason"] = "ssa_analysis_mexp_scanned_pdf"
+    lock_stock_vision_result(
+        result,
+        early_vision_reason="ssa_analysis_mexp_scanned_pdf",
+        stock_direct_vision_route="ssa_analysis_mexp",
+        stock_direct_vision_candidate=1,
+        numeric_source="gemini_vision",
+        gemini_input_kind="image_original",
+        extraction_method="marg_closing_mexp_photo",
+    )
+    logger.info(
+        "STOCK_SSA_ANALYSIS_MEXP_SCANNED file=%s status=ok rows=%s "
+        "sales_value=%s closing_value=%s",
+        filename,
+        len(merged),
+        result["totals"].get("sales_value"),
+        result["totals"].get("closing_value"),
+    )
+    return result
+
+
 def extract_pharmassist_scanned_pdf(
     file_bytes: bytes,
     filename: str,

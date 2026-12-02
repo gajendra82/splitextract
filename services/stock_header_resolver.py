@@ -153,6 +153,7 @@ ALIASES: Dict[str, List[str]] = {
     # Last-month-sale (LMS) is its own column — never opening/receipts.
     "lms": [
         "lms",
+        "l m s",  # L.M.S. after dots → spaces
         "lms1",  # LMS1 | LMS pair left of OP.STK
         "lms 1",
         "lm sale",
@@ -294,6 +295,12 @@ ALIASES: Dict[str, List[str]] = {
         "op",
         "opn",
         "opg",
+        "opng",  # OPNG qty band (PRODUCT NAME & PACKING | RATE | OPNG …)
+        # Common print typo: Opeing / Opeing Stock (missing 'n').
+        "opeing",
+        "opeing stock",
+        "opeing stk",
+        "opeing qty",
         "open",  # LstSL / Open / Recd / Sales / Close sheets
         "opening",
         "opstk",
@@ -439,6 +446,11 @@ ALIASES: Dict[str, List[str]] = {
         "sale qty",
         "sale quantity",
         "sales quantity",
+        # Combined period sales including free (SALE+FREE), not free-out alone.
+        "sale plus free",
+        "sales plus free",
+        "sale+free",
+        "sales+free",
         # Stock and Sales Detail Report: S.Qty.
         "s qty",
         "sqty",
@@ -516,6 +528,7 @@ ALIASES: Dict[str, List[str]] = {
         # COMPANY STOCK STATEMENT (SR): RQNTY / RTN-AMT return pair.
         "rqnty",
         "r qnty",
+        "rtn",  # bare Rtn between PURCHASE and L.M.S.
         "rtn qty",
         "rtn qnt",
         "rtn qnty",
@@ -566,8 +579,15 @@ ALIASES: Dict[str, List[str]] = {
         "prch rtn",
         "prch ret",
         "pur rtn",
+        "purc rtn",  # PURC Rtn (must beat purchase alias "purc")
+        "purc rtn qty",
         "purchase rtn qty",
         "purc ret qty",
+        # Printed typo Purc. Retrun / Purchase Retrun.
+        "purc retrun",
+        "purchase retrun",
+        "purc. retrun",
+        "retrun",
         "dn",
         # Stock and Sales Detail Report: Db.Qty / Db.Sch.Qty.
         "db qty",
@@ -638,10 +658,14 @@ ALIASES: Dict[str, List[str]] = {
         "bal qnty",
         "clstk",
         "cl stk",
+        "cl stck",  # CL STCK / CL. STCK
+        "cl.stck",
+        "clstck",
         "cl st",  # Cl.St abbreviated closing stock
         "cl.stk",
         "clstkqty",  # Vision glue of Cl.Stk + Qty
         "cl stk qty",
+        "cl stck qty",
         "cl.stk qty",
         "cl.stkqty",
         "cistk",  # OCR of Cl.Stk → CI.Stk
@@ -673,6 +697,11 @@ ALIASES: Dict[str, List[str]] = {
         # Stock and Sales Detail Report prints C.Qty (not Cl.Qty).
         "c qty",
         "cqty",
+        # Stock and Sales report: C Stk beside C Val (Issue Sale/SVal grid).
+        "c stk",
+        "c.stk",
+        "cstk",
+        "c stock",
         "qoh",  # Qty on hand (Profitmaker / Daxinsoft)
         "qo h",
         "qty on hand",
@@ -827,6 +856,8 @@ ALIASES: Dict[str, List[str]] = {
         "sl val",
         "slvalue",
         "sval",
+        "s val",
+        "s.val",
         "sa val",
         "pur val",
         "purchase value",
@@ -872,13 +903,16 @@ _RATE_ALIASES = frozenset(ALIASES["rate"])
 
 
 def normalize_header(text: Any) -> str:
-    """Lowercase; replace . _ / - + with space; collapse whitespace; strip."""
+    """Lowercase; replace . _ / - with space; keep + as 'plus'; strip chrome."""
     s = str(text or "").lower()
     s = s.replace("₹", " ₹ ")
-    # Grid/OCR chrome often prefixes headers (|, —, ~, §).
-    s = re.sub(r"^[\s\|§~•·\-–—_/=]+", "", s)
-    s = re.sub(r"[\s\|§~•·\-–—_/=]+$", "", s)
-    s = re.sub(r"[._/\-+–—]+", " ", s)
+    # SALE+FREE is combined period sales — preserve '+' as the word "plus"
+    # so it does not collapse into the free-out alias "sale free".
+    s = s.replace("+", " plus ")
+    # Grid/OCR chrome often prefixes headers (|, —, ~, §, *).
+    s = re.sub(r"^[\s\|§~•·\-–—_/=*]+", "", s)
+    s = re.sub(r"[\s\|§~•·\-–—_/=*]+$", "", s)
+    s = re.sub(r"[._/\-–—]+", " ", s)
     s = re.sub(r"\s+", " ", s).strip()
     return s
 
@@ -903,8 +937,14 @@ def _alias_hits(norm: str) -> List[Tuple[str, str, float]]:
                 continue
             conf = 0.95
             if len(a_norm) <= 3 or a_norm in _SHORT_TOKEN_ALIASES:
-                # Whole-token only for short aliases.
-                if a_norm not in tokens and a_norm != norm:
+                # Whole-token only for short aliases. Also allow dotted
+                # initials whose compact form equals the alias (L.M.S. → lms).
+                a_compact = re.sub(r"\s+", "", a_norm)
+                if (
+                    a_norm not in tokens
+                    and a_norm != norm
+                    and not (a_compact == compact and len(a_compact) >= 3)
+                ):
                     continue
                 conf = 0.85
             else:
@@ -929,6 +969,12 @@ def _alias_hits(norm: str) -> List[Tuple[str, str, float]]:
 def _has_value_marker(norm: str) -> bool:
     tokens = _tokens(norm)
     compact = re.sub(r"\s+", "", norm)
+    # Saleable Stock Report sub-header Amt(Q+F): normalize keeps parens so the
+    # token is "amt(q" / compact "amt(qf)", not bare "amt". Still a value column.
+    if re.fullmatch(r"amt\(\s*q\s*\+?\s*f\s*\)", norm) or re.fullmatch(
+        r"amt\(?q\+?f\)?", compact
+    ):
+        return True
     for marker in _VALUE_MARKERS:
         m = normalize_header(marker)
         m_compact = re.sub(r"\s+", "", m)
@@ -981,6 +1027,11 @@ _DIRECT_VALUE_FIELDS = {
     "c val": "closing_value",
     "c value": "closing_value",
     "cval": "closing_value",
+    # Stock and Sales report: C Stk qty beside C Val money.
+    "c stk": "closing_qty",
+    "c.stk": "closing_qty",
+    "cstk": "closing_qty",
+    "c stock": "closing_qty",
     "ci val": "closing_value",  # OCR of Cl.Val → Ci.Val
     "ci value": "closing_value",  # OCR of Cl Value → CI Value
     "civalue": "closing_value",
@@ -1017,6 +1068,8 @@ _DIRECT_VALUE_FIELDS = {
     "qoh val": "closing_value",
     "qohval": "closing_value",
     "sval": "sales_value",
+    "s val": "sales_value",
+    "s.val": "sales_value",
     "sale val": "sales_value",
     "sa val": "sales_value",
     "sal val": "sales_value",
@@ -1054,6 +1107,9 @@ _DIRECT_VALUE_FIELDS = {
     "opn amt": "opening_value",
     "opn amt q f": "opening_value",
     "opn amt(q+f)": "opening_value",
+    "opn amt(q f)": "opening_value",
+    "opening amount": "opening_value",
+    "opening amt": "opening_value",
     "pur val": "purchase_value",
     "pur. value": "purchase_value",
     "pur.value": "purchase_value",
@@ -1073,6 +1129,12 @@ _DIRECT_VALUE_FIELDS = {
     "rec value": "purchase_value",
     "recvalue": "purchase_value",
     "rec val": "purchase_value",
+    # Saleable Stock Report: Rec Amt(Q+F).
+    "rec amt": "purchase_value",
+    "rec amt q f": "purchase_value",
+    "rec amt(q+f)": "purchase_value",
+    "receipt amount": "purchase_value",
+    "receipt amt": "purchase_value",
     "receipt value": "purchase_value",
     "receipts value": "purchase_value",
     # COMPANY STOCK STATEMENT (SR): RCV-AMT / ISSUE-AMT / BAL-AMT / RTN-AMT.
@@ -1088,6 +1150,10 @@ _DIRECT_VALUE_FIELDS = {
     "issue value": "sales_value",
     "issue amt": "sales_value",
     "issueamt": "sales_value",
+    # Saleable Stock Report: Issue Amt(Q+F).
+    "issue amt q f": "sales_value",
+    "issue amt(q+f)": "sales_value",
+    "issue amount": "sales_value",
     # Semantic export headers: iss_value / issvalue beside iss_qty.
     "iss value": "sales_value",
     "issvalue": "sales_value",
@@ -1105,6 +1171,8 @@ _DIRECT_VALUE_FIELDS = {
     # Saleable Stock Report: Bal Amt(Q+F).
     "bal amt q f": "closing_value",
     "bal amt(q+f)": "closing_value",
+    "balance amount": "closing_value",
+    "balance amt": "closing_value",
     # Semantic export headers: clos_value / closvalue beside clos_qty.
     "clos value": "closing_value",
     "closvalue": "closing_value",
@@ -1230,6 +1298,7 @@ def _pick_group(norm: str) -> Tuple[Optional[str], float, str]:
             "qoh",
             "stock",
             "stk",
+            "stck",  # CL STCK / CL. STCK
             "st",  # Cl.St abbreviated closing stock
             "bal",
             "balance",
@@ -1408,7 +1477,14 @@ def _pick_group(norm: str) -> Tuple[Optional[str], float, str]:
         if group == "purchase" and (set(tokens) & {"free", "fre"}):
             continue
         # "Sales Free" / truncated "Sale Fre" is free-out, not sales qty.
+        # SALE+FREE / "sale plus free" is combined period sales — keep sales.
         if group == "sales" and (set(tokens) & {"free", "fre"}):
+            if "plus" not in tokens:
+                continue
+        # Combined SALE+FREE must not fall through to free-out aliases.
+        if group == "free" and "plus" in tokens and (
+            "sale" in tokens or "sales" in tokens
+        ):
             continue
         # "Ins Sale" / institution sale is not period sales_qty.
         if group == "sales" and set(tokens) & {
@@ -1428,6 +1504,11 @@ def _pick_group(norm: str) -> Tuple[Optional[str], float, str]:
             continue
         # Bare "stk" must not claim Op Stk / Stk Val / Opening Stk headers.
         if group == "closing" and alias == "stk" and len(tokens) > 1:
+            continue
+        # "Opeing Stock" typo must not become closing via bare "stock".
+        if group == "closing" and alias in {"stock", "stk"} and (
+            "opeing" in tokens or "opening" in tokens or "opng" in tokens
+        ):
             continue
         # "Cls Qty" compact is clsqty — must not match sales via infix "sqty".
         if group == "sales" and alias in {"s qty", "sqty"}:
@@ -1644,7 +1725,7 @@ def _promote_adjacent_same_group_qty_to_value(
         # Exception: identical bare OPENING|OPENING or PURCHASE|PURCHASE (MR
         # Report two-line headers flattened to parent band only) → qty|value.
         bare_same_band = (
-            group in {"opening", "purchase", "closing"}
+            group in {"opening", "purchase", "sales", "closing"}
             and norm_left == norm_right
             and norm_left
             in {
@@ -1657,6 +1738,16 @@ def _promote_adjacent_same_group_qty_to_value(
                 "pur",
                 "purc",
                 "purch",
+                # Saleable Stock Report: Rec|Rec / Issue|Issue / Bal|Bal bands
+                # flattened without Amt on the second parent header.
+                "rec",
+                "receipt",
+                "receipts",
+                "issue",
+                "sale",
+                "sales",
+                "bal",
+                "balance",
                 "closing",
                 "close",
                 "clos",
@@ -2152,6 +2243,209 @@ def _free_skip_ignore_neighbour_enabled() -> bool:
         "yes",
         "on",
     }
+
+
+def _order_value_after_closing_enabled() -> bool:
+    """ORDER VALUE right of closing_qty → closing_value (printed stock money).
+
+    Default ON. SALE+FREE|CL STCK|ORDER VALUE grids print stock money under
+    ORDER VALUE.
+    """
+    return True
+
+
+def _lms_sales_return_sales_free_sequence_enabled() -> bool:
+    """Sales|L.M.S.|Purc.|SALES|SALES|Closing truncated-header remap.
+
+    Default ON. Vision often emits bare Sales / Purc. / SALES instead of
+    Sales Return / Purc. Return / SALES QTY / SALES Free.
+    """
+    return True
+
+
+def _header_is_sales_like(norm: str) -> bool:
+    return bool(
+        re.search(r"(?i)^(?:sale|sales)(?:\s+(?:qty|quantity|free|fre))?$", norm or "")
+        or (norm or "") in {"sale", "sales", "sl", "sq"}
+    )
+
+
+def _header_is_purc_like(norm: str) -> bool:
+    return bool(
+        re.search(
+            r"(?i)^(?:purc|purchase|pur)(?:\s*(?:\.|\s))*(?:ret|rtn|retrun|return)?$",
+            norm or "",
+        )
+        or (norm or "") in {"purc", "pur", "purchase"}
+    )
+
+
+def _apply_lms_sales_return_sales_free_sequence(
+    prelim: List[Dict[str, Any]],
+    errors: List[Dict[str, Any]],
+) -> bool:
+    """Remap truncated Sales/Purc/SALES around L.M.S. on qty-only grids.
+
+    Pattern: …|Purchase|Sales|L.M.S.|Purc.|SALES|SALES|Closing
+      Sales before LMS → sales_return_qty
+      Purc after LMS → purchase_return_qty
+      first SALES after → sales_qty
+      second SALES → free_out_qty
+    """
+    if not _lms_sales_return_sales_free_sequence_enabled() or len(prelim) < 6:
+        return False
+    lms_idxs = [
+        i
+        for i, c in enumerate(prelim)
+        if c.get("canonical") == "lms"
+        or normalize_header(c.get("header_text"))
+        in {"l m s", "lms", "l m s qty", "lms qty"}
+    ]
+    if not lms_idxs:
+        return False
+    lms_i = lms_idxs[0]
+    # Need a closing column somewhere after LMS.
+    if not any(
+        prelim[j].get("canonical") == "closing_qty" for j in range(lms_i + 1, len(prelim))
+    ):
+        return False
+
+    changed = False
+
+    # Sales immediately before LMS → sales return (truncated "Sales Return").
+    if lms_i > 0:
+        left = prelim[lms_i - 1]
+        left_norm = normalize_header(left.get("header_text"))
+        if (
+            left.get("canonical") in {"sales_qty", "ignore", "sales_return_qty"}
+            or _header_is_sales_like(left_norm)
+        ) and "free" not in left_norm:
+            if left.get("canonical") != "sales_return_qty":
+                left["canonical"] = "sales_return_qty"
+                left["group"] = "sales_return"
+                left["is_value"] = False
+                left["confidence"] = max(float(left.get("confidence") or 0.0), 0.92)
+                left["reason"] = "lms_bracket_sales_return"
+                changed = True
+
+    # After LMS: optional Purc → purchase_return, then SALES → sales, SALES → free.
+    after = list(range(lms_i + 1, len(prelim)))
+    sales_slots: List[int] = []
+    for j in after:
+        col = prelim[j]
+        canon = str(col.get("canonical") or "")
+        norm = normalize_header(col.get("header_text"))
+        if canon == "closing_qty" or "closing" in norm or "cl st" in norm:
+            break
+        if _header_is_purc_like(norm) or (
+            canon in {"purchase_qty", "purchase_return_qty", "ignore"}
+            and re.search(r"(?i)^purc|purchase|pur\b", norm or "")
+        ):
+            if canon != "purchase_return_qty":
+                col["canonical"] = "purchase_return_qty"
+                col["group"] = "purchase_return"
+                col["is_value"] = False
+                col["confidence"] = max(float(col.get("confidence") or 0.0), 0.92)
+                col["reason"] = "lms_bracket_purchase_return"
+                changed = True
+            continue
+        if _header_is_sales_like(norm) or canon in {
+            "sales_qty",
+            "free_out_qty",
+            "ignore",
+        }:
+            # Bare ignore after LMS only counts when header is sales-like.
+            if canon == "ignore" and not _header_is_sales_like(norm):
+                continue
+            sales_slots.append(j)
+
+    if sales_slots:
+        first = prelim[sales_slots[0]]
+        if first.get("canonical") != "sales_qty":
+            first["canonical"] = "sales_qty"
+            first["group"] = "sales"
+            first["is_value"] = False
+            first["confidence"] = max(float(first.get("confidence") or 0.0), 0.93)
+            first["reason"] = "lms_bracket_sales_qty"
+            changed = True
+        if len(sales_slots) >= 2:
+            second = prelim[sales_slots[1]]
+            sec_norm = normalize_header(second.get("header_text"))
+            if "free" in sec_norm or _header_is_sales_like(sec_norm):
+                if second.get("canonical") != "free_out_qty":
+                    second["canonical"] = "free_out_qty"
+                    second["group"] = "free"
+                    second["is_value"] = False
+                    second["confidence"] = max(
+                        float(second.get("confidence") or 0.0), 0.92
+                    )
+                    second["reason"] = "lms_bracket_sales_free"
+                    changed = True
+
+    if changed:
+        logger.info(
+            "STOCK_HEADER_LMS_SALES_RETURN_SALES_FREE lms_col=%s remapped",
+            prelim[lms_i].get("col_index"),
+        )
+        errors.append(
+            {
+                "code": "LMS_SALES_RETURN_SALES_FREE",
+                "message": (
+                    "Remapped Sales/Purc/SALES around L.M.S. to "
+                    "sales_return/purchase_return/sales_qty/free_out"
+                ),
+                "col_index": prelim[lms_i].get("col_index"),
+            }
+        )
+    return changed
+
+
+def _promote_order_value_after_closing(prelim: List[Dict[str, Any]]) -> bool:
+    """Map ORDER VALUE after closing_qty to closing_value.
+
+    Only when a closing_qty column exists to the left and the header is an
+    order+value label (ORDER VALUE / Order|Value). ORDER QTY stays order_qty.
+    """
+    if not _order_value_after_closing_enabled() or len(prelim) < 2:
+        return False
+    changed = False
+    for i, col in enumerate(prelim):
+        if col.get("canonical") not in {"order_qty", "ignore"}:
+            continue
+        norm = normalize_header(col.get("header_text"))
+        sub_norm = normalize_header(col.get("subheader_text") or "")
+        combined = normalize_header(
+            f"{col.get('header_text') or ''} {col.get('subheader_text') or ''}".strip()
+        )
+        is_order_value = (
+            ("order" in set(_tokens(norm)) or "order" in set(_tokens(combined)))
+            and (
+                _has_value_marker(norm)
+                or _has_value_marker(sub_norm)
+                or _has_value_marker(combined)
+            )
+            and "qty" not in set(_tokens(norm))
+            and "qty" not in set(_tokens(combined))
+        )
+        if not is_order_value:
+            continue
+        has_closing_left = any(
+            prelim[j].get("canonical") == "closing_qty" for j in range(i)
+        )
+        if not has_closing_left:
+            continue
+        col["canonical"] = "closing_value"
+        col["group"] = "closing"
+        col["is_value"] = True
+        col["confidence"] = max(float(col.get("confidence") or 0.0), 0.92)
+        col["reason"] = "order_value_after_closing"
+        logger.info(
+            "STOCK_HEADER_ORDER_VALUE_AFTER_CLOSING col=%s text=%r -> closing_value",
+            col.get("col_index"),
+            col.get("header_text"),
+        )
+        changed = True
+    return changed
 
 
 def _lstsl_close_after_sales_enabled() -> bool:
@@ -4551,6 +4845,11 @@ def resolve_columns(
     _apply_lstsl_close_after_sales(prelim, errors)
     # Stock Report: L.Sales|Cur.Sls → lms|sales_qty (never L.Sales as period sales).
     _apply_l_sales_cur_sls_pair(prelim, errors)
+    # Sales|L.M.S.|Purc.|SALES|SALES|Closing — truncated return/free labels.
+    _apply_lms_sales_return_sales_free_sequence(prelim, errors)
+
+    # SALE+FREE|CL STCK|ORDER VALUE: ORDER VALUE is closing stock money.
+    _promote_order_value_after_closing(prelim)
 
     # Receipt|Receipt/Pur and Closing|Closing Bala: right column is VALUE.
     _promote_adjacent_same_group_qty_to_value(prelim)

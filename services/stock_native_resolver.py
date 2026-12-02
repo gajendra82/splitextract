@@ -3005,6 +3005,11 @@ def _money_footer_from_text_before_near_expiry(text: str) -> Dict[str, Optional[
     }
     if not text:
         return out
+    # Neo Soft Closing Amt grids print per-line money decimals — not LMS footers.
+    if re.search(r"Stock\s+Statement\s+Report", text, re.I) and re.search(
+        r"Closing\s*Amt|Closing\s*\n\s*Amt", text, re.I
+    ):
+        return out
     head = re.split(r"(?i)near\s+expir(?:y)?\s+detail", text, maxsplit=1)[0]
     from services.stock_header_resolver import parse_number
 
@@ -4950,14 +4955,23 @@ _FOOTER_MONEY_TOKEN = re.compile(
     + r")(?![\d.])"
 )
 
+# Same-line: Values: … 2,50,813 1,23,571 … — or stacked one-amount-per-line
+# (Gmail/Data Spec Opg/Inw/Out/Clg forwards).
 _VALUES_FOOTER_BLOCK = re.compile(
     r"(?is)\bValues?\b\s*(?::\s*[^\n]*)?\s*"
-    r"((?:[^\n]*\n){0,3}?"
+    r"("
+    r"(?:[ \t]*"
+    + _INDIAN_MONEY
+    + r"[ \t]*\n){3}[ \t]*"
+    + _INDIAN_MONEY
+    + r"|"
+    r"(?:[^\n]*\n){0,3}?"
     r"[^\n]*"
     + _INDIAN_MONEY
     + r"\s+"
     + _INDIAN_MONEY
-    + r"[^\n]*)",
+    + r"[^\n]*"
+    r")",
 )
 
 # "Total Values is based on PRate" / "Total Values" with western decimals
@@ -5146,39 +5160,47 @@ def extract_universal_stock_footer_financials(text: str) -> Dict[str, Any]:
         )
         return out
 
-    # 1) Values: … 2,50,813 1,23,571 1,54,994 2,32,294
-    for match in _VALUES_FOOTER_BLOCK.finditer(blob):
-        chunk = match.group(0)
-        amounts = _amounts_from_chunk(chunk)
-        # Prefer the last 4 distinct-ish money tokens in a Values block.
-        if len(amounts) >= 4:
-            four = amounts[-4:]
-            out["opening_value"] = four[0]
-            out["inward_value"] = four[1]
-            out["receipts_value"] = four[1]
-            out["outward_value"] = four[2]
-            out["sales_value"] = four[2]
-            out["closing_value"] = four[3]
-            out["raw_amounts"] = four
-            out["source"] = "values_four_money_band"
-            out["detected_columns"] = [
-                "opening_value",
-                "inward_value",
-                "outward_value",
-                "closing_value",
-            ]
-            out["standalone_amounts"] = _extract_standalone_footer_amounts(
-                blob, after_pos=match.end()
-            )
-            logger.info(
-                "STOCK_FOOTER_FINANCIALS source=values_four opening=%s inward=%s "
-                "outward=%s closing=%s",
-                four[0],
-                four[1],
-                four[2],
-                four[3],
-            )
-            return out
+    # 1) Values: … 2,50,813 1,23,571 1,54,994 2,32,294 (same line or stacked).
+    values_label = re.compile(r"(?im)^\s*Values?\b\s*(?::[^\n]*)?")
+    for label_m in values_label.finditer(blob):
+        # Window covers same-line remainder + up to ~8 following lines.
+        window = blob[label_m.end() : label_m.end() + 500]
+        amounts = _amounts_from_chunk(window)
+        if len(amounts) < 4:
+            # Fall back to legacy block regex (same-line multi-amount).
+            block_m = _VALUES_FOOTER_BLOCK.search(blob, label_m.start())
+            if block_m:
+                amounts = _amounts_from_chunk(block_m.group(0))
+        if len(amounts) < 4:
+            continue
+        # First four after this Values label = Opening/Inward/Outward/Closing.
+        four = amounts[:4]
+        out["opening_value"] = four[0]
+        out["inward_value"] = four[1]
+        out["receipts_value"] = four[1]
+        out["outward_value"] = four[2]
+        out["sales_value"] = four[2]
+        out["closing_value"] = four[3]
+        out["raw_amounts"] = four
+        out["source"] = "values_four_money_band"
+        out["detected_columns"] = [
+            "opening_value",
+            "inward_value",
+            "outward_value",
+            "closing_value",
+        ]
+        out["standalone_amounts"] = _extract_standalone_footer_amounts(
+            blob, after_pos=label_m.end()
+        )
+        logger.info(
+            "STOCK_FOOTER_FINANCIALS source=values_four opening=%s inward=%s "
+            "outward=%s closing=%s",
+            four[0],
+            four[1],
+            four[2],
+            four[3],
+        )
+        return out
 
     # 2) Labeled Opening/Purchase/Sales/Closing value lines.
     try:
@@ -5347,6 +5369,34 @@ def _footer_financials_from_vision_total_rows(
     if sales is None and closing is None and opening is None:
         return out
 
+    # Reject last-SKU peel that copied a product opening_value into totals
+    # (e.g. TRIPHALA opening 11201.30 promoted to --Total-->> sales/opening).
+    flags = []
+    if isinstance(printed.get("extra"), dict):
+        flags = list(printed["extra"].get("flags") or [])
+    absorbed = "PACK_RATE_TOTAL_ABSORBED_PEEL" in flags or (
+        "PACK_RATE_TOTAL_ABSORBED_MERGE" in flags
+    )
+    sales_mirrors_open = (
+        opening is not None
+        and sales is not None
+        and abs(float(sales) - float(opening)) <= 0.05
+    )
+    no_movement_money = (closing is None or abs(float(closing or 0)) < 0.005) and (
+        inward is None or abs(float(inward)) < 0.005
+    )
+    if absorbed and opening is not None and no_movement_money and (
+        sales is None or sales_mirrors_open
+    ):
+        logger.info(
+            "STOCK_FOOTER_FINANCIALS reject_absorbed_product_opening "
+            "opening=%s sales=%s name=%r",
+            opening,
+            sales,
+            str(printed.get("product_name") or "")[:40],
+        )
+        return out
+
     out["opening_value"] = opening
     out["inward_value"] = inward
     out["receipts_value"] = inward
@@ -5414,7 +5464,25 @@ def apply_universal_stock_footer_financials(
         str(extra0.get("extraction_method") or "") == "stock_sales_op_pi_clqty"
         or str(extra0.get("total_value_row_source") or "") == "xls_op_pi_clqty_total_value"
         or str(extra0.get("footer_financial_source") or "") == "xls_op_pi_clqty_total_value"
+        # MediVision Sep/Aug Sa val Totals already mapped Sa val → sales,
+        # Cl val → closing; LMS/NEAR-EXPIRY money peel would swap them.
+        or str(extra0.get("total_row_source") or "") == "medivision_totals_footer"
+        or str(extra0.get("total_row_source") or "") == "lms_nearexp_money_footer"
+        or str(extra0.get("total_row_source") or "") == "printed_total"
+        or str(extra0.get("extraction_method") or "")
+        == "medivision_op_purc_sep_aug_sa_val"
+        or str(extra0.get("extraction_method") or "")
+        in {
+            "pdf_words_lms_qty",
+            "pdf_stacked_lms_nearexp",
+            "marg_closing_mexp_photo",
+        }
+        or str(extra0.get("extraction_method") or "")
+        == "stock_statement_purchase_free_shortage"
+        or str(extra0.get("layout") or "")
+        == "stock_statement_purchase_free_shortage"
     ):
+        _mirror_line_value_sums_from_totals(result)
         return result
     # Group Wise Recevied/Issue Value already has printed line + company money.
     if (
@@ -5519,6 +5587,29 @@ def apply_universal_stock_footer_financials(
         and sales_qty_sum > 0
         and abs(cur_sales - sales_qty_sum) < 0.51
     )
+    # Tiny line_item_sum / opening-steal placeholder must not block a printed
+    # Value in Rs. sales total (SSA purchase grids).
+    sales_is_line_sum_placeholder = False
+    try:
+        footer_sales = (
+            float(footer["sales_value"])
+            if footer.get("sales_value") is not None
+            else None
+        )
+    except (TypeError, ValueError):
+        footer_sales = None
+    if (
+        cur_sales is not None
+        and footer_sales is not None
+        and footer_sales > 0
+        and cur_sales > 0
+        and footer_sales > max(cur_sales * 5.0, cur_sales + 1000.0)
+        and str(extra.get("sales_value_source") or "")
+        in {"", "line_item_sum", "None"}
+    ):
+        sales_is_line_sum_placeholder = True
+    if str(extra.get("sales_value_source") or "") == "line_item_sum":
+        sales_is_line_sum_placeholder = True
 
     def _zero_placeholder(cur: Any, printed: Any) -> bool:
         # A 0.0 left by a qty-only grid is not printed money when the footer
@@ -5537,6 +5628,7 @@ def apply_universal_stock_footer_financials(
         _missing(totals.get("sales_value"))
         or sales_is_qty_sum
         or _zero_placeholder(totals.get("sales_value"), footer.get("sales_value"))
+        or sales_is_line_sum_placeholder
     ):
         totals["sales_value"] = float(footer["sales_value"])
         extra["sales_value_source"] = str(
@@ -5777,6 +5869,17 @@ def force_total_value_into_line_sales_sum(result: Dict[str, Any]) -> Dict[str, A
     if not isinstance(extra, dict):
         return result
 
+    # SwilERP Retrn qty-only: Sales Qty Total is already mirrored as sales_value.
+    # Never remap Surplus/Shortage/Opening footer digits via TOTAL VALUE peel.
+    _method0 = str(extra.get("extraction_method") or "")
+    _layout0 = str(extra.get("layout") or "")
+    if (
+        _method0 == "swilerp_retrn_sales_stock"
+        or _layout0 == "swilerp_retrn_sales_stock"
+        or str(extra.get("total_row_format") or "").startswith("swilerp_retrn")
+    ):
+        return result
+
     def _as_f(v: Any) -> Optional[float]:
         try:
             if v in (None, ""):
@@ -5854,6 +5957,35 @@ def force_total_value_into_line_sales_sum(result: Dict[str, Any]) -> Dict[str, A
     # Never ISSUE qty as money.
     if abs(float(sv) - float(sales_qty)) < 0.01:
         return result
+
+    # Mid-list / absorbed false TOTAL (Pack|Rate peel or truncated Vision):
+    # when line items already sum to much more money than the candidate footer,
+    # keep the line sum — never replace it with the smaller mid-total.
+    line_sv_sum = 0.0
+    line_sv_n = 0
+    for it in result.get("line_items") or []:
+        if not isinstance(it, dict):
+            continue
+        num = _as_f(it.get("sales_value"))
+        if num is None:
+            continue
+        line_sv_sum += float(num)
+        line_sv_n += 1
+    if (
+        line_sv_n >= 3
+        and line_sv_sum > 1.0
+        and float(sv) + 0.51 < 0.5 * line_sv_sum
+    ):
+        logger.info(
+            "STOCK_FORCE_TOTAL_VALUE_REJECT_MID_FOOTER "
+            "footer=%s line_sum=%s n=%s",
+            sv,
+            round(line_sv_sum, 2),
+            line_sv_n,
+        )
+        sv = float(line_sv_sum)
+        extra["sales_value_source"] = "line_sales_value_sum"
+        extra["total_value_row_source"] = "line_sales_value_sum_mid_footer_rejected"
 
     totals["sales_value"] = float(sv)
     extra["has_printed_sales_value"] = True
@@ -7044,6 +7176,48 @@ def apply_sales_total_value_recovery_fallback(
     # A qty-only flag on other layouts must not clear a printed sales value.
     _method = str(extra.get("extraction_method") or "")
     _layout = str(extra.get("layout") or "")
+    # Neo Soft Amount Total already mapped Sales money — do not recover the
+    # trailing Closing Amt digit into sales_value.
+    if (
+        _method == "stock_statement_purchase_free_shortage"
+        or _layout == "stock_statement_purchase_free_shortage"
+        or str(extra.get("total_row_source") or "") == "amount_total_footer"
+        or str(extra.get("total_row_source") or "") == "lms_nearexp_money_footer"
+        or str(extra.get("total_row_source") or "") == "printed_total"
+        or _method == "marg_closing_mexp_photo"
+        or (
+            _method in {"pdf_words_lms_qty", "pdf_stacked_lms_nearexp"}
+            and extra.get("lms_value") is not None
+            and (
+                totals.get("sales_value") not in (None, "")
+                or extra.get("printed_sales_value") not in (None, "")
+            )
+        )
+    ):
+        # LMS/Sales/Closing or Marg M.EXP money band already mapped — keep it.
+        if (
+            totals.get("sales_value") in (None, "")
+            and extra.get("printed_sales_value") not in (None, "")
+        ):
+            try:
+                totals["sales_value"] = float(extra["printed_sales_value"])
+            except (TypeError, ValueError):
+                pass
+        if (
+            totals.get("closing_value") in (None, "")
+            and extra.get("closing_value") not in (None, "")
+        ):
+            try:
+                totals["closing_value"] = float(extra["closing_value"])
+            except (TypeError, ValueError):
+                pass
+        extra.setdefault(
+            "sales_total_value_recovery",
+            {"status": "skipped", "reason": "printed_money_footer_locked"},
+        )
+        _mirror_line_value_sums_from_totals(result)
+        return result
+
     _value_scale_footer = (
         bool(extra.get("has_printed_sales_value"))
         or str(extra.get("total_value_row_source") or "") == "footer_total_as_value"
@@ -7052,6 +7226,11 @@ def apply_sales_total_value_recovery_fallback(
     )
     # Op.Bal qty sheets print qty TOTAL only. A bare qty_only flag on other
     # layouts must not clear a printed sales value.
+    _swil_retrn_qty = (
+        _method == "swilerp_retrn_sales_stock"
+        or _layout == "swilerp_retrn_sales_stock"
+        or str(extra.get("total_row_format") or "").startswith("swilerp_retrn")
+    )
     opbal_qty_only = (
         _method
         in {
@@ -7065,6 +7244,7 @@ def apply_sales_total_value_recovery_fallback(
             "issue_closing_dump",
         }
         or str(extra.get("total_row_format") or "").startswith("opbal_")
+        or _swil_retrn_qty
     )
     oric_qty_sheet = _method.startswith("ssa_oric_qty_only") or (
         "opening_receipt_issue_closing" in _layout
@@ -7097,13 +7277,26 @@ def apply_sales_total_value_recovery_fallback(
             "swilerp_page_split_vision",
             "swilerp_opbal_ocr_pages",
             "opbal_issue_closing_parser",
+            "swilerp_retrn_sales_stock",
         }
         or str(extra.get("total_row_format") or "").startswith("opbal_")
+        or str(extra.get("total_row_format") or "").startswith("swilerp_retrn")
+        or _swil_retrn_qty
     )
+    _swil_retrn_conflict_ok = {
+        "footer_vs_line_qty_mismatch",
+        "sales_value_equals_sales_qty",
+        # Qty-only Retrn sheets flag TOTAL vs line sums; not a money footer.
+        "vision_footer_mismatch",
+    }
     if footer_conflicts and not (
         _opbal_qty_layout_early
         and set(footer_conflicts)
-        <= {"footer_vs_line_qty_mismatch", "sales_value_equals_sales_qty"}
+        <= (
+            _swil_retrn_conflict_ok
+            if _swil_retrn_qty
+            else {"footer_vs_line_qty_mismatch", "sales_value_equals_sales_qty"}
+        )
     ):
         logger.info(
             "STOCK_SALES_TOTAL_VALUE_RECOVERY footer_conflicts=%s "
@@ -7157,8 +7350,11 @@ def apply_sales_total_value_recovery_fallback(
                 "swilerp_page_split_vision",
                 "swilerp_opbal_ocr_pages",
                 "opbal_issue_closing_parser",
+                "swilerp_retrn_sales_stock",
             }
             or str(extra.get("total_row_format") or "").startswith("opbal_")
+            or str(extra.get("total_row_format") or "").startswith("swilerp_retrn")
+            or _swil_retrn_qty
         )
         _himalaya_qty = bool(
             extra.get("sale_return") is not None
@@ -7174,8 +7370,73 @@ def apply_sales_total_value_recovery_fallback(
             if cq is not None:
                 totals["closing_qty"] = cq
                 extra["closing_qty"] = cq
-            totals["sales_value"] = None
             totals["closing_value"] = None
+            # SwilERP Retrn: TOTAL Issue slot > Total Qty ⇒ Sales Value Total.
+            # Park on sales_value + line_sales_value_sum; restore sales_qty
+            # from product Issue sum. Never keep the value figure in qty.
+            if _swil_retrn_qty and sq is not None:
+                _sur = _as_f(totals.get("surplus_qty"))
+                if _sur is None:
+                    _sur = _as_f(extra.get("surplus_qty"))
+                _sho = _as_f(totals.get("shortage_qty"))
+                if _sho is None:
+                    _sho = _as_f(extra.get("shortage_qty"))
+                _tot = _as_f(totals.get("total_stock_qty"))
+                if _tot is None:
+                    _tot = _as_f(extra.get("total_stock_qty"))
+                _banned = (
+                    (_sur is not None and abs(_sur - sq) < 0.01)
+                    or (_sho is not None and abs(_sho - sq) < 0.01)
+                    or (cq is not None and abs(cq - sq) < 0.01)
+                )
+                _issue_is_value = (
+                    not _banned
+                    and _tot is not None
+                    and _tot > 0
+                    and sq > _tot + 0.51
+                )
+                if _issue_is_value:
+                    totals["sales_value"] = sq
+                    extra["sales_value"] = sq
+                    extra["line_sales_value_sum"] = sq
+                    extra["product_line_sales_value_sum"] = None
+                    extra["line_sales_value_sum_source"] = (
+                        "swilerp_retrn_sales_value_total"
+                    )
+                    extra["sales_value_source"] = "swilerp_retrn_sales_value_total"
+                    extra["has_printed_sales_value"] = True
+                    extra["sales_value_derived_from_qty_total"] = False
+                    extra["issue_slot_sales_value_total"] = sq
+                    extra["qty_only"] = True
+                    extra["no_sales_value"] = False
+                    extra["line_closing_value_sum"] = None
+                    extra["product_line_closing_value_sum"] = None
+                    _line_sq = _as_f(extra.get("line_sales_qty_sum"))
+                    if _line_sq is not None:
+                        totals["sales_qty"] = _line_sq
+                        extra["sales_qty"] = _line_sq
+                    extra["sales_total_value_recovery"] = {
+                        "status": "issue_slot_sales_value_total",
+                        "reason": "swilerp_retrn_issue_exceeds_total_qty",
+                        "sales_value": sq,
+                        "closing_value": None,
+                        "sales_qty": totals.get("sales_qty"),
+                        "closing_qty": cq,
+                        "total_stock_qty": _tot,
+                        "derived_from": "printed_issue_slot_sales_value_total",
+                        "independently_printed_sales_value": True,
+                        "monetary_validation_applicable": True,
+                    }
+                    logger.info(
+                        "STOCK_SALES_TOTAL_VALUE_RECOVERY "
+                        "status=issue_slot_sales_value_total method=%s "
+                        "sales_value=%s sales_qty=%s",
+                        _method or _layout or "swilerp_retrn",
+                        sq,
+                        totals.get("sales_qty"),
+                    )
+                    return result
+            totals["sales_value"] = None
             extra["sales_total_value_recovery"] = {
                 "status": "secondary_qty_as_total",
                 "reason": "qty_only_opbal",
@@ -7890,6 +8151,12 @@ def apply_lms_nearexp_pdf_fallback(
         ]
         return result
 
+    blob = str(text or "").strip()
+    if not blob:
+        blob = _pdf_text_from_bytes(file_bytes)
+    if not blob or not _looks_like_lms_nearexp_stock_pdf(blob):
+        return result
+
     totals = result.setdefault("totals", {})
     if not isinstance(totals, dict):
         totals = {}
@@ -7904,12 +8171,6 @@ def apply_lms_nearexp_pdf_fallback(
         "group_wise_received_issue_value" in layout
         or "group_wise_received_issue_value" in method
     ):
-        return result
-
-    blob = str(text or "").strip()
-    if not blob:
-        blob = _pdf_text_from_bytes(file_bytes)
-    if not blob or not _looks_like_lms_nearexp_stock_pdf(blob):
         return result
 
     money = _money_footer_from_text_before_near_expiry(blob)
@@ -8667,10 +8928,14 @@ def stamp_opbal_qty_only_if_detected(result: Dict[str, Any]) -> bool:
     if not isinstance(extra, dict):
         return False
     # Value-scale ORIC TOTAL already remapped to money — do not wipe it.
+    # Opg/Inw/Out/Clg Values: footer sheets keep aggregate sales/closing money.
     if (
         extra.get("has_printed_sales_value")
         or str(extra.get("total_value_row_source") or "") == "footer_total_as_value"
         or extra.get("oric_footer_qty_remapped")
+        or str(extra.get("extraction_method") or "") == "opg_inw_out_clg_values_pdf"
+        or str(extra.get("layout") or "") == "opg_inw_out_clg_values"
+        or str(extra.get("footer_financial_source") or "") == "values_four_money_band"
     ):
         if not extra.get("product_rows_qty_only"):
             extra["product_rows_qty_only"] = True
@@ -8695,6 +8960,15 @@ def _repair_missing_issue_from_printed_closing(item: Dict[str, Any]) -> bool:
     extra["candidates"] and is not written into sales_qty.
     """
     if not isinstance(item, dict):
+        return False
+    # SALE AND STOCK ANALYSIS grids print Sale* (and Sale Free/Return). Do not
+    # invent an Issue candidate from Opening+Receipt−Closing on that family.
+    _item_extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+    if str((_item_extra or {}).get("layout") or "") == "sale_and_stock_analysis_grid":
+        return False
+    if "SALE_AND_STOCK_ANALYSIS_GRID_RESLOT" in list(
+        (_item_extra or {}).get("flags") or []
+    ):
         return False
     sq = _guard_as_float(item.get("sales_qty"))
     if sq is not None and abs(sq) > 0.001:
@@ -8767,6 +9041,11 @@ def repair_opbal_qty_only_fields(result: Dict[str, Any]) -> Dict[str, Any]:
     result = apply_universal_sales_qty_value_guard(result)
     totals = result.get("totals") if isinstance(result.get("totals"), dict) else {}
     extra = totals.get("extra") if isinstance(totals.get("extra"), dict) else {}
+    if (
+        str(extra.get("layout") or "") == "sale_and_stock_analysis_grid"
+        or extra.get("sale_and_stock_analysis_grid")
+    ):
+        return result
     qty_only = bool(extra.get("qty_only") or extra.get("no_sales_value"))
     if qty_only or result_looks_like_opbal_qty_only(result):
         for item in result.get("line_items") or []:
@@ -9259,6 +9538,22 @@ def apply_universal_sales_qty_value_fallback(
     if not isinstance(extra, dict):
         extra = {}
         totals["extra"] = extra
+
+    # SwilERP double-Retrn: Issue Qty already mapped from the TOTAL row.
+    # Generic footer digit scrape often parks Opening/Surplus as sales_qty.
+    _method_u = str(extra.get("extraction_method") or "")
+    _layout_u = str(extra.get("layout") or "")
+    if (
+        _method_u == "swilerp_retrn_sales_stock"
+        or _layout_u == "swilerp_retrn_sales_stock"
+        or str(extra.get("total_row_format") or "").startswith("swilerp_retrn")
+    ):
+        logger.info(
+            "STOCK_UNIVERSAL_SALES_QTY_VALUE_FALLBACK status=skipped "
+            "reason=swilerp_retrn_sales_stock receipt_fixed=%s",
+            receipt_fixed,
+        )
+        return result
 
     log_base: Dict[str, Any] = {
         "status": "not_needed",
@@ -10007,6 +10302,20 @@ def _maybe_upgrade_ssa_purchase_qty_grid_geometry(
     )
 
 
+def _fitz_pdf_text_all_pages(file_bytes: bytes) -> str:
+    """Full-document plain text via PyMuPDF (avoids empty pdfplumber peeks)."""
+    try:
+        import fitz
+
+        doc = fitz.open(stream=file_bytes, filetype="pdf")
+        try:
+            return "\n".join((page.get_text("text") or "") for page in doc)
+        finally:
+            doc.close()
+    except Exception:
+        return ""
+
+
 def parse_pdf_free_column_statement(
     file_bytes: bytes, filename: str
 ) -> Optional[Dict[str, Any]]:
@@ -10028,166 +10337,177 @@ def parse_pdf_free_column_statement(
     pdf = None
     parsed: Optional[Dict[str, Any]] = None
     page_results: List[Dict[str, Any]] = []
-    try:
-        try:
-            import pdfplumber
-
-            pdf = pdfplumber.open(io.BytesIO(file_bytes))
-            built = from_pdf_words(pdf)
-            nul = pdf_built_has_nul_digits(built)
-            mashed = pdf_built_has_mashed_headers(built)
-            clone = pdf_built_has_clone_pages(built)
-            empty = pdf_built_table_empty(built)
-            if nul or mashed or clone or empty:
-                logger.info(
-                    "STOCK_PDF_PSEUDO_DIGITS plumber_nul=%s mashed=%s clone=%s "
-                    "empty=%s fallback=fitz",
-                    int(nul),
-                    int(mashed),
-                    int(clone),
-                    int(empty),
-                )
-                built = from_fitz_pdf_bytes(file_bytes)
-            peek = ""
-            if pdf.pages:
-                from services.stock_header_resolver import decode_pdf_pseudo_digits
-
-                peek = decode_pdf_pseudo_digits(
-                    "\n".join(page.extract_text() or "" for page in pdf.pages)
-                )
-        except Exception as plumber_exc:
+    # Stacked OPENING/PURCHASE/LMS/SALES/CLOSING(/NEAREXP): use fitz text before
+    # word banding. pdfplumber peeks are often empty; from_fitz_pdf_bytes can stall.
+    fitz_peek = _fitz_pdf_text_all_pages(file_bytes)
+    if fitz_peek and _is_stacked_lms_nearexp_layout(fitz_peek):
+        stacked_early = items_from_stacked_lms_nearexp_text(fitz_peek)
+        if stacked_early and stacked_early.get("line_items"):
+            parsed = stacked_early
+            peek = fitz_peek
             logger.info(
-                "STOCK_PDF_WORDS_TABLE file=%s status=plumber_skip error=%s",
-                filename,
-                type(plumber_exc).__name__,
-            )
-            built = None
-        if (
-            built is None
-            or pdf_built_has_nul_digits(built)
-            or pdf_built_table_empty(built)
-        ):
-            if built is not None:
-                logger.info(
-                    "STOCK_PDF_PSEUDO_DIGITS plumber_nul=%s empty=%s fallback=fitz",
-                    int(pdf_built_has_nul_digits(built)),
-                    int(pdf_built_table_empty(built)),
-                )
-            built = from_fitz_pdf_bytes(file_bytes)
-        if "\x00" in (peek or ""):
-            try:
-                import fitz
-
-                _doc = fitz.open(stream=file_bytes, filetype="pdf")
-                from services.stock_header_resolver import decode_pdf_pseudo_digits
-
-                # All pages — company totals / Value-> footer live on later pages.
-                peek = decode_pdf_pseudo_digits(
-                    "\n".join(_doc[i].get_text("text") or "" for i in range(_doc.page_count))
-                    or peek
-                )
-                _doc.close()
-            except Exception:
-                pass
-        if not peek:
-            try:
-                import fitz
-
-                _doc = fitz.open(stream=file_bytes, filetype="pdf")
-                peek = "\n".join(
-                    _doc[i].get_text("text") or "" for i in range(_doc.page_count)
-                )
-                _doc.close()
-            except Exception:
-                peek = ""
-        page_results = built.get("page_results") or []
-        # OPENING/PURCHASE/LMS/SALES grids must win over free-column and over
-        # near-expiry BATCH/MRP detail tables that share the same page.
-        parsed = items_from_lms_qty_rows(
-            built.get("header_cells") or [],
-            built.get("data_rows") or [],
-        )
-        if parsed and parsed.get("line_items"):
-            logger.info(
-                "STOCK_PDF_WORDS_LMS_QTY prefer=lms_movement items=%s",
+                "STOCK_PDF_STACKED_LMS_NEAREXP prefer=early_fitz_text "
+                "items=%s file=%s",
                 len(parsed["line_items"]),
+                filename,
             )
-        # Stacked plain-text recovers rows word banding drops (e.g. HERBOLAX
-        # TAB with pack "100" next to an all-dash twin). Prefer when fuller.
-        if peek and _is_stacked_lms_nearexp_layout(peek):
-            stacked_lms = items_from_stacked_lms_nearexp_text(peek)
-            stacked_n = len((stacked_lms or {}).get("line_items") or [])
-            word_n = len((parsed or {}).get("line_items") or [])
-            if stacked_lms and stacked_n > word_n:
-                parsed = stacked_lms
+    if not (parsed and parsed.get("line_items")):
+        try:
+            try:
+                import pdfplumber
+
+                pdf = pdfplumber.open(io.BytesIO(file_bytes))
+                built = from_pdf_words(pdf)
+                nul = pdf_built_has_nul_digits(built)
+                mashed = pdf_built_has_mashed_headers(built)
+                clone = pdf_built_has_clone_pages(built)
+                empty = pdf_built_table_empty(built)
+                if nul or mashed or clone or empty:
+                    logger.info(
+                        "STOCK_PDF_PSEUDO_DIGITS plumber_nul=%s mashed=%s clone=%s "
+                        "empty=%s fallback=fitz",
+                        int(nul),
+                        int(mashed),
+                        int(clone),
+                        int(empty),
+                    )
+                    built = from_fitz_pdf_bytes(file_bytes)
+                peek = ""
+                if pdf.pages:
+                    from services.stock_header_resolver import decode_pdf_pseudo_digits
+
+                    peek = decode_pdf_pseudo_digits(
+                        "\n".join(page.extract_text() or "" for page in pdf.pages)
+                    )
+            except Exception as plumber_exc:
                 logger.info(
-                    "STOCK_PDF_STACKED_LMS_NEAREXP prefer=fuller_than_words "
-                    "stacked=%s words=%s",
-                    stacked_n,
-                    word_n,
+                    "STOCK_PDF_WORDS_TABLE file=%s status=plumber_skip error=%s",
+                    filename,
+                    type(plumber_exc).__name__,
                 )
-        if not parsed or not parsed.get("line_items"):
-            parsed = items_from_free_column_rows(
+                built = None
+            if (
+                built is None
+                or pdf_built_has_nul_digits(built)
+                or pdf_built_table_empty(built)
+            ):
+                if built is not None:
+                    logger.info(
+                        "STOCK_PDF_PSEUDO_DIGITS plumber_nul=%s empty=%s fallback=fitz",
+                        int(pdf_built_has_nul_digits(built)),
+                        int(pdf_built_table_empty(built)),
+                    )
+                built = from_fitz_pdf_bytes(file_bytes)
+            if "\x00" in (peek or ""):
+                try:
+                    import fitz
+
+                    _doc = fitz.open(stream=file_bytes, filetype="pdf")
+                    from services.stock_header_resolver import decode_pdf_pseudo_digits
+
+                    peek = decode_pdf_pseudo_digits(_doc[0].get_text("text") or peek)
+                    _doc.close()
+                except Exception:
+                    pass
+            if not peek:
+                peek = fitz_peek or ""
+            if not peek:
+                try:
+                    import fitz
+
+                    _doc = fitz.open(stream=file_bytes, filetype="pdf")
+                    peek = _doc[0].get_text("text") or ""
+                    _doc.close()
+                except Exception:
+                    peek = ""
+            page_results = built.get("page_results") or []
+            # OPENING/PURCHASE/LMS/SALES grids must win over free-column and over
+            # near-expiry BATCH/MRP detail tables that share the same page.
+            parsed = items_from_lms_qty_rows(
                 built.get("header_cells") or [],
                 built.get("data_rows") or [],
             )
-        # Prefer x-aligned qty/value rows over the wrapped-name Receipt/Issue
-        # y-band reader. That reader treats packing digits as opening_qty.
-        if (
-            (not parsed or not parsed.get("line_items"))
-            and _qty_value_grid_skips_receipt_issue()
-            and _page_rows_have_aligned_qty_value(page_results)
-        ):
-            parsed = _items_from_resolved_word_columns(page_results)
             if parsed and parsed.get("line_items"):
                 logger.info(
-                    "STOCK_PDF_WORDS_RESOLVED_COLUMNS prefer=aligned_qty_value"
-                )
-        if (not parsed or not parsed.get("line_items")) and pdf is not None:
-            parsed = items_from_receipt_issue_pages(pdf, page_results)
-        if (not parsed or not parsed.get("line_items")) and pdf is not None:
-            parsed = items_from_open_rcvd_sold_pages(
-                pdf, built.get("page_results") or []
-            )
-        if not parsed or not parsed.get("line_items"):
-            parsed = _items_from_resolved_word_columns(
-                built.get("page_results") or []
-            )
-        # Durable fallback for STOCK STATEMENT LMS/NEAREXP pages when word
-        # banding still misses (stacked name/pack/qty lines in plain text).
-        if (not parsed or not parsed.get("line_items")) and peek:
-            stacked = items_from_stacked_lms_nearexp_text(peek)
-            if stacked and stacked.get("line_items"):
-                parsed = stacked
-                logger.info(
-                    "STOCK_PDF_STACKED_LMS_NEAREXP prefer=text_fallback items=%s",
+                    "STOCK_PDF_WORDS_LMS_QTY prefer=lms_movement items=%s",
                     len(parsed["line_items"]),
                 )
-        if (
-            parsed
-            and parsed.get("letterhead_is_stockist_only")
-            and pdf is not None
-            and pdf.pages
-        ):
-            from services.stock_header_resolver import decode_pdf_pseudo_digits
+            # Stacked plain-text recovers rows word banding drops (e.g. HERBOLAX
+            # TAB with pack "100" next to an all-dash twin). Prefer when fuller.
+            if peek and _is_stacked_lms_nearexp_layout(peek):
+                stacked_lms = items_from_stacked_lms_nearexp_text(peek)
+                stacked_n = len((stacked_lms or {}).get("line_items") or [])
+                word_n = len((parsed or {}).get("line_items") or [])
+                if stacked_lms and stacked_n > word_n:
+                    parsed = stacked_lms
+                    logger.info(
+                        "STOCK_PDF_STACKED_LMS_NEAREXP prefer=fuller_than_words "
+                        "stacked=%s words=%s",
+                        stacked_n,
+                        word_n,
+                    )
+            if not parsed or not parsed.get("line_items"):
+                parsed = items_from_free_column_rows(
+                    built.get("header_cells") or [],
+                    built.get("data_rows") or [],
+                )
+            # Prefer x-aligned qty/value rows over the wrapped-name Receipt/Issue
+            # y-band reader. That reader treats packing digits as opening_qty.
+            if (
+                (not parsed or not parsed.get("line_items"))
+                and _qty_value_grid_skips_receipt_issue()
+                and _page_rows_have_aligned_qty_value(page_results)
+            ):
+                parsed = _items_from_resolved_word_columns(page_results)
+                if parsed and parsed.get("line_items"):
+                    logger.info(
+                        "STOCK_PDF_WORDS_RESOLVED_COLUMNS prefer=aligned_qty_value"
+                    )
+            if (not parsed or not parsed.get("line_items")) and pdf is not None:
+                parsed = items_from_receipt_issue_pages(pdf, page_results)
+            if (not parsed or not parsed.get("line_items")) and pdf is not None:
+                parsed = items_from_open_rcvd_sold_pages(
+                    pdf, built.get("page_results") or []
+                )
+            if not parsed or not parsed.get("line_items"):
+                parsed = _items_from_resolved_word_columns(
+                    built.get("page_results") or []
+                )
+            # Durable fallback for STOCK STATEMENT LMS/NEAREXP pages when word
+            # banding still misses (stacked name/pack/qty lines in plain text).
+            if (not parsed or not parsed.get("line_items")) and peek:
+                stacked = items_from_stacked_lms_nearexp_text(peek)
+                if stacked and stacked.get("line_items"):
+                    parsed = stacked
+                    logger.info(
+                        "STOCK_PDF_STACKED_LMS_NEAREXP prefer=text_fallback items=%s",
+                        len(parsed["line_items"]),
+                    )
+            if (
+                parsed
+                and parsed.get("letterhead_is_stockist_only")
+                and pdf is not None
+                and pdf.pages
+            ):
+                from services.stock_header_resolver import decode_pdf_pseudo_digits
 
-            peek = decode_pdf_pseudo_digits(
-                pdf.pages[0].extract_text(x_tolerance=1, y_tolerance=3) or peek
+                peek = decode_pdf_pseudo_digits(
+                    pdf.pages[0].extract_text(x_tolerance=1, y_tolerance=3) or peek
+                )
+        except Exception as exc:
+            logger.info(
+                "STOCK_PDF_WORDS_TABLE file=%s status=skipped error=%s detail=%s",
+                filename,
+                type(exc).__name__,
+                str(exc)[:240],
             )
-    except Exception as exc:
-        logger.info(
-            "STOCK_PDF_WORDS_TABLE file=%s status=skipped error=%s detail=%s",
-            filename,
-            type(exc).__name__,
-            str(exc)[:240],
-        )
-        return None
-    finally:
-        if pdf is not None:
-            try:
-                pdf.close()
-            except Exception:
-                pass
+            return None
+        finally:
+            if pdf is not None:
+                try:
+                    pdf.close()
+                except Exception:
+                    pass
     if not parsed or not parsed.get("line_items"):
         return None
     result = empty_result(filename, "pdf")
@@ -10518,9 +10838,14 @@ def parse_pdf_free_column_statement(
         extra["last_month_sales_value"] = money_band["lms_value"]
     if money_band.get("sales_value") is not None:
         result["totals"]["sales_value"] = money_band["sales_value"]
+        extra["printed_sales_value"] = money_band["sales_value"]
+        extra["has_printed_sales_value"] = True
     if money_band.get("closing_value") is not None:
         result["totals"]["closing_value"] = money_band["closing_value"]
         extra["closing_value"] = money_band["closing_value"]
+        extra["printed_closing_value"] = money_band["closing_value"]
+        extra["has_printed_closing_value"] = True
+
     near_details = parse_near_expiry_detail_section(peek)
     if near_details:
         extra["near_expiry_details"] = [

@@ -148,6 +148,60 @@ class StockAndSaleOpPurSsaRejectTests(unittest.TestCase):
         result = {"report_title": "STOCK & SALES ANALYSIS", "line_items": items}
         self.assertFalse(_ssa_dump_result_looks_like_stock_and_sale_misfile(result))
 
+    def test_statement_oric_quiet_month_not_op_pur_misfile(self):
+        """OPENING|VALUE|ISSUE STATEMENT: open=close / sales=0 is normal, not Op|Pur."""
+        items = []
+        for i in range(8):
+            items.append(
+                _item(
+                    packing="60TAB",
+                    opening=10.0 + i,
+                    receipts=0.0,
+                    sales=0.0,
+                    closing=10.0 + i,
+                    opening_value=1000.0 + i,
+                    sales_value=0.0,
+                    closing_value=1000.0 + i,
+                    flags=["SSA_DUMP_RECEIPT_AS_OPENING"] if i < 3 else [],
+                )
+            )
+        # A few real ISSUE rows with ISSUE VALUE money.
+        for i in range(3):
+            items.append(
+                _item(
+                    packing="200ML",
+                    opening=20.0 + i,
+                    receipts=0.0,
+                    sales=5.0 + i,
+                    closing=15.0,
+                    opening_value=2000.0,
+                    sales_value=500.0 + i * 10,
+                    closing_value=1500.0,
+                    flags=[],
+                )
+            )
+        result = {
+            "report_title": "HIMALAYA ZANDRA STOCK & SALES STATEMENT",
+            "line_items": items,
+        }
+        self.assertFalse(_ssa_dump_result_looks_like_stock_and_sale_misfile(result))
+
+    def test_statement_title_alone_blocks_op_pur_misfile(self):
+        items = [
+            _item(flags=["SSA_DUMP_RECEIPT_AS_OPENING"]) for _ in range(6)
+        ]
+        for it in items:
+            it["opening_qty"] = 12.0
+            it["receipts_qty"] = 0.0
+            it["sales_qty"] = 0.0
+            it["closing_qty"] = 12.0
+            it["sales_value"] = 0.0
+        result = {
+            "report_title": "STOCK & SALES STATEMENT",
+            "line_items": items,
+        }
+        self.assertFalse(_ssa_dump_result_looks_like_stock_and_sale_misfile(result))
+
     def test_op_stk_defers_when_sale_money_missing(self):
         items = [
             _item(
