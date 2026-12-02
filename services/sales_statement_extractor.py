@@ -13720,6 +13720,300 @@ def _extract_op_receipts_sales_closing_wrap_vision(
     return result
 
 
+_SSA_ORIC_DUMP_FLASH_FALLBACK_PROMPT = """
+You are reading a photographed/scanned "STOCK & SALES ANALYSIS" printout.
+First check if this image actually has the table headers:
+ITEM DESCRIPTION | OPENING (QTY., VALUE) | RECEIPT (QTY., VALUE) | ISSUE (QTY., VALUE) | CLOSING (QTY., VALUE) | DUMP QTY.
+(with optional Pack column like 1x60, 60'S, 200ML between ITEM DESCRIPTION and OPENING QTY.).
+If the image does NOT have this OPENING/RECEIPT/ISSUE/CLOSING (+DUMP) layout, return {"matches_layout": false, "line_items": []}.
+
+CRITICAL RULES:
+1. Read EVERY single product row on the page in exact top-to-bottom order. Do NOT skip any row and do NOT duplicate any row.
+2. Follow each horizontal line strictly across the white gap between ITEM DESCRIPTION/Pack and OPENING QTY. Never shift values up or down onto an adjacent product row!
+3. Hyphen "-" or blank cell means 0 (or 0.00). Never shift columns left over a hyphen.
+4. Section headings (e.g. HIMALAYA, HIMALAYA OTX, HIMALAYA ZEAL, ZIL) have no numbers — do NOT include them in line_items.
+5. Do NOT include any TOTAL row in line_items. Ignore any second page peeking at the very bottom below "Continued ..".
+6. Verify row identity on every row: opening_qty + receipts_qty - sales_qty == closing_qty and opening_value + receipts_value - sales_value ≈ closing_value.
+   Note: DUMP QTY is the rightmost column AFTER CLOSING VALUE — do NOT confuse DUMP QTY with CLOSING QTY!
+7. For totals, copy the LAST cumulative TOTAL row (above Continued / End of Report, BEFORE any PURCHASE DETAIL table) into totals:
+   opening_qty, opening_value, receipts_qty, receipts_value, sales_qty (ISSUE QTY), sales_value (ISSUE VALUE), closing_qty, closing_value.
+8. stockist_name = shop/distributor header at the top (e.g. V K PHARMA), NOT company_name.
+   company_name = manufacturer/division name (e.g. HIMALAYA / ZIL) if printed, else null.
+
+Return ONLY valid JSON:
+{
+  "matches_layout": true,
+  "stockist_name": string|null,
+  "stockist_address": string|null,
+  "company_name": string|null,
+  "period_from": "YYYY-MM-DD"|null,
+  "period_to": "YYYY-MM-DD"|null,
+  "report_title": "STOCK & SALES ANALYSIS",
+  "line_items": [
+    {
+      "product_name": string,
+      "packing": string|null,
+      "opening_qty": number,
+      "opening_value": number,
+      "receipts_qty": number,
+      "receipts_value": number,
+      "sales_qty": number,
+      "sales_value": number,
+      "closing_qty": number,
+      "closing_value": number
+    }
+  ],
+  "totals": {
+    "opening_qty": number|null,
+    "opening_value": number|null,
+    "receipts_qty": number|null,
+    "receipts_value": number|null,
+    "sales_qty": number|null,
+    "sales_value": number|null,
+    "closing_qty": number|null,
+    "closing_value": number|null
+  }
+}
+""".strip()
+
+
+def _ssa_oric_dump_flash_fallback_enabled() -> bool:
+    """STOCK_SSA_ORIC_DUMP_FLASH_FALLBACK — recover misaligned OPENING/RECEIPT/ISSUE/CLOSING/DUMP photos."""
+    return os.getenv(
+        "STOCK_SSA_ORIC_DUMP_FLASH_FALLBACK", "true"
+    ).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _detail_op_qty_val_alignment_break_count(result: Optional[Dict[str, Any]]) -> int:
+    """Count rows with identity or column-shift flags on a Vision result."""
+    if not isinstance(result, dict):
+        return 0
+    breaks = 0
+    for item in result.get("line_items") or []:
+        if not isinstance(item, dict):
+            continue
+        ex = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+        if (
+            ex.get("identity_valid") is False
+            or ex.get("stock_identity_ok") is False
+            or ex.get("money_without_qty")
+            or ex.get("sales_qty_drop_suspect")
+            or ex.get("receipts_qty_drop_suspect")
+        ):
+            breaks += 1
+    return breaks
+
+
+def _wrap_result_needs_ssa_oric_fallback(result: Optional[Dict[str, Any]]) -> bool:
+    """True only when a wrap-vision result shows severe identity/footer mismatch."""
+    if not isinstance(result, dict):
+        return False
+    items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+    if len(items) < 5:
+        return False
+    id_fails = 0
+    sum_sv = 0.0
+    for item in items:
+        o = _to_float(item.get("opening_qty"))
+        r = _to_float(item.get("receipts_qty"))
+        s = _to_float(item.get("sales_qty"))
+        c = _to_float(item.get("closing_qty"))
+        sum_sv += _to_float(item.get("sales_value"))
+        if abs(o) + abs(r) + abs(s) + abs(c) >= 0.05 and abs((o + r - s) - c) > 1.01:
+            id_fails += 1
+    if id_fails >= max(3, len(items) // 8):
+        return True
+    printed_sv = (result.get("totals") or {}).get("sales_value")
+    if printed_sv is not None:
+        psv = _to_float(printed_sv)
+        if psv > 10.0 and abs(sum_sv - psv) > max(50.0, 0.05 * psv):
+            return True
+    return False
+
+
+def _try_ssa_oric_dump_flash_fallback(
+    file_bytes: bytes,
+    filename: str,
+    ext: str,
+    *,
+    baseline: Optional[Dict[str, Any]] = None,
+    reason: str = "ssa_oric_dump_flash_fallback",
+) -> Optional[Dict[str, Any]]:
+    """Targeted Gemini Flash fallback for dense OPENING/RECEIPT/ISSUE/CLOSING/DUMP scans."""
+    if not _ssa_oric_dump_flash_fallback_enabled() or not file_bytes:
+        return None
+    from services.sales_extraction_runtime import (
+        sales_generate_content_via_vertex as generate_content_via_vertex,
+    )
+
+    vision_bytes = file_bytes
+    mime = _image_mime(ext if str(ext).startswith(".") else f".{ext}")
+    try:
+        from PIL import Image, ImageOps
+        from services.stock_photo_deskew import maybe_deskew_stock_photo
+
+        deskewed = maybe_deskew_stock_photo(file_bytes) or file_bytes
+        img = ImageOps.exif_transpose(Image.open(io.BytesIO(deskewed))).convert("RGB")
+        if img.width < 1600:
+            scale = 1800.0 / float(max(img.width, 1))
+            img = img.resize(
+                (max(1, int(img.width * scale)), max(1, int(img.height * scale))),
+                Image.Resampling.LANCZOS,
+            )
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=92)
+        vision_bytes = buf.getvalue()
+        mime = "image/jpeg"
+    except Exception:
+        pass
+
+    model = os.getenv("VISION_MODEL", "gemini-2.5-flash").strip()
+    payload = {
+        "contents": [
+            {
+                "role": "user",
+                "parts": [
+                    {"text": _SSA_ORIC_DUMP_FLASH_FALLBACK_PROMPT},
+                    {
+                        "inline_data": {
+                            "mime_type": mime,
+                            "data": base64.b64encode(vision_bytes).decode("ascii"),
+                        }
+                    },
+                ],
+            }
+        ],
+        "generationConfig": {"temperature": 0.0, "maxOutputTokens": 65535},
+    }
+    try:
+        response = generate_content_via_vertex(
+            model=model, payload=payload, timeout=180
+        )
+        parsed = _extract_json_object(_gemini_response_text(response))
+    except Exception as exc:
+        logger.info(
+            "SSA_ORIC_DUMP_FLASH_FALLBACK file=%s status=error err=%s",
+            filename,
+            type(exc).__name__,
+        )
+        return None
+
+    if (
+        not isinstance(parsed, dict)
+        or parsed.get("matches_layout") is False
+        or not parsed.get("line_items")
+    ):
+        logger.info(
+            "SSA_ORIC_DUMP_FLASH_FALLBACK file=%s status=layout_mismatch",
+            filename,
+        )
+        return None
+
+    cleaned_raw: List[Dict[str, Any]] = []
+    for raw in parsed.get("line_items") or []:
+        if not isinstance(raw, dict):
+            continue
+        name = str(raw.get("product_name") or "").strip()
+        if not name or re.match(
+            r"^\s*(?:TOTAL|GRAND\s+TOTAL|CONTINUED|HIMALAYA(?:\s+(?:OTX|ZEAL|ZANDRA|ZENITH))?|ZIL)\s*$",
+            name,
+            re.I,
+        ):
+            continue
+        cleaned_raw.append(raw)
+    if len(cleaned_raw) < 5:
+        return None
+    parsed["line_items"] = cleaned_raw
+
+    result = empty_result(filename, (ext or "jpg").lstrip(".") or "jpg")
+    result = _apply_ssa_qty_value_fields(result, parsed)
+    fb_items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+    if len(fb_items) < 5:
+        return None
+
+    fb_fails = 0
+    fb_sv_rows = 0
+    fb_sum_sv = 0.0
+    for it in fb_items:
+        o = _to_float(it.get("opening_qty"))
+        r = _to_float(it.get("receipts_qty"))
+        s = _to_float(it.get("sales_qty"))
+        c = _to_float(it.get("closing_qty"))
+        sv = _to_float(it.get("sales_value"))
+        fb_sum_sv += sv
+        if abs(sv) > 0.05:
+            fb_sv_rows += 1
+        if abs(o) + abs(r) + abs(s) + abs(c) >= 0.05 and abs((o + r - s) - c) > 1.01:
+            fb_fails += 1
+
+    if isinstance(baseline, dict):
+        base_items = [i for i in (baseline.get("line_items") or []) if isinstance(i, dict)]
+        if len(fb_items) < max(5, int(0.8 * len(base_items))):
+            return None
+        base_fails = _detail_op_qty_val_alignment_break_count(baseline)
+        if base_fails == 0:
+            for it in base_items:
+                o = _to_float(it.get("opening_qty"))
+                r = _to_float(it.get("receipts_qty"))
+                s = _to_float(it.get("sales_qty"))
+                c = _to_float(it.get("closing_qty"))
+                if abs(o) + abs(r) + abs(s) + abs(c) >= 0.05 and abs((o + r - s) - c) > 1.01:
+                    base_fails += 1
+        if fb_fails >= base_fails or fb_fails > max(2, len(fb_items) // 10):
+            logger.info(
+                "SSA_ORIC_DUMP_FLASH_FALLBACK file=%s status=rejected_worse "
+                "fb_fails=%s base_fails=%s",
+                filename,
+                fb_fails,
+                base_fails,
+            )
+            return None
+
+    printed_sv = (result.get("totals") or {}).get("sales_value")
+    if printed_sv is not None:
+        psv = _to_float(printed_sv)
+        if psv > 10.0 and abs(fb_sum_sv - psv) > max(50.0, 0.05 * psv):
+            logger.info(
+                "SSA_ORIC_DUMP_FLASH_FALLBACK file=%s status=rejected_total_drift "
+                "sum_sv=%.2f printed_sv=%.2f",
+                filename,
+                fb_sum_sv,
+                psv,
+            )
+            return None
+
+    extra_t = result.setdefault("totals", {}).setdefault("extra", {})
+    if isinstance(extra_t, dict):
+        extra_t["early_vision_reason"] = reason
+        extra_t["ssa_oric_dump_flash_fallback"] = True
+        extra_t["extraction_method"] = "ssa_qty_value_vision"
+        extra_t["layout"] = "ssa_opening_receipt_issue_value"
+    try:
+        from services.stock_direct_vision import lock_stock_vision_result
+
+        result = lock_stock_vision_result(
+            result,
+            early_vision_reason=reason,
+            gemini_calls=2,
+            numeric_source="gemini_vision",
+            gemini_input_kind="image_original",
+        )
+    except Exception:
+        if isinstance(extra_t, dict):
+            extra_t["stock_vision_locked"] = True
+            extra_t["stock_image_vision_decided"] = True
+    logger.info(
+        "SSA_ORIC_DUMP_FLASH_FALLBACK file=%s status=accepted rows=%s "
+        "sv_rows=%s fb_fails=%s sales_value=%.2f",
+        filename,
+        len(fb_items),
+        fb_sv_rows,
+        fb_fails,
+        fb_sum_sv,
+    )
+    return result
+
+
 def _match_text_stock_family(text: str):
     # This header includes the word Opening in the footer ("Opening Value").
     # That must not select a shorter column list that reads Tot as Sale.
@@ -93024,6 +93318,16 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
                             and abs(_to_float(_it.get("sales_value"))) > 0.05
                         )
                         if _n_sv >= max(3, int(0.10 * max(1, len(_d_items)))):
+                            if _detail_op_qty_val_alignment_break_count(detail_red) >= 3:
+                                _ssa_fb = _try_ssa_oric_dump_flash_fallback(
+                                    file_bytes,
+                                    filename,
+                                    ext,
+                                    baseline=detail_red,
+                                    reason="ssa_oric_dump_fallback_after_detail_breaks",
+                                )
+                                if _ssa_fb and _ssa_fb.get("line_items"):
+                                    return _ssa_fb
                             extra_red = detail_red.setdefault(
                                 "totals", {}
                             ).setdefault("extra", {})
@@ -93088,6 +93392,16 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
                             reason="op_receipts_wrap_before_empty_ocr_pharmassist",
                         )
                         if wrap_pre and wrap_pre.get("line_items"):
+                            if _wrap_result_needs_ssa_oric_fallback(wrap_pre):
+                                _ssa_wrap_fb = _try_ssa_oric_dump_flash_fallback(
+                                    file_bytes,
+                                    filename,
+                                    ext,
+                                    baseline=wrap_pre,
+                                    reason="ssa_oric_dump_fallback_after_wrap_mismatch",
+                                )
+                                if _ssa_wrap_fb and _ssa_wrap_fb.get("line_items"):
+                                    return _ssa_wrap_fb
                             logger.info(
                                 "[STOCK_EXTRACTION_PATH] "
                                 "stage=op_receipts_wrap_before_ssa_dump "
