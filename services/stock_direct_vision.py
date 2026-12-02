@@ -1068,6 +1068,12 @@ def _has_order_form_headers(text: str) -> bool:
     """ORDER FORM / SAP Qty sheet — not a SaleRet/ClosStock stock grid."""
     if not text or _has_saleret_headers(text):
         return False
+    # Medica Ultimate STOCK STATEMENT (OPSTK|PURCH|SALE VAL) is never an order form.
+    if re.search(r"STOCK\s+STATEMENT", text or "", re.I) and (
+        re.search(r"\bOPSTK\b|\bPURCH\b|SALE\s*VAL|\bSTK\s*VAL\b|From\s*Date", text or "", re.I)
+        or re.search(r"PRODUCT\s+DESCRIPTION", text or "", re.I)
+    ):
+        return False
     if re.search(r"\bOPSTK\b|\bPURCH\b", text or "", re.I) and re.search(
         r"STOCK\s+STATEMENT", text or "", re.I
     ):

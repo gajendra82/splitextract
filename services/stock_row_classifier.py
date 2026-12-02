@@ -129,6 +129,8 @@ FIELD_ALIASES: Dict[str, Tuple[str, ...]] = {
         "others_qty",
         # SwilERP Surplus Qty (inward adjustment inside / beside Total).
         "surplus_qty",
+        # Medica IN/OT is a signed transfer: +in / −out. Added in expected_closing.
+        "in_ot_qty",
     ),
     "closing": (
         "closing_qty",

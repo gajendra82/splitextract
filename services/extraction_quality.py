@@ -862,6 +862,108 @@ def evaluate_extraction_quality(
         and valid_names >= min_rows
         and not hard_fail
     )
+    # ORDER FORM methods must not score 100 when the extract is a misrouted
+    # stock grid (numeric product names, packing absent, or STOCK STATEMENT title).
+    _order_form_methods = {
+        "zandra_two_column_order_form",
+        "sap_order_form_vision",
+        "sap_order_form",
+        "sap_right_qty_order_form",
+        "handwritten_order_form",
+    }
+    _order_form_layouts = {
+        "zandra_two_column_order_form",
+        "handwritten_order_form",
+        "sap_order_form",
+        "sap_right_qty_order_form",
+        "order_form",
+        "order_form_qty",
+    }
+    if method in _order_form_methods or layout in _order_form_layouts:
+        title = str(result.get("report_title") or "")
+        if re.search(r"STOCK\s+STATEMENT", title, re.I):
+            reasons.append("document_classification_mismatch")
+            hard_fail = True
+            protected = False
+        numeric_names = 0
+        missing_pack = 0
+        for _it in items:
+            _nm = str(_it.get("product_name") or "").strip()
+            if _nm and re.fullmatch(r"[\d.,\s/-]+", _nm):
+                numeric_names += 1
+            if not str(_it.get("packing") or "").strip():
+                missing_pack += 1
+        if items and numeric_names >= max(3, int(0.12 * len(items))):
+            if "numeric_product_names" not in reasons:
+                reasons.append("numeric_product_names")
+            hard_fail = True
+            protected = False
+        if items and len(items) >= 8 and missing_pack >= int(0.70 * len(items)):
+            if "missing_packing_values" not in reasons:
+                reasons.append("missing_packing_values")
+            hard_fail = True
+            protected = False
+    # Medica OPSTK|SALE VAL: printed footer vs line-sum gaps / column-shift
+    # suspects must not score as a successful protected extract.
+    if method in {
+        "medica_stock_statement_vision",
+        "medica_opstk_columns",
+        "medica_opstk_ocr_geometry",
+    } or layout in {"medica_stock_statement"}:
+        ptv = extra.get("printed_total_validation") if isinstance(extra, dict) else None
+        if isinstance(ptv, dict):
+            for _field, _info in ptv.items():
+                if not isinstance(_info, dict):
+                    continue
+                try:
+                    _delta = abs(float(_info.get("delta") or 0))
+                    _printed = abs(float(_info.get("printed") or 0))
+                except (TypeError, ValueError):
+                    continue
+                if _printed >= 1000 and _delta > max(1000.0, _printed * 0.02):
+                    if "footer_totals_mismatch" not in reasons:
+                        reasons.append("footer_totals_mismatch")
+                    hard_fail = True
+                    protected = False
+                    break
+        suspect_n = 0
+        try:
+            suspect_n = int(
+                (extra or {}).get("medica_column_shift_suspect_rows") or 0
+            )
+        except (TypeError, ValueError):
+            suspect_n = 0
+        if items and suspect_n >= max(3, int(0.12 * len(items))):
+            if "column_assignment_suspected" not in reasons:
+                reasons.append("column_assignment_suspected")
+            hard_fail = True
+            protected = False
+        # Duplicate product+packing rows (strip overlap ghosts).
+        seen_keys = {}
+        dup_hits = 0
+        for _it in items:
+            _nk = re.sub(
+                r"[^A-Z0-9]+",
+                "",
+                str(_it.get("product_name") or "").upper(),
+            )[:24]
+            _pk = re.sub(
+                r"[^A-Z0-9]+",
+                "",
+                str(_it.get("packing") or "").upper(),
+            )[:12]
+            if not _nk:
+                continue
+            _key = (_nk, _pk)
+            if _key in seen_keys:
+                dup_hits += 1
+            else:
+                seen_keys[_key] = True
+        if dup_hits >= 2:
+            if "duplicate_product_rows" not in reasons:
+                reasons.append("duplicate_product_rows")
+            hard_fail = True
+            protected = False
     # Opening/Receive/Issue/Closing photos must not pass as good while rows fail.
     identity_gate = identity_limit
     if (

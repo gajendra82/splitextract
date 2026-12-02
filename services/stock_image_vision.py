@@ -170,6 +170,7 @@ _TRUSTED_METHODS = frozenset(
         "medivision_op_wsale_photo",
         "product_wise_stock_statement_image",
         "medica_opstk_columns",
+        "medica_opstk_ocr_geometry",
         "medica_stock_statement_vision",
         "branch_opening_receipt_closing_balance",
         "product_stock_report_vision",
@@ -409,6 +410,77 @@ def assess_stock_structured_quality(
     vision = _is_vision_method(method)
     schema = str(signals.get("schema") or extra.get("schema") or layout or "")
     reasons: List[str] = []
+
+    # Medica strip reads: footer vs line-sum gaps / column-shift suspects
+    # must force Gemini review — never keep as trusted success.
+    if method in {
+        "medica_stock_statement_vision",
+        "medica_opstk_columns",
+        "medica_opstk_ocr_geometry",
+    } or layout in {"medica_stock_statement"}:
+        ptv = extra.get("printed_total_validation")
+        if isinstance(ptv, dict):
+            for _info in ptv.values():
+                if not isinstance(_info, dict):
+                    continue
+                try:
+                    _delta = abs(float(_info.get("delta") or 0))
+                    _printed = abs(float(_info.get("printed") or 0))
+                except (TypeError, ValueError):
+                    continue
+                if _printed >= 1000 and _delta > max(1000.0, _printed * 0.02):
+                    reasons.append("footer_totals_mismatch")
+                    trusted = False
+                    break
+        try:
+            _suspect = int(extra.get("medica_column_shift_suspect_rows") or 0)
+        except (TypeError, ValueError):
+            _suspect = 0
+        if items and _suspect >= max(3, int(0.12 * len(items))):
+            reasons.append("column_assignment_suspected")
+            trusted = False
+
+    # Dual-table ORDER FORM must not stay trusted when the page is a Medica
+    # STOCK STATEMENT (column shifts / packing-as-qty / missing stock qtys).
+    title = str((result or {}).get("report_title") or "")
+    if method in {
+        "zandra_two_column_order_form",
+        "sap_order_form_vision",
+    } or layout in {
+        "zandra_two_column_order_form",
+        "handwritten_order_form",
+        "order_form_qty",
+    }:
+        numeric_names = sum(
+            1
+            for item in items
+            if re.fullmatch(r"[\d.,\s/-]+", str(item.get("product_name") or "").strip())
+        )
+        missing_open_close = sum(
+            1
+            for item in items
+            if _number(item.get("opening_qty")) is None
+            and _number(item.get("closing_qty")) is None
+            and (_number(item.get("sales_qty")) is not None)
+        )
+        if re.search(r"STOCK\s+STATEMENT", title, re.I):
+            reasons.append("document_classification_mismatch")
+            trusted = False
+        elif items and numeric_names >= max(3, int(0.12 * len(items))):
+            reasons.append("numeric_product_names")
+            trusted = False
+        elif (
+            items
+            and len(items) >= 8
+            and missing_open_close >= int(0.80 * len(items))
+            and any(
+                abs(_number(item.get("sales_value")) or 0) > 50 for item in items
+            )
+        ):
+            # Order-form Qty path with large money values and no stock qtys is
+            # usually a misrouted SALE VAL / STK VAL stock statement.
+            reasons.append("order_form_stock_column_mismatch")
+            trusted = False
 
     unknown_schema = str(signals.get("schema") or "").lower() == "unknown" or (
         not trusted
@@ -2000,12 +2072,30 @@ def apply_direct_stock_image_gemini(
         re.search(r"\bOPSTK\b", peek_text or "", re.I)
         and re.search(r"\bPURCH\b", peek_text or "", re.I)
     )
+    _medica_chrome = False
+    try:
+        from services.sales_statement_extractor import (
+            _prefer_medica_stock_statement_chrome as _medica_chrome_fn,
+        )
+
+        _medica_chrome = bool(
+            _medica_chrome_fn(peek_text or title or "", file_bytes)
+        )
+    except Exception:
+        _medica_chrome = False
     _medica_prefer = (
         method.startswith("pharma_hub")
         or _medica_title
+        or _medica_chrome
         or (
-            method in {"gemini_vision", "gemini_extraction_fallback"}
-            and _medica_peek
+            method
+            in {
+                "gemini_vision",
+                "gemini_extraction_fallback",
+                "zandra_two_column_order_form",
+                "sap_order_form_vision",
+            }
+            and (_medica_peek or _medica_chrome)
             and os.getenv(
                 "STOCK_MEDICA_PREFER_ON_GENERIC_VISION", "true"
             ).strip().lower()
@@ -2040,7 +2130,11 @@ def apply_direct_stock_image_gemini(
             medica = None
         if medica and medica.get("line_items"):
             selected_extra = medica.setdefault("totals", {}).setdefault("extra", {})
-            selected_extra["quality_decision"] = decision
+            final_rows = len(medica.get("line_items") or [])
+            refreshed = dict(decision) if isinstance(decision, dict) else {}
+            refreshed["row_count"] = final_rows
+            refreshed["prior_structured_row_count"] = decision.get("row_count")
+            selected_extra["quality_decision"] = refreshed
             selected_extra["structured_extraction"] = {
                 "extraction_method": extra.get("extraction_method"),
                 "layout": extra.get("layout"),
@@ -2049,13 +2143,29 @@ def apply_direct_stock_image_gemini(
                 "line_items": copy.deepcopy(result.get("line_items") or []),
             }
             selected_extra["final_selected_extraction"] = "gemini"
+            selected_extra["final_selected_row_count"] = final_rows
             selected_extra["stock_image_vision_decided"] = True
-            selected_extra["stock_image_gemini_status"] = "medica_preferred"
+            selected_extra["stock_image_gemini_status"] = (
+                "medica_ocr_geometry"
+                if str(
+                    ((medica.get("totals") or {}).get("extra") or {}).get(
+                        "extraction_method"
+                    )
+                    or ""
+                )
+                == "medica_opstk_ocr_geometry"
+                else "medica_preferred"
+            )
             selected_extra["gemini_input"] = {
                 "original_sha256": hashlib.sha256(file_bytes).hexdigest(),
                 "gemini_input_sha256": hashlib.sha256(file_bytes).hexdigest(),
                 "normalized": False,
-                "normalization_reason": "medica_statement_strips",
+                "normalization_reason": (
+                    "medica_header_x_anchors"
+                    if selected_extra["stock_image_gemini_status"]
+                    == "medica_ocr_geometry"
+                    else "medica_statement_strips"
+                ),
                 "byte_length": len(file_bytes),
             }
             return medica

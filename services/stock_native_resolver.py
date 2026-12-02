@@ -5864,14 +5864,38 @@ def force_total_value_into_line_sales_sum(result: Dict[str, Any]) -> Dict[str, A
 
     totals["sales_value"] = float(sv)
     extra["has_printed_sales_value"] = True
-    extra["line_sales_value_sum"] = float(sv)
+    # Preserve true product-row money sum when lines already carry sales_value;
+    # never hide footer-vs-line gaps by overwriting with the TOTAL bar.
+    items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+    if _line_has_nonzero_money(items, "sales_value"):
+        try:
+            product_sv = round(
+                sum(float(i.get("sales_value") or 0) for i in items), 2
+            )
+        except (TypeError, ValueError):
+            product_sv = None
+        if product_sv is not None:
+            extra["product_line_sales_value_sum"] = product_sv
+            extra["line_sales_value_sum"] = product_sv
+            extra["line_sales_value_sum_source"] = "product_line_items"
+        else:
+            extra["line_sales_value_sum"] = float(sv)
+            extra["line_sales_value_sum_source"] = "total_value_footer"
+    else:
+        extra["line_sales_value_sum"] = float(sv)
+        extra["line_sales_value_sum_source"] = str(
+            extra.get("sales_value_source")
+            or extra.get("total_value_row_source")
+            or "total_value_footer"
+        )
     if not str(extra.get("sales_value_source") or "").strip():
         extra["sales_value_source"] = "total_value_footer"
-    extra["line_sales_value_sum_source"] = str(
-        extra.get("sales_value_source")
-        or extra.get("total_value_row_source")
-        or "total_value_footer"
-    )
+    if not str(extra.get("line_sales_value_sum_source") or "").strip():
+        extra["line_sales_value_sum_source"] = str(
+            extra.get("sales_value_source")
+            or extra.get("total_value_row_source")
+            or "total_value_footer"
+        )
     # Drop stale unavailable marker.
     if extra.get("line_sales_value_sum_source") == "unavailable_no_line_values":
         extra["line_sales_value_sum_source"] = "total_value_footer"
