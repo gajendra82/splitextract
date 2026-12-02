@@ -2763,6 +2763,15 @@ def _is_ssa_oric_qty_only_text(text: str) -> bool:
     """
     if not text:
         return False
+    # PROMPT Datewise (OpStk/Pur/Sales/ClStk) must not claim this ORIC reader —
+    # band OCR used to prepend ANALYSIS chrome onto Datewise body crops.
+    if _is_prompt_datewise_stock_statement(text) or _looks_like_prompt_datewise_grid(
+        text
+    ):
+        return False
+    # Medica OPSTK|PURCH|SALE VAL|IN/OT|STOCK — band OCR used to stamp ORIC chrome.
+    if _is_medica_opstk_statement(text) or _looks_like_medica_opstk_grid(text):
+        return False
     # Marg Opening|Purchase|SaleReturn|…|TOTAL QTY/VALUE is a different family.
     if _is_marg_os_pur_sret_recv_sale_text(text):
         return False
@@ -2789,6 +2798,12 @@ def _is_ssa_oric_qty_only_text_fuzzy(text: str) -> bool:
     whose VALUE header failed OCR.
     """
     if not text:
+        return False
+    if _is_prompt_datewise_stock_statement(text) or _looks_like_prompt_datewise_grid(
+        text
+    ):
+        return False
+    if _is_medica_opstk_statement(text) or _looks_like_medica_opstk_grid(text):
         return False
     # "Total Received" / "Purchase" / dual TOTAL QTY+VALUE look like ORIC to
     # fuzzy OPENING/RECEIPT/ISSUE/CLOSING hits — reject before that matching.
@@ -2954,12 +2969,51 @@ def _ssa_oric_ocr_variant_texts(file_bytes: bytes) -> List[Tuple[str, str]]:
                 )
                 if not text.strip():
                     continue
+                # Never stamp ORIC chrome onto PROMPT Datewise body crops —
+                # mid/low bands often omit the page title but still show OpStk.
+                if _looks_like_prompt_datewise_grid(text) or (
+                    re.search(r"\b1[\*Xx]\S+", text)
+                    and len(re.findall(r"(?m)^\d{1,3}\.?\s+[A-Za-z]", text)) >= 3
+                    and not re.search(
+                        r"\bOPENING\b|\bRECEIPT\b|\bISSUE\b", text, re.I
+                    )
+                ):
+                    logger.info(
+                        "SSA_ORIC_OCR_BANDS status=skip_datewise band=%s",
+                        label,
+                    )
+                    continue
+                # Medica OPSTK|PURCH|SALE VAL|IN/OT body crops — same chrome trap.
+                if _looks_like_medica_opstk_grid(text) or _is_medica_opstk_statement(
+                    text
+                ):
+                    logger.info(
+                        "SSA_ORIC_OCR_BANDS status=skip_medica band=%s",
+                        label,
+                    )
+                    continue
                 # Body crops often omit the header line; keep authoritative ORIC
                 # column order for the parser without shifting qty tokens.
                 if not re.search(
                     r"OPENING\s+RECEIPT\s+ISSUE\s+CLOSING", text, re.I
                 ):
                     text = chrome_prefix + text
+                if _looks_like_prompt_datewise_grid(text):
+                    logger.info(
+                        "SSA_ORIC_OCR_BANDS status=skip_datewise_after_chrome "
+                        "band=%s",
+                        label,
+                    )
+                    continue
+                if _looks_like_medica_opstk_grid(text) or _is_medica_opstk_statement(
+                    text
+                ):
+                    logger.info(
+                        "SSA_ORIC_OCR_BANDS status=skip_medica_after_chrome "
+                        "band=%s",
+                        label,
+                    )
+                    continue
                 out.append((f"band_{label}", text))
                 logger.info(
                     "SSA_ORIC_OCR_BANDS status=ok band=%s chars=%s",
@@ -43073,15 +43127,421 @@ def _prompt_datewise_buckets_for_words(words: List) -> Tuple:
     return tuple(fixed_left + numeric + tail)
 
 
-def _is_prompt_datewise_stock_statement(text: str) -> bool:
-    """PROMPT software datewise stock statement (OpStk / Pur / Sales / ClStk)."""
+def _looks_like_prompt_datewise_grid(text: str) -> bool:
+    """OpStk/Pur/Sales/ClStk grid tokens (title optional — band crops omit it)."""
     if not text:
         return False
-    return bool(
-        re.search(r"Stock\s+Statement", text, re.I)
-        and re.search(r"\bOpStk\b", text)
-        and re.search(r"\bClStk\b", text)
+    has_op = bool(
+        re.search(r"(?:\b|['‘`])Op\s*Stk\b|\bOpStk\b", text, re.I)
     )
+    has_cl = bool(
+        re.search(r"\bCl\s*Stk\b|\bClStk\b|\bCi\s*Stk\b|\bCiStk\b|\bCistk\b", text, re.I)
+    )
+    has_pur = bool(re.search(r"\bPur\b", text))
+    has_sales = bool(re.search(r"\bSales\b", text))
+    if has_op and has_cl and (has_pur or has_sales):
+        return True
+    if has_op and has_pur and has_sales:
+        return True
+    return False
+
+
+def _is_prompt_datewise_stock_statement(text: str) -> bool:
+    """PROMPT software datewise stock statement (OpStk / Pur / Sales / ClStk).
+
+    Phone / screenshot OCR often reads ClStk as Cistk/CiStk and glues a curly
+    quote onto OpStk. Title "Stock Statement (Datewise)" alone is enough when
+    OpStk and a ClStk-like token are both present.
+    """
+    if not text:
+        return False
+    if _looks_like_prompt_datewise_grid(text) and re.search(
+        r"Stock\s+Statement|Date\s*wise|Datewise|Powered\s+By\s*:\s*PROMPT",
+        text,
+        re.I,
+    ):
+        return True
+    if not re.search(r"Stock\s+Statement", text, re.I):
+        return False
+    return _looks_like_prompt_datewise_grid(text)
+
+
+def _prompt_datewise_ocr_parse_enabled() -> bool:
+    """OCR-line Datewise reader for screenshots (default ON; kill-switch only)."""
+    import os
+
+    return os.getenv("STOCK_PROMPT_DATEWISE_OCR_PARSE", "true").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+
+
+def _prompt_datewise_ocr_num_token(tok: str) -> Optional[float]:
+    """Parse one Datewise OCR qty/value token. Printed dash → 0."""
+    raw = (
+        str(tok or "")
+        .strip()
+        .replace(",", "")
+        .replace("‘", "")
+        .replace("'", "")
+        .replace("−", "-")
+        .replace("–", "-")
+        .replace("—", "-")
+    )
+    if not raw or raw in {"-", "_"}:
+        return 0.0
+    # OCR letter noise such as 4B / B for a sales qty — not a printed number.
+    if not re.fullmatch(r"-?\d+(?:\.\d+)?", raw):
+        return None
+    return float(raw)
+
+
+def _prompt_datewise_ocr_tail_nums(tail: str) -> Optional[List[float]]:
+    """Walk Datewise qty/value tokens; keep printed signs; join lone '-' + digit."""
+    parts = [p for p in re.split(r"\s+", str(tail or "").strip()) if p]
+    nums: List[float] = []
+    i = 0
+    while i < len(parts):
+        part = parts[i]
+        sign_only = part.replace("−", "-").replace("–", "-").replace("—", "-")
+        if sign_only in {"-", "_"} and i + 1 < len(parts):
+            nxt = parts[i + 1]
+            joined = _prompt_datewise_ocr_num_token("-" + str(nxt).lstrip("+-"))
+            if joined is not None:
+                nums.append(joined)
+                i += 2
+                continue
+        parsed = _prompt_datewise_ocr_num_token(part)
+        if parsed is None:
+            # Digit+letter garbage would shift Amount into Qty if skipped.
+            if re.search(r"\d", part):
+                return None
+            i += 1
+            continue
+        nums.append(parsed)
+        i += 1
+    return nums
+
+
+def _parse_prompt_datewise_ocr_product_line(line: str) -> Optional[Dict[str, Any]]:
+    """One numbered Datewise product row from OCR text.
+
+    Expected tail after pack: OpStk, Pur, Sales Qty, Sales Amount, ClStk Qty,
+    ClStk Amount, then optional A3Mn/E/E/Age/Exp.
+    """
+    text = (line or "").strip()
+    if not text or re.search(r"^(Total|Bills|Product|Pack|THE\s+HIMALAYA)\b", text, re.I):
+        return None
+    m = re.match(r"^(\d{1,3})\.?\s+(.+)$", text)
+    if not m:
+        return None
+    serial = m.group(1)
+    body = m.group(2).strip()
+    # Upscaled OCR often glues an em/en dash onto Pack ("—1X30ML").
+    body = re.sub(r"(?<=\s)[—–\-]+(?=1[\*Xx])", "", body)
+    pack = None
+    tail = None
+    pack_m = re.search(
+        r"^(?P<name>.+?)\s+(?P<pack>1[\*Xx][A-Za-z0-9.'\"]+)\s+(?P<tail>.+)$",
+        body,
+    )
+    if pack_m:
+        name = _clean_name(pack_m.group("name"))
+        pack = pack_m.group("pack").strip()
+        tail = pack_m.group("tail")
+    else:
+        # Pack sometimes OCR-glues into the name; peel trailing number run.
+        num_m = re.match(
+            r"^(?P<name>.+?)\s+(?P<tail>(?:-?\d[\d,.]*(?:\s+|$)|[—–\-]\s*){6,})\s*$",
+            body,
+        )
+        if not num_m:
+            return None
+        name = _clean_name(num_m.group("name"))
+        tail = num_m.group("tail")
+    if not name or re.match(r"^(Total|Bills)\b", name, re.I):
+        return None
+    # Whitespace tokens only — do not peel "4" out of OCR garbage like "4B".
+    nums = _prompt_datewise_ocr_tail_nums(str(tail or ""))
+    if nums is None:
+        return None
+    if len(nums) < 6:
+        return None
+    # Drop trailing Age/Exp/A3Mn extras; keep the six stock columns.
+    core = nums[:6]
+    opening, receipts, sales_qty, sales_value, closing_qty, closing_value = (
+        float(core[0]),
+        float(core[1]),
+        float(core[2]),
+        float(core[3]),
+        float(core[4]),
+        float(core[5]),
+    )
+    # Refuse obvious Amount→Qty shifts only (do not rewrite printed digits).
+    if (
+        sales_qty >= 500
+        and sales_value < sales_qty
+        and closing_value >= max(closing_qty, 1) * 10
+        and abs(opening + receipts - sales_qty - closing_qty) > 0.51
+    ):
+        return None
+    item = empty_line_item()
+    item["product_code"] = serial
+    item["product_name"] = _prompt_datewise_clean_product_name(name)
+    item["packing"] = pack
+    item["opening_qty"] = opening
+    item["receipts_qty"] = receipts
+    item["sales_qty"] = sales_qty
+    item["sales_value"] = sales_value
+    item["closing_qty"] = closing_qty
+    item["closing_value"] = closing_value
+    item["opening_value"] = None
+    item["receipts_value"] = None
+    item["extra"] = {"layout": "prompt_datewise"}
+    _prompt_datewise_ocr_restore_pur_sign(item)
+    return item
+
+
+def _parse_prompt_datewise_ocr_text(
+    text: str, filename: str, source_format: str = "jpg"
+) -> Optional[Dict[str, Any]]:
+    """Parse PROMPT Datewise rows from OCR text (screenshot / phone photo)."""
+    if not _prompt_datewise_ocr_parse_enabled():
+        return None
+    if not _is_prompt_datewise_stock_statement(text or ""):
+        return None
+    result = empty_result(filename, source_format)
+    result["report_title"] = "Stock Statement (Datewise)"
+    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+    for ln in lines[:12]:
+        if result["period_from"] is None and re.search(r"From\s*:", ln, re.I):
+            dates = re.findall(r"\d{1,2}-\d{1,2}-\d{4}", ln)
+            if dates:
+                result["period_from"] = _normalize_date(dates[0])
+            if len(dates) > 1:
+                result["period_to"] = _normalize_date(dates[1])
+        if not result.get("stockist_name") and not re.search(
+            r"Phone|Stock\s+Statement|From\s*:|Product\s+Name|Pack",
+            ln,
+            re.I,
+        ):
+            if 4 <= len(ln) <= 80 and not re.match(r"^\d", ln):
+                result["stockist_name"] = _clean_name(ln)
+        if not result.get("company_name") and re.search(
+            r"HIMALAYA|HIMLALYA|DRUG\s+CO", ln, re.I
+        ):
+            if not re.match(r"^\d", ln):
+                result["company_name"] = _clean_name(
+                    re.split(r"[‘']ZEAL|\bZEAL\b", ln, maxsplit=1)[0]
+                ).strip(" -–")
+    items: List[Dict[str, Any]] = []
+    for ln in lines:
+        if re.search(r"^\s*Total\b", ln, re.I):
+            nums = [
+                _prompt_datewise_ocr_num_token(t)
+                for t in re.findall(r"-?\d+(?:[.,]\d+)?", ln)
+            ]
+            nums = [n for n in nums if n is not None]
+            if len(nums) >= 6:
+                extra = result["totals"]["extra"]
+                extra["opening_qty"] = nums[0]
+                extra["receipts_qty"] = nums[1]
+                extra["sales_qty"] = nums[2]
+                result["totals"]["sales_value"] = nums[3]
+                extra["closing_qty"] = nums[4]
+                result["totals"]["closing_value"] = nums[5]
+                extra["total_row_source"] = "prompt_datewise_footer"
+            continue
+        row = _parse_prompt_datewise_ocr_product_line(ln)
+        if row:
+            items.append(row)
+    if len(items) < 5:
+        return None
+    result["line_items"] = items
+    extra = result["totals"]["extra"]
+    extra["extraction_method"] = "prompt_datewise_ocr"
+    extra["layout"] = "prompt_datewise"
+    extra["qty_only"] = False
+    logger.info(
+        "PROMPT_DATEWISE_OCR file=%s items=%s sales_value=%s closing_value=%s",
+        filename,
+        len(items),
+        result["totals"].get("sales_value"),
+        result["totals"].get("closing_value"),
+    )
+    return result
+
+
+def _prompt_datewise_ocr_identity_ok(item: Dict[str, Any]) -> bool:
+    return (
+        abs(
+            _to_float(item.get("opening_qty"))
+            + _to_float(item.get("receipts_qty"))
+            - _to_float(item.get("sales_qty"))
+            - _to_float(item.get("closing_qty"))
+        )
+        < 0.51
+    )
+
+
+def _prompt_datewise_ocr_restore_pur_sign(item: Dict[str, Any]) -> bool:
+    """Restore OCR-dropped minus on Pur Qty (Datewise screenshots only).
+
+    When Sales Qty is blank/zero and Op+|Pur|-Sale≠Cl but Op-|Pur|-Sale=Cl,
+    Tesseract almost always dropped the printed minus (BLEMINOR / YASHTIMADHU).
+    Magnitude stays the printed digit; only the sign is restored.
+    """
+    if not isinstance(item, dict):
+        return False
+    opening = _to_float(item.get("opening_qty"))
+    receipts = _to_float(item.get("receipts_qty"))
+    sales = _to_float(item.get("sales_qty"))
+    closing = _to_float(item.get("closing_qty"))
+    if receipts <= 0.51:
+        return False
+    # Avoid flipping when a non-zero Sales Qty is already present.
+    if abs(sales) > 0.51:
+        return False
+    if abs(opening + receipts - sales - closing) <= 0.51:
+        return False
+    if abs(opening - receipts - sales - closing) > 0.51:
+        return False
+    item["receipts_qty"] = -abs(receipts)
+    extra = item.setdefault("extra", {})
+    if isinstance(extra, dict):
+        fs = extra.setdefault("field_source", {})
+        if isinstance(fs, dict):
+            fs["receipts_qty"] = "ocr_sign_restored"
+    logger.info(
+        "PROMPT_DATEWISE_OCR restore_pur_sign product=%s receipts_qty=%s",
+        item.get("product_name"),
+        item.get("receipts_qty"),
+    )
+    return True
+
+
+def _merge_prompt_datewise_ocr_results(
+    parts: List[Dict[str, Any]],
+) -> Optional[Dict[str, Any]]:
+    """Prefer identity-balanced rows when multiple OCR passes see the same SKU."""
+    if not parts:
+        return None
+    base = parts[0]
+    by_key: Dict[str, Dict[str, Any]] = {}
+    order: List[str] = []
+    for part in parts:
+        for item in part.get("line_items") or []:
+            if not isinstance(item, dict):
+                continue
+            key = str(item.get("product_code") or "") + "|" + str(
+                item.get("product_name") or ""
+            ).upper()
+            prev = by_key.get(key)
+            if prev is None:
+                by_key[key] = item
+                order.append(key)
+                continue
+            if _prompt_datewise_ocr_identity_ok(item) and not _prompt_datewise_ocr_identity_ok(
+                prev
+            ):
+                by_key[key] = item
+    merged_items = [by_key[k] for k in order]
+    for item in merged_items:
+        _prompt_datewise_ocr_restore_pur_sign(item)
+    if len(merged_items) < 5:
+        return None
+    result = dict(base)
+    result["line_items"] = merged_items
+    totals = dict(base.get("totals") or {})
+    extra = dict(totals.get("extra") or {})
+    # Keep the strongest printed Total footer across passes.
+    for part in parts[1:]:
+        pt = part.get("totals") or {}
+        if totals.get("sales_value") in (None, "") and pt.get("sales_value") not in (
+            None,
+            "",
+        ):
+            totals["sales_value"] = pt.get("sales_value")
+        if totals.get("closing_value") in (None, "") and pt.get("closing_value") not in (
+            None,
+            "",
+        ):
+            totals["closing_value"] = pt.get("closing_value")
+        pextra = pt.get("extra") or {}
+        for field in ("opening_qty", "receipts_qty", "sales_qty", "closing_qty"):
+            if extra.get(field) in (None, "") and pextra.get(field) not in (None, ""):
+                extra[field] = pextra.get(field)
+        if pextra.get("total_row_source"):
+            extra["total_row_source"] = pextra.get("total_row_source")
+    extra["extraction_method"] = "prompt_datewise_ocr"
+    extra["layout"] = "prompt_datewise"
+    extra["qty_only"] = False
+    totals["extra"] = extra
+    result["totals"] = totals
+    return result
+
+
+def _extract_prompt_datewise_ocr_photo(
+    file_bytes: bytes, filename: str, ext: str, *, ocr_hint: str = ""
+) -> Optional[Dict[str, Any]]:
+    """Datewise screenshot/photo via OCR text. Does not touch ORIC/SSA paths."""
+    if not _prompt_datewise_ocr_parse_enabled():
+        return None
+    source_fmt = (ext or ".jpg").lstrip(".") or "jpg"
+    texts: List[str] = []
+    hint = (ocr_hint or "").strip()
+    if hint:
+        texts.append(hint)
+    try:
+        texts.append(_ocr_image_to_text(file_bytes, psm=6, enhance=True) or "")
+    except Exception as exc:
+        logger.info(
+            "PROMPT_DATEWISE_OCR file=%s status=ocr_failed error=%s",
+            filename,
+            type(exc).__name__,
+        )
+    # Upscaled pass recovers mid-table Sales Qty digits (43 / 74) on screenshots.
+    try:
+        from PIL import Image, ImageEnhance, ImageOps
+
+        image = ImageOps.exif_transpose(Image.open(io.BytesIO(file_bytes))).convert("L")
+        image = ImageOps.autocontrast(image)
+        up = image.resize(
+            (max(1, image.width * 2), max(1, image.height * 2)),
+            Image.Resampling.LANCZOS,
+        )
+        up = ImageEnhance.Sharpness(up).enhance(2.0)
+        pytesseract = _a2z_tesseract()
+        texts.append(pytesseract.image_to_string(up, config="--psm 6") or "")
+    except Exception as exc:
+        logger.info(
+            "PROMPT_DATEWISE_OCR file=%s status=up2_failed error=%s",
+            filename,
+            type(exc).__name__,
+        )
+    parsed_parts: List[Dict[str, Any]] = []
+    for text in texts:
+        if not text or not _is_prompt_datewise_stock_statement(text):
+            continue
+        parsed = _parse_prompt_datewise_ocr_text(text, filename, source_fmt)
+        if parsed and len(parsed.get("line_items") or []) >= 5:
+            parsed_parts.append(parsed)
+    if not parsed_parts:
+        return None
+    merged = _merge_prompt_datewise_ocr_results(parsed_parts)
+    if merged:
+        logger.info(
+            "PROMPT_DATEWISE_OCR file=%s items=%s passes=%s sales_value=%s "
+            "closing_value=%s",
+            filename,
+            len(merged.get("line_items") or []),
+            len(parsed_parts),
+            (merged.get("totals") or {}).get("sales_value"),
+            (merged.get("totals") or {}).get("closing_value"),
+        )
+    return merged
 
 
 def _prompt_cell_number(tokens: List[str]) -> Optional[float]:
@@ -55969,10 +56429,31 @@ def _parse_zenith_opstk_statement(doc, filename: str) -> Optional[Dict[str, Any]
     return result
 
 
+def _looks_like_medica_opstk_grid(text: str) -> bool:
+    """OPSTK/PURCH/SALE VAL/IN/OT/STOCK chrome (title optional — band crops)."""
+    if not text:
+        return False
+    has_op = bool(re.search(r"\bOPS?TK\b", text, re.I))
+    has_purch = bool(re.search(r"\bPURCH\b", text, re.I))
+    has_sale_val = bool(re.search(r"SALE\s*VAL", text, re.I))
+    has_in_ot = bool(re.search(r"\bIN\s*/?\s*OT\b|\bINIOT\b|\bINOT\b", text, re.I))
+    has_stk_val = bool(re.search(r"\bSTK\s*VAL\b|\bSTKVAL\b", text, re.I))
+    has_stock = bool(re.search(r"\bSTOCK\b", text, re.I))
+    if has_op and has_purch and (has_sale_val or has_stk_val) and (has_in_ot or has_stock):
+        return True
+    if has_op and has_purch and has_sale_val and has_stk_val:
+        return True
+    return False
+
+
 def _is_medica_opstk_statement(text: str) -> bool:
     """Medica Ultimate stock statement: OPSTK PURCH SALE SALE VAL IN/OT STOCK STK VAL."""
     if not text:
         return False
+    if _looks_like_medica_opstk_grid(text) and re.search(
+        r"STOCK\s+STATEMENT|Medica\s+Ultimate", text, re.I
+    ):
+        return True
     return bool(
         re.search(r"\bOPSTK\b", text)
         and re.search(r"\bPURCH\b", text)
@@ -55981,7 +56462,60 @@ def _is_medica_opstk_statement(text: str) -> bool:
     )
 
 
-def _medica_opstk_header(words: List[Any]) -> Optional[Dict[str, Any]]:
+def _medica_opstk_normalize_ocr_token(
+    x0: float, y0: float, x1: float, y1: float, token: str
+) -> List[Any]:
+    """Split phone-OCR glued Medica headers (VAL|IN/OT|STOCK, STKVAL|, OPSTK|)."""
+    raw = str(token or "").strip()
+    if not raw:
+        return []
+    chunks = [c for c in re.split(r"[|\]\[]+", raw) if c]
+    if not chunks:
+        return []
+    width = max(1.0, float(x1) - float(x0))
+    out: List[Any] = []
+
+    def _emit(xa: float, xb: float, label: str) -> None:
+        lab = re.sub(r"[)(:]+$", "", str(label or "")).strip()
+        if not lab:
+            return
+        up = lab.upper()
+        if up in {"INOT", "INIOT"}:
+            lab = "IN/OT"
+        elif up == "STKVAL":
+            mid = (xa + xb) / 2.0
+            out.append((xa, y0, mid, y1, "STK", 0, 0, 0))
+            out.append((mid, y0, xb, y1, "VAL", 0, 0, 0))
+            return
+        out.append((xa, y0, xb, y1, lab, 0, 0, 0))
+
+    if len(chunks) == 1:
+        _emit(float(x0), float(x1), chunks[0])
+        return out
+    step = width / len(chunks)
+    for i, chunk in enumerate(chunks):
+        _emit(float(x0) + i * step, float(x0) + (i + 1) * step, chunk)
+    return out
+
+
+def _medica_opstk_normalize_ocr_words(words: List[Any]) -> List[Any]:
+    normalized: List[Any] = []
+    for word in words or []:
+        if not isinstance(word, (list, tuple)) or len(word) < 5:
+            continue
+        token = str(word[4] or "").strip()
+        if not token:
+            continue
+        parts = _medica_opstk_normalize_ocr_token(
+            float(word[0]), float(word[1]), float(word[2]), float(word[3]), token
+        )
+        normalized.extend(parts or [word])
+    return normalized
+
+
+def _medica_opstk_header(
+    words: List[Any], *, row_tol: float = 2.4, infer_packing: bool = False
+) -> Optional[Dict[str, Any]]:
     """Column right-edges from the printed header. Numbers are right-aligned to these."""
     rows: List[Dict[str, Any]] = []
     for word in sorted(words or [], key=lambda w: (round(float(w[1]), 1), float(w[0]))):
@@ -55991,24 +56525,36 @@ def _medica_opstk_header(words: List[Any]) -> Optional[Dict[str, Any]]:
         if not token:
             continue
         y0 = float(word[1])
-        if rows and abs(y0 - rows[-1]["y"]) <= 2.4:
+        if rows and abs(y0 - rows[-1]["y"]) <= row_tol:
             rows[-1]["words"].append(word)
         else:
             rows.append({"y": y0, "words": [word]})
     for row in rows:
-        labels = [str(w[4]).strip().upper() for w in row["words"]]
-        if "OPSTK" not in labels or "IN/OT" not in labels or "PURCH" not in labels:
+        labels = [
+            re.sub(r"[|\]\[)(:]+$", "", str(w[4]).strip().upper()) for w in row["words"]
+        ]
+        labels = ["IN/OT" if lab in {"INOT", "INIOT"} else lab for lab in labels]
+        if "OPSTK" not in labels or "PURCH" not in labels:
             continue
+        if "IN/OT" not in labels and "INOT" not in labels:
+            # Phone OCR sometimes keeps only STOCK/STK VAL without a clean IN/OT.
+            if "STOCK" not in labels:
+                continue
         ordered = sorted(row["words"], key=lambda w: float(w[0]))
         anchors: Dict[str, float] = {}
         pack_x0 = None
+        desc_right = None
         seen_sale = 0
         seen_stock = False
         for word in ordered:
-            label = str(word[4]).strip().upper()
+            label = re.sub(r"[|\]\[)(:]+$", "", str(word[4]).strip().upper())
+            if label in {"INOT", "INIOT"}:
+                label = "IN/OT"
             right = float(word[2])
             if label == "PACKING":
                 pack_x0 = float(word[0])
+            elif label == "DESCRIPTION":
+                desc_right = right
             elif label == "OPSTK":
                 anchors["opening_qty"] = right
             elif label == "PURCH":
@@ -56024,17 +56570,32 @@ def _medica_opstk_header(words: List[Any]) -> Optional[Dict[str, Any]]:
             elif label == "STOCK":
                 anchors["closing_qty"] = right
                 seen_stock = True
+            elif label == "STKVAL":
+                anchors["closing_value"] = right
+                seen_stock = True
             elif label == "VAL" and seen_stock and "closing_value" not in anchors:
                 anchors["closing_value"] = right
+            elif label == "STK" and seen_stock is False:
+                # STK from split STKVAL before STOCK was seen — ignore as qty.
+                pass
+        if pack_x0 is None and infer_packing and desc_right is not None:
+            pack_x0 = float(desc_right)
+        if "in_ot" not in anchors and "closing_qty" in anchors:
+            # No IN/OT column readable — keep a dummy edge so needed-set can pass
+            # only when caller allows; prefer requiring real IN/OT for PDF.
+            pass
         needed = {
             "opening_qty",
             "receipts_qty",
             "sales_qty",
             "sales_value",
-            "in_ot",
             "closing_qty",
             "closing_value",
         }
+        if "in_ot" in anchors:
+            needed.add("in_ot")
+        elif not infer_packing:
+            needed.add("in_ot")
         if not needed <= set(anchors) or pack_x0 is None:
             return None
         rights = sorted(anchors.values())
@@ -56044,18 +56605,24 @@ def _medica_opstk_header(words: List[Any]) -> Optional[Dict[str, Any]]:
             "anchors": anchors,
             "pack_x0": pack_x0,
             "max_dist": max(8.0, min_gap * 0.45),
+            "row_tol": row_tol,
         }
     return None
 
 
-def _medica_opstk_items_from_words(words: List[Any]) -> List[Dict[str, Any]]:
+def _medica_opstk_items_from_words(
+    words: List[Any], *, row_tol: float = 2.4, infer_packing: bool = False
+) -> List[Dict[str, Any]]:
     """Read one Medica page. IN/OT is never closing qty; STOCK is."""
-    header = _medica_opstk_header(words)
+    header = _medica_opstk_header(
+        words, row_tol=row_tol, infer_packing=infer_packing
+    )
     if not header:
         return []
     anchors: Dict[str, float] = header["anchors"]
     max_dist = header["max_dist"]
     pack_x0 = header["pack_x0"]
+    band_tol = float(header.get("row_tol") or row_tol)
     rows: List[Dict[str, Any]] = []
     for word in sorted(words or [], key=lambda w: (round(float(w[1]), 1), float(w[0]))):
         if not isinstance(word, (list, tuple)) or len(word) < 5:
@@ -56066,7 +56633,7 @@ def _medica_opstk_items_from_words(words: List[Any]) -> List[Dict[str, Any]]:
         y0 = float(word[1])
         if y0 <= header["y"] + 2.0:
             continue
-        if rows and abs(y0 - rows[-1]["y"]) <= 2.4:
+        if rows and abs(y0 - rows[-1]["y"]) <= band_tol:
             rows[-1]["words"].append(word)
         else:
             rows.append({"y": y0, "words": [word]})
@@ -56207,6 +56774,128 @@ def _parse_medica_opstk_statement(doc, filename: str) -> Optional[Dict[str, Any]
         sum(_to_float(item.get("closing_value")) for item in items), 2
     )
     result["totals"]["extra"]["extraction_method"] = "medica_opstk_columns"
+    return result
+
+
+def _medica_opstk_ocr_parse_enabled() -> bool:
+    """OCR-geometry Medica OPSTK reader for photos when Vision is empty (default ON)."""
+    return os.getenv("STOCK_MEDICA_OPSTK_OCR_PARSE", "true").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+
+
+def _extract_medica_opstk_ocr_photo(
+    file_bytes: bytes, filename: str, ext: str, *, ocr_hint: str = ""
+) -> Optional[Dict[str, Any]]:
+    """Medica OPSTK|PURCH|SALE VAL photo via Tesseract word boxes (no Gemini)."""
+    if not _medica_opstk_ocr_parse_enabled():
+        return None
+    hint = (ocr_hint or "").strip()
+    if hint and not (
+        _is_medica_opstk_statement(hint) or _looks_like_medica_opstk_grid(hint)
+    ):
+        # Fresh OCR may still prove Medica; keep going when hint is empty/noise.
+        if len(re.findall(r"[A-Za-z]{3,}", hint)) >= 8:
+            return None
+    try:
+        from PIL import Image, ImageEnhance, ImageOps
+
+        image = ImageOps.exif_transpose(Image.open(io.BytesIO(file_bytes))).convert("L")
+        image = ImageOps.autocontrast(image)
+        up = image.resize(
+            (max(1, image.width * 2), max(1, image.height * 2)),
+            Image.Resampling.LANCZOS,
+        )
+        up = ImageEnhance.Sharpness(up).enhance(2.0)
+        pytesseract = _a2z_tesseract()
+        data = pytesseract.image_to_data(up, output_type=pytesseract.Output.DICT)
+    except Exception as exc:
+        logger.info(
+            "MEDICA_OPSTK_OCR file=%s status=ocr_failed error=%s",
+            filename,
+            type(exc).__name__,
+        )
+        return None
+    raw_words: List[Any] = []
+    n = len(data.get("text") or [])
+    for i in range(n):
+        token = str(data["text"][i] or "").strip()
+        if not token:
+            continue
+        x0 = float(data["left"][i])
+        y0 = float(data["top"][i])
+        x1 = x0 + float(data["width"][i])
+        y1 = y0 + float(data["height"][i])
+        raw_words.append((x0, y0, x1, y1, token, 0, 0, 0))
+    words = _medica_opstk_normalize_ocr_words(raw_words)
+    items = _medica_opstk_items_from_words(
+        words, row_tol=10.0, infer_packing=True
+    )
+    if len(items) < 5:
+        logger.info(
+            "MEDICA_OPSTK_OCR file=%s status=too_few_items items=%s",
+            filename,
+            len(items),
+        )
+        return None
+    result = empty_result(filename, (ext or ".jpg").lstrip(".") or "jpg")
+    result["report_title"] = "STOCK STATEMENT"
+    text_blob = hint or " ".join(str(w[4]) for w in raw_words[:80])
+    if not hint:
+        try:
+            text_blob = _ocr_image_to_text(file_bytes, psm=6, enhance=True) or text_blob
+        except Exception:
+            pass
+    for ln in (text_blob or "").splitlines():
+        stripped = ln.strip()
+        if not stripped:
+            continue
+        party = re.match(r"^TO\s*:\s*(.+)$", stripped, re.I)
+        if party and not result.get("company_name"):
+            result["company_name"] = _clean_name(party.group(1))
+        if (
+            not result.get("stockist_name")
+            and re.search(r"\bCO\b|&", stripped, re.I)
+            and not re.search(
+                r"STOCK|STATEMENT|PRODUCT|OPSTK|DATE|PACKING|HIMALAYA",
+                stripped,
+                re.I,
+            )
+        ):
+            result["stockist_name"] = _clean_name(stripped)
+        dates = re.search(
+            r"From\s*Date\s*:?\s*(\d{1,2}[./-][A-Za-z0-9]+[./-]\d{2,4})\s*"
+            r"To\s*Date\s*:?\s*(\d{1,2}[./-][A-Za-z0-9]+[./-]\d{2,4})",
+            stripped,
+            re.I,
+        )
+        if dates:
+            result["period_from"] = _normalize_date(dates.group(1))
+            result["period_to"] = _normalize_date(dates.group(2))
+    for item in items:
+        extra = item.setdefault("extra", {})
+        if isinstance(extra, dict):
+            extra["layout"] = "medica_opstk"
+    result["line_items"] = items
+    result["totals"]["sales_value"] = round(
+        sum(_to_float(item.get("sales_value")) for item in items), 2
+    )
+    result["totals"]["closing_value"] = round(
+        sum(_to_float(item.get("closing_value")) for item in items), 2
+    )
+    extra = result["totals"]["extra"]
+    extra["extraction_method"] = "medica_opstk_ocr"
+    extra["layout"] = "medica_opstk"
+    logger.info(
+        "MEDICA_OPSTK_OCR file=%s items=%s sales_value=%s closing_value=%s",
+        filename,
+        len(items),
+        result["totals"].get("sales_value"),
+        result["totals"].get("closing_value"),
+    )
     return result
 
 
@@ -81977,6 +82666,10 @@ Critical:
 - Never leave closing_qty/closing_value at 0 when STOCK/STK VAL cells show numbers.
   Example: OPSTK 34, SALE 4, IN/OT 0, STOCK 30, STK VAL 1822 →
   opening_qty=34, sales_qty=4, closing_qty=30, closing_value=1822.
+- When IN/OT is non-zero (including red digits without a minus sign → negative
+  in_ot_qty), still copy STOCK and STK VAL. Example: OPSTK 43, SALE 17,
+  IN/OT -4, STOCK 22, STK VAL 4924 → in_ot_qty=-4, closing_qty=22,
+  closing_value=4924. Never park STOCK in in_ot_qty or jun_qty/jul_qty.
 
 Skip the division banner (HIMALAYA-ZEAL / HIMALAYA ZANDRA /
 HIMALAYA WELLNESS ZEAL DIV) and the Division Total / Total rows.
@@ -82326,6 +83019,83 @@ def _repair_medica_vision_column_shift(item: Dict[str, Any]) -> None:
                 sales_value,
             )
             return
+    # STOCK parked in in_ot_qty while closing_qty is blank (phone Vision slip).
+    # Identity uses Op+Pur-Sale only — do not add in_ot when testing this move.
+    in_ot_present = extra.get("in_ot_qty") not in (None, "")
+    if (
+        abs(closing) <= 0.05
+        and in_ot_present
+        and abs(in_ot) > 0.05
+        and abs(oric - in_ot) <= 0.05
+    ):
+        item["closing_qty"] = in_ot
+        extra["in_ot_qty"] = 0.0
+        extra["medica_stock_from_in_ot"] = True
+        logger.info(
+            "MEDICA_CLOSING_COLUMN product=%r closing_qty from in_ot_qty=%s",
+            item.get("product_name"),
+            in_ot,
+        )
+        return
+    # Vision copied IN/OT into closing_qty when STOCK was unread (both equal,
+    # neither matches Op+Pur-Sale). Clear the false closing — do not invent STOCK.
+    if (
+        in_ot_present
+        and abs(in_ot) > 0.05
+        and abs(closing - in_ot) <= 0.05
+        and abs(oric - closing) > 0.05
+        and abs(oric - in_ot) > 0.05
+        and abs(oric + in_ot - closing) > 0.05
+        and abs(oric - in_ot - closing) > 0.05
+    ):
+        item["closing_qty"] = None
+        fs = extra.get("field_source")
+        if not isinstance(fs, dict):
+            fs = {}
+            extra["field_source"] = fs
+        fs["closing_qty"] = "missing"
+        extra["medica_closing_cleared_in_ot_dup"] = True
+        logger.info(
+            "MEDICA_CLOSING_COLUMN product=%r cleared closing_qty=in_ot_qty=%s "
+            "(STOCK unread)",
+            item.get("product_name"),
+            in_ot,
+        )
+        return
+    # STOCK parked in SEP/JUL or AUG/JUN while STK VAL stayed in closing_value.
+    jun = _to_float(extra.get("jun_qty"))
+    stk_val_looks_money = closing_value >= max(50.0, abs(oric) * 5.0)
+    if abs(closing) <= 0.05 and stk_val_looks_money:
+        jul_present = extra.get("jul_qty") not in (None, "")
+        jun_present = extra.get("jun_qty") not in (None, "")
+        if (
+            jul_present
+            and abs(jul) > 0.05
+            and abs(oric - jul) <= 0.05
+        ):
+            item["closing_qty"] = jul
+            extra["jul_qty"] = None
+            extra["medica_stock_from_jul"] = True
+            logger.info(
+                "MEDICA_CLOSING_COLUMN product=%r closing_qty from jul_qty=%s",
+                item.get("product_name"),
+                jul,
+            )
+            return
+        if (
+            jun_present
+            and abs(jun) > 0.05
+            and abs(oric - jun) <= 0.05
+        ):
+            item["closing_qty"] = jun
+            extra["jun_qty"] = None
+            extra["medica_stock_from_jun"] = True
+            logger.info(
+                "MEDICA_CLOSING_COLUMN product=%r closing_qty from jun_qty=%s",
+                item.get("product_name"),
+                jun,
+            )
+            return
     # STOCK parked in closing_value while closing_qty is IN/OT (often 0).
     if (
         closing <= 0
@@ -82637,7 +83407,22 @@ def _medica_statement_strips(file_bytes: bytes) -> List[bytes]:
                 if len(strips) >= 2:
                     break
     if strips:
-        return strips
+        # Phone screenshots: red IN/OT digits / chrome can invent a "body" that
+        # crops to footer-only bands (~Division Total). Reject tiny strips and
+        # fall through to the full phone-crop image.
+        if phone_crop and sum(len(s) for s in strips) < max(
+            80_000, int(len(source_bytes) * 0.45)
+        ):
+            logger.info(
+                "MEDICA_STRIPS status=reject_red_rule_too_small strips=%s "
+                "bytes=%s source=%s",
+                len(strips),
+                sum(len(s) for s in strips),
+                len(source_bytes),
+            )
+            strips = []
+        else:
+            return strips
     # No usable red table rules (common on dark / pink-chrome phone photos).
     # After a toolbar crop the whole qty grid is often already in view — one
     # strip avoids a second Gemini pass that re-reads the middle with CLOSING
@@ -92270,10 +93055,14 @@ def _maybe_early_vision_for_image(
     medica_hint = "\n".join(
         t for t in (sample or "", header_hint or "") if t
     )
-    if _is_medica_opstk_statement(medica_hint) or (
-        re.search(r"\bOPSTK\b", medica_hint, re.I)
-        and re.search(r"\bPURCH\b", medica_hint, re.I)
-        and re.search(r"STOCK\s+STATEMENT", medica_hint, re.I)
+    if (
+        _is_medica_opstk_statement(medica_hint)
+        or _looks_like_medica_opstk_grid(medica_hint)
+        or (
+            re.search(r"\bOPS?TK\b", medica_hint, re.I)
+            and re.search(r"\bPURCH\b", medica_hint, re.I)
+            and re.search(r"STOCK\s+STATEMENT", medica_hint, re.I)
+        )
     ):
         try:
             medica = _extract_medica_stock_statement_vision(
@@ -92286,6 +93075,25 @@ def _maybe_early_vision_for_image(
                 exc,
             )
             medica = None
+        if not (medica and medica.get("line_items")):
+            try:
+                medica = _extract_medica_opstk_ocr_photo(
+                    file_bytes, filename, ext, ocr_hint=medica_hint
+                )
+            except Exception as exc:
+                logger.info(
+                    "[SalesStatement] file=%s medica OPSTK OCR fallback failed: %s",
+                    filename,
+                    type(exc).__name__,
+                )
+                medica = None
+            if medica and not _medica_result_looks_usable(medica):
+                logger.info(
+                    "[SalesStatement] file=%s medica OPSTK OCR unusable rows=%s",
+                    filename,
+                    len(medica.get("line_items") or []),
+                )
+                medica = None
         if medica and medica.get("line_items"):
             extra = medica.setdefault("totals", {}).setdefault("extra", {})
             extra["early_vision_reason"] = "medica_opstk_stock_statement"
@@ -92467,6 +93275,31 @@ def _maybe_early_vision_for_image(
             )
             return swil_early, True
 
+    # PROMPT Datewise (OpStk/Pur/Sales/ClStk Amount) screenshots before ORIC.
+    # ORIC band OCR used to stamp ANALYSIS chrome onto Datewise crops.
+    datewise_hint = "\n".join(t for t in (sample or "", header_hint or "") if t)
+    if _is_prompt_datewise_stock_statement(datewise_hint):
+        try:
+            datewise_early = _extract_prompt_datewise_ocr_photo(
+                file_bytes, filename, ext, ocr_hint=datewise_hint
+            )
+        except Exception as exc:
+            logger.info(
+                "[SalesStatement] file=%s Datewise OCR early failed: %s",
+                filename,
+                type(exc).__name__,
+            )
+            datewise_early = None
+        if datewise_early and datewise_early.get("line_items"):
+            extra = datewise_early.setdefault("totals", {}).setdefault("extra", {})
+            extra["early_vision_reason"] = "prompt_datewise_ocr_before_oric"
+            logger.info(
+                "[SalesStatement] file=%s decision=PROMPT_DATEWISE_OCR_EARLY rows=%s",
+                filename,
+                len(datewise_early.get("line_items") or []),
+            )
+            return datewise_early, True
+
     # Qty-only OPENING|RECEIPT|ISSUE|CLOSING ANALYSIS photos: OCR + ORIC parser
     # before qty/value Vision (that reader invents VALUE cols and shifts RECEIPT).
     oric_hint = "\n".join(t for t in (sample or "", header_hint or "") if t)
@@ -92487,6 +93320,7 @@ def _maybe_early_vision_for_image(
                 oric_hint,
                 re.I,
             )
+            and not _is_prompt_datewise_stock_statement(oric_hint)
         )
     ):
         try:
@@ -96390,6 +97224,9 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
         )
         _oric_try = (
             not _peek_blocks_oric
+            and not _skip_vt_for_medica
+            and not _looks_like_medica_opstk_grid(_op_stk_peek or "")
+            and not _is_medica_opstk_statement(_op_stk_peek or "")
             and (
                 _is_ssa_oric_qty_only_text(_op_stk_peek)
                 or _is_ssa_oric_qty_only_text_fuzzy(_op_stk_peek)
@@ -96402,7 +97239,14 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
                 )
             )
         )
-        if not _oric_try and not _peek_blocks_oric:
+        # Tall phone screenshots used to force ORIC even on Medica OPSTK peeks.
+        if (
+            not _oric_try
+            and not _peek_blocks_oric
+            and not _skip_vt_for_medica
+            and not _looks_like_medica_opstk_grid(_op_stk_peek or "")
+            and not _is_medica_opstk_statement(_op_stk_peek or "")
+        ):
             try:
                 from PIL import Image as _PilOricGate
 
@@ -98821,6 +99665,14 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
                 )
                 if marg_shot and marg_shot.get("line_items"):
                     return marg_shot
+                datewise_ocr = _probe_or_none(
+                    "PROMPT Datewise OCR photo",
+                    lambda: _extract_prompt_datewise_ocr_photo(
+                        file_bytes, filename, ext
+                    ),
+                )
+                if datewise_ocr and datewise_ocr.get("line_items"):
+                    return datewise_ocr
                 ssa_oric = _probe_or_none(
                     "SSA ORIC qty-only photo",
                     lambda: _extract_ssa_oric_qty_only_photo(

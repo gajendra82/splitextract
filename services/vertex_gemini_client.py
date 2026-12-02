@@ -234,11 +234,16 @@ def _payload_part_to_sdk(part: Dict[str, Any]) -> types.Part:
             inline.get("media_resolution")
             or inline.get("mediaResolution")
         )
-        return types.Part.from_bytes(
-            data=decoded,
-            mime_type=mime_type,
-            media_resolution=media_resolution,
-        )
+        # flash-lite / current google-genai Part.from_bytes rejects media_resolution.
+        part_kwargs = {"data": decoded, "mime_type": mime_type}
+        if media_resolution is not None:
+            try:
+                return types.Part.from_bytes(
+                    **part_kwargs, media_resolution=media_resolution
+                )
+            except TypeError:
+                pass
+        return types.Part.from_bytes(**part_kwargs)
 
     raise ValueError(f"Unsupported Gemini payload part: {part!r}")
 
