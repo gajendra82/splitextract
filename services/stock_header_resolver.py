@@ -231,6 +231,35 @@ ALIASES: Dict[str, List[str]] = {
         "oct",
         "nov",
         "dec",
+        # MediVision Stock and Sales: WSale + prior-month Sa beside Sale.
+        "wsale",
+        "w sale",
+        "sale w",
+        "salew",
+        "aug sa",
+        "jul sa",
+        "jun sa",
+        "sep sa",
+        "oct sa",
+        "nov sa",
+        "dec sa",
+        "jan sa",
+        "feb sa",
+        "mar sa",
+        "apr sa",
+        "may sa",
+        # Near-month / aged qty bands after Cl qty (never closing).
+        "nm60d",
+        "nm90d",
+        "nm60",
+        "nm90",
+        "nm val",
+        "nmvalue",
+        "d30d",
+        "d60d",
+        "d90d",
+        "d120d",
+        "ne",
     ],
     # Descriptive / commercial columns that can sit before Opening in stock
     # statements. They must never claim movement qty semantics.
@@ -969,10 +998,11 @@ def _alias_hits(norm: str) -> List[Tuple[str, str, float]]:
 def _has_value_marker(norm: str) -> bool:
     tokens = _tokens(norm)
     compact = re.sub(r"\s+", "", norm)
-    # Saleable Stock Report sub-header Amt(Q+F): normalize keeps parens so the
-    # token is "amt(q" / compact "amt(qf)", not bare "amt". Still a value column.
-    if re.fullmatch(r"amt\(\s*q\s*\+?\s*f\s*\)", norm) or re.fullmatch(
-        r"amt\(?q\+?f\)?", compact
+    # Saleable Stock Report sub-header Amt(Q+F): normalize may keep parens and
+    # spell "+" as "plus" → "amt(q plus f)" / compact "amt(qplusf)". Still value.
+    if (
+        re.fullmatch(r"amt\(\s*q\s*(?:\+|plus)?\s*f\s*\)", norm)
+        or re.fullmatch(r"amt\(?q(?:\+|plus)?f\)?", compact)
     ):
         return True
     for marker in _VALUE_MARKERS:
@@ -1683,6 +1713,78 @@ def _promote_trailing_purchase_sale_stock_values(
     return True
 
 
+def _coalesce_sl_iss_qty_headers(prelim: List[Dict[str, Any]]) -> bool:
+    """Merge adjacent SL + /Iss (or Iss) into one sales_qty header.
+
+    Op.Stk|Pr/Rec|Total|SL/Iss|CL.Stk|Rate|CL.Val sheets print SL/Iss as two
+    word tokens. Treating /Iss as sales_value shifts every later column and
+    drops negative Closing rows. Never invents digits — header geometry only.
+    """
+    if len(prelim) < 2:
+        return False
+    changed = False
+    i = 0
+    while i < len(prelim) - 1:
+        left = prelim[i]
+        right = prelim[i + 1]
+        if not isinstance(left, dict) or not isinstance(right, dict):
+            i += 1
+            continue
+        left_norm = normalize_header(left.get("header_text"))
+        right_raw = str(right.get("header_text") or "").strip()
+        right_norm = normalize_header(right_raw)
+        left_is_sl = left_norm in {"sl", "sale", "sales"} or (
+            left.get("canonical") == "sales_qty" and left_norm in {"sl", "sale", "sales"}
+        )
+        right_is_iss = bool(
+            re.fullmatch(r"(?i)/?\s*iss(?:ue|ued|ues)?s?", right_raw)
+            or right_norm in {"iss", "issue", "issued", "issues"}
+        )
+        if not (left_is_sl and right_is_iss):
+            i += 1
+            continue
+        left_text = str(left.get("header_text") or "SL").strip()
+        right_text = right_raw.lstrip("/")
+        left["header_text"] = (
+            f"{left_text}/Iss"
+            if right_text.lower().startswith("iss")
+            else f"{left_text}/{right_text}"
+        )
+        left["canonical"] = "sales_qty"
+        left["group"] = "sales"
+        left["is_value"] = False
+        left["confidence"] = max(float(left.get("confidence") or 0.0), 0.95)
+        left["reason"] = "coalesce_sl_iss"
+        # Span both word boxes so x-alignment still hits the SL/Iss qty.
+        try:
+            lx0 = float(left.get("x0")) if left.get("x0") is not None else None
+            lx1 = float(left.get("x1")) if left.get("x1") is not None else None
+            rx0 = float(right.get("x0")) if right.get("x0") is not None else None
+            rx1 = float(right.get("x1")) if right.get("x1") is not None else None
+            if lx0 is not None and rx0 is not None:
+                left["x0"] = min(lx0, rx0)
+            if lx1 is not None and rx1 is not None:
+                left["x1"] = max(lx1, rx1)
+            if left.get("x0") is not None and left.get("x1") is not None:
+                left["x_center"] = (float(left["x0"]) + float(left["x1"])) / 2.0
+            elif left.get("x_center") is not None and right.get("x_center") is not None:
+                left["x_center"] = (
+                    float(left["x_center"]) + float(right["x_center"])
+                ) / 2.0
+        except (TypeError, ValueError):
+            pass
+        # Drop the orphan /Iss column so Rate/CL.Val keep their x centres.
+        prelim.pop(i + 1)
+        logger.info(
+            "STOCK_HEADER_COALESCE_SL_ISS col=%s %r",
+            left.get("col_index"),
+            left.get("header_text"),
+        )
+        changed = True
+        i += 1
+    return changed
+
+
 def _promote_adjacent_same_group_qty_to_value(
     prelim: List[Dict[str, Any]],
 ) -> bool:
@@ -1720,6 +1822,20 @@ def _promote_adjacent_same_group_qty_to_value(
         # next to Issue Qty is a second qty, not the value column.
         if re.search(r"(?i)\b(?:qty|quantity|qnty)\b", norm_right):
             continue
+        # SL|/Iss is one sales qty band — never promote /Iss to sales_value.
+        # Identical bare Issue|Issue (Saleable Opn|Rec|Issue|Bal) must still
+        # promote the second Issue to sales_value via bare_same_band below.
+        if group == "sales" and (
+            re.fullmatch(r"(?i)/?\s*iss(?:ue|ued|ues)?s?", raw_right.strip())
+            or norm_right in {"iss", "issue", "issued", "issues"}
+        ):
+            left_norm = normalize_header(raw_left)
+            identical_issue_pair = (
+                left_norm == norm_right
+                and left_norm in {"issue", "issued", "issues"}
+            )
+            if not identical_issue_pair:
+                continue
         # Bare repeated Sales/Purchase (Group Wise) stay qty. Only pair
         # headers (Receipt/Pur, Opening Bal, Closing Bala, Issue/Sales).
         # Exception: identical bare OPENING|OPENING or PURCHASE|PURCHASE (MR
@@ -2280,6 +2396,29 @@ def _header_is_purc_like(norm: str) -> bool:
     )
 
 
+_CALENDAR_MONTH_LMS_NORMS = frozenset(
+    {
+        "jan",
+        "feb",
+        "mar",
+        "apr",
+        "may",
+        "jun",
+        "jul",
+        "aug",
+        "sep",
+        "oct",
+        "nov",
+        "dec",
+    }
+)
+
+
+def _header_is_calendar_month_lms(header_text: Any) -> bool:
+    """True for Sep|Aug-style history bands aliased to LMS (not printed L.M.S.)."""
+    return normalize_header(header_text) in _CALENDAR_MONTH_LMS_NORMS
+
+
 def _apply_lms_sales_return_sales_free_sequence(
     prelim: List[Dict[str, Any]],
     errors: List[Dict[str, Any]],
@@ -2291,6 +2430,9 @@ def _apply_lms_sales_return_sales_free_sequence(
       Purc after LMS → purchase_return_qty
       first SALES after → sales_qty
       second SALES → free_out_qty
+
+    Calendar-month LMS bands (Sep|Aug|Op|Pur|Sale|Bal|BVal|SVal) must not
+    trigger this — Pur stays purchase_qty.
     """
     if not _lms_sales_return_sales_free_sequence_enabled() or len(prelim) < 6:
         return False
@@ -2303,7 +2445,15 @@ def _apply_lms_sales_return_sales_free_sequence(
     ]
     if not lms_idxs:
         return False
-    lms_i = lms_idxs[0]
+    # Prefer a printed L.M.S. column; month aliases alone are not this pattern.
+    literal_lms = [
+        i
+        for i in lms_idxs
+        if not _header_is_calendar_month_lms(prelim[i].get("header_text"))
+    ]
+    if not literal_lms:
+        return False
+    lms_i = literal_lms[0]
     # Need a closing column somewhere after LMS.
     if not any(
         prelim[j].get("canonical") == "closing_qty" for j in range(lms_i + 1, len(prelim))
@@ -2672,20 +2822,15 @@ def _looks_like_group_wise_sales_headers(prelim: Sequence[Dict[str, Any]]) -> bo
         or n.startswith("cl.stock")
         for n in norms
     )
-    sales_like = sum(
-        1
-        for n in norms
-        if n == "sales"
-        or n.startswith("sales ")
-        or n.startswith("sale ")
-        or n in {"sale", "sales qty", "sales free", "sales ret", "sales ret free"}
-    )
+    # Repeated bare Sales (Group Wise). Do not count SALE QTY|VALUE|FREE
+    # labeled bands — those are MR Report / saleable qty|value|free grids.
+    bare_sales = sum(1 for n in norms if n in {"sale", "sales"})
     purchase_like = sum(
         1
         for n in norms
         if "purchase" in n or n in {"free", "pur", "purc"}
     )
-    if not (has_op and has_cl and sales_like >= 3):
+    if not (has_op and has_cl and bare_sales >= 3):
         return False
     return bool(has_strength or purchase_like >= 2)
 
@@ -2821,6 +2966,30 @@ def _already_has_purchase_sales_qty_value_pairs(
     }.issubset(canons)
 
 
+def _qty_value_then_free_already_ordered(
+    prelim: Sequence[Dict[str, Any]],
+) -> bool:
+    """True when Free sits after Qty|Value (MR Report), not between them (OpValue).
+
+    Purchase Qty|Purchase Value|Pur Free and Sale Qty|Sale Value|Sale Free are
+    already correct. Purchase|Free|Value still needs Group Wise OpValue remap.
+    """
+    canons = [
+        str(c.get("canonical") or "")
+        for c in prelim
+        if isinstance(c, dict)
+    ]
+
+    def _ordered(qty: str, value: str, free: str) -> bool:
+        if qty not in canons or value not in canons or free not in canons:
+            return False
+        return canons.index(qty) < canons.index(value) < canons.index(free)
+
+    return _ordered("purchase_qty", "purchase_value", "free_in_qty") or _ordered(
+        "sales_qty", "sales_value", "free_out_qty"
+    )
+
+
 def _looks_like_group_wise_opvalue_headers(prelim: Sequence[Dict[str, Any]]) -> bool:
     """True for Op.Stock|OpValue|…|Cl.Stock|ClValue Group Wise money grids."""
     canons = [str(c.get("canonical") or "") for c in prelim if isinstance(c, dict)]
@@ -2835,17 +3004,16 @@ def _looks_like_group_wise_opvalue_headers(prelim: Sequence[Dict[str, Any]]) -> 
     )
     # Already-paired Qty|value movement columns must not be rewritten as
     # Purchase|Free|Value (Stock Statement Opening/Purchase/Sales grids).
-    # OpValue / Free-mid Group Wise sheets still need the sequence even when
-    # purchase_qty+value and sales_qty+value are already present.
-    if (
-        _already_has_purchase_sales_qty_value_pairs(prelim)
-        and not has_opvalue_text
-        and not has_free_mid
-    ):
-        logger.info(
-            "STOCK_HEADER_GROUP_WISE_OPVALUE_SKIP already_paired_qty_value"
-        )
-        return False
+    # OpValue Free-mid sheets (Purchase|Free|Value) still need the sequence
+    # when free sits BETWEEN qty and value. MR Report style
+    # Purchase Qty|Purchase Value|Pur Free already has value-then-free order
+    # and must keep printed aliases (prerana skip + Sahil Free-mid exception).
+    if _already_has_purchase_sales_qty_value_pairs(prelim) and not has_opvalue_text:
+        if (not has_free_mid) or _qty_value_then_free_already_ordered(prelim):
+            logger.info(
+                "STOCK_HEADER_GROUP_WISE_OPVALUE_SKIP already_paired_qty_value"
+            )
+            return False
     has_cl_stock_text = any(
         n in {"cl stock", "cl.stock", "clstock", "closing stock"}
         or ("cl stock" in n and "val" not in n)
@@ -4313,6 +4481,74 @@ def _apply_qf_qty_sequence(
     return True
 
 
+def _merge_sl_iss_header_cells(
+    header_cells: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Physically merge adjacent SL + /Iss header cells before resolve.
+
+    Updates x_center so SL/Iss qty tokens are not AMBIGUOUS with CL.Stk.
+    """
+    if not header_cells:
+        return header_cells
+    cells = [dict(c) for c in header_cells if isinstance(c, dict)]
+    out: List[Dict[str, Any]] = []
+    i = 0
+    while i < len(cells):
+        cur = cells[i]
+        nxt = cells[i + 1] if i + 1 < len(cells) else None
+        left_n = normalize_header(cur.get("text") or cur.get("header_text"))
+        right_raw = str(
+            (nxt or {}).get("text") or (nxt or {}).get("header_text") or ""
+        ).strip()
+        if nxt and left_n in {"sl", "sale", "sales"} and re.fullmatch(
+            r"(?i)/?\s*iss(?:ue|ued|ues)?s?", right_raw
+        ):
+            merged = dict(cur)
+            left_text = str(cur.get("text") or cur.get("header_text") or "SL").strip()
+            merged["text"] = f"{left_text}/Iss"
+            if "header_text" in merged:
+                merged["header_text"] = merged["text"]
+            try:
+                xs = [
+                    float(v)
+                    for v in (cur.get("x_center"), nxt.get("x_center"))
+                    if v is not None
+                ]
+                if len(xs) == 2:
+                    merged["x_center"] = (xs[0] + xs[1]) / 2.0
+                x0s = [
+                    float(v)
+                    for v in (cur.get("x0"), nxt.get("x0"))
+                    if v is not None
+                ]
+                x1s = [
+                    float(v)
+                    for v in (cur.get("x1"), nxt.get("x1"))
+                    if v is not None
+                ]
+                if x0s:
+                    merged["x0"] = min(x0s)
+                if x1s:
+                    merged["x1"] = max(x1s)
+            except (TypeError, ValueError):
+                pass
+            out.append(merged)
+            logger.info(
+                "STOCK_HEADER_MERGE_SL_ISS_CELL %r + %r -> %r x_center=%s",
+                cur.get("text"),
+                nxt.get("text"),
+                merged.get("text"),
+                merged.get("x_center"),
+            )
+            i += 2
+            continue
+        out.append(cur)
+        i += 1
+    for idx, cell in enumerate(out):
+        cell["col_index"] = idx
+    return out
+
+
 def resolve_columns(
     header_cells: List[Dict[str, Any]],
 ) -> Dict[str, Any]:
@@ -4321,7 +4557,9 @@ def resolve_columns(
     Each cell: {text, x_center|None, col_index, subheader_text|None}.
     """
     errors: List[Dict[str, Any]] = []
-    cells = _cells_sorted(header_cells)
+    # Caller (resolver_ready) should merge SL+/Iss first; keep a local merge so
+    # direct resolve_columns users still get correct geometry.
+    cells = _cells_sorted(_merge_sl_iss_header_cells(header_cells))
 
     # NON_MONOTONIC x_center check.
     last_x: Optional[float] = None
@@ -4619,18 +4857,25 @@ def resolve_columns(
             group = "closing"
             conf = max(float(conf), 0.85)
             reason = "medica_stock" if norm == "stock" else "bare_stk_closing"
-        prelim.append(
-            {
-                "col_index": idx,
-                "header_text": text,
-                "subheader_text": sub_s or None,
-                "group": group,
-                "canonical": canonical,
-                "confidence": float(conf),
-                "is_value": is_value,
-                "reason": reason,
-            }
-        )
+        entry = {
+            "col_index": idx,
+            "header_text": text,
+            "subheader_text": sub_s or None,
+            "group": group,
+            "canonical": canonical,
+            "confidence": float(conf),
+            "is_value": is_value,
+            "reason": reason,
+        }
+        # Keep geometry on the resolved column so SL/Iss merges and Rate/CL.Val
+        # bands are not remapped from a stale unmerged header_cells list.
+        if cell.get("x_center") is not None:
+            entry["x_center"] = cell.get("x_center")
+        if cell.get("x0") is not None:
+            entry["x0"] = cell.get("x0")
+        if cell.get("x1") is not None:
+            entry["x1"] = cell.get("x1")
+        prelim.append(entry)
 
     # Inherit bare Value columns from the qty column immediately to the left.
     for i, col in enumerate(prelim):
@@ -4851,6 +5096,8 @@ def resolve_columns(
     # SALE+FREE|CL STCK|ORDER VALUE: ORDER VALUE is closing stock money.
     _promote_order_value_after_closing(prelim)
 
+    # Op.Stk / SL/Iss / CL.Stk: glued "SL" + "/Iss" is one sales_qty band.
+    _coalesce_sl_iss_qty_headers(prelim)
     # Receipt|Receipt/Pur and Closing|Closing Bala: right column is VALUE.
     _promote_adjacent_same_group_qty_to_value(prelim)
     # Stock and Sale: Closing | Purchase | Sale | Stock → value triad.
@@ -4903,8 +5150,9 @@ def resolve_columns(
                 }
             )
 
-    columns = [
-        {
+    columns = []
+    for c in prelim:
+        col_out = {
             "col_index": c["col_index"],
             "header_text": c["header_text"],
             "canonical": c["canonical"] if c["canonical"] in CANONICAL_FIELDS else "ignore",
@@ -4912,8 +5160,13 @@ def resolve_columns(
             "is_value": bool(c["is_value"]),
             "reason": c["reason"],
         }
-        for c in prelim
-    ]
+        if c.get("x_center") is not None:
+            col_out["x_center"] = c.get("x_center")
+        if c.get("x0") is not None:
+            col_out["x0"] = c.get("x0")
+        if c.get("x1") is not None:
+            col_out["x1"] = c.get("x1")
+        columns.append(col_out)
 
     resolved = {c["canonical"] for c in columns if c["canonical"] != "ignore"}
     # Usable when at least two of the four core qty columns are present.

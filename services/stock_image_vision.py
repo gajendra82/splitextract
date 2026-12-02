@@ -63,10 +63,25 @@ Example mapping when those headers are visible:
 - Rate / PTR / MRP -> extra.rate (NEVER closing_value, NEVER sales_value)
 - EXP3M / Sh.E / Shelf Exp -> ignore / extra.shelf_expiry (NEVER closing)
 - Footer labels "Opening stock value" / "Sales value" / "Closing stock value"
-  / Opg.Stk Val / Cl.Stk Val / Pur Val / Sales Val
+  / Opg.Stk Val / Cl.Stk Val / Pur Val / Purc.Value / Sales Val / Sales Value::
+  / NetSal(GVal)
   -> totals.extra.opening_value / totals.sales_value / totals.closing_value
     / totals.extra.purchase_value
-  (not line-item fields; do not invent per-row sales_value when no SL.VALUE column)
+  (not line-item fields; do not invent per-row sales_value when no SL.VALUE /
+   SalVal column — still copy the printed Sales Value:: footer into
+   totals.sales_value and Cl.Stk Val into totals.closing_value)
+- Example footer (numbers illustrative only): 
+  "Opg.Stk Val: 1000.00 Purc.Value: : 0.00 Sales Value:: 250.50"
+  "Cl.Stk Val: 700.00" → totals.extra.opening_value=1000.00,
+  purchase_value=0.00, totals.sales_value=250.50, totals.closing_value=700.00.
+  Never leave totals.sales_value null when Sales Value:: / Sales Val / NetSal
+  is printed.
+- Also copy those footer band lines verbatim into totals.extra.footer_text
+  (include Opg.Stk Val / Purc.Value / Sales Value:: / Cl.Stk Val — not only
+  "*** END OF REPORT ***").
+- When a second image is attached, it is a zoom of the footer money band;
+  prefer totals money from that band when the full page is hard to read.
+  Cl.Stk Val is the statement closing total — never a product-row StkVal.
 - PRODUCT|PACK|OPENING|PURCHASE|FREE|P.RETURN|FREE|SALE|FREE|S.RETURN|FREE|OTHERS|CLOSING:
   PACK (60, 30ML, 60 TAB) is packing, never opening_qty. Keep one cell per FREE
   even when it is a dash so SALE/CLOSING do not shift. Period "01-Apr-26 To
@@ -150,7 +165,8 @@ Return JSON only:
     "closing_value": null,
     "extra": {
       "opening_value": null,
-      "purchase_value": null
+      "purchase_value": null,
+      "footer_text": null
     }
   }
 }
@@ -170,6 +186,7 @@ _TRUSTED_METHODS = frozenset(
         "medivision_op_wsale_photo",
         "product_wise_stock_statement_image",
         "medica_opstk_columns",
+        "medica_opstk_ocr_geometry",
         "medica_stock_statement_vision",
         "branch_opening_receipt_closing_balance",
         "product_stock_report_vision",
@@ -409,6 +426,77 @@ def assess_stock_structured_quality(
     vision = _is_vision_method(method)
     schema = str(signals.get("schema") or extra.get("schema") or layout or "")
     reasons: List[str] = []
+
+    # Medica strip reads: footer vs line-sum gaps / column-shift suspects
+    # must force Gemini review — never keep as trusted success.
+    if method in {
+        "medica_stock_statement_vision",
+        "medica_opstk_columns",
+        "medica_opstk_ocr_geometry",
+    } or layout in {"medica_stock_statement"}:
+        ptv = extra.get("printed_total_validation")
+        if isinstance(ptv, dict):
+            for _info in ptv.values():
+                if not isinstance(_info, dict):
+                    continue
+                try:
+                    _delta = abs(float(_info.get("delta") or 0))
+                    _printed = abs(float(_info.get("printed") or 0))
+                except (TypeError, ValueError):
+                    continue
+                if _printed >= 1000 and _delta > max(1000.0, _printed * 0.02):
+                    reasons.append("footer_totals_mismatch")
+                    trusted = False
+                    break
+        try:
+            _suspect = int(extra.get("medica_column_shift_suspect_rows") or 0)
+        except (TypeError, ValueError):
+            _suspect = 0
+        if items and _suspect >= max(3, int(0.12 * len(items))):
+            reasons.append("column_assignment_suspected")
+            trusted = False
+
+    # Dual-table ORDER FORM must not stay trusted when the page is a Medica
+    # STOCK STATEMENT (column shifts / packing-as-qty / missing stock qtys).
+    title = str((result or {}).get("report_title") or "")
+    if method in {
+        "zandra_two_column_order_form",
+        "sap_order_form_vision",
+    } or layout in {
+        "zandra_two_column_order_form",
+        "handwritten_order_form",
+        "order_form_qty",
+    }:
+        numeric_names = sum(
+            1
+            for item in items
+            if re.fullmatch(r"[\d.,\s/-]+", str(item.get("product_name") or "").strip())
+        )
+        missing_open_close = sum(
+            1
+            for item in items
+            if _number(item.get("opening_qty")) is None
+            and _number(item.get("closing_qty")) is None
+            and (_number(item.get("sales_qty")) is not None)
+        )
+        if re.search(r"STOCK\s+STATEMENT", title, re.I):
+            reasons.append("document_classification_mismatch")
+            trusted = False
+        elif items and numeric_names >= max(3, int(0.12 * len(items))):
+            reasons.append("numeric_product_names")
+            trusted = False
+        elif (
+            items
+            and len(items) >= 8
+            and missing_open_close >= int(0.80 * len(items))
+            and any(
+                abs(_number(item.get("sales_value")) or 0) > 50 for item in items
+            )
+        ):
+            # Order-form Qty path with large money values and no stock qtys is
+            # usually a misrouted SALE VAL / STK VAL stock statement.
+            reasons.append("order_form_stock_column_mismatch")
+            trusted = False
 
     unknown_schema = str(signals.get("schema") or "").lower() == "unknown" or (
         not trusted
@@ -745,6 +833,52 @@ def assess_stock_structured_quality(
         "trusted_structured_reader": trusted,
         "row_count": len(items),
     }
+
+
+def _stock_image_footer_band_enabled() -> bool:
+    """Attach a footer-band crop in the same Gemini call (default ON).
+
+    Kill switch: STOCK_IMAGE_FOOTER_BAND=false. No new ops env required.
+    """
+    return os.getenv("STOCK_IMAGE_FOOTER_BAND", "true").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+
+
+def _stock_image_footer_band_png(image_bytes: bytes, top_ratio: float = 0.82) -> bytes:
+    """Crop+enlarge the bottom money footer (Opg.Stk Val / Sales Value:: / …).
+
+    Keep the band below product rows so last-row StkVal is not read as Cl.Stk Val.
+    """
+    if not image_bytes:
+        return b""
+    try:
+        from PIL import Image
+    except Exception:
+        return b""
+    try:
+        with Image.open(io.BytesIO(image_bytes)) as raw:
+            img = raw.convert("RGB")
+        width, height = img.size
+        if width < 120 or height < 200:
+            return b""
+        ratio = min(0.92, max(0.70, float(top_ratio)))
+        top = int(height * ratio)
+        if top >= height - 40:
+            return b""
+        footer = img.crop((0, top, width, height))
+        zoom_w = max(900, int(width * 1.5))
+        zoom_h = max(240, int(footer.height * 2.2))
+        _lanczos = getattr(getattr(Image, "Resampling", Image), "LANCZOS", Image.LANCZOS)
+        footer_zoom = footer.resize((zoom_w, zoom_h), _lanczos)
+        buf = io.BytesIO()
+        footer_zoom.save(buf, format="PNG", optimize=True)
+        return buf.getvalue() or b""
+    except Exception:
+        return b""
 
 
 def prepare_original_image(
@@ -1273,11 +1407,11 @@ def normalize_stock_gemini_extraction(
         if result["totals"].get("sales_value") in (None, "") and raw_totals.get(
             "sales_value"
         ) not in (None, ""):
-            result["totals"]["sales_value"] = raw_totals.get("sales_value")
+            result["totals"]["sales_value"] = _number(raw_totals.get("sales_value"))
         if result["totals"].get("closing_value") in (None, "") and raw_totals.get(
             "closing_value"
         ) not in (None, ""):
-            result["totals"]["closing_value"] = raw_totals.get("closing_value")
+            result["totals"]["closing_value"] = _number(raw_totals.get("closing_value"))
         raw_extra = raw_totals.get("extra") if isinstance(raw_totals.get("extra"), dict) else {}
         for k in ("opening_value", "purchase_value"):
             if raw_extra.get(k) not in (None, "") and result["totals"]["extra"].get(k) in (
@@ -1285,6 +1419,66 @@ def normalize_stock_gemini_extraction(
                 "",
             ):
                 result["totals"]["extra"][k] = raw_extra.get(k)
+        footer_text = raw_extra.get("footer_text")
+        if isinstance(footer_text, str) and footer_text.strip():
+            result["totals"]["extra"]["footer_text"] = footer_text.strip()
+            try:
+                from services.sales_statement_extractor import (
+                    _apply_labeled_stock_value_footer,
+                )
+
+                result = _apply_labeled_stock_value_footer(result, footer_text)
+            except Exception:
+                pass
+    result = _reject_footer_closing_matching_line_stkval(result)
+    return result
+
+
+def _reject_footer_closing_matching_line_stkval(
+    result: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Drop Cl.Stk Val when Vision copied a product-row StkVal into totals.
+
+    Layout family: Opstk/CurStk/StkVal with a separate Cl.Stk Val footer. If the
+    footer closing equals one line's closing_value and other lines also print
+    StkVal, treat that total as row bleed and leave closing_value missing.
+    """
+    if not isinstance(result, dict):
+        return result
+    totals = result.get("totals") if isinstance(result.get("totals"), dict) else None
+    if not totals or totals.get("closing_value") in (None, ""):
+        return result
+    try:
+        closing = float(totals.get("closing_value"))
+    except (TypeError, ValueError):
+        return result
+    line_closings: List[float] = []
+    for item in result.get("line_items") or []:
+        if not isinstance(item, dict) or item.get("closing_value") in (None, ""):
+            continue
+        try:
+            line_closings.append(float(item.get("closing_value")))
+        except (TypeError, ValueError):
+            continue
+    if len(line_closings) < 2:
+        return result
+    if not any(abs(closing - lv) <= 0.051 for lv in line_closings):
+        return result
+    # Distinct printed row values exist beyond this one → statement total bleed.
+    distinct = {round(v, 2) for v in line_closings}
+    if len(distinct) < 2:
+        return result
+    totals["closing_value"] = None
+    extra = totals.setdefault("extra", {})
+    if isinstance(extra, dict):
+        fs = extra.setdefault("field_source", {})
+        if isinstance(fs, dict):
+            fs["closing_value"] = "missing"
+        extra["closing_value_rejected"] = "matched_line_stkval"
+    logger.info(
+        "STOCK_IMAGE_REJECT_FOOTER_CLOSING matched_line_stkval value=%s",
+        closing,
+    )
     return result
 
 
@@ -1457,20 +1651,15 @@ def apply_direct_stock_image_gemini(
 
         # MediVision Op/Purc/Sale/WSale before Op_Stk — SSA misfile + Cl val
         # peek otherwise steals this chrome into Op_Stk/Rcpts column shift.
-        # Tall stacked Pack|Rate|Sale Value scans must stay on VISION_TABLE.
-        _skip_medivision_stacked = False
-        try:
-            from services.stock_vision_table import _needs_vertical_split
-
-            _skip_medivision_stacked = bool(_needs_vertical_split(file_bytes))
-        except Exception:
-            _skip_medivision_stacked = False
+        # Header gate already rejects Pack|Rate|Previous Sale stacks. Do NOT
+        # skip on _needs_vertical_split: clean A4 Op/WSale scans are
+        # clean_text_document and would otherwise fall through to vision_table
+        # with SaleW/Aug Sa / Cl val column drift.
         medivision = None
         if (
             _enabled()
             and _medivision_op_wsale_early_enabled()
             and _is_medivision_op_wsale_header(peek_text)
-            and not _skip_medivision_stacked
         ):
             try:
                 medivision = _extract_medivision_op_wsale_photo(
@@ -1484,12 +1673,6 @@ def apply_direct_stock_image_gemini(
                     exc,
                 )
                 medivision = None
-        elif _skip_medivision_stacked and _is_medivision_op_wsale_header(peek_text):
-            logger.info(
-                "STOCK_IMAGE_GEMINI file=%s medivision_op_wsale skipped "
-                "reason=stacked_multi_block_pack_rate",
-                filename,
-            )
         if medivision and medivision.get("line_items"):
             try:
                 from services.gemini_extraction_fallback import (
@@ -2000,12 +2183,30 @@ def apply_direct_stock_image_gemini(
         re.search(r"\bOPSTK\b", peek_text or "", re.I)
         and re.search(r"\bPURCH\b", peek_text or "", re.I)
     )
+    _medica_chrome = False
+    try:
+        from services.sales_statement_extractor import (
+            _prefer_medica_stock_statement_chrome as _medica_chrome_fn,
+        )
+
+        _medica_chrome = bool(
+            _medica_chrome_fn(peek_text or title or "", file_bytes)
+        )
+    except Exception:
+        _medica_chrome = False
     _medica_prefer = (
         method.startswith("pharma_hub")
         or _medica_title
+        or _medica_chrome
         or (
-            method in {"gemini_vision", "gemini_extraction_fallback"}
-            and _medica_peek
+            method
+            in {
+                "gemini_vision",
+                "gemini_extraction_fallback",
+                "zandra_two_column_order_form",
+                "sap_order_form_vision",
+            }
+            and (_medica_peek or _medica_chrome)
             and os.getenv(
                 "STOCK_MEDICA_PREFER_ON_GENERIC_VISION", "true"
             ).strip().lower()
@@ -2040,7 +2241,11 @@ def apply_direct_stock_image_gemini(
             medica = None
         if medica and medica.get("line_items"):
             selected_extra = medica.setdefault("totals", {}).setdefault("extra", {})
-            selected_extra["quality_decision"] = decision
+            final_rows = len(medica.get("line_items") or [])
+            refreshed = dict(decision) if isinstance(decision, dict) else {}
+            refreshed["row_count"] = final_rows
+            refreshed["prior_structured_row_count"] = decision.get("row_count")
+            selected_extra["quality_decision"] = refreshed
             selected_extra["structured_extraction"] = {
                 "extraction_method": extra.get("extraction_method"),
                 "layout": extra.get("layout"),
@@ -2049,13 +2254,29 @@ def apply_direct_stock_image_gemini(
                 "line_items": copy.deepcopy(result.get("line_items") or []),
             }
             selected_extra["final_selected_extraction"] = "gemini"
+            selected_extra["final_selected_row_count"] = final_rows
             selected_extra["stock_image_vision_decided"] = True
-            selected_extra["stock_image_gemini_status"] = "medica_preferred"
+            selected_extra["stock_image_gemini_status"] = (
+                "medica_ocr_geometry"
+                if str(
+                    ((medica.get("totals") or {}).get("extra") or {}).get(
+                        "extraction_method"
+                    )
+                    or ""
+                )
+                == "medica_opstk_ocr_geometry"
+                else "medica_preferred"
+            )
             selected_extra["gemini_input"] = {
                 "original_sha256": hashlib.sha256(file_bytes).hexdigest(),
                 "gemini_input_sha256": hashlib.sha256(file_bytes).hexdigest(),
                 "normalized": False,
-                "normalization_reason": "medica_statement_strips",
+                "normalization_reason": (
+                    "medica_header_x_anchors"
+                    if selected_extra["stock_image_gemini_status"]
+                    == "medica_ocr_geometry"
+                    else "medica_statement_strips"
+                ),
                 "byte_length": len(file_bytes),
             }
             return medica
@@ -2071,19 +2292,49 @@ def apply_direct_stock_image_gemini(
         image_meta.get("normalization_reason") or "none",
         image_meta["byte_length"],
     )
+    parts: List[Dict[str, Any]] = [
+        {"text": STOCK_IMAGE_VISION_PROMPT},
+        {
+            "inline_data": {
+                "mime_type": mime,
+                "data": base64.b64encode(image_bytes).decode("ascii"),
+            }
+        },
+    ]
+    footer_band = b""
+    if _stock_image_footer_band_enabled():
+        footer_band = _stock_image_footer_band_png(image_bytes)
+        if footer_band:
+            parts.append(
+                {
+                    "text": (
+                        "Second image: zoomed footer money band. Copy "
+                        "Opg.Stk Val / Purc.Value / Sales Value:: / Cl.Stk Val "
+                        "/ SalRet Val / NetSal(GVal) into totals (and "
+                        "totals.extra.footer_text). Do not invent."
+                    )
+                }
+            )
+            parts.append(
+                {
+                    "inline_data": {
+                        "mime_type": "image/png",
+                        "data": base64.b64encode(footer_band).decode("ascii"),
+                    }
+                }
+            )
+            image_meta["footer_band_attached"] = True
+            image_meta["footer_band_bytes"] = len(footer_band)
+            logger.info(
+                "STOCK_IMAGE_FOOTER_BAND file=%s bytes=%s",
+                filename,
+                len(footer_band),
+            )
     payload = {
         "contents": [
             {
                 "role": "user",
-                "parts": [
-                    {"text": STOCK_IMAGE_VISION_PROMPT},
-                    {
-                        "inline_data": {
-                            "mime_type": mime,
-                            "data": base64.b64encode(image_bytes).decode("ascii"),
-                        }
-                    },
-                ],
+                "parts": parts,
             }
         ],
         "generationConfig": {"temperature": 0.0, "maxOutputTokens": 8192},
@@ -2259,6 +2510,46 @@ def apply_direct_stock_image_gemini(
     selected_extra["stock_image_vision_decided"] = True
     selected_extra["gemini_input"] = image_meta
     selected_extra["stock_image_gemini_status"] = "success"
+    # Peel Opg.Stk Val / Sales Value:: / Cl.Stk Val from OCR or Gemini footer_text
+    # when Vision left totals.sales_value / closing_value null (no SalVal column).
+    try:
+        from services.sales_statement_extractor import (
+            _apply_labeled_stock_value_footer,
+            _ocr_image_footer_text,
+        )
+
+        totals_now = selected.get("totals") if isinstance(selected.get("totals"), dict) else {}
+        need_sales = totals_now.get("sales_value") in (None, "")
+        need_closing = totals_now.get("closing_value") in (None, "")
+        if need_sales or need_closing:
+            blob_parts: List[str] = []
+            if peek_text and peek_text.strip():
+                blob_parts.append(peek_text)
+            ft = selected_extra.get("footer_text")
+            if isinstance(ft, str) and ft.strip():
+                blob_parts.append(ft)
+            try:
+                band = _ocr_image_footer_text(file_bytes) or ""
+                if band.strip():
+                    blob_parts.append(band)
+            except Exception:
+                pass
+            blob = "\n".join(blob_parts).strip()
+            if blob:
+                selected = _apply_labeled_stock_value_footer(selected, blob)
+                selected_extra = selected.setdefault("totals", {}).setdefault("extra", {})
+                logger.info(
+                    "STOCK_IMAGE_LABELED_FOOTER file=%s sales=%s closing=%s",
+                    filename,
+                    (selected.get("totals") or {}).get("sales_value"),
+                    (selected.get("totals") or {}).get("closing_value"),
+                )
+    except Exception as exc:
+        logger.info(
+            "STOCK_IMAGE_LABELED_FOOTER file=%s skipped error=%s",
+            filename,
+            type(exc).__name__,
+        )
     try:
         from services.stock_row_classifier import (
             get_gemini_calls,

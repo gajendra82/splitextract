@@ -29,6 +29,15 @@ class GlueHeaderFragmentTests(unittest.TestCase):
             _glue_header_text("ISSUE QUANT", "ITY", prepend=False), "ISSUE QUANTITY"
         )
 
+    def test_openin_wrap_prefix_is_not_unglued_to_open_in(self):
+        """OPENIN ⊂ OPENING — keep for wrap-glue; do not split on purchase IN."""
+        from services.stock_native_tables import _split_glued_header_text
+
+        self.assertIsNone(_split_glued_header_text("OPENIN"))
+        # Genuine glued qty|band tokens must still unglue.
+        self.assertEqual(_split_glued_header_text("QtyLM"), ("Qty", "LM"))
+        self.assertEqual(_split_glued_header_text("FreeSales"), ("Free", "Sales"))
+
 
 class WrappedOpeningReceiveIssueHeaderTests(unittest.TestCase):
     def test_three_line_header_resolves_qty_and_value(self):

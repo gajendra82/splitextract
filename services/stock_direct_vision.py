@@ -150,6 +150,9 @@ Examples (copy when visible):
 - ENTAT TAB: if Sep=6 Aug=4 Op=90 Pur=0 Sale=4 Bal=86 BVal=13499 SVal=628
   then opening_qty=90 receipts_qty=0 sales_qty=4 closing_qty=86
   sales_value=628 closing_value=13499 (Sep/Aug stay in extra)
+- RUMALAYA GEL 30GM: if Sep=1 Aug=17 Op=54 Pur=- Sale=5 Bal=49 BVal=4900 SVal=500
+  then opening_qty=54 receipts_qty=0 sales_qty=5 closing_qty=49
+  sales_value=500 closing_value=4900; NEVER put Sep/Aug into Op/Pur
 
 Stockist = bold letterhead above the address (e.g. D K PHARMA / AJ PHARMA…).
 stockist_address = the city/PIN/street/phone line under the stockist name.
@@ -1067,6 +1070,12 @@ def _has_saleret_headers(text: str) -> bool:
 def _has_order_form_headers(text: str) -> bool:
     """ORDER FORM / SAP Qty sheet — not a SaleRet/ClosStock stock grid."""
     if not text or _has_saleret_headers(text):
+        return False
+    # Medica Ultimate STOCK STATEMENT (OPSTK|PURCH|SALE VAL) is never an order form.
+    if re.search(r"STOCK\s+STATEMENT", text or "", re.I) and (
+        re.search(r"\bOPSTK\b|\bPURCH\b|SALE\s*VAL|\bSTK\s*VAL\b|From\s*Date", text or "", re.I)
+        or re.search(r"PRODUCT\s+DESCRIPTION", text or "", re.I)
+    ):
         return False
     if re.search(r"\bOPSTK\b|\bPURCH\b", text or "", re.I) and re.search(
         r"STOCK\s+STATEMENT", text or "", re.I
@@ -2434,10 +2443,13 @@ def classify_stock_direct_vision(
             "reason": "opstk_purch_headers",
         }
 
-    if re.search(r"STOCK\s+STATEMENT", compact, re.I) and not re.search(
-        r"Normal\s+Stock\s+Statement", compact, re.I
-    ) and re.search(
-        r"OPSTK|PURCH|SALE\s*VAL|STK\s*VAL|IN/OT", compact, re.I
+    # Medica OPSTK/PURCH/IN/OT — not PROMPT Datewise (OpStk/Pur/Sales/ClStk).
+    # re.I makes OPSTK match OpStk, which previously stole Datewise screenshots.
+    if (
+        re.search(r"STOCK\s+STATEMENT", compact, re.I)
+        and not re.search(r"Normal\s+Stock\s+Statement", compact, re.I)
+        and not re.search(r"Date\s*wise|Datewise", compact, re.I)
+        and re.search(r"\bPURCH\b|SALE\s*VAL|STK\s*VAL|IN/OT", compact, re.I)
     ):
         return {
             "layout": "medica_opstk",
@@ -4173,6 +4185,252 @@ def _pharmassist_dedupe_star_rows(items: List[Dict[str, Any]]) -> List[Dict[str,
     return [best[k] for k in order if k in best]
 
 
+def _pharmassist_row_balances(item: Dict[str, Any]) -> bool:
+    opening = float(item.get("opening_qty") or 0)
+    receipts = float(item.get("receipts_qty") or 0)
+    sales = float(item.get("sales_qty") or 0)
+    closing = float(item.get("closing_qty") or 0)
+    extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+    br = float(extra.get("br_qty") or 0)
+    ss = float(extra.get("sales_scheme_qty") or 0)
+    return abs((opening + receipts - sales - br - ss) - closing) <= 1.01
+
+
+def _pharmassist_repair_sale_parked_in_pur(item: Dict[str, Any]) -> bool:
+    """Re-slot Sale digit parked under Pur when Op/Bal already balance with it.
+
+    Sparse phone reads often keep Op.=54 Bal.=49 but put Sale=5 into Pur while
+    Sale stays 0. That is the printed Sale digit — move it, never invent.
+    """
+    if not isinstance(item, dict) or _pharmassist_row_balances(item):
+        return False
+    opening = float(item.get("opening_qty") or 0)
+    receipts = float(item.get("receipts_qty") or 0)
+    sales = float(item.get("sales_qty") or 0)
+    closing = float(item.get("closing_qty") or 0)
+    if abs(sales) > 1e-9 or abs(receipts) < 1e-9:
+        return False
+    if abs((opening - receipts) - closing) > 1.01:
+        return False
+    item["sales_qty"] = receipts
+    item["receipts_qty"] = 0.0
+    extra = item.setdefault("extra", {})
+    if not isinstance(extra, dict):
+        item["extra"] = {}
+        extra = item["extra"]
+    fs = extra.setdefault("field_source", {})
+    if isinstance(fs, dict):
+        fs["sales_qty"] = "pharmassist_sale_unpark_pur"
+        fs["receipts_qty"] = "pharmassist_sale_unpark_pur"
+    logger.info(
+        "STOCK_PHARMASSIST_SALE_UNPARK_PUR product=%s sale=%s op=%s bal=%s",
+        str(item.get("product_name") or "")[:40],
+        receipts,
+        opening,
+        closing,
+    )
+    return True
+
+
+def _pharmassist_apply_row_slot_repairs(items: List[Dict[str, Any]]) -> int:
+    """Apply printed-digit re-slots on PharmAssist rows. Returns rows changed."""
+    fixed = 0
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        if _pharmassist_repair_sale_parked_in_pur(item):
+            fixed += 1
+    return fixed
+
+
+_PHARMASSIST_ACTIVE_ROW_REREAD_PROMPT = """
+You are re-reading ONE OR MORE product rows on a PharmAssist Stock and Sale Report.
+
+For each named product, read these printed columns left → right:
+Sep-or-priorA | Aug-or-priorB | Op. | Pur | Sale | Bal. | BVal | SVal
+
+Return ONLY JSON:
+{
+  "rows": [
+    {
+      "product_name": string,
+      "prior_a": number,
+      "prior_b": number,
+      "op": number,
+      "pur": number,
+      "sale": number,
+      "bal": number,
+      "bval": number,
+      "sval": number
+    }
+  ]
+}
+
+Rules:
+- Dash/blank = 0. Do not skip a column.
+- Op. is NEVER the prior-month value. Sale is NEVER Op.
+- Pur blank with Sale printed must keep Pur=0 and Sale=the printed sale qty.
+- Example: Sep=1 Aug=17 Op=54 Pur=0 Sale=5 Bal=49 BVal=4900 SVal=500.
+""".strip()
+
+
+def _pharmassist_reread_unbalanced_rows(
+    file_bytes: bytes,
+    items: List[Dict[str, Any]],
+    filename: str = "",
+) -> int:
+    """One Gemini pass to re-read Op/Pur/Sale/Bal/BVal/SVal on identity-fail rows."""
+    targets = [
+        it
+        for it in items
+        if isinstance(it, dict)
+        and str(it.get("product_name") or "").strip()
+        and not _pharmassist_row_balances(it)
+        and (
+            abs(float(it.get("opening_qty") or 0)) > 0.5
+            or abs(float(it.get("receipts_qty") or 0)) > 0.5
+            or abs(float(it.get("sales_qty") or 0)) > 0.5
+            or abs(float(it.get("closing_qty") or 0)) > 0.5
+            or abs(float(it.get("sales_value") or 0)) > 0.5
+        )
+    ]
+    if not targets or not file_bytes:
+        return 0
+    try:
+        from services.sales_extraction_runtime import (
+            sales_generate_content_via_vertex as generate_content_via_vertex,
+        )
+        from services.sales_statement_extractor import (
+            _extract_json_object,
+            _gemini_response_text,
+        )
+    except Exception:
+        return 0
+    names = [str(it.get("product_name") or "").strip() for it in targets[:8]]
+    prompt = (
+        _PHARMASSIST_ACTIVE_ROW_REREAD_PROMPT
+        + "\n\nProducts to re-read:\n"
+        + "\n".join(f"- {n}" for n in names)
+    )
+    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    payload = {
+        "contents": [
+            {
+                "role": "user",
+                "parts": [
+                    {"text": prompt},
+                    {
+                        "inline_data": {
+                            "mime_type": "image/jpeg"
+                            if file_bytes[:3] == b"\xff\xd8\xff"
+                            else "image/png",
+                            "data": base64.b64encode(file_bytes).decode("ascii"),
+                        }
+                    },
+                ],
+            }
+        ],
+        "generationConfig": {"temperature": 0.0, "maxOutputTokens": 4096},
+    }
+    try:
+        response = generate_content_via_vertex(
+            model=model,
+            payload=payload,
+            timeout=90,
+            label="stock_pharmassist_row_reread",
+        )
+        parsed = _extract_json_object(_gemini_response_text(response)) or {}
+    except Exception as exc:
+        logger.info(
+            "STOCK_PHARMASSIST_ROW_REREAD error file=%s err=%s",
+            filename,
+            type(exc).__name__,
+        )
+        return 0
+    rows = parsed.get("rows") if isinstance(parsed.get("rows"), list) else []
+    if not rows and isinstance(parsed, dict) and parsed.get("op") is not None:
+        rows = [parsed]
+    by_name = {
+        re.sub(r"[^a-z0-9]+", "", str(it.get("product_name") or "").lower()): it
+        for it in targets
+    }
+    fixed = 0
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        key = re.sub(r"[^a-z0-9]+", "", str(row.get("product_name") or "").lower())
+        item = by_name.get(key)
+        if item is None:
+            for tkey, tit in by_name.items():
+                if tkey and key and (tkey in key or key in tkey):
+                    item = tit
+                    break
+        if item is None:
+            continue
+        try:
+            op = float(
+                row.get("op") if row.get("op") is not None else item.get("opening_qty") or 0
+            )
+            pur = float(row.get("pur") if row.get("pur") is not None else 0)
+            sale = float(row.get("sale") if row.get("sale") is not None else 0)
+            bal = float(
+                row.get("bal")
+                if row.get("bal") is not None
+                else item.get("closing_qty") or 0
+            )
+            bval = row.get("bval")
+            sval = row.get("sval")
+            prior_a = float(row.get("prior_a") or row.get("sep") or 0)
+            prior_b = float(row.get("prior_b") or row.get("aug") or 0)
+        except (TypeError, ValueError):
+            continue
+        item["opening_qty"] = op
+        item["receipts_qty"] = pur
+        item["sales_qty"] = sale
+        item["closing_qty"] = bal
+        if bval not in (None, ""):
+            try:
+                item["closing_value"] = float(bval)
+            except (TypeError, ValueError):
+                pass
+        if sval not in (None, ""):
+            try:
+                item["sales_value"] = float(sval)
+            except (TypeError, ValueError):
+                pass
+        extra = item.setdefault("extra", {})
+        if not isinstance(extra, dict):
+            item["extra"] = {}
+            extra = item["extra"]
+        if prior_a or prior_b:
+            extra["prior_month_a_qty"] = prior_a
+            extra["prior_month_b_qty"] = prior_b
+            extra["sep_qty"] = prior_a
+            extra["aug_qty"] = prior_b
+        fs = extra.setdefault("field_source", {})
+        if isinstance(fs, dict):
+            for field in (
+                "opening_qty",
+                "receipts_qty",
+                "sales_qty",
+                "closing_qty",
+                "sales_value",
+                "closing_value",
+            ):
+                fs[field] = "pharmassist_active_row_reread"
+        _pharmassist_repair_sale_parked_in_pur(item)
+        fixed += 1
+        logger.info(
+            "STOCK_PHARMASSIST_ROW_REREAD product=%s op=%s pur=%s sale=%s bal=%s",
+            str(item.get("product_name") or "")[:40],
+            item.get("opening_qty"),
+            item.get("receipts_qty"),
+            item.get("sales_qty"),
+            item.get("closing_qty"),
+        )
+    return fixed
+
+
 def _pharmassist_clear_invented_row_money(item: Dict[str, Any]) -> None:
     """Rows print BVal/SVal only — drop invented opening/purchase money."""
     for key in ("opening_value", "receipts_value"):
@@ -4299,6 +4557,18 @@ def _finalize_pharmassist_result(
             before,
             len(items),
         )
+    _pharmassist_apply_row_slot_repairs(items)
+    unbalanced = [
+        it
+        for it in items
+        if isinstance(it, dict) and not _pharmassist_row_balances(it)
+    ]
+    # Prefer row reread over a second footer call when Sale/Op still shifted.
+    if unbalanced and file_bytes:
+        if _pharmassist_reread_unbalanced_rows(
+            file_bytes, unbalanced, filename=filename
+        ):
+            _pharmassist_apply_row_slot_repairs(items)
     result["line_items"] = items
 
     totals = result.setdefault("totals", {})
@@ -4339,8 +4609,9 @@ def _finalize_pharmassist_result(
     except (TypeError, ValueError):
         cv = None
 
-    # Drop Vision totals that look like incomplete BVal/SVal line sums
-    # (integer, far below Opening Val) — never trust those as footer.
+    # Drop Vision totals that look like incomplete BVal/SVal line sums —
+    # never trust those as footer. Whole-rupee Sales/Closing stay when they
+    # scale against Opening Val (Sales 500 / Closing 4900 on Opening 5400).
     if cv is not None and not _pharmassist_money_looks_like_footer(cv, open_v):
         logger.info(
             "STOCK_PHARMASSIST_FOOTER_REJECT field=closing_value value=%s opening=%s",
@@ -4680,25 +4951,27 @@ def _pharmassist_money_looks_like_footer(
         val = float(value)
     except (TypeError, ValueError):
         return False
-    if val < 1000:
+    if val < 1:
         return False
-    has_paise = abs(val - round(val)) >= 0.005
     try:
         open_v = float(opening_value) if opening_value is not None else None
     except (TypeError, ValueError):
         open_v = None
-    # Printed PharmAssist footer amounts almost always include paise (.xx).
-    # Integer totals are usually incomplete BVal/SVal line sums.
-    if not has_paise:
-        return False
-    if open_v is not None and open_v >= 1000:
-        # Closing should sit near Opening Val scale; line BVal sums undershoot.
-        if not loose_sales and val + 0.51 < open_v * 0.55:
+    # Small statements print whole-rupee footers (Sales 500.00 / Closing 4900.00).
+    # Keep amounts that sit on a sane scale vs Opening Val; reject only obvious
+    # undersized line-BVal fragments when Closing is far below Opening.
+    if open_v is not None and open_v >= 100:
+        if not loose_sales:
+            if val + 0.51 < open_v * 0.10:
+                return False
+            if val > open_v * 1.55 + 0.51:
+                return False
+            return True
+        # Period Sales is usually well below Opening Val (allow tiny 500 on 5400).
+        if val + 0.51 > open_v * 0.95:
             return False
-        # Period Sales is usually well below Opening Val.
-        if loose_sales and val + 0.51 > open_v * 0.85:
-            return False
-    return True
+        return True
+    return val >= 100
 
 
 _PHARMASSIST_FOOTER_ONLY_PROMPT = """
@@ -10561,7 +10834,9 @@ def try_stock_direct_vision(
         )
         try:
             from services.sales_statement_extractor import (
+                _extract_medica_opstk_ocr_photo,
                 _extract_medica_stock_statement_vision,
+                _medica_result_looks_usable,
             )
 
             medica = _extract_medica_stock_statement_vision(file_bytes, filename, ext)
@@ -10576,9 +10851,55 @@ def try_stock_direct_vision(
                 elapsed_ms=int((time.time() - started) * 1000),
                 error_type=type(exc).__name__,
             )
-            return None
+            medica = None
         elapsed_ms = int((time.time() - started) * 1000)
         if not medica or not medica.get("line_items"):
+            try:
+                medica = _extract_medica_opstk_ocr_photo(
+                    file_bytes, filename, ext
+                )
+            except Exception as ocr_exc:
+                _log(
+                    "STOCK_DIRECT_VISION_FALLBACK",
+                    filename=filename,
+                    detected_layout=layout,
+                    schema=schema,
+                    reason="medica_ocr_error",
+                    gemini_called="true",
+                    elapsed_ms=int((time.time() - started) * 1000),
+                    error_type=type(ocr_exc).__name__,
+                )
+                medica = None
+            if medica and medica.get("line_items") and _medica_result_looks_usable(
+                medica
+            ):
+                elapsed_ms = int((time.time() - started) * 1000)
+                lock_stock_vision_result(
+                    medica,
+                    early_vision_reason="stock_direct_vision_medica_ocr",
+                    stock_direct_vision_route="medica_opstk",
+                    stock_direct_vision_candidate=1,
+                    gemini_input={
+                        "original_sha256": hashlib.sha256(file_bytes).hexdigest(),
+                        "gemini_input_sha256": hashlib.sha256(file_bytes).hexdigest(),
+                        "normalized": False,
+                        "normalization_reason": "medica_opstk_ocr",
+                        "byte_length": len(file_bytes),
+                    },
+                )
+                _log(
+                    "STOCK_DIRECT_VISION_END",
+                    filename=filename,
+                    route="medica_opstk",
+                    reason=reason,
+                    gemini_model=model,
+                    candidate=1,
+                    elapsed_ms=elapsed_ms,
+                    status="ok",
+                    row_count=len(medica.get("line_items") or []),
+                    numeric_source="ocr_geometry",
+                )
+                return medica
             _log(
                 "STOCK_DIRECT_VISION_FALLBACK",
                 filename=filename,

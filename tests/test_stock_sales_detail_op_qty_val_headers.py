@@ -188,6 +188,45 @@ class StockSalesDetailOpQtyValHeaderTests(unittest.TestCase):
         self.assertEqual(validation.get("identity_fail_count"), 0)
 
     def test_closing_repair_matches_same_key_by_order(self):
+        # Legacy blank-closing fill: match duplicate product keys by encounter
+        # order so one repair row cannot smash every variant.
+        base = {
+            "line_items": [
+                {
+                    "product_name": "CYSTONE",
+                    "opening_qty": 1,
+                    "closing_qty": None,
+                    "closing_value": None,
+                },
+                {
+                    "product_name": "CYSTONE",
+                    "opening_qty": 2,
+                    "closing_qty": None,
+                    "closing_value": None,
+                },
+            ]
+        }
+        repair = {
+            "line_items": [
+                {
+                    "product_name": "CYSTONE",
+                    "closing_qty": 10,
+                    "closing_value": 100,
+                },
+                {
+                    "product_name": "CYSTONE",
+                    "closing_qty": 20,
+                    "closing_value": 200,
+                },
+            ]
+        }
+        patched = _merge_detail_closing_repair(base, repair)
+        self.assertEqual(patched, 2)
+        self.assertEqual(base["line_items"][0]["closing_value"], 100)
+        self.assertEqual(base["line_items"][1]["closing_value"], 200)
+
+    def test_closing_repair_rejects_worse_identity_gap(self):
+        """Identity guard must not overwrite a balanced row with worse Cl.*."""
         base = {
             "line_items": [
                 {
@@ -219,9 +258,9 @@ class StockSalesDetailOpQtyValHeaderTests(unittest.TestCase):
             ]
         }
         patched = _merge_detail_closing_repair(base, repair)
-        self.assertEqual(patched, 2)
-        self.assertEqual(base["line_items"][0]["closing_value"], 100)
-        self.assertEqual(base["line_items"][1]["closing_value"], 200)
+        self.assertEqual(patched, 0)
+        self.assertEqual(base["line_items"][0]["closing_value"], 1)
+        self.assertEqual(base["line_items"][1]["closing_value"], 2)
 
     def test_scan_per_page_flag_defaults_on(self):
         prev = os.environ.pop("STOCK_SALES_DETAIL_SCAN_PER_PAGE", None)
