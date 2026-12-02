@@ -13,6 +13,7 @@ from unittest.mock import patch
 from services.sales_statement_extractor import empty_result, extract_sales_statement
 from services.stock_image_vision import (
     STOCK_IMAGE_VISION_PROMPT,
+    _reject_footer_closing_matching_line_stkval,
     apply_direct_stock_image_gemini,
     assess_stock_structured_quality,
     normalize_stock_gemini_extraction,
@@ -143,7 +144,12 @@ class StockImageGeminiTests(unittest.TestCase):
         self.assertEqual(selected["totals"]["extra"]["image_quality"]["quality"], "poor")
         self.assertEqual(selected["line_items"], [])
         self.assertTrue(selected["totals"]["extra"].get("extraction_failed"))
-        self.assertNotIn("OPENING", seen["payload"]["contents"][0]["parts"][0]["text"])
+        # Prompt is the fixed vision template — not an OCR text dump.
+        self.assertEqual(
+            seen["payload"]["contents"][0]["parts"][0]["text"],
+            STOCK_IMAGE_VISION_PROMPT,
+        )
+        self.assertNotIn("INVENTED ROW", seen["payload"]["contents"][0]["parts"][0]["text"])
 
     def test_gemini_receives_original_bytes_not_ocr_text(self):
         original = b"\xff\xd8actual-jpeg"
@@ -261,6 +267,7 @@ class StockImageGeminiTests(unittest.TestCase):
 
 
 class ZlOriginalImageRegressionTests(unittest.TestCase):
+    @unittest.skipUnless(ZL_IMAGE.exists(), "ZL fixture image not present")
     def test_zl_image_gemini_gets_exact_uploaded_bytes(self):
         original = ZL_IMAGE.read_bytes()
         parsed = {
@@ -339,6 +346,7 @@ class ZlOriginalImageRegressionTests(unittest.TestCase):
             selected["totals"]["extra"]["detected_columns"][0]["header"], "OPSTK"
         )
 
+    @unittest.skipUnless(ZL_IMAGE.exists(), "ZL fixture image not present")
     def test_extract_sales_statement_hook_uses_original_image(self):
         original = ZL_IMAGE.read_bytes()
         parsed = {
@@ -406,6 +414,64 @@ class StockImageFailClosedTests(unittest.TestCase):
         self.assertEqual(
             out["totals"]["extra"].get("extraction_failed_reason"),
             "gemini_invalid_json",
+        )
+
+    def test_normalize_peels_sales_value_double_colon_footer_text(self):
+        """Opstk/CurStk/StkVal photos: Sales Value:: in footer_text → totals."""
+        raw = {
+            "image_quality": {"quality": "good", "readable": True},
+            "detected_columns": [
+                {"header": "Opstk", "semantic": "opening_qty"},
+                {"header": "Sale", "semantic": "sales_qty"},
+                {"header": "CurStk", "semantic": "closing_qty"},
+                {"header": "StkVal", "semantic": "closing_value"},
+            ],
+            "line_items": [
+                {
+                    "product_name": "BRESOL SYP 200ML",
+                    "packing": "200ML",
+                    "opening_qty": 21,
+                    "sales_qty": 6,
+                    "sales_value": None,
+                    "closing_qty": 15,
+                    "closing_value": 2457.0,
+                }
+            ],
+            "totals": {
+                "sales_value": None,
+                "closing_value": None,
+                "extra": {
+                    "opening_value": "390961.60",
+                    "purchase_value": "0.00",
+                    "footer_text": (
+                        "Opg.Stk Val: 390961.60 Purc.Value: : 0.00 "
+                        "Sales Value:: 297121.61\n"
+                        "Cl.Stk Val: 33802.20"
+                    ),
+                },
+            },
+        }
+        out = normalize_stock_gemini_extraction(raw, "304.jpg", ".jpg")
+        self.assertEqual(out["totals"]["sales_value"], 297121.61)
+        self.assertEqual(out["totals"]["closing_value"], 33802.20)
+        # No SalVal column → line sales_value stays empty/zero, not the footer.
+        self.assertIn(out["line_items"][0]["sales_value"], (None, 0.0))
+        self.assertNotEqual(out["line_items"][0]["sales_value"], 297121.61)
+
+    def test_reject_footer_closing_matching_line_stkval(self):
+        result = empty_result("304.jpg", "jpg")
+        result["line_items"] = [
+            _item("A", closing_value=2457.0, sales_value=None),
+            _item("B", closing_value=23139.92, sales_value=None),
+        ]
+        result["totals"]["sales_value"] = 297121.61
+        result["totals"]["closing_value"] = 23139.92
+        out = _reject_footer_closing_matching_line_stkval(result)
+        self.assertIsNone(out["totals"]["closing_value"])
+        self.assertEqual(out["totals"]["sales_value"], 297121.61)
+        self.assertEqual(
+            out["totals"]["extra"].get("closing_value_rejected"),
+            "matched_line_stkval",
         )
 
 
