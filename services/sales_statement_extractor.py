@@ -48428,8 +48428,11 @@ def _saleable_pair_item(raw: str, fields: Sequence[str]) -> Optional[Dict[str, A
                 cells[list(fields).index(field)],
             )
     # Vision/native consumers read purchase_value; keep it aligned with Rec Amt.
+    # Also mirror receipts_value into extra (same as opening_value) so pair-layout
+    # consumers can read either key without losing the printed Rec Amt.
     if "receipts_value" in values and values.get("receipts_value") is not None:
         extra["purchase_value"] = values["receipts_value"]
+        extra["receipts_value"] = values["receipts_value"]
         fs["purchase_value"] = fs.get("receipts_value", "printed")
         item["receipts_value"] = values["receipts_value"]
     if "opening_value" in values and values.get("opening_value") is not None:

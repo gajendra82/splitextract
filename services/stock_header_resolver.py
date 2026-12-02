@@ -998,10 +998,11 @@ def _alias_hits(norm: str) -> List[Tuple[str, str, float]]:
 def _has_value_marker(norm: str) -> bool:
     tokens = _tokens(norm)
     compact = re.sub(r"\s+", "", norm)
-    # Saleable Stock Report sub-header Amt(Q+F): normalize keeps parens so the
-    # token is "amt(q" / compact "amt(qf)", not bare "amt". Still a value column.
-    if re.fullmatch(r"amt\(\s*q\s*\+?\s*f\s*\)", norm) or re.fullmatch(
-        r"amt\(?q\+?f\)?", compact
+    # Saleable Stock Report sub-header Amt(Q+F): normalize may keep parens and
+    # spell "+" as "plus" → "amt(q plus f)" / compact "amt(qplusf)". Still value.
+    if (
+        re.fullmatch(r"amt\(\s*q\s*(?:\+|plus)?\s*f\s*\)", norm)
+        or re.fullmatch(r"amt\(?q(?:\+|plus)?f\)?", compact)
     ):
         return True
     for marker in _VALUE_MARKERS:
@@ -1822,11 +1823,19 @@ def _promote_adjacent_same_group_qty_to_value(
         if re.search(r"(?i)\b(?:qty|quantity|qnty)\b", norm_right):
             continue
         # SL|/Iss is one sales qty band — never promote /Iss to sales_value.
+        # Identical bare Issue|Issue (Saleable Opn|Rec|Issue|Bal) must still
+        # promote the second Issue to sales_value via bare_same_band below.
         if group == "sales" and (
             re.fullmatch(r"(?i)/?\s*iss(?:ue|ued|ues)?s?", raw_right.strip())
             or norm_right in {"iss", "issue", "issued", "issues"}
         ):
-            continue
+            left_norm = normalize_header(raw_left)
+            identical_issue_pair = (
+                left_norm == norm_right
+                and left_norm in {"issue", "issued", "issues"}
+            )
+            if not identical_issue_pair:
+                continue
         # Bare repeated Sales/Purchase (Group Wise) stay qty. Only pair
         # headers (Receipt/Pur, Opening Bal, Closing Bala, Issue/Sales).
         # Exception: identical bare OPENING|OPENING or PURCHASE|PURCHASE (MR
@@ -2813,20 +2822,15 @@ def _looks_like_group_wise_sales_headers(prelim: Sequence[Dict[str, Any]]) -> bo
         or n.startswith("cl.stock")
         for n in norms
     )
-    sales_like = sum(
-        1
-        for n in norms
-        if n == "sales"
-        or n.startswith("sales ")
-        or n.startswith("sale ")
-        or n in {"sale", "sales qty", "sales free", "sales ret", "sales ret free"}
-    )
+    # Repeated bare Sales (Group Wise). Do not count SALE QTY|VALUE|FREE
+    # labeled bands — those are MR Report / saleable qty|value|free grids.
+    bare_sales = sum(1 for n in norms if n in {"sale", "sales"})
     purchase_like = sum(
         1
         for n in norms
         if "purchase" in n or n in {"free", "pur", "purc"}
     )
-    if not (has_op and has_cl and sales_like >= 3):
+    if not (has_op and has_cl and bare_sales >= 3):
         return False
     return bool(has_strength or purchase_like >= 2)
 
@@ -2962,6 +2966,30 @@ def _already_has_purchase_sales_qty_value_pairs(
     }.issubset(canons)
 
 
+def _qty_value_then_free_already_ordered(
+    prelim: Sequence[Dict[str, Any]],
+) -> bool:
+    """True when Free sits after Qty|Value (MR Report), not between them (OpValue).
+
+    Purchase Qty|Purchase Value|Pur Free and Sale Qty|Sale Value|Sale Free are
+    already correct. Purchase|Free|Value still needs Group Wise OpValue remap.
+    """
+    canons = [
+        str(c.get("canonical") or "")
+        for c in prelim
+        if isinstance(c, dict)
+    ]
+
+    def _ordered(qty: str, value: str, free: str) -> bool:
+        if qty not in canons or value not in canons or free not in canons:
+            return False
+        return canons.index(qty) < canons.index(value) < canons.index(free)
+
+    return _ordered("purchase_qty", "purchase_value", "free_in_qty") or _ordered(
+        "sales_qty", "sales_value", "free_out_qty"
+    )
+
+
 def _looks_like_group_wise_opvalue_headers(prelim: Sequence[Dict[str, Any]]) -> bool:
     """True for Op.Stock|OpValue|…|Cl.Stock|ClValue Group Wise money grids."""
     canons = [str(c.get("canonical") or "") for c in prelim if isinstance(c, dict)]
@@ -2976,17 +3004,16 @@ def _looks_like_group_wise_opvalue_headers(prelim: Sequence[Dict[str, Any]]) -> 
     )
     # Already-paired Qty|value movement columns must not be rewritten as
     # Purchase|Free|Value (Stock Statement Opening/Purchase/Sales grids).
-    # OpValue / Free-mid Group Wise sheets still need the sequence even when
-    # purchase_qty+value and sales_qty+value are already present.
-    if (
-        _already_has_purchase_sales_qty_value_pairs(prelim)
-        and not has_opvalue_text
-        and not has_free_mid
-    ):
-        logger.info(
-            "STOCK_HEADER_GROUP_WISE_OPVALUE_SKIP already_paired_qty_value"
-        )
-        return False
+    # OpValue Free-mid sheets (Purchase|Free|Value) still need the sequence
+    # when free sits BETWEEN qty and value. MR Report style
+    # Purchase Qty|Purchase Value|Pur Free already has value-then-free order
+    # and must keep printed aliases (prerana skip + Sahil Free-mid exception).
+    if _already_has_purchase_sales_qty_value_pairs(prelim) and not has_opvalue_text:
+        if (not has_free_mid) or _qty_value_then_free_already_ordered(prelim):
+            logger.info(
+                "STOCK_HEADER_GROUP_WISE_OPVALUE_SKIP already_paired_qty_value"
+            )
+            return False
     has_cl_stock_text = any(
         n in {"cl stock", "cl.stock", "clstock", "closing stock"}
         or ("cl stock" in n and "val" not in n)

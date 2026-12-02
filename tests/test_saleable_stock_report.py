@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import os
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from services.sales_statement_extractor import (
     _is_saleable_stock_report_text,
@@ -696,6 +698,105 @@ class TestSaleableOpnRecIssueBalAmtPairsHaryanaLayout(unittest.TestCase):
         )
         self.assertEqual(
             [c["canonical"] for c in amt],
+            [
+                "product_name",
+                "pack",
+                "opening_qty",
+                "opening_value",
+                "purchase_qty",
+                "purchase_value",
+                "sales_qty",
+                "sales_value",
+                "closing_qty",
+                "closing_value",
+            ],
+        )
+
+    def test_bare_issue_issue_promotes_sales_value_not_ignore(self):
+        """Saleable Issue|Issue must become sales_qty|sales_value.
+
+        Regression: prerana SL|/Iss guard also blocked identical Issue|Issue
+        pairs, leaving the second column as DUPLICATE_CANONICAL ignore.
+        """
+        from services.stock_header_resolver import resolve_columns
+
+        with patch.dict(
+            os.environ,
+            {
+                "STOCK_HEADER_ADJACENT_QTY_VALUE_PAIR": "true",
+                "STOCK_HEADER_GROUP_WISE_SEQUENCE": "true",
+            },
+            clear=False,
+        ):
+            cols = resolve_columns(
+                [
+                    {
+                        "text": t,
+                        "col_index": i,
+                        "x_center": (i + 0.5) / 10,
+                    }
+                    for i, t in enumerate(
+                        [
+                            "Particular",
+                            "Packing",
+                            "Opn",
+                            "Opn",
+                            "Rec",
+                            "Rec",
+                            "Issue",
+                            "Issue",
+                            "Bal",
+                            "Bal",
+                        ]
+                    )
+                ]
+            )["columns"]
+        self.assertEqual(
+            [c["canonical"] for c in cols],
+            [
+                "product_name",
+                "pack",
+                "opening_qty",
+                "opening_value",
+                "purchase_qty",
+                "purchase_value",
+                "sales_qty",
+                "sales_value",
+                "closing_qty",
+                "closing_value",
+            ],
+        )
+        self.assertEqual(cols[7]["reason"], "adjacent_qty_value_pair")
+
+    def test_amt_q_plus_f_inherits_as_value_after_normalize_plus(self):
+        """Amt(Q+F) must stay a value column after normalize turns + into plus."""
+        from services.stock_header_resolver import resolve_columns
+
+        cols = resolve_columns(
+            [
+                {
+                    "text": t,
+                    "col_index": i,
+                    "x_center": (i + 0.5) / 10,
+                }
+                for i, t in enumerate(
+                    [
+                        "Particular",
+                        "Packing",
+                        "Opn",
+                        "Amt(Q+F)",
+                        "Rec",
+                        "Amt(Q+F)",
+                        "Issue",
+                        "Amt(Q+F)",
+                        "Bal",
+                        "Amt(Q+F)",
+                    ]
+                )
+            ]
+        )["columns"]
+        self.assertEqual(
+            [c["canonical"] for c in cols],
             [
                 "product_name",
                 "pack",
