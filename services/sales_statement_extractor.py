@@ -32191,6 +32191,176 @@ def _flag_ssa_qty_value_footer_line_mismatch(result: Dict[str, Any]) -> None:
             extra["footer_line_reconcile"] = "ok"
 
 
+_VT_PACKING_CELL_RE = re.compile(
+    r"^(?:"
+    r"PCS|Pcs|pcs"
+    r"|TABS?|TAB\.?"
+    r"|\*?\d{1,4}\s*(?:ML|GM|G|MG|KG|LTR|L)\b.*"
+    r"|\*?\d{1,4}\s*(?:TABS?|TAB)\b.*"
+    r"|(?:X|x)\s*\d{1,4}\s*(?:TAB|ML|GM|G|MG|TABS?)\b.*"
+    r"|\d{1,4}\s*(?:PCS|Pcs)\b.*"
+    r"|(?:ML|GM|MG|KG|LTR)\b"
+    r"|BOTTLE|BOTT|BOX|VIAL|TUBE|STRIP"
+    r"|\*"
+    r")$",
+    re.I,
+)
+
+
+def _vt_cell_is_packing(cell: Any) -> bool:
+    if cell is None or cell == "":
+        return False
+    s = str(cell).strip()
+    if not s:
+        return False
+    if re.fullmatch(r"-?\d[\d,]*\.?\d*", s):
+        return False
+    return bool(_VT_PACKING_CELL_RE.match(s))
+
+
+def _repair_vt_packing_shift(result: Dict[str, Any]) -> bool:
+    """Strip packing cells from vision_raw_cells and re-assign field values.
+
+    Tries multiple shift offsets (0, 1, 2) per row and picks the one whose
+    qty reconciliation (opening + receipt - issue == closing) is best.
+    Returns True when at least one row was repaired.
+    """
+    items = result.get("line_items")
+    if not isinstance(items, list) or not items:
+        return False
+    col_map = (
+        ((result.get("totals") or {}).get("extra") or {}).get("column_map") or []
+    )
+    if not col_map:
+        return False
+    n_data_cols = len([c for c in col_map if isinstance(c, dict) and c.get("col_index", -1) > 0])
+    if n_data_cols < 8:
+        return False
+    data_fields = []
+    for c in col_map:
+        if not isinstance(c, dict):
+            continue
+        idx = c.get("col_index", -1)
+        if idx <= 0:
+            continue
+        canon = c.get("canonical") or ""
+        data_fields.append((idx, canon))
+    data_fields.sort(key=lambda x: x[0])
+
+    _num_re = re.compile(r"-?\d[\d,]*\.?\d*")
+
+    def _build_assign(stripped_cells, shift):
+        assign: Dict[str, Any] = {}
+        for fi, (_, canon) in enumerate(data_fields):
+            cell_idx = fi + 1 - shift
+            if canon in ("ignore",):
+                continue
+            if cell_idx < 1 or cell_idx >= len(stripped_cells):
+                assign[canon] = None
+            else:
+                cell = stripped_cells[cell_idx]
+                if cell is None or cell == "":
+                    assign[canon] = None
+                elif _num_re.fullmatch(str(cell).strip()):
+                    assign[canon] = _to_float(cell)
+                else:
+                    assign[canon] = None
+        return assign
+
+    def _recon_score(assign):
+        """Return (recon_error, -non_null_qty_count) for sorting — lower is better."""
+        op = _to_float(assign.get("opening_qty"))
+        rec = _to_float(assign.get("purchase_qty") or assign.get("receipts_qty"))
+        sal = _to_float(assign.get("sales_qty"))
+        cls = _to_float(assign.get("closing_qty"))
+        err = abs((op + rec - sal) - cls)
+        filled = sum(1 for k in ("opening_qty", "purchase_qty", "receipts_qty",
+                                  "sales_qty", "closing_qty")
+                     if assign.get(k) is not None)
+        return (err, -filled)
+
+    repaired_any = False
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        extra = item.get("extra") if isinstance(item.get("extra"), dict) else None
+        if not extra:
+            continue
+        raw = extra.get("vision_raw_cells")
+        if not isinstance(raw, list) or len(raw) < 3:
+            continue
+        pack_count = 0
+        for ci in range(1, min(5, len(raw))):
+            if _vt_cell_is_packing(raw[ci]):
+                pack_count += 1
+            else:
+                break
+        if pack_count == 0:
+            continue
+        stripped = [raw[0]] + raw[1 + pack_count:]
+        n_stripped_data = len(stripped) - 1
+        if n_stripped_data < 1:
+            continue
+        old_op = _to_float(item.get("opening_qty"))
+        old_rec = _to_float(item.get("receipts_qty"))
+        old_sal = _to_float(item.get("sales_qty"))
+        old_cls = _to_float(item.get("closing_qty"))
+        old_err = abs((old_op + old_rec - old_sal) - old_cls)
+        old_filled = sum(1 for v in (item.get("opening_qty"), item.get("receipts_qty"),
+                                      item.get("sales_qty"), item.get("closing_qty"))
+                         if v is not None)
+        old_score = (old_err, -old_filled)
+        compacted = [stripped[0]] + [c for c in stripped[1:] if c is not None and c != ""]
+        best_assign = None
+        best_score = None
+        best_shift = -1
+        for shift in (0, 1, 2):
+            candidate = _build_assign(stripped, shift)
+            score = _recon_score(candidate)
+            if best_score is None or score < best_score:
+                best_score = score
+                best_assign = candidate
+                best_shift = shift
+        if len(compacted) != len(stripped):
+            for shift in (0, 1, 2):
+                candidate = _build_assign(compacted, shift)
+                score = _recon_score(candidate)
+                if score[0] <= 2.0 and (best_score is None or score < best_score):
+                    best_score = score
+                    best_assign = candidate
+                    best_shift = shift
+        if best_assign is None or best_score > old_score:
+            continue
+        for canon, val in best_assign.items():
+            if canon == "product_name":
+                continue
+            if canon == "opening_qty":
+                item["opening_qty"] = val
+            elif canon in ("purchase_qty", "receipts_qty"):
+                item["receipts_qty"] = val
+            elif canon == "opening_value":
+                item.setdefault("extra", {})["opening_value"] = val
+                item["opening_value"] = val
+            elif canon == "purchase_value":
+                item.setdefault("extra", {})["purchase_value"] = val
+                item["receipts_value"] = val
+            elif canon in ("sales_qty", "sales_value", "closing_qty", "closing_value"):
+                item[canon] = val
+        item.setdefault("extra", {})["vt_packing_strip_count"] = pack_count
+        repaired_any = True
+        op = _to_float(best_assign.get("opening_qty"))
+        rec = _to_float(best_assign.get("purchase_qty") or best_assign.get("receipts_qty"))
+        sal = _to_float(best_assign.get("sales_qty"))
+        cls = _to_float(best_assign.get("closing_qty"))
+        logger.info(
+            "VT_PACKING_STRIP product=%s stripped=%s shift=%s op=%s rec=%s iss=%s cls=%s",
+            item.get("product_name"),
+            pack_count, best_shift,
+            op, rec, sal, cls,
+        )
+    return repaired_any
+
+
 def _repair_ssa_analysis_result_from_physical_cells(
     result: Dict[str, Any], ocr_text: str = ""
 ) -> None:
@@ -43760,6 +43930,12 @@ def _saleable_leading_pack_cell(cell: str) -> bool:
         r"|T\b"
         r"|JAR\b.*"
         r"|(?:PH\s*)?\d{1,4}\s*['\"]?\s*S\b.*"
+        r"|BOTT(?:LE)?\b.*"
+        r"|BOX\b.*"
+        r"|PC\b.*"
+        r"|PECS?\b.*"
+        r"|PCE\b.*"
+        r"|\d{1,4}\s*PEC\b.*"
         r")",
         tok,
         re.I,
@@ -44509,6 +44685,333 @@ def _try_saleable_stock_report_image(
             len(items),
             str(nonzero).lower(),
         )
+        return parsed
+    return None
+
+
+def _is_stock_statement_orcv_text(text: str) -> bool:
+    """Stock Statement with OPENING / RECEIPT / SALES / CLOSING columns.
+
+    Distinct from Saleable Stock Report (Opn/Rec/Issue/Bal) and from
+    Stock & Sales Analysis. Matches headers such as:
+      PRODUCT NAME  PACKING  OPENING  RECEIPT  GOODS RT.  TOTAL  SALES …  CLOSING  RATE  CL. VALUE
+    """
+    if not text:
+        return False
+    if re.search(r"Saleable\s+Stock\s+Report", text, re.I):
+        return False
+    if re.search(r"STOCK\s*&\s*SALES\s*ANALYSIS", text, re.I):
+        return False
+    if not re.search(r"STOCK\s+STATEMENT", text, re.I):
+        return False
+    has_cols = (
+        re.search(r"\bOPENING\b", text, re.I)
+        and re.search(r"\bRECEIPT\b", text, re.I)
+        and re.search(r"\bSALES\b", text, re.I)
+        and re.search(r"\bCLOSING\b", text, re.I)
+    )
+    return bool(has_cols)
+
+
+def _stock_statement_orcv_header_indices(text: str) -> Optional[Dict[str, int]]:
+    """Column indices for OPENING/RECEIPT/…/SALES/…/CLOSING/RATE/CL.VALUE header.
+
+    Returns a map from field name to 0-based index among the trailing metric
+    cells that _trailing_metrics extracts from each data row.
+    The header columns after PACKING are (11 metric columns):
+      OPENING(0) RECEIPT(1) GOODS_RT(2) TOTAL(3) SALES(4) PUR_RET(5)
+      TRANSFER(6) ADJUSTED(7) CLOSING(8) RATE(9) CL_VALUE(10)
+    """
+    for line in text.splitlines():
+        upper = line.upper()
+        if "OPENING" not in upper or "CLOSING" not in upper:
+            continue
+        if "SALES" not in upper:
+            continue
+        metric_cols: List[str] = []
+        tokens = upper.split()
+        skip_next = False
+        for i, tok in enumerate(tokens):
+            if skip_next:
+                skip_next = False
+                continue
+            if tok in ("PRODUCT", "NAME", "PACKING"):
+                continue
+            rest = " ".join(tokens[i:])
+            if tok == "GOODS" or rest.startswith("GOODS RT"):
+                metric_cols.append("GOODS_RT")
+                if i + 1 < len(tokens) and tokens[i + 1] in ("RT.", "RT"):
+                    skip_next = True
+                continue
+            if tok in ("PUR.", "PUR") and i + 1 < len(tokens) and tokens[i + 1] in ("RET", "RET."):
+                metric_cols.append("PUR_RET")
+                skip_next = True
+                continue
+            if tok in ("CL.", "CL") and i + 1 < len(tokens) and tokens[i + 1] in ("VALUE", "VALUE."):
+                metric_cols.append("CL_VALUE")
+                skip_next = True
+                continue
+            if tok in ("RT.", "RET", "RET.", "VALUE", "VALUE."):
+                continue
+            metric_cols.append(tok)
+        mapping: Dict[str, int] = {}
+        for idx, col in enumerate(metric_cols):
+            if col == "OPENING":
+                mapping["opening_qty"] = idx
+            elif col == "RECEIPT":
+                mapping["receipts_qty"] = idx
+            elif col == "SALES":
+                mapping["sales_qty"] = idx
+            elif col == "CLOSING":
+                mapping["closing_qty"] = idx
+            elif col == "RATE":
+                mapping["rate"] = idx
+            elif col == "CL_VALUE":
+                mapping["closing_value"] = idx
+        if "opening_qty" in mapping and "sales_qty" in mapping and "closing_qty" in mapping:
+            return mapping
+    return None
+
+
+_STOCK_STMT_SKIP_RE = re.compile(
+    r"^\*{3,}|^Page\s+No|^STOCK\s+STATEMENT|^PRODUCT\s+NAME|"
+    r"^PACKING|^OPENING|^\d+\.\d{2}\s*$|^={3,}|^-{3,}|"
+    r"^TOTAL\s+QTY|^Firm\s+Total|^Grand\s+Total|^COMPANY|^$",
+    re.I,
+)
+
+
+def _parse_stock_statement_orcv_text(
+    text: str, filename: str, source_format: str = "pdf"
+) -> Optional[Dict[str, Any]]:
+    """Parse a Stock Statement with OPENING/RECEIPT/SALES/CLOSING columns from OCR text."""
+    if not _is_stock_statement_orcv_text(text):
+        return None
+    hdr = _stock_statement_orcv_header_indices(text)
+    if not hdr:
+        return None
+    max_idx = max(v for v in hdr.values() if v is not None)
+    metric_count = max_idx + 1
+
+    result = empty_result(filename, source_format)
+    result["report_title"] = "Stock Statement"
+    items: List[Dict[str, Any]] = []
+    totals_qty: Dict[str, float] = {}
+
+    for raw_line in text.splitlines():
+        raw = raw_line.strip()
+        if not raw:
+            continue
+        if _STOCK_STMT_SKIP_RE.search(raw):
+            if re.search(r"^TOTAL\s+QTY\b", raw, re.I):
+                cleaned = raw.replace("=", "-").replace(",", "")
+                cleaned = re.sub(r"(?<=\s)[<>:;!|](?=\s)", "-", cleaned)
+                split = _trailing_metrics(cleaned, min(metric_count, 9))
+                if split:
+                    _, nums = split
+                    for field, idx in hdr.items():
+                        if field in {"rate", "closing_value"} or idx is None:
+                            continue
+                        if idx < len(nums):
+                            totals_qty[field] = _to_float(nums[idx])
+            continue
+        if re.search(r"\*{3,}", raw):
+            continue
+
+        m_period = re.search(
+            r"\[\s*(\d{1,2}[./-]\d{1,2}[./-]\d{2,4})\s+TO\s+"
+            r"(\d{1,2}[./-]\d{1,2}[./-]\d{2,4})\s*\]",
+            raw,
+            re.I,
+        )
+        if m_period:
+            result["period_from"] = _normalize_date(m_period.group(1))
+            result["period_to"] = _normalize_date(m_period.group(2))
+            continue
+        if not result.get("stockist_name") and re.search(
+            r"AGENC|TRADING|STORES|PHARMA|DISTRIBUT|MEDICO|ENTERPRISE", raw, re.I
+        ):
+            result["stockist_name"] = _clean_name(raw)
+            continue
+        if not result.get("stockist_address") and re.search(
+            r"ROAD|COMPLEX|NAGAR|PLOT|HOUSE|BAZARIA|GANJ|MARKET", raw, re.I
+        ):
+            result["stockist_address"] = _clean_name(raw)
+            continue
+
+        cleaned = raw.replace("=", "-").replace(",", "")
+        cleaned = re.sub(r"(?<=\s)[<>:;!|](?=\s)", "-", cleaned)
+        cleaned = re.sub(r"(?<=\s)\.(?=\s)", "-", cleaned)
+        cleaned = re.sub(r"(?<=\s)[Ss]{1,2}(?=\s)", "-", cleaned)
+        split = _trailing_metrics(cleaned, metric_count)
+        if not split:
+            split = _trailing_metrics(cleaned, metric_count - 1)
+        if not split:
+            split = _trailing_metrics(cleaned, metric_count - 2)
+        if not split:
+            continue
+        left_tokens, nums = split
+        name_blob = " ".join(left_tokens).strip()
+        if len(re.sub(r"[^A-Za-z]", "", name_blob)) < 3:
+            continue
+        if re.search(r"^\*{3,}", name_blob):
+            continue
+
+        name, pack = name_blob, None
+        pack_match = re.match(
+            r"^(.+?)\s+((?:\d+\s*X?\s*)?"
+            r"(?:\d+\s*(?:ML|GM|GRM|TAB|TABS|CAP|CAPS|SYP|KIT|JAR|PCS|NOS)"
+            r"(?:\s+\w+)?))$",
+            name_blob,
+            re.I,
+        )
+        if pack_match:
+            name = pack_match.group(1).strip()
+            pack = pack_match.group(2).strip()
+        else:
+            parts = name_blob.rsplit(None, 1)
+            if len(parts) == 2 and re.fullmatch(
+                r"(?:\d+\s*X?\s*)?\d*\s*(?:ML|GM|GRM|TAB|TABS|CAP|CAPS|SYP|KIT|"
+                r"JAR|PCS|NOS|60CAP|1X\d+\s*TAB|1X\d+|100TAB)",
+                parts[1],
+                re.I,
+            ):
+                name, pack = parts
+
+        item = empty_line_item()
+        item["product_name"] = _clean_name(name)
+        item["packing"] = _clean_name(pack) if pack else None
+
+        for field, idx in hdr.items():
+            if idx is None or idx >= len(nums):
+                continue
+            val = _to_float(nums[idx])
+            if field == "rate":
+                item.setdefault("extra", {})["rate"] = val
+            elif field == "closing_value":
+                item["closing_value"] = val
+            else:
+                item[field] = val
+
+        if item["product_name"]:
+            items.append(item)
+
+    if len(items) < 3:
+        return None
+    nonzero = any(
+        abs(float(it.get("opening_qty") or 0))
+        + abs(float(it.get("receipts_qty") or 0))
+        + abs(float(it.get("sales_qty") or 0))
+        + abs(float(it.get("closing_qty") or 0))
+        > 0
+        for it in items
+    )
+    if not nonzero:
+        return None
+
+    result["line_items"] = items
+    extra = result["totals"]["extra"]
+    extra["extraction_method"] = "stock_statement_orcv"
+    extra["layout"] = "stock_statement_opening_receipt_sales_closing"
+    extra["rows_detected"] = len(items)
+    extra["fallback_used"] = False
+    for field, val in totals_qty.items():
+        result["totals"][field] = val
+        extra[field] = val
+    logger.info(
+        "STOCK_STATEMENT_ORCV file=%s rows=%d opening=%s sales=%s closing=%s",
+        filename,
+        len(items),
+        totals_qty.get("opening_qty"),
+        totals_qty.get("sales_qty"),
+        totals_qty.get("closing_qty"),
+    )
+    return result
+
+
+def _try_stock_statement_orcv_image(
+    file_bytes: bytes, filename: str, ext: str
+) -> Optional[Dict[str, Any]]:
+    """OCR an image of a Stock Statement with OPENING/RECEIPT/SALES/CLOSING."""
+    texts: List[str] = []
+    for enhance in (False, True):
+        try:
+            text = _ocr_image_to_text(file_bytes, psm=6, enhance=enhance) or ""
+        except Exception:
+            text = ""
+        if text.strip():
+            texts.append(text)
+    for text in texts:
+        if not _is_stock_statement_orcv_text(text):
+            continue
+        parsed = _parse_stock_statement_orcv_text(
+            text, filename, (ext or "jpg").lstrip(".")
+        )
+        if parsed and parsed.get("line_items"):
+            extra = parsed.setdefault("totals", {}).setdefault("extra", {})
+            extra["stock_statement_orcv_image_ocr"] = True
+            extra["vision_table_final"] = True
+            extra["stock_vision_locked"] = True
+            return parsed
+    return None
+
+
+def _try_stock_statement_orcv_image_pdf(
+    doc, filename: str
+) -> Optional[Dict[str, Any]]:
+    """Image-only PDF: OCR pages and parse Stock Statement OPENING/RECEIPT/SALES/CLOSING."""
+    import fitz
+
+    page_count = int(getattr(doc, "page_count", 0) or 0)
+    if page_count < 1 or page_count > 20:
+        return None
+    embedded_chars = 0
+    for page_index in range(page_count):
+        embedded_chars += len(
+            re.sub(r"\s+", "", doc[page_index].get_text("text") or "")
+        )
+    if embedded_chars >= 40:
+        return None
+
+    ocr_parts: List[str] = []
+    for page_index in range(page_count):
+        best_text = ""
+        best_score = -1
+        for scale in (3.0, 2.0):
+            pix = doc[page_index].get_pixmap(
+                matrix=fitz.Matrix(scale, scale), alpha=False
+            )
+            png_bytes = pix.tobytes("png")
+            for enhance in (True, False):
+                try:
+                    text = _ocr_image_to_text(png_bytes, psm=6, enhance=enhance) or ""
+                except Exception:
+                    text = ""
+                if not text.strip():
+                    continue
+                score = len(re.findall(r"\d+\.\d{2}", text))
+                if score > best_score:
+                    best_score = score
+                    best_text = text
+                if score >= 20:
+                    break
+            if best_score >= 20:
+                break
+        if best_text.strip():
+            ocr_parts.append(best_text)
+
+    if not ocr_parts:
+        return None
+    combined = "\n".join(ocr_parts)
+    if not _is_stock_statement_orcv_text(combined):
+        return None
+    parsed = _parse_stock_statement_orcv_text(combined, filename, "pdf")
+    if parsed and parsed.get("line_items"):
+        extra = parsed.setdefault("totals", {}).setdefault("extra", {})
+        extra["stock_statement_orcv_image_pdf"] = True
+        extra["vision_table_final"] = True
+        extra["stock_vision_locked"] = True
+        extra["statement_count"] = 1
         return parsed
     return None
 
@@ -54096,7 +54599,8 @@ def _parse_ssa_sales_free_columns(doc, filename: str) -> Optional[Dict[str, Any]
     items: List[Dict[str, Any]] = []
     for page, text in zip(doc, page_texts):
         if not _is_ssa_sales_free_text(text):
-            continue
+            if columns is None:
+                continue
         if not result.get("stockist_name"):
             for line in text.splitlines():
                 raw = line.strip()
@@ -54172,7 +54676,7 @@ def _parse_ssa_sales_free_columns(doc, filename: str) -> Optional[Dict[str, Any]
             name = _clean_name(" ".join(name_bits))
             if not name or not re.search(r"[A-Za-z]", name):
                 continue
-            if re.match(r"^(?:TOTAL|GRAND|ITEM|DESCRIPTION|HIMALAYA)\b", name, re.I):
+            if re.match(r"^(?:TOTAL|GRAND|ITEM|DESCRIPTION|HIMALAYA|QUANTITY|VALUE|PURCHASE|SUPPLIER)\b", name, re.I):
                 continue
             if re.search(r"STOCK\s*&\s*SALES|SALES\s+ANALYSIS|REORDER", name, re.I):
                 continue
@@ -54467,6 +54971,9 @@ def _parse_stock_sales_analysis(doc, filename: str) -> Optional[Dict[str, Any]]:
             or re.fullmatch(r"\d+[A-Za-z'].+", token)
         )
 
+    prev_columns: Optional[List[Tuple[str, float, float]]] = None
+    prev_name_end = 160.0
+    prev_pack_end = 160.0
     for page, text in zip(doc, page_texts):
         if not result.get("stockist_name"):
             for line in text.splitlines():
@@ -54606,9 +55113,17 @@ def _parse_stock_sales_analysis(doc, filename: str) -> Optional[Dict[str, Any]]:
             # Packing sits between the product name and OPENING STOCK.
             name_end = open_x - 70
             pack_end = open_x - 8
+            prev_columns = columns
+            prev_name_end = name_end
+            prev_pack_end = pack_end
             break
         if not columns:
-            continue
+            if prev_columns is not None:
+                columns = prev_columns
+                name_end = prev_name_end
+                pack_end = prev_pack_end
+            else:
+                continue
 
         def field_for(x1: float) -> Optional[str]:
             probe = x1 - 0.5
@@ -60196,6 +60711,13 @@ def _parse_pdf(file_bytes: bytes, filename: str) -> Dict[str, Any]:
                     exc,
                 )
 
+        # Image-only Stock Statement (OPENING/RECEIPT/SALES/CLOSING): OCR path.
+        # Must run before the SSA MEXP scanned probe which would misparse this
+        # format (maps SALES to TOTAL, loses actual SALES column).
+        stock_stmt_orcv_early = _try_stock_statement_orcv_image_pdf(doc, filename)
+        if stock_stmt_orcv_early and stock_stmt_orcv_early.get("line_items"):
+            return stock_stmt_orcv_early
+
         # STOCK & SALES ANALYSIS OPENING|RECEIPT|ISSUE|CLOSING|M.EXP scanned
         # photos — before PharmAssist empty-OCR probe (wrong Op/Pur/Sale schema).
         try:
@@ -61355,7 +61877,7 @@ def _parse_pdf(file_bytes: bytes, filename: str) -> Dict[str, Any]:
             pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False)
             image_bytes = pix.tobytes("png")
             text = embedded
-            if _col_seq_pdf or len(re.sub(r"\s+", "", embedded)) < 40:
+            if _is_column_sequential_text_layer(embedded) or len(re.sub(r"\s+", "", embedded)) < 40:
                 # Image-only / column-sequential text layers: OCR the page
                 # image instead of using the garbled embedded text.
                 render_zoom = max(zoom, 300.0 / 72.0)
@@ -68337,6 +68859,7 @@ only. Cl.Qty/Cl.Val → closing only. Never park Op into receipts or closing.
 9 CLOSING QTY / Cl.Qnt. -> closing_qty
 10 CLOSING VALUE / Cl.Value -> closing_value
 11 DUMP QTY -> extra.dump_qty (omit when not printed)
+12 M.EXP (month/year expiry date like 6/28, 7/29) -> ignore (do not map to any qty field)
 
 Return ONLY valid JSON:
 {
@@ -69201,7 +69724,10 @@ def _is_ssa_opening_receipt_issue_dump_text(text: str) -> bool:
             return False
     except Exception:
         pass
-    if re.search(r"\bM\.?\s*EXP\b|\bRATE\b", text, re.I):
+    _has_mexp = re.search(r"\bM\.?\s*EXP\b", text, re.I)
+    if re.search(r"\bRATE\b", text, re.I):
+        return False
+    if _has_mexp and not re.search(r"\bDUMP\b", text, re.I):
         return False
     blob = text.upper()
     # CLOSING and DUMP are often unreadable on this print. OPENING / RECEIPT /
@@ -69243,7 +69769,7 @@ def _is_ssa_opening_receipt_issue_dump_text_fuzzy(text: str) -> bool:
         re.I,
     ):
         return False
-    if re.search(r"\bM\.?\s*EXP\b", text, re.I):
+    if re.search(r"\bM\.?\s*EXP\b", text, re.I) and not re.search(r"\bDUMP\b", text, re.I):
         return False
     # RATE column sheets must use the RATE-aware reader (rate is not opening qty).
     if re.search(r"\bRATE\b", text, re.I):
@@ -89303,6 +89829,47 @@ def _maybe_early_vision_for_image(
             )
             return oric_early, True
 
+    # Fallback: monitor/desktop screenshot photos often produce garbage OCR that
+    # misses the STOCK & SALES ANALYSIS header entirely. When partial cues hint
+    # at an OPENING/RECEIPT/ISSUE/CLOSING layout (e.g. "ISSUE" + "CLOSING" in
+    # the noisy text), skip OCR and go straight to the ORIC Vision extractor.
+    if not _blocks_ssa_oric_for_sale_and_stock_analysis_grid(oric_hint):
+        _partial_oric = oric_hint or sample or ""
+        _has_issue_closing = (
+            re.search(r"\bISSUE\b", _partial_oric, re.I)
+            and re.search(r"\bCLOSING\b", _partial_oric, re.I)
+        )
+        _has_receipt_issue = (
+            re.search(r"ECEIPT|RECEIPT", _partial_oric, re.I)
+            and re.search(r"\bISSUE\b", _partial_oric, re.I)
+        )
+        if (
+            _has_issue_closing or _has_receipt_issue
+        ) and _ssa_oric_qty_only_vision_enabled():
+            try:
+                oric_vision_direct = _extract_ssa_oric_qty_only_vision(
+                    file_bytes, filename, ext
+                )
+                if oric_vision_direct and oric_vision_direct.get("line_items"):
+                    extra = oric_vision_direct.setdefault("totals", {}).setdefault(
+                        "extra", {}
+                    )
+                    extra["early_vision_reason"] = (
+                        "ssa_oric_vision_direct_ocr_header_unreadable"
+                    )
+                    logger.info(
+                        "[SalesStatement] file=%s decision=SSA_ORIC_VISION_DIRECT rows=%s",
+                        filename,
+                        len(oric_vision_direct.get("line_items") or []),
+                    )
+                    return oric_vision_direct, True
+            except Exception as exc:
+                logger.info(
+                    "[SalesStatement] file=%s SSA ORIC vision direct failed: %s",
+                    filename,
+                    type(exc).__name__,
+                )
+
     # Stock and Sales Detail Op.Qty|Op.Val must beat phone SSA force.
     # SSA invents OPENING/RECEIPT/DUMP and zeros the upper Op.Qty/P.Qty grid.
     _detail_early_peek = "\n".join(t for t in (sample or "", header_hint or "") if t)
@@ -92914,6 +93481,88 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
                         _oric_method,
                     )
                     return _oric_vt
+        # Monitor/desktop screenshot photos with low-resolution OCR: headers are
+        # unreadable but partial column cues (ISSUE + CLOSING) survive. Go straight
+        # to the SSA ORIC Vision extractor which uses Gemini to read the table.
+        if (
+            not _oric_try
+            and not _peek_blocks_oric
+            and _ssa_oric_qty_only_vision_enabled()
+        ):
+            _partial_oric_peek = _op_stk_peek or ""
+            _has_partial_oric_cues = (
+                re.search(r"\bISSUE\b", _partial_oric_peek, re.I)
+                and re.search(r"\bCLOSING\b", _partial_oric_peek, re.I)
+            ) or (
+                re.search(r"ECEIPT|RECEIPT", _partial_oric_peek, re.I)
+                and re.search(r"\bISSUE\b", _partial_oric_peek, re.I)
+            ) or (
+                re.search(r"\bISSUE\b", _partial_oric_peek, re.I)
+                and len(re.findall(r"\d{3,}", _partial_oric_peek)) >= 4
+                and not re.search(
+                    r"\bOPSTK\b|\bPURCH\b|\bOp[_.\s]*Stk\b|\bRcpts?\b",
+                    _partial_oric_peek, re.I,
+                )
+            )
+            if _has_partial_oric_cues:
+                try:
+                    _oric_vd_bytes = file_bytes
+                    try:
+                        from PIL import Image as _PilOricVD, ImageEnhance as _IEOricVD
+                        _oric_vd_im = _PilOricVD.open(io.BytesIO(file_bytes))
+                        _oric_vd_w, _oric_vd_h = _oric_vd_im.size
+                        if max(_oric_vd_w, _oric_vd_h) < 1500:
+                            _oric_vd_scale = 3
+                            _oric_vd_up = _oric_vd_im.resize(
+                                (_oric_vd_w * _oric_vd_scale, _oric_vd_h * _oric_vd_scale),
+                                _PilOricVD.LANCZOS,
+                            )
+                            _oric_vd_up = _IEOricVD.Contrast(_oric_vd_up).enhance(1.3)
+                            _oric_vd_up = _IEOricVD.Sharpness(_oric_vd_up).enhance(1.5)
+                            _oric_vd_buf = io.BytesIO()
+                            _oric_vd_up.save(_oric_vd_buf, format="JPEG", quality=95)
+                            _oric_vd_bytes = _oric_vd_buf.getvalue()
+                            logger.info(
+                                "[SalesStatement] file=%s oric_vision_direct upscaled "
+                                "%dx%d -> %dx%d",
+                                filename, _oric_vd_w, _oric_vd_h,
+                                _oric_vd_w * _oric_vd_scale, _oric_vd_h * _oric_vd_scale,
+                            )
+                    except Exception:
+                        _oric_vd_bytes = file_bytes
+                    _oric_vd_prev_bands = os.environ.get(
+                        "STOCK_SSA_ORIC_QTY_ONLY_VISION_BANDS"
+                    )
+                    try:
+                        from PIL import Image as _PilBandGate
+                        _oric_vd_probe = _PilBandGate.open(io.BytesIO(_oric_vd_bytes))
+                        if _oric_vd_probe.size[1] <= 2200:
+                            os.environ["STOCK_SSA_ORIC_QTY_ONLY_VISION_BANDS"] = "false"
+                    except Exception:
+                        pass
+                    try:
+                        _oric_vision_direct = _extract_ssa_oric_qty_only_vision(
+                            _oric_vd_bytes, filename, ext
+                        )
+                    finally:
+                        if _oric_vd_prev_bands is None:
+                            os.environ.pop("STOCK_SSA_ORIC_QTY_ONLY_VISION_BANDS", None)
+                        else:
+                            os.environ["STOCK_SSA_ORIC_QTY_ONLY_VISION_BANDS"] = _oric_vd_prev_bands
+                    if _oric_vision_direct and _oric_vision_direct.get("line_items"):
+                        logger.info(
+                            "[STOCK_EXTRACTION_PATH] stage=ssa_oric_vision_direct "
+                            "file=%s line_items=%s reason=partial_ocr_cues",
+                            filename,
+                            len(_oric_vision_direct.get("line_items") or []),
+                        )
+                        return _oric_vision_direct
+                except Exception as _oric_vd_exc:
+                    logger.info(
+                        "[SalesStatement] file=%s SSA ORIC vision-direct failed: %s",
+                        filename,
+                        type(_oric_vd_exc).__name__,
+                    )
         _main_stock_oric_peek = _peek_is_main_stock_oric_statement(_op_stk_peek or "")
         _ssa_sheets_qty_value = bool(
             (
@@ -94246,6 +94895,18 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
             )
             if outcome.get("status") == "ok" and isinstance(outcome.get("result"), dict):
                 result = outcome["result"]
+                try:
+                    if _repair_vt_packing_shift(result):
+                        logger.info(
+                            "[SalesStatement] file=%s VT_PACKING_SHIFT repaired",
+                            filename,
+                        )
+                except Exception as _pack_exc:
+                    logger.info(
+                        "[SalesStatement] file=%s VT_PACKING_SHIFT failed: %s",
+                        filename,
+                        type(_pack_exc).__name__,
+                    )
                 # VT SaleRet on PharmAssist: BVal spills into closing_qty (52329 etc.).
                 try:
                     from services.stock_direct_vision import (
