@@ -32191,6 +32191,176 @@ def _flag_ssa_qty_value_footer_line_mismatch(result: Dict[str, Any]) -> None:
             extra["footer_line_reconcile"] = "ok"
 
 
+_VT_PACKING_CELL_RE = re.compile(
+    r"^(?:"
+    r"PCS|Pcs|pcs"
+    r"|TABS?|TAB\.?"
+    r"|\*?\d{1,4}\s*(?:ML|GM|G|MG|KG|LTR|L)\b.*"
+    r"|\*?\d{1,4}\s*(?:TABS?|TAB)\b.*"
+    r"|(?:X|x)\s*\d{1,4}\s*(?:TAB|ML|GM|G|MG|TABS?)\b.*"
+    r"|\d{1,4}\s*(?:PCS|Pcs)\b.*"
+    r"|(?:ML|GM|MG|KG|LTR)\b"
+    r"|BOTTLE|BOTT|BOX|VIAL|TUBE|STRIP"
+    r"|\*"
+    r")$",
+    re.I,
+)
+
+
+def _vt_cell_is_packing(cell: Any) -> bool:
+    if cell is None or cell == "":
+        return False
+    s = str(cell).strip()
+    if not s:
+        return False
+    if re.fullmatch(r"-?\d[\d,]*\.?\d*", s):
+        return False
+    return bool(_VT_PACKING_CELL_RE.match(s))
+
+
+def _repair_vt_packing_shift(result: Dict[str, Any]) -> bool:
+    """Strip packing cells from vision_raw_cells and re-assign field values.
+
+    Tries multiple shift offsets (0, 1, 2) per row and picks the one whose
+    qty reconciliation (opening + receipt - issue == closing) is best.
+    Returns True when at least one row was repaired.
+    """
+    items = result.get("line_items")
+    if not isinstance(items, list) or not items:
+        return False
+    col_map = (
+        ((result.get("totals") or {}).get("extra") or {}).get("column_map") or []
+    )
+    if not col_map:
+        return False
+    n_data_cols = len([c for c in col_map if isinstance(c, dict) and c.get("col_index", -1) > 0])
+    if n_data_cols < 8:
+        return False
+    data_fields = []
+    for c in col_map:
+        if not isinstance(c, dict):
+            continue
+        idx = c.get("col_index", -1)
+        if idx <= 0:
+            continue
+        canon = c.get("canonical") or ""
+        data_fields.append((idx, canon))
+    data_fields.sort(key=lambda x: x[0])
+
+    _num_re = re.compile(r"-?\d[\d,]*\.?\d*")
+
+    def _build_assign(stripped_cells, shift):
+        assign: Dict[str, Any] = {}
+        for fi, (_, canon) in enumerate(data_fields):
+            cell_idx = fi + 1 - shift
+            if canon in ("ignore",):
+                continue
+            if cell_idx < 1 or cell_idx >= len(stripped_cells):
+                assign[canon] = None
+            else:
+                cell = stripped_cells[cell_idx]
+                if cell is None or cell == "":
+                    assign[canon] = None
+                elif _num_re.fullmatch(str(cell).strip()):
+                    assign[canon] = _to_float(cell)
+                else:
+                    assign[canon] = None
+        return assign
+
+    def _recon_score(assign):
+        """Return (recon_error, -non_null_qty_count) for sorting — lower is better."""
+        op = _to_float(assign.get("opening_qty"))
+        rec = _to_float(assign.get("purchase_qty") or assign.get("receipts_qty"))
+        sal = _to_float(assign.get("sales_qty"))
+        cls = _to_float(assign.get("closing_qty"))
+        err = abs((op + rec - sal) - cls)
+        filled = sum(1 for k in ("opening_qty", "purchase_qty", "receipts_qty",
+                                  "sales_qty", "closing_qty")
+                     if assign.get(k) is not None)
+        return (err, -filled)
+
+    repaired_any = False
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        extra = item.get("extra") if isinstance(item.get("extra"), dict) else None
+        if not extra:
+            continue
+        raw = extra.get("vision_raw_cells")
+        if not isinstance(raw, list) or len(raw) < 3:
+            continue
+        pack_count = 0
+        for ci in range(1, min(5, len(raw))):
+            if _vt_cell_is_packing(raw[ci]):
+                pack_count += 1
+            else:
+                break
+        if pack_count == 0:
+            continue
+        stripped = [raw[0]] + raw[1 + pack_count:]
+        n_stripped_data = len(stripped) - 1
+        if n_stripped_data < 1:
+            continue
+        old_op = _to_float(item.get("opening_qty"))
+        old_rec = _to_float(item.get("receipts_qty"))
+        old_sal = _to_float(item.get("sales_qty"))
+        old_cls = _to_float(item.get("closing_qty"))
+        old_err = abs((old_op + old_rec - old_sal) - old_cls)
+        old_filled = sum(1 for v in (item.get("opening_qty"), item.get("receipts_qty"),
+                                      item.get("sales_qty"), item.get("closing_qty"))
+                         if v is not None)
+        old_score = (old_err, -old_filled)
+        compacted = [stripped[0]] + [c for c in stripped[1:] if c is not None and c != ""]
+        best_assign = None
+        best_score = None
+        best_shift = -1
+        for shift in (0, 1, 2):
+            candidate = _build_assign(stripped, shift)
+            score = _recon_score(candidate)
+            if best_score is None or score < best_score:
+                best_score = score
+                best_assign = candidate
+                best_shift = shift
+        if len(compacted) != len(stripped):
+            for shift in (0, 1, 2):
+                candidate = _build_assign(compacted, shift)
+                score = _recon_score(candidate)
+                if score[0] <= 2.0 and (best_score is None or score < best_score):
+                    best_score = score
+                    best_assign = candidate
+                    best_shift = shift
+        if best_assign is None or best_score > old_score:
+            continue
+        for canon, val in best_assign.items():
+            if canon == "product_name":
+                continue
+            if canon == "opening_qty":
+                item["opening_qty"] = val
+            elif canon in ("purchase_qty", "receipts_qty"):
+                item["receipts_qty"] = val
+            elif canon == "opening_value":
+                item.setdefault("extra", {})["opening_value"] = val
+                item["opening_value"] = val
+            elif canon == "purchase_value":
+                item.setdefault("extra", {})["purchase_value"] = val
+                item["receipts_value"] = val
+            elif canon in ("sales_qty", "sales_value", "closing_qty", "closing_value"):
+                item[canon] = val
+        item.setdefault("extra", {})["vt_packing_strip_count"] = pack_count
+        repaired_any = True
+        op = _to_float(best_assign.get("opening_qty"))
+        rec = _to_float(best_assign.get("purchase_qty") or best_assign.get("receipts_qty"))
+        sal = _to_float(best_assign.get("sales_qty"))
+        cls = _to_float(best_assign.get("closing_qty"))
+        logger.info(
+            "VT_PACKING_STRIP product=%s stripped=%s shift=%s op=%s rec=%s iss=%s cls=%s",
+            item.get("product_name"),
+            pack_count, best_shift,
+            op, rec, sal, cls,
+        )
+    return repaired_any
+
+
 def _repair_ssa_analysis_result_from_physical_cells(
     result: Dict[str, Any], ocr_text: str = ""
 ) -> None:
@@ -54429,7 +54599,8 @@ def _parse_ssa_sales_free_columns(doc, filename: str) -> Optional[Dict[str, Any]
     items: List[Dict[str, Any]] = []
     for page, text in zip(doc, page_texts):
         if not _is_ssa_sales_free_text(text):
-            continue
+            if columns is None:
+                continue
         if not result.get("stockist_name"):
             for line in text.splitlines():
                 raw = line.strip()
@@ -54505,7 +54676,7 @@ def _parse_ssa_sales_free_columns(doc, filename: str) -> Optional[Dict[str, Any]
             name = _clean_name(" ".join(name_bits))
             if not name or not re.search(r"[A-Za-z]", name):
                 continue
-            if re.match(r"^(?:TOTAL|GRAND|ITEM|DESCRIPTION|HIMALAYA)\b", name, re.I):
+            if re.match(r"^(?:TOTAL|GRAND|ITEM|DESCRIPTION|HIMALAYA|QUANTITY|VALUE|PURCHASE|SUPPLIER)\b", name, re.I):
                 continue
             if re.search(r"STOCK\s*&\s*SALES|SALES\s+ANALYSIS|REORDER", name, re.I):
                 continue
@@ -54800,6 +54971,9 @@ def _parse_stock_sales_analysis(doc, filename: str) -> Optional[Dict[str, Any]]:
             or re.fullmatch(r"\d+[A-Za-z'].+", token)
         )
 
+    prev_columns: Optional[List[Tuple[str, float, float]]] = None
+    prev_name_end = 160.0
+    prev_pack_end = 160.0
     for page, text in zip(doc, page_texts):
         if not result.get("stockist_name"):
             for line in text.splitlines():
@@ -54939,9 +55113,17 @@ def _parse_stock_sales_analysis(doc, filename: str) -> Optional[Dict[str, Any]]:
             # Packing sits between the product name and OPENING STOCK.
             name_end = open_x - 70
             pack_end = open_x - 8
+            prev_columns = columns
+            prev_name_end = name_end
+            prev_pack_end = pack_end
             break
         if not columns:
-            continue
+            if prev_columns is not None:
+                columns = prev_columns
+                name_end = prev_name_end
+                pack_end = prev_pack_end
+            else:
+                continue
 
         def field_for(x1: float) -> Optional[str]:
             probe = x1 - 0.5
@@ -61695,7 +61877,7 @@ def _parse_pdf(file_bytes: bytes, filename: str) -> Dict[str, Any]:
             pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False)
             image_bytes = pix.tobytes("png")
             text = embedded
-            if _col_seq_pdf or len(re.sub(r"\s+", "", embedded)) < 40:
+            if _is_column_sequential_text_layer(embedded) or len(re.sub(r"\s+", "", embedded)) < 40:
                 # Image-only / column-sequential text layers: OCR the page
                 # image instead of using the garbled embedded text.
                 render_zoom = max(zoom, 300.0 / 72.0)
@@ -68677,6 +68859,7 @@ only. Cl.Qty/Cl.Val → closing only. Never park Op into receipts or closing.
 9 CLOSING QTY / Cl.Qnt. -> closing_qty
 10 CLOSING VALUE / Cl.Value -> closing_value
 11 DUMP QTY -> extra.dump_qty (omit when not printed)
+12 M.EXP (month/year expiry date like 6/28, 7/29) -> ignore (do not map to any qty field)
 
 Return ONLY valid JSON:
 {
@@ -69541,7 +69724,10 @@ def _is_ssa_opening_receipt_issue_dump_text(text: str) -> bool:
             return False
     except Exception:
         pass
-    if re.search(r"\bM\.?\s*EXP\b|\bRATE\b", text, re.I):
+    _has_mexp = re.search(r"\bM\.?\s*EXP\b", text, re.I)
+    if re.search(r"\bRATE\b", text, re.I):
+        return False
+    if _has_mexp and not re.search(r"\bDUMP\b", text, re.I):
         return False
     blob = text.upper()
     # CLOSING and DUMP are often unreadable on this print. OPENING / RECEIPT /
@@ -69583,7 +69769,7 @@ def _is_ssa_opening_receipt_issue_dump_text_fuzzy(text: str) -> bool:
         re.I,
     ):
         return False
-    if re.search(r"\bM\.?\s*EXP\b", text, re.I):
+    if re.search(r"\bM\.?\s*EXP\b", text, re.I) and not re.search(r"\bDUMP\b", text, re.I):
         return False
     # RATE column sheets must use the RATE-aware reader (rate is not opening qty).
     if re.search(r"\bRATE\b", text, re.I):
@@ -94709,6 +94895,18 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
             )
             if outcome.get("status") == "ok" and isinstance(outcome.get("result"), dict):
                 result = outcome["result"]
+                try:
+                    if _repair_vt_packing_shift(result):
+                        logger.info(
+                            "[SalesStatement] file=%s VT_PACKING_SHIFT repaired",
+                            filename,
+                        )
+                except Exception as _pack_exc:
+                    logger.info(
+                        "[SalesStatement] file=%s VT_PACKING_SHIFT failed: %s",
+                        filename,
+                        type(_pack_exc).__name__,
+                    )
                 # VT SaleRet on PharmAssist: BVal spills into closing_qty (52329 etc.).
                 try:
                     from services.stock_direct_vision import (
