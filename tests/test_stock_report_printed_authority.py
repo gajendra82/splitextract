@@ -501,7 +501,7 @@ class AnkitStockReportIntegrationTests(unittest.TestCase):
         for i in blank[:5]:
             fs = (i.get("extra") or {}).get("field_source") or {}
             self.assertTrue(
-                any(fs.get(k) == "blank" for k in ("opening_qty", "sales_qty"))
+                any(fs.get(k) == "missing" for k in ("opening_qty", "sales_qty"))
                 or (i.get("extra") or {}).get("row_status_reason")
                 == "blank_printed_stock"
             )
