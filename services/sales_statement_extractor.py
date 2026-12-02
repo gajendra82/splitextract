@@ -13100,15 +13100,918 @@ def _txt_op_receipts_sales_closing_enabled() -> bool:
 
 def _is_op_receipts_sales_closing_chrome(text: str) -> bool:
     """True for OP / <---Receipts---> / <----Sales----> / <---Closing----> TXT."""
+    return _looks_like_op_receipts_sales_closing_arrow_text(text)
+
+
+def _op_receipts_sales_closing_wrap_enabled() -> bool:
+    """STOCK_OP_RECEIPTS_SALES_CLOSING_WRAP — pair Sale Val under product name.
+
+    Default ON. MetaLinks OP/Receipts/Sales/Closing prints Sale Val + Closing on
+    the next physical line. Kill-switch: STOCK_OP_RECEIPTS_SALES_CLOSING_WRAP=false.
+    """
+    return os.getenv("STOCK_OP_RECEIPTS_SALES_CLOSING_WRAP", "true").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+
+
+def _looks_like_op_receipts_sales_closing_arrow_text(text: str) -> bool:
+    """True for Product Name + OP + <---Receipts---> / Sales / Closing banners.
+
+    Sales may wrap across lines as ``<----`` then ``Sales---->``.
+    """
     if not text:
         return False
-    return bool(
-        re.search(r"Product\s*Name", text, re.I)
-        and re.search(r"<[-]+Receipts[-]+>", text, re.I)
-        and re.search(r"<[-]+Sales[-]+>", text, re.I)
-        and re.search(r"<[-]+Closing[-]+>", text, re.I)
-        and re.search(r"\bOP\b", text, re.I)
+    blob = text
+    if not re.search(r"Product\s*Name", blob, re.I):
+        return False
+    if not re.search(r"<[-]+Receipts[-]+>", blob, re.I):
+        return False
+    if not re.search(r"<[-]+Closing[-]+>", blob, re.I):
+        return False
+    if not re.search(r"\bOP\b", blob):
+        return False
+    # Contiguous <----Sales----> or wrapped <----\nSales---->
+    if re.search(r"<[-]+\s*Sales[-]+>", blob, re.I):
+        return True
+    if re.search(r"<[-]{2,}", blob) and re.search(r"Sales[-]+>", blob, re.I):
+        return True
+    return False
+
+
+def _op_receipts_wrap_head_split(line: str):
+    """Name/pack + OP RecQty RecVal SaleQty (4 trailing metrics), or None."""
+    split = _trailing_metrics(line, 4)
+    if not split:
+        return None
+    left, metrics = split
+    if not left or not any(re.search(r"[A-Za-z]", tok or "") for tok in left):
+        return None
+    label = " ".join(left)
+    if re.search(
+        r"Product\s*Name|Packing|<[-]+|^\s*Qty\b|^\s*Value\b|Grand\s*Total|"
+        r"^Total\b|Powered|MetaLinks|Page\s*-",
+        label,
+        re.I,
+    ):
+        return None
+    if re.match(r"^\*+", label):
+        return None
+    return left, metrics
+
+
+def _op_receipts_wrap_continuation_split(line: str):
+    """Sale Val + Closing Qty + Closing Val only (no product name)."""
+    tokens = (line or "").replace("|", " ").split()
+    if not tokens:
+        return None
+    # Must be exactly three numeric cells — four-money footers stay footers.
+    if any(re.search(r"[A-Za-z]", tok or "") for tok in tokens):
+        return None
+    metrics: List[str] = []
+    for tok in tokens:
+        plain = (
+            tok.replace(",", "")
+            if re.fullmatch(r"-?\d{1,3}(?:,\d{3})+(?:\.\d+)?", tok)
+            else tok
+        )
+        if plain in {"-", "--", "---"} or re.fullmatch(r"-?\d+(?:\.\d+)?", plain):
+            metrics.append(plain)
+            continue
+        return None
+    if len(metrics) != 3:
+        return None
+    return metrics
+
+
+def _op_receipts_sales_closing_has_wrap_pairs(text: str) -> bool:
+    """True when ≥2 name+4-metric heads are followed by a 3-metric money line."""
+    if not text or not _op_receipts_sales_closing_wrap_enabled():
+        return False
+    lines = [ln.strip() for ln in str(text).splitlines() if ln and ln.strip()]
+    pairs = 0
+    for idx, ln in enumerate(lines[:-1]):
+        if _op_receipts_wrap_head_split(ln) and _op_receipts_wrap_continuation_split(
+            lines[idx + 1]
+        ):
+            pairs += 1
+            if pairs >= 2:
+                return True
+    return False
+
+
+def _parse_op_receipts_sales_closing_wrap_lines(
+    text: str,
+) -> List[Dict[str, Any]]:
+    """Merge two-line OP/Receipts/Sales/Closing rows into line_items.
+
+    Line 1: Product Name | Packing | OP | Rec Qty | Rec Val | Sale Qty
+    Line 2: Sale Val | Closing Qty | Closing Val  (under the product name)
+    """
+    if not text or not _op_receipts_sales_closing_wrap_enabled():
+        return []
+    items: List[Dict[str, Any]] = []
+    lines = [ln.rstrip() for ln in str(text).splitlines()]
+    pending: Optional[Dict[str, Any]] = None
+    for ln in lines:
+        raw = (ln or "").strip()
+        if not raw or set(raw) <= {"-", "=", "_", " "}:
+            continue
+        cont = _op_receipts_wrap_continuation_split(raw)
+        if cont is not None and pending is not None:
+            sales_val = _metric_number(cont[0], money=True)
+            closing_qty = _metric_number(cont[1], money=False)
+            closing_val = _metric_number(cont[2], money=True)
+            pending["sales_value"] = sales_val
+            pending["closing_qty"] = (
+                closing_qty if closing_qty is not None else 0.0
+            )
+            pending["closing_value"] = closing_val
+            if sales_val is not None:
+                pending["extra"]["issue_value"] = sales_val
+            items.append(pending)
+            pending = None
+            continue
+        head = _op_receipts_wrap_head_split(raw)
+        if not head:
+            # Flush incomplete head — never invent wrap-tail numbers.
+            pending = None
+            continue
+        if pending is not None:
+            # Head without a wrap tail: keep printed OP/Rec/Sale qty; money missing.
+            pending["extra"].setdefault("field_source", {})
+            pending["extra"]["field_source"]["sales_value"] = "missing"
+            pending["extra"]["field_source"]["closing_value"] = "missing"
+            items.append(pending)
+            pending = None
+        left, metrics = head
+        tokens = list(left)
+        packing = None
+        if len(tokens) >= 2:
+            if (
+                len(tokens) >= 3
+                and re.fullmatch(r"\d+(?:\.\d+)?", tokens[-2])
+                and re.fullmatch(r"[A-Za-z]{1,6}", tokens[-1])
+            ):
+                packing = f"{tokens[-2]} {tokens[-1]}"
+                tokens = tokens[:-2]
+            else:
+                tail = tokens[-1]
+                if re.search(r"\d|'|`|ML|GM|TAB|CAP|SYP|S\b", tail, re.I):
+                    packing = tail.rstrip(",")
+                    tokens = tokens[:-1]
+        name = _clean_name(" ".join(tokens))
+        if len(name) < 2:
+            continue
+        item = empty_line_item()
+        item["product_name"] = name
+        item["packing"] = packing
+        item["opening_qty"] = _metric_number(metrics[0], money=False) or 0.0
+        item["receipts_qty"] = _metric_number(metrics[1], money=False) or 0.0
+        rec_val = _metric_number(metrics[2], money=True)
+        item["sales_qty"] = _metric_number(metrics[3], money=False) or 0.0
+        item["sales_value"] = None
+        item["closing_qty"] = None
+        item["closing_value"] = None
+        item["extra"]["layout"] = "op_receipts_sales_closing"
+        item["extra"]["txt_family"] = "op_receipts_sales_closing"
+        item["extra"]["wrap_row"] = True
+        if rec_val is not None:
+            item["extra"]["purchase_value"] = rec_val
+            item["extra"]["receipts_value"] = rec_val
+        pending = item
+    if pending is not None:
+        pending["extra"].setdefault("field_source", {})
+        pending["extra"]["field_source"]["sales_value"] = "missing"
+        pending["extra"]["field_source"]["closing_value"] = "missing"
+        items.append(pending)
+    return items
+
+
+def _build_op_receipts_sales_closing_wrap_result(
+    items: List[Dict[str, Any]],
+    filename: str,
+    *,
+    source_ext: str = "txt",
+    text: str = "",
+) -> Dict[str, Any]:
+    """Assemble a stock result from wrap-merged OP/Receipts/Sales/Closing rows."""
+    result = empty_result(filename, (source_ext or "txt").lstrip(".") or "txt")
+    result["line_items"] = items
+    result["report_title"] = "OP Receipts Sales Closing"
+    extra = result.setdefault("totals", {}).setdefault("extra", {})
+    extra["layout"] = "op_receipts_sales_closing"
+    extra["txt_family"] = "op_receipts_sales_closing"
+    extra["extraction_method"] = "op_receipts_sales_closing_wrap"
+    extra["column_roles"] = [
+        "opening_qty",
+        "receipts_qty",
+        "receipts_value",
+        "sales_qty",
+        "sales_value",
+        "closing_qty",
+        "closing_value",
+    ]
+    # Optional period / company from chrome text (no invented numbers).
+    blob = text or ""
+    m_period = re.search(
+        r"(?:FROM|From|between)\s*:?\s*(\d{1,2}[./-]\d{1,2}[./-]\d{2,4})\s*"
+        r"(?:TO|Upto|and|to|-|–)\s*(\d{1,2}[./-]\d{1,2}[./-]\d{2,4})",
+        blob,
+        re.I,
     )
+    if m_period:
+        pf, pt = _normalize_between_period(m_period.group(1), m_period.group(2))
+        if pf:
+            result["period_from"] = pf
+        if pt:
+            result["period_to"] = pt
+        if pf or pt:
+            extra["statement_period_source"] = "report_between"
+    for ln in blob.splitlines():
+        raw = ln.strip()
+        if not raw:
+            continue
+        if re.search(r"HIMALAYA|HIMALYA", raw, re.I) and not re.search(
+            r"PRODUCT|Packing|Page\s*No|Receipts|Sales",
+            raw,
+            re.I,
+        ):
+            if len(raw) < 80 and not result.get("company_name"):
+                result["company_name"] = _clean_name(raw.strip("* "))
+        # Unlabeled four-money footer under Value columns.
+        if not any(re.search(r"[A-Za-z]", tok) for tok in raw.split()):
+            split4 = _trailing_metrics(raw, 4)
+            if split4 and not split4[0]:
+                nums = [_metric_number(cell, money=True) for cell in split4[1]]
+                if all(n is not None for n in nums):
+                    extra["opening_value"] = nums[0]
+                    extra["receipts_value"] = nums[1]
+                    result["totals"]["sales_value"] = nums[2]
+                    result["totals"]["closing_value"] = nums[3]
+                    extra["total_row_source"] = "op_receipts_value_footer"
+    logger.info(
+        "STOCK_OP_RECEIPTS_SALES_CLOSING_WRAP items=%s file=%s",
+        len(items),
+        filename,
+    )
+    return result
+
+
+def _try_op_receipts_sales_closing_wrap_parse(
+    text: str,
+    filename: str,
+    *,
+    source_ext: str = "txt",
+) -> Optional[Dict[str, Any]]:
+    """OCR/TXT entry: wrap-merge when arrow chrome + paired continuation lines."""
+    if not _looks_like_op_receipts_sales_closing_arrow_text(text):
+        return None
+    if not _op_receipts_sales_closing_has_wrap_pairs(text):
+        return None
+    items = _parse_op_receipts_sales_closing_wrap_lines(text)
+    if len(items) < 2:
+        return None
+    # Prefer wrap only when Sale Val / Closing were actually paired.
+    paired = sum(
+        1
+        for it in items
+        if it.get("sales_value") is not None or it.get("closing_value") is not None
+    )
+    if paired < max(2, len(items) // 2):
+        return None
+    return _build_op_receipts_sales_closing_wrap_result(
+        items, filename, source_ext=source_ext, text=text
+    )
+
+
+def _op_stk_needs_wrap_sales_reread(result: Optional[Dict[str, Any]]) -> bool:
+    """True when sales_value is mostly missing but closing money is printed.
+
+    Classic wrap miss: Vision reads OP/Rec/Sale Qty on line 1 and parks Closing
+    Val, leaving Sale Val unread on the continuation line.
+    """
+    if not isinstance(result, dict):
+        return False
+    items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+    if len(items) < 5:
+        return False
+    missing_sv = 0
+    has_close_money = 0
+    for item in items:
+        if item.get("sales_value") in (None, ""):
+            missing_sv += 1
+        cv = item.get("closing_value")
+        try:
+            if cv not in (None, "") and abs(float(cv)) > 0.01:
+                has_close_money += 1
+        except (TypeError, ValueError):
+            pass
+    return (missing_sv / len(items) >= 0.7) and has_close_money >= 3
+
+
+def _pharmassist_divert_acceptable(
+    result: Optional[Dict[str, Any]],
+    *,
+    require_native_chrome: bool = False,
+) -> bool:
+    """Reject divert when wrap Sale-Val spill made closing_qty look like money."""
+    if not isinstance(result, dict):
+        return False
+    items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+    if len(items) < 3:
+        return False
+    spill = 0
+    for item in items:
+        try:
+            cq = float(item.get("closing_qty") or 0)
+            sv = float(item.get("sales_value") or 0)
+        except (TypeError, ValueError):
+            continue
+        # Wrap miss parks Sale Val / Closing Val digits into closing_qty.
+        if cq >= 500 and abs(sv) < 0.01:
+            spill += 1
+    if spill >= max(3, len(items) // 2):
+        logger.info(
+            "STOCK_PHARMASSIST_DIVERT_REJECT reason=wrap_closing_qty_spill spill=%s rows=%s",
+            spill,
+            len(items),
+        )
+        return False
+    if require_native_chrome:
+        try:
+            from services.stock_direct_vision import (
+                _pharmassist_result_has_native_chrome,
+            )
+
+            if not _pharmassist_result_has_native_chrome(result):
+                return False
+        except Exception:
+            return False
+    return True
+
+
+_OP_RECEIPTS_SALES_CLOSING_WRAP_VISION_PROMPT = """
+This image is a monospaced console / terminal stock statement with headers:
+Product Name | Packing | OP | <---Receipts---> | <----Sales----> | <---Closing---->
+Qty sub-headers under those bands: Qty | Qty | Value | Qty | Value | Qty | Value
+
+CRITICAL structure — EVERY product uses TWO physical lines (do not invent a second SKU):
+  Line 1: Product Name | Packing | OP Qty | Receipts Qty | Receipts Value | Sales Qty
+  Line 2 (under the product name, usually three numbers only):
+          Sales Value | Closing Qty | Closing Value
+
+Exact field mapping (never swap Sales Qty with Closing Qty or Sales Value with Closing Value):
+  OP Qty (line 1)              -> opening_qty
+  Receipts Qty (line 1)        -> receipts_qty
+  Receipts Value (line 1)      -> extra.purchase_value and extra.receipts_value
+  Sales Qty = LAST number on line 1 -> sales_qty
+  Sales Value = FIRST number on line 2 -> sales_value
+  Closing Qty = second number on line 2 -> closing_qty
+  Closing Value = third number on line 2 -> closing_value
+
+Worked examples (copy these when visible):
+- ASHWAGANDHA TABLETS | 60'S | OP 60 | Rec 0 / 0.00 | SaleQty 36
+  next line 6354.36 | 24 | 4236.24
+  -> opening_qty=60, receipts_qty=0, purchase_value=0, sales_qty=36,
+     sales_value=6354.36, closing_qty=24, closing_value=4236.24
+- GASEX SYP ELAICHI FLAVOUR | 200ML | OP 0 | Rec 56 / 5673.36 | SaleQty 56
+  next line 5673.36 | 0 | 0.00
+  -> sales_qty=56, sales_value=5673.36, closing_qty=0, closing_value=0
+- GASEX TABS | 100'S | OP 31 | Rec 6600 / 903312.0 | SaleQty 6606
+  next line 904043.3 | 25 | 3047.25
+  -> sales_qty=6606, sales_value=904043.3, closing_qty=25, closing_value=3047.25
+- GOKSHURA TABLETS | 60'S | OP 36 | Rec 0 / 0.00 | SaleQty 3
+  next line 560.04 | 33 | 6160.44
+  -> sales_qty=3, sales_value=560.04, closing_qty=33, closing_value=6160.44
+
+Identity for every row: opening_qty + receipts_qty - sales_qty = closing_qty.
+If that fails, you swapped Sales Qty (end of line 1) with Closing Qty (middle of line 2).
+
+Never invent numbers. A printed 0 or 0.00 is 0, not null.
+Skip ***SECTION*** banners (e.g. ***HIMALYA OTX***) and TOTAL / unlabeled money footers as products.
+Packing stays in packing (60'S, 200ML, 100'S, 160+40) — not in product_name.
+
+Return ONLY JSON:
+{
+  "stockist_name": string|null,
+  "company_name": string|null,
+  "period_from": "YYYY-MM-DD"|null,
+  "period_to": "YYYY-MM-DD"|null,
+  "report_title": "OP Receipts Sales Closing",
+  "line_items": [
+    {
+      "product_name": string,
+      "packing": string|null,
+      "opening_qty": number,
+      "receipts_qty": number,
+      "sales_qty": number,
+      "sales_value": number,
+      "closing_qty": number,
+      "closing_value": number,
+      "extra": {"purchase_value": number, "receipts_value": number}
+    }
+  ],
+  "totals": {"sales_value": number|null, "closing_value": number|null, "extra": {}}
+}
+""".strip()
+
+
+def _op_receipts_wrap_vision_enabled() -> bool:
+    """STOCK_OP_RECEIPTS_WRAP_VISION — Vision path when OCR cannot see wrap lines.
+
+    Default ON. Kill-switch: STOCK_OP_RECEIPTS_WRAP_VISION=false.
+    """
+    return os.getenv("STOCK_OP_RECEIPTS_WRAP_VISION", "true").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+
+
+def _result_looks_like_op_receipts_wrap_sales_miss(
+    result: Optional[Dict[str, Any]],
+) -> bool:
+    """PharmAssist/generic Vision parked Sale Qty in closing and zeroed sales.
+
+    Classic wrap miss on OP/Receipts/Sales/Closing photos without Tesseract:
+    sales_qty≈0, sales_value≈0, while opening+receipts−closing_qty equals a
+    plausible real closing (Sale Qty was read as Closing Qty).
+    """
+    if not isinstance(result, dict):
+        return False
+    items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+    if len(items) < 5:
+        return False
+    quiet_sales = 0
+    quiet_sv = 0
+    active = 0
+    for item in items:
+        o = abs(_to_float(item.get("opening_qty")))
+        r = abs(_to_float(item.get("receipts_qty")))
+        s = abs(_to_float(item.get("sales_qty")))
+        c = abs(_to_float(item.get("closing_qty")))
+        sv = abs(_to_float(item.get("sales_value")))
+        if max(o, r, s, c) < 0.05:
+            continue
+        active += 1
+        if s < 0.05:
+            quiet_sales += 1
+        if sv < 0.05:
+            quiet_sv += 1
+    if active < 5:
+        return False
+    return (quiet_sales / active >= 0.7) and (quiet_sv / active >= 0.7)
+
+
+def _op_receipts_wrap_vision_acceptable(result: Optional[Dict[str, Any]]) -> bool:
+    """Accept wrap Vision when Sales Qty/Value are present and identity mostly holds."""
+    if not isinstance(result, dict):
+        return False
+    items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+    if len(items) < 3:
+        return False
+    with_sales = 0
+    with_sv = 0
+    checked = 0
+    ok = 0
+    for item in items:
+        o = _to_float(item.get("opening_qty"))
+        r = _to_float(item.get("receipts_qty"))
+        s = _to_float(item.get("sales_qty"))
+        c = _to_float(item.get("closing_qty"))
+        sv = item.get("sales_value")
+        if abs(s) > 0.05:
+            with_sales += 1
+        if sv not in (None, "") and abs(_to_float(sv)) > 0.05:
+            with_sv += 1
+        if abs(o) + abs(r) + abs(s) + abs(c) < 0.05:
+            continue
+        checked += 1
+        if abs((o + r - s) - c) <= max(1.0, 0.02 * max(abs(o + r - s), abs(c), 1.0)):
+            ok += 1
+    if with_sales < max(2, len(items) // 4):
+        return False
+    if with_sv < max(2, len(items) // 4):
+        return False
+    if checked < 3:
+        return with_sales >= 3 and with_sv >= 3
+    return (ok / checked) >= 0.5
+
+
+def _extract_op_receipts_sales_closing_wrap_vision(
+    file_bytes: bytes,
+    filename: str,
+    ext: str,
+    *,
+    reason: str = "op_receipts_wrap",
+) -> Optional[Dict[str, Any]]:
+    """Vision extract for two-line OP/Receipts/Sales/Closing console grids."""
+    if not _op_receipts_wrap_vision_enabled():
+        return None
+    from services.sales_extraction_runtime import (
+        sales_generate_content_via_vertex as generate_content_via_vertex,
+    )
+
+    mime = _image_mime(ext if str(ext).startswith(".") else f".{ext}")
+    if file_bytes[:3] == b"\xff\xd8\xff":
+        mime = "image/jpeg"
+    elif file_bytes[:8] == b"\x89PNG\r\n\x1a\n":
+        mime = "image/png"
+    b64 = base64.b64encode(file_bytes).decode("ascii")
+    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    payload = {
+        "contents": [
+            {
+                "role": "user",
+                "parts": [
+                    {"text": _OP_RECEIPTS_SALES_CLOSING_WRAP_VISION_PROMPT},
+                    {"inline_data": {"mime_type": mime, "data": b64}},
+                ],
+            }
+        ],
+        "generationConfig": {"temperature": 0.0, "maxOutputTokens": 24576},
+    }
+    parsed = None
+    last_err: Optional[Exception] = None
+    for attempt in range(3):
+        try:
+            response = generate_content_via_vertex(
+                model=model, payload=payload, timeout=120
+            )
+            parsed = _extract_json_object(_gemini_response_text(response))
+            if parsed and parsed.get("line_items"):
+                break
+        except Exception as exc:
+            last_err = exc
+            time.sleep(min(2 ** attempt * 2, 12))
+    if last_err and not (parsed and parsed.get("line_items")):
+        logger.warning(
+            "STOCK_OP_RECEIPTS_WRAP_VISION file=%s failed err=%s reason=%s",
+            filename,
+            type(last_err).__name__,
+            reason,
+        )
+        return None
+    if not parsed or not parsed.get("line_items"):
+        return None
+    result = empty_result(filename, (ext or "png").lstrip(".") or "png")
+    result = _apply_parsed_sales_json(result, parsed)
+    # Drop section banners mistaken as SKUs.
+    kept: List[Dict[str, Any]] = []
+    for item in result.get("line_items") or []:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("product_name") or "").strip()
+        if not name or re.match(r"^\*+", name) or re.search(
+            r"^TOTAL\b|Grand\s*Total|HIMALYA\s+OTX", name, re.I
+        ):
+            continue
+        extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+        item["extra"] = extra
+        extra["layout"] = "op_receipts_sales_closing"
+        extra["wrap_row"] = True
+        pv = extra.get("purchase_value", extra.get("receipts_value"))
+        if pv not in (None, "") and extra.get("receipts_value") in (None, ""):
+            extra["receipts_value"] = pv
+        kept.append(item)
+    if len(kept) < 3:
+        return None
+    result["line_items"] = kept
+    tex = result.setdefault("totals", {}).setdefault("extra", {})
+    tex["extraction_method"] = "op_receipts_sales_closing_wrap_vision"
+    tex["layout"] = "op_receipts_sales_closing"
+    tex["early_vision_reason"] = reason
+    if not _op_receipts_wrap_vision_acceptable(result):
+        logger.info(
+            "STOCK_OP_RECEIPTS_WRAP_VISION file=%s status=reject_identity "
+            "rows=%s reason=%s",
+            filename,
+            len(kept),
+            reason,
+        )
+        return None
+    # Lock so stock_image_gemini cannot wipe Sale Val (line-2 money) on a
+    # single column_assignment_suspected row after wrap Vision already won.
+    try:
+        from services.stock_direct_vision import lock_stock_vision_result
+
+        result = lock_stock_vision_result(
+            result,
+            gemini_calls=1,
+            numeric_source="gemini_vision",
+            gemini_input_kind="image_original",
+        )
+    except Exception:
+        tex["stock_vision_locked"] = True
+        tex["stock_image_vision_decided"] = True
+        tex["numeric_source"] = "gemini_vision"
+        tex.setdefault("gemini_calls", 1)
+    logger.info(
+        "STOCK_OP_RECEIPTS_WRAP_VISION file=%s rows=%s reason=%s locked=%s",
+        filename,
+        len(kept),
+        reason,
+        bool((result.get("totals") or {}).get("extra", {}).get("stock_vision_locked")),
+    )
+    return result
+
+
+_SSA_ORIC_DUMP_FLASH_FALLBACK_PROMPT = """
+You are reading a photographed/scanned "STOCK & SALES ANALYSIS" printout.
+First check if this image actually has the table headers:
+ITEM DESCRIPTION | OPENING (QTY., VALUE) | RECEIPT (QTY., VALUE) | ISSUE (QTY., VALUE) | CLOSING (QTY., VALUE) | DUMP QTY.
+(with optional Pack column like 1x60, 60'S, 200ML between ITEM DESCRIPTION and OPENING QTY.).
+If the image does NOT have this OPENING/RECEIPT/ISSUE/CLOSING (+DUMP) layout, return {"matches_layout": false, "line_items": []}.
+
+CRITICAL RULES:
+1. Read EVERY single product row on the page in exact top-to-bottom order. Do NOT skip any row and do NOT duplicate any row.
+2. Follow each horizontal line strictly across the white gap between ITEM DESCRIPTION/Pack and OPENING QTY. Never shift values up or down onto an adjacent product row!
+3. Hyphen "-" or blank cell means 0 (or 0.00). Never shift columns left over a hyphen.
+4. Section headings (e.g. HIMALAYA, HIMALAYA OTX, HIMALAYA ZEAL, ZIL) have no numbers — do NOT include them in line_items.
+5. Do NOT include any TOTAL row in line_items. Ignore any second page peeking at the very bottom below "Continued ..".
+6. Verify row identity on every row: opening_qty + receipts_qty - sales_qty == closing_qty and opening_value + receipts_value - sales_value ≈ closing_value.
+   Note: DUMP QTY is the rightmost column AFTER CLOSING VALUE — do NOT confuse DUMP QTY with CLOSING QTY!
+7. For totals, copy the LAST cumulative TOTAL row (above Continued / End of Report, BEFORE any PURCHASE DETAIL table) into totals:
+   opening_qty, opening_value, receipts_qty, receipts_value, sales_qty (ISSUE QTY), sales_value (ISSUE VALUE), closing_qty, closing_value.
+8. stockist_name = shop/distributor header at the top (e.g. V K PHARMA), NOT company_name.
+   company_name = manufacturer/division name (e.g. HIMALAYA / ZIL) if printed, else null.
+
+Return ONLY valid JSON:
+{
+  "matches_layout": true,
+  "stockist_name": string|null,
+  "stockist_address": string|null,
+  "company_name": string|null,
+  "period_from": "YYYY-MM-DD"|null,
+  "period_to": "YYYY-MM-DD"|null,
+  "report_title": "STOCK & SALES ANALYSIS",
+  "line_items": [
+    {
+      "product_name": string,
+      "packing": string|null,
+      "opening_qty": number,
+      "opening_value": number,
+      "receipts_qty": number,
+      "receipts_value": number,
+      "sales_qty": number,
+      "sales_value": number,
+      "closing_qty": number,
+      "closing_value": number
+    }
+  ],
+  "totals": {
+    "opening_qty": number|null,
+    "opening_value": number|null,
+    "receipts_qty": number|null,
+    "receipts_value": number|null,
+    "sales_qty": number|null,
+    "sales_value": number|null,
+    "closing_qty": number|null,
+    "closing_value": number|null
+  }
+}
+""".strip()
+
+
+def _ssa_oric_dump_flash_fallback_enabled() -> bool:
+    """STOCK_SSA_ORIC_DUMP_FLASH_FALLBACK — recover misaligned OPENING/RECEIPT/ISSUE/CLOSING/DUMP photos."""
+    return os.getenv(
+        "STOCK_SSA_ORIC_DUMP_FLASH_FALLBACK", "true"
+    ).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _detail_op_qty_val_alignment_break_count(result: Optional[Dict[str, Any]]) -> int:
+    """Count rows with identity or column-shift flags on a Vision result."""
+    if not isinstance(result, dict):
+        return 0
+    breaks = 0
+    for item in result.get("line_items") or []:
+        if not isinstance(item, dict):
+            continue
+        ex = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+        if (
+            ex.get("identity_valid") is False
+            or ex.get("stock_identity_ok") is False
+            or ex.get("money_without_qty")
+            or ex.get("sales_qty_drop_suspect")
+            or ex.get("receipts_qty_drop_suspect")
+        ):
+            breaks += 1
+    return breaks
+
+
+def _wrap_result_needs_ssa_oric_fallback(result: Optional[Dict[str, Any]]) -> bool:
+    """True only when a wrap-vision result shows severe identity/footer mismatch."""
+    if not isinstance(result, dict):
+        return False
+    items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+    if len(items) < 5:
+        return False
+    id_fails = 0
+    sum_sv = 0.0
+    for item in items:
+        o = _to_float(item.get("opening_qty"))
+        r = _to_float(item.get("receipts_qty"))
+        s = _to_float(item.get("sales_qty"))
+        c = _to_float(item.get("closing_qty"))
+        sum_sv += _to_float(item.get("sales_value"))
+        if abs(o) + abs(r) + abs(s) + abs(c) >= 0.05 and abs((o + r - s) - c) > 1.01:
+            id_fails += 1
+    if id_fails >= max(3, len(items) // 8):
+        return True
+    printed_sv = (result.get("totals") or {}).get("sales_value")
+    if printed_sv is not None:
+        psv = _to_float(printed_sv)
+        if psv > 10.0 and abs(sum_sv - psv) > max(50.0, 0.05 * psv):
+            return True
+    return False
+
+
+def _try_ssa_oric_dump_flash_fallback(
+    file_bytes: bytes,
+    filename: str,
+    ext: str,
+    *,
+    baseline: Optional[Dict[str, Any]] = None,
+    reason: str = "ssa_oric_dump_flash_fallback",
+) -> Optional[Dict[str, Any]]:
+    """Targeted Gemini Flash fallback for dense OPENING/RECEIPT/ISSUE/CLOSING/DUMP scans."""
+    if not _ssa_oric_dump_flash_fallback_enabled() or not file_bytes:
+        return None
+    from services.sales_extraction_runtime import (
+        sales_generate_content_via_vertex as generate_content_via_vertex,
+    )
+
+    vision_bytes = file_bytes
+    mime = _image_mime(ext if str(ext).startswith(".") else f".{ext}")
+    try:
+        from PIL import Image, ImageOps
+        from services.stock_photo_deskew import maybe_deskew_stock_photo
+
+        deskewed = maybe_deskew_stock_photo(file_bytes) or file_bytes
+        img = ImageOps.exif_transpose(Image.open(io.BytesIO(deskewed))).convert("RGB")
+        if img.width < 1600:
+            scale = 1800.0 / float(max(img.width, 1))
+            img = img.resize(
+                (max(1, int(img.width * scale)), max(1, int(img.height * scale))),
+                Image.Resampling.LANCZOS,
+            )
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=92)
+        vision_bytes = buf.getvalue()
+        mime = "image/jpeg"
+    except Exception:
+        pass
+
+    model = os.getenv("VISION_MODEL", "gemini-2.5-flash").strip()
+    payload = {
+        "contents": [
+            {
+                "role": "user",
+                "parts": [
+                    {"text": _SSA_ORIC_DUMP_FLASH_FALLBACK_PROMPT},
+                    {
+                        "inline_data": {
+                            "mime_type": mime,
+                            "data": base64.b64encode(vision_bytes).decode("ascii"),
+                        }
+                    },
+                ],
+            }
+        ],
+        "generationConfig": {"temperature": 0.0, "maxOutputTokens": 65535},
+    }
+    try:
+        response = generate_content_via_vertex(
+            model=model, payload=payload, timeout=180
+        )
+        parsed = _extract_json_object(_gemini_response_text(response))
+    except Exception as exc:
+        logger.info(
+            "SSA_ORIC_DUMP_FLASH_FALLBACK file=%s status=error err=%s",
+            filename,
+            type(exc).__name__,
+        )
+        return None
+
+    if (
+        not isinstance(parsed, dict)
+        or parsed.get("matches_layout") is False
+        or not parsed.get("line_items")
+    ):
+        logger.info(
+            "SSA_ORIC_DUMP_FLASH_FALLBACK file=%s status=layout_mismatch",
+            filename,
+        )
+        return None
+
+    cleaned_raw: List[Dict[str, Any]] = []
+    for raw in parsed.get("line_items") or []:
+        if not isinstance(raw, dict):
+            continue
+        name = str(raw.get("product_name") or "").strip()
+        if not name or re.match(
+            r"^\s*(?:TOTAL|GRAND\s+TOTAL|CONTINUED|HIMALAYA(?:\s+(?:OTX|ZEAL|ZANDRA|ZENITH))?|ZIL)\s*$",
+            name,
+            re.I,
+        ):
+            continue
+        cleaned_raw.append(raw)
+    if len(cleaned_raw) < 5:
+        return None
+    parsed["line_items"] = cleaned_raw
+
+    result = empty_result(filename, (ext or "jpg").lstrip(".") or "jpg")
+    result = _apply_ssa_qty_value_fields(result, parsed)
+    fb_items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+    if len(fb_items) < 5:
+        return None
+
+    fb_fails = 0
+    fb_sv_rows = 0
+    fb_sum_sv = 0.0
+    for it in fb_items:
+        o = _to_float(it.get("opening_qty"))
+        r = _to_float(it.get("receipts_qty"))
+        s = _to_float(it.get("sales_qty"))
+        c = _to_float(it.get("closing_qty"))
+        sv = _to_float(it.get("sales_value"))
+        fb_sum_sv += sv
+        if abs(sv) > 0.05:
+            fb_sv_rows += 1
+        if abs(o) + abs(r) + abs(s) + abs(c) >= 0.05 and abs((o + r - s) - c) > 1.01:
+            fb_fails += 1
+
+    if isinstance(baseline, dict):
+        base_items = [i for i in (baseline.get("line_items") or []) if isinstance(i, dict)]
+        if len(fb_items) < max(5, int(0.8 * len(base_items))):
+            return None
+        base_fails = _detail_op_qty_val_alignment_break_count(baseline)
+        if base_fails == 0:
+            for it in base_items:
+                o = _to_float(it.get("opening_qty"))
+                r = _to_float(it.get("receipts_qty"))
+                s = _to_float(it.get("sales_qty"))
+                c = _to_float(it.get("closing_qty"))
+                if abs(o) + abs(r) + abs(s) + abs(c) >= 0.05 and abs((o + r - s) - c) > 1.01:
+                    base_fails += 1
+        if fb_fails >= base_fails or fb_fails > max(2, len(fb_items) // 10):
+            logger.info(
+                "SSA_ORIC_DUMP_FLASH_FALLBACK file=%s status=rejected_worse "
+                "fb_fails=%s base_fails=%s",
+                filename,
+                fb_fails,
+                base_fails,
+            )
+            return None
+
+    printed_sv = (result.get("totals") or {}).get("sales_value")
+    if printed_sv is not None:
+        psv = _to_float(printed_sv)
+        if psv > 10.0 and abs(fb_sum_sv - psv) > max(50.0, 0.05 * psv):
+            logger.info(
+                "SSA_ORIC_DUMP_FLASH_FALLBACK file=%s status=rejected_total_drift "
+                "sum_sv=%.2f printed_sv=%.2f",
+                filename,
+                fb_sum_sv,
+                psv,
+            )
+            return None
+
+    extra_t = result.setdefault("totals", {}).setdefault("extra", {})
+    if isinstance(extra_t, dict):
+        extra_t["early_vision_reason"] = reason
+        extra_t["ssa_oric_dump_flash_fallback"] = True
+        extra_t["extraction_method"] = "ssa_qty_value_vision"
+        extra_t["layout"] = "ssa_opening_receipt_issue_value"
+    try:
+        from services.stock_direct_vision import lock_stock_vision_result
+
+        result = lock_stock_vision_result(
+            result,
+            early_vision_reason=reason,
+            gemini_calls=2,
+            numeric_source="gemini_vision",
+            gemini_input_kind="image_original",
+        )
+    except Exception:
+        if isinstance(extra_t, dict):
+            extra_t["stock_vision_locked"] = True
+            extra_t["stock_image_vision_decided"] = True
+    logger.info(
+        "SSA_ORIC_DUMP_FLASH_FALLBACK file=%s status=accepted rows=%s "
+        "sv_rows=%s fb_fails=%s sales_value=%.2f",
+        filename,
+        len(fb_items),
+        fb_sv_rows,
+        fb_fails,
+        fb_sum_sv,
+    )
+    return result
 
 
 def _match_text_stock_family(text: str):
@@ -13407,6 +14310,12 @@ def _parse_deepaa_stock_sales_txt(
 def _parse_text_stock_fallback(text: str, filename: str) -> Optional[Dict[str, Any]]:
     """Parse other fixed stock-statement TXT layouts. Unused when a specific parser already matched."""
     cleaned = _strip_printer_controls(text)
+    # Two-line wrap (Sale Val under product name) before the 7-metric one-liner path.
+    wrap_result = _try_op_receipts_sales_closing_wrap_parse(
+        cleaned, filename, source_ext="txt"
+    )
+    if wrap_result and wrap_result.get("line_items"):
+        return wrap_result
     matched = _match_text_stock_family(cleaned)
     if not matched:
         return None
@@ -35720,21 +36629,24 @@ D) PRODUCT | PACK | OPENING | PURCHASE | TOTAL | SALE | CLOSING | PUR. VALUE | S
 E) PRODUCT DESCRIPTION | OPENING STOCK | OPENING VALUE | RECEIVE QUANTITY | RECEIVE VALUE |
    ISSUE QUANTITY | ISSUE VALUE | CLOSING STOCK | CLOSING VALUE | EXPIRY STOCK
    (Excel STOCK & SALES STATEMENT — qty|value pairs; EXPIRY is a date, never qty)
+F) ProductName | Packing | OpStk | Rcpt | Sales | Closing Stock | Stock Value
+   (Stock And Sale Report(Month) — qty-only Sales; NO per-row Sale Val / SL.VALUE)
 
 Qty mapping ONLY (blank cell / "-" = 0). NEVER shift a later number left into a blank cell.
-- OP.STK / Op_Stk / OPEN / OPENING / OPENING STOCK -> opening_qty
+- OP.STK / Op_Stk / OpStk / OPEN / OPENING / OPENING STOCK -> opening_qty
 - OPENING VALUE -> opening_value (money; never a qty). Layout E required.
-- RCPTS / Rcpts / COMP / PURCHASE / RECEIVE QUANTITY -> receipts_qty (layout C: COMP + receipt FREE/REPL/CUST when printed)
+- RCPTS / Rcpts / Rcpt / COMP / PURCHASE / RECEIVE QUANTITY -> receipts_qty (layout C: COMP + receipt FREE/REPL/CUST when printed)
 - RECEIVE VALUE -> purchase_value and receipts_value (money; never a qty)
 - Layout D TOTAL -> extra.total_qty ONLY (OPENING+PURCHASE). Never sales_qty or closing_qty.
 - SALES / Sales / SALE / ISSUE QUANTITY -> sales_qty
   Layout C only: sales_qty = Issues SALE + Issues FREE (+ REPL/E&B/T&S when printed)
-- SL.VALUE / SALE VALUE / ISSUE VALUE -> sales_value (money; never a qty). Layout C has NO per-row sales money.
-  NEVER copy CLOSING VALUE into sales_value.
+  Layout F: Sales is quantity only — never copy Stock Value into sales_value.
+- SL.VALUE / SALE VALUE / ISSUE VALUE -> sales_value (money; never a qty). Layout C/F have NO per-row sales money.
+  NEVER copy CLOSING VALUE / Stock Value into sales_value.
 - Layout D PUR. VALUE -> purchase_value and receipts_value (money; never a qty)
 - Layout A FREE (after SL.VALUE) -> ignore for opening/receipts/sales/closing
 - CL.STK / Cl_Stk / Closing Stock / CLOSING / CLOSING STOCK -> closing_qty
-- CL.VALUE / Value / Cl.Stk Value / CLOSING VALUE -> closing_value
+- CL.VALUE / Value / Cl.Stk Value / CLOSING VALUE / Stock Value -> closing_value
 - EXPIRY / EXPIRY STOCK (dates like 01-May-29) -> ignore (never closing_qty / sales_qty)
 - LMS1 / LMS / LASTMON SALE -> lms1 / lms ONLY. NEVER opening_qty or receipts_qty.
 - Rate / Order Qty -> ignore for stock identity (optional extra.rate / extra.order_qty)
@@ -35777,16 +36689,23 @@ Skip TOTAL / Grand Total product lines. Skip page chrome and stamps.
 Stock in Tran / Transit qty|value is NOT total_stock and NOT closing_qty — put
 it in extra.transit only (or omit). Never shift Tran into Op/Sales/Cl.
 
-When the page footer prints labeled money ("Opening stock value", "Purchase
-value", "Sales value", "Closing stock value", or layout-C labels
-"Last Month Sales", "Open. Value", "Receipt Value", "Sales Value",
-"Closing Value"), copy those into totals:
+When the page footer prints labeled money ("Opening stock value", "Op Stock
+Value", "Opg.Stk Val", "Purchase value", "Sales value", "Closing stock value",
+"Cl Stock Value", "Cl.Stk Val", or layout-C labels "Last Month Sales",
+"Open. Value", "Receipt Value", "Sales Value", "Closing Value"), copy those
+into totals:
   Sales Value -> totals.sales_value
-  Closing Value -> totals.closing_value
-  Open. Value / Opening stock value -> totals.extra.opening_value
+  Closing Value / Cl Stock Value / Stock Value grand total -> totals.closing_value
+  Open. Value / Opening stock value / Op Stock Value -> totals.extra.opening_value
   Receipt Value / Purchase value -> totals.extra.purchase_value
 Do not invent per-row sales_value when no SL.VALUE / Sale Val column is printed
-(leave sales_value null/0 for the row).
+(leave sales_value null for the row — never invent money from Stock Value).
+
+Layout F worked example:
+OpStk=3000, Rcpt=0, Sales=1311, Closing Stock=1689, Stock Value=239362.55
+→ opening_qty=3000, receipts_qty=0, sales_qty=1311, sales_value=null,
+  closing_qty=1689, closing_value=239362.55
+Footer Op Stock Value / Sales Value / Cl Stock Value stay on totals only.
 
 Layout C worked example:
 LASTMON=48, OPEN=71, COMP=-, SALE=41, Closing=30, Cl.Stk Value=5295.30
@@ -36793,25 +37712,36 @@ def _parse_labeled_stock_value_footer(text: str) -> Dict[str, float]:
     if not (text or "").strip():
         return found
     blob = str(text).replace("\r", "\n")
+    # Money: 1234.50 / 1,234.50 / .00 (printed leading-dot zero).
+    # Separators: optional runs of : / - (Sales Value:: / Purc.Value: : 0.00).
+    _num = r"([0-9][0-9,]*(?:\.\d+)?|\.\d+)"
+    _sep = r"\s*(?:[:\-–—]\s*)*"
     patterns = (
-        (r"opening\s+stock\s+value\s*[:\-–—]?\s*([0-9][0-9,]*(?:\.\d+)?)", "opening_value"),
-        (r"purchase\s+value\s*[:\-–—]?\s*([0-9][0-9,]*(?:\.\d+)?)", "purchase_value"),
-        (r"receipt\s+value\s*[:\-–—]?\s*([0-9][0-9,]*(?:\.\d+)?)", "purchase_value"),
+        (rf"opening\s+stock\s+value{_sep}{_num}", "opening_value"),
+        (rf"op\.?\s*stock\s+value{_sep}{_num}", "opening_value"),
+        (rf"opg\.?\s*stk\s*val{_sep}{_num}", "opening_value"),
+        (rf"purchase\s+value{_sep}{_num}", "purchase_value"),
+        (rf"purc\.?\s*value{_sep}{_num}", "purchase_value"),
+        (rf"receipt\s+value{_sep}{_num}", "purchase_value"),
         # Lookbehinds must be fixed-width (\s+ is illegal in (?<!...)).
-        (r"(?<!previous\s)(?<!last\smonth\s)sales\s+value\s*[:\-–—]?\s*([0-9][0-9,]*(?:\.\d+)?)", "sales_value"),
-        (r"closing\s+stock\s+value\s*[:\-–—]?\s*([0-9][0-9,]*(?:\.\d+)?)", "closing_value"),
-        # Shorter labels when "stock" is omitted (Open. Value / Closing Value).
-        (r"open(?:ing)?\.?\s*value\s*[:\-–—]?\s*([0-9][0-9,]*(?:\.\d+)?)", "opening_value"),
-        (r"closing\s+value\s*[:\-–—]?\s*([0-9][0-9,]*(?:\.\d+)?)", "closing_value"),
-        # Normal Stock Statement Excel footer: "Opening Rs : 48620.22".
-        (r"opening\s*rs\.?\s*[:\-–—]?\s*([0-9][0-9,]*(?:\.\d+)?)", "opening_value"),
-        (r"purchase\s*rs\.?\s*[:\-–—]?\s*([0-9][0-9,]*(?:\.\d+)?)", "purchase_value"),
         (
-            r"(?<!previous\s)(?<!last\smonth\s)sales\s*rs\.?\s*[:\-–—]?\s*"
-            r"([0-9][0-9,]*(?:\.\d+)?)",
+            rf"(?<!previous\s)(?<!last\smonth\s)sales\s+value{_sep}{_num}",
             "sales_value",
         ),
-        (r"closing\s*rs\.?\s*[:\-–—]?\s*([0-9][0-9,]*(?:\.\d+)?)", "closing_value"),
+        (rf"closing\s+stock\s+value{_sep}{_num}", "closing_value"),
+        (rf"cl\.?\s*stock\s+value{_sep}{_num}", "closing_value"),
+        (rf"cl\.?\s*stk\s*val{_sep}{_num}", "closing_value"),
+        # Shorter labels when "stock" is omitted (Open. Value / Closing Value).
+        (rf"open(?:ing)?\.?\s*value{_sep}{_num}", "opening_value"),
+        (rf"closing\s+value{_sep}{_num}", "closing_value"),
+        # Normal Stock Statement Excel footer: "Opening Rs : 48620.22".
+        (rf"opening\s*rs\.?{_sep}{_num}", "opening_value"),
+        (rf"purchase\s*rs\.?{_sep}{_num}", "purchase_value"),
+        (
+            rf"(?<!previous\s)(?<!last\smonth\s)sales\s*rs\.?{_sep}{_num}",
+            "sales_value",
+        ),
+        (rf"closing\s*rs\.?{_sep}{_num}", "closing_value"),
     )
     for pat, key in patterns:
         if key in found:
@@ -36931,6 +37861,12 @@ def _finalize_op_stk_rcpts_stock_sale(
                         name[:80],
                         tot_f,
                     )
+        # Laravel/consumers read purchase_qty; mirror printed Rcpt/receipts.
+        if item.get("purchase_qty") in (None, "") and item.get("receipts_qty") not in (
+            None,
+            "",
+        ):
+            item["purchase_qty"] = item.get("receipts_qty")
         items.append(item)
     result["line_items"] = _drop_trailing_statement_total_item(items)
     result["report_title"] = result.get("report_title") or "STOCK & SALES STATEMENT"
@@ -36939,6 +37875,7 @@ def _finalize_op_stk_rcpts_stock_sale(
         result = _op_stk_prepend_missing_lead_products(result, file_bytes, ocr_text)
         # stock_vision_table often sees banner+SKU before Op_Stk vision drops it.
         result = _op_stk_recover_lead_from_vision_table_hint(result, ocr_text)
+    result = _op_stk_null_unprinted_line_sales_value(result)
     result.setdefault("totals", {}).setdefault("extra", {})
     result["totals"]["extra"]["extraction_method"] = "op_stk_rcpts_stock_sale_vision"
     result["totals"]["extra"]["layout"] = "op_stk_rcpts_sales_closing"
@@ -37000,6 +37937,82 @@ def _op_stk_trust_vision_footer_enabled() -> bool:
         "yes",
         "on",
     }
+
+
+def _op_stk_null_unprinted_line_sales_value_enabled() -> bool:
+    """Null line sales_value when no Sale Val column is printed. Default ON."""
+    return True
+
+
+def _op_stk_null_unprinted_line_sales_value(
+    result: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Layout F / qty-only Sales: do not leave invented 0.0 as sales_value.
+
+    When rows show positive sales_qty but every line sales_value is null/0 while
+    closing_value (Stock Value) is present, the sheet has no per-row Sale Val —
+    mark sales_value missing. Footer Sales Value on totals is unchanged.
+    """
+    if not _op_stk_null_unprinted_line_sales_value_enabled():
+        return result
+    if not isinstance(result, dict):
+        return result
+    items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+    if not items:
+        return result
+    sold_without_sv = 0
+    any_nonzero_sv = False
+    any_close_money = False
+    for item in items:
+        try:
+            sq = float(item.get("sales_qty") or 0)
+        except (TypeError, ValueError):
+            sq = 0.0
+        sv = item.get("sales_value")
+        try:
+            sv_f = float(sv) if sv not in (None, "") else 0.0
+        except (TypeError, ValueError):
+            sv_f = 0.0
+        if abs(sv_f) > 0.01:
+            any_nonzero_sv = True
+        if sq > 0.5 and abs(sv_f) < 0.01:
+            sold_without_sv += 1
+        cv = item.get("closing_value")
+        try:
+            if cv not in (None, "") and abs(float(cv)) > 0.01:
+                any_close_money = True
+        except (TypeError, ValueError):
+            pass
+    if any_nonzero_sv or sold_without_sv < 1 or not any_close_money:
+        return result
+    cleared = 0
+    for item in items:
+        sv = item.get("sales_value")
+        try:
+            sv_f = float(sv) if sv not in (None, "") else 0.0
+        except (TypeError, ValueError):
+            continue
+        if abs(sv_f) >= 0.01:
+            continue
+        item["sales_value"] = None
+        extra = item.setdefault("extra", {})
+        if not isinstance(extra, dict):
+            continue
+        fs = extra.setdefault("field_source", {})
+        if isinstance(fs, dict):
+            fs["sales_value"] = "missing"
+        cleared += 1
+    if cleared:
+        tex = result.setdefault("totals", {}).setdefault("extra", {})
+        if isinstance(tex, dict):
+            # Per-row Sale Val absent; footer Sales Value may still be printed.
+            tex["no_line_sales_value"] = True
+        logger.info(
+            "OP_STK_NULL_UNPRINTED_LINE_SALES_VALUE cleared=%s rows=%s",
+            cleared,
+            len(items),
+        )
+    return result
 
 
 def _op_stk_apply_lms_fields(
@@ -37398,6 +38411,9 @@ def _looks_like_pack_op_pur_bal_stock_sale_text(text: str) -> bool:
             return False
     except Exception:
         pass
+    # MetaLinks OP/<---Receipts---> wrap family is not Op/Pur/Bal Val.
+    if _looks_like_op_receipts_sales_closing_arrow_text(blob):
+        return False
     if not re.search(r"Stock\s+and\s+Sale\s+Statement", blob, re.I):
         return False
     # Classic ZANDRA uses Op Stk / Cl Stk / Item Cd — leave that path alone.
@@ -38263,6 +39279,56 @@ def _vision_call_pack_op_pur_bal(
     return result
 
 
+def _ssa_dump_result_looks_like_pharmassist_sep_aug_shift(
+    result: Optional[Dict[str, Any]],
+) -> bool:
+    """True when SSA OPENING/RECEIPT/ISSUE ate PharmAssist Sep|Aug|Op|Sale.
+
+    Classic spill: Sep→opening, Aug→receipts, Op→sales_qty, Sale/Bal missing or
+    shifted, and per-row sales_value absent while movement exists.
+    """
+    if not isinstance(result, dict):
+        return False
+    items = [it for it in (result.get("line_items") or []) if isinstance(it, dict)]
+    if len(items) < 3:
+        return False
+    title = str(result.get("report_title") or "")
+    if re.search(r"Stock\s+and\s+Sale\s+Report|\bPharmAssist\b", title, re.I):
+        return True
+    active = []
+    for it in items:
+        o = abs(_to_float(it.get("opening_qty")))
+        r = abs(_to_float(it.get("receipts_qty")))
+        s = abs(_to_float(it.get("sales_qty")))
+        c = abs(_to_float(it.get("closing_qty")))
+        if max(o, r, s, c) < 0.51:
+            continue
+        active.append(it)
+    if not active:
+        return False
+    shiftish = 0
+    for it in active:
+        o = _to_float(it.get("opening_qty"))
+        r = _to_float(it.get("receipts_qty"))
+        s = _to_float(it.get("sales_qty"))
+        c = _to_float(it.get("closing_qty"))
+        sv = it.get("sales_value")
+        bal = abs((o + r - s) - c) <= 0.51
+        if bal:
+            continue
+        # Sep/Aug scale in opening; Op parked in sales; little/no sales_value.
+        if (
+            0 < abs(o) <= 31
+            and abs(s) > abs(o) + 0.51
+            and (sv in (None, "", 0, 0.0) or abs(_to_float(sv)) < 1e-9)
+        ):
+            shiftish += 1
+        # BVal money parked as closing_qty while sales looks like Op.
+        if abs(c) >= 500 and abs(s) > 0.51 and abs(s) < abs(c):
+            shiftish += 1
+    return shiftish >= 1
+
+
 def _pack_op_pur_bal_looks_like_pharmassist_misfile(
     result: Optional[Dict[str, Any]],
     peek_text: str = "",
@@ -38350,7 +39416,12 @@ def _divert_pack_op_pur_bal_to_pharmassist(
         pharm = extract_pharmassist_direct_vision(
             file_bytes, filename, ext, reason=reason
         )
-        if pharm and pharm.get("line_items") and is_stock_vision_locked(pharm):
+        if (
+            pharm
+            and pharm.get("line_items")
+            and is_stock_vision_locked(pharm)
+            and _pharmassist_divert_acceptable(pharm, require_native_chrome=False)
+        ):
             logger.info(
                 "STOCK_PHARMASSIST_DIVERT_FROM_PACK file=%s rows=%s reason=%s",
                 filename,
@@ -92814,6 +93885,16 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
                             and abs(_to_float(_it.get("sales_value"))) > 0.05
                         )
                         if _n_sv >= max(3, int(0.10 * max(1, len(_d_items)))):
+                            if _detail_op_qty_val_alignment_break_count(detail_red) >= 3:
+                                _ssa_fb = _try_ssa_oric_dump_flash_fallback(
+                                    file_bytes,
+                                    filename,
+                                    ext,
+                                    baseline=detail_red,
+                                    reason="ssa_oric_dump_fallback_after_detail_breaks",
+                                )
+                                if _ssa_fb and _ssa_fb.get("line_items"):
+                                    return _ssa_fb
                             extra_red = detail_red.setdefault(
                                 "totals", {}
                             ).setdefault("extra", {})
@@ -92867,6 +93948,103 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
                     ssa_first = None
                 else:
                     ssa_first = None
+                # OP/Receipts/Sales/Closing two-line wrap before PharmAssist —
+                # empty OCR otherwise parks Sale Qty in closing and zeros sales.
+                if ssa_first is None and not _defer_item_pack_free_vt:
+                    try:
+                        wrap_pre = _extract_op_receipts_sales_closing_wrap_vision(
+                            file_bytes,
+                            filename,
+                            ext,
+                            reason="op_receipts_wrap_before_empty_ocr_pharmassist",
+                        )
+                        if wrap_pre and wrap_pre.get("line_items"):
+                            if _wrap_result_needs_ssa_oric_fallback(wrap_pre):
+                                _ssa_wrap_fb = _try_ssa_oric_dump_flash_fallback(
+                                    file_bytes,
+                                    filename,
+                                    ext,
+                                    baseline=wrap_pre,
+                                    reason="ssa_oric_dump_fallback_after_wrap_mismatch",
+                                )
+                                if _ssa_wrap_fb and _ssa_wrap_fb.get("line_items"):
+                                    return _ssa_wrap_fb
+                            logger.info(
+                                "[STOCK_EXTRACTION_PATH] "
+                                "stage=op_receipts_wrap_before_ssa_dump "
+                                "file=%s line_items=%s",
+                                filename,
+                                len(wrap_pre.get("line_items") or []),
+                            )
+                            return wrap_pre
+                    except Exception as _wrap_pre_exc:
+                        logger.info(
+                            "[SalesStatement] file=%s op-receipts-wrap before "
+                            "empty-OCR SSA dump skipped: %s",
+                            filename,
+                            type(_wrap_pre_exc).__name__,
+                        )
+                # PharmAssist Sep|Aug|Op|Pur|Sale|BVal|SVal before empty-OCR SSA
+                # dump — dump parks Sep/Aug into Op/Sale and burns the budget.
+                if ssa_first is None and not _defer_item_pack_free_vt:
+                    try:
+                        from services.stock_direct_vision import (
+                            extract_pharmassist_direct_vision as _pharm_pre_ssa,
+                            is_stock_vision_locked as _pharm_pre_locked,
+                        )
+
+                        pharm_pre = _pharm_pre_ssa(
+                            file_bytes,
+                            filename,
+                            ext,
+                            reason="pharmassist_before_empty_ocr_ssa_dump",
+                        )
+                        if (
+                            pharm_pre
+                            and pharm_pre.get("line_items")
+                            and _pharm_pre_locked(pharm_pre)
+                        ):
+                            if _result_looks_like_op_receipts_wrap_sales_miss(
+                                pharm_pre
+                            ):
+                                logger.info(
+                                    "[SalesStatement] file=%s PharmAssist "
+                                    "wrap-sales-miss — trying wrap Vision",
+                                    filename,
+                                )
+                                wrap_rescue = (
+                                    _extract_op_receipts_sales_closing_wrap_vision(
+                                        file_bytes,
+                                        filename,
+                                        ext,
+                                        reason="rescue_after_pharmassist_wrap_miss",
+                                    )
+                                )
+                                if wrap_rescue and wrap_rescue.get("line_items"):
+                                    return wrap_rescue
+                            else:
+                                extra_ph = pharm_pre.setdefault(
+                                    "totals", {}
+                                ).setdefault("extra", {})
+                                if isinstance(extra_ph, dict):
+                                    extra_ph["early_vision_reason"] = (
+                                        "pharmassist_before_empty_ocr_ssa_dump"
+                                    )
+                                logger.info(
+                                    "[STOCK_EXTRACTION_PATH] "
+                                    "stage=pharmassist_before_ssa_dump "
+                                    "file=%s line_items=%s",
+                                    filename,
+                                    len(pharm_pre.get("line_items") or []),
+                                )
+                                return pharm_pre
+                    except Exception as _pharm_pre_exc:
+                        logger.info(
+                            "[SalesStatement] file=%s PharmAssist before "
+                            "empty-OCR SSA dump skipped: %s",
+                            filename,
+                            type(_pharm_pre_exc).__name__,
+                        )
                 if ssa_first is None and not _defer_item_pack_free_vt:
                     try:
                         ssa_first = _extract_ssa_opening_receipt_issue_dump_image(
@@ -92980,6 +94158,24 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
                         ssa_first
                     )
                 ):
+                    if _ssa_dump_result_looks_like_pharmassist_sep_aug_shift(
+                        ssa_first
+                    ):
+                        diverted = _divert_pack_op_pur_bal_to_pharmassist(
+                            file_bytes,
+                            filename,
+                            ext,
+                            reason="ssa_dump_sep_aug_shift_empty_ocr",
+                        )
+                        if diverted and diverted.get("line_items"):
+                            logger.info(
+                                "[STOCK_EXTRACTION_PATH] "
+                                "stage=pharmassist_divert_ssa_sep_aug "
+                                "file=%s line_items=%s",
+                                filename,
+                                len(diverted.get("line_items") or []),
+                            )
+                            return diverted
                     logger.info(
                         "[STOCK_EXTRACTION_PATH] stage=ssa_dump_before_lstsl "
                         "file=%s line_items=%s reason=empty_ocr",
@@ -93153,6 +94349,43 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
                 )
         except Exception:
             _op_stk_peek = ""
+        # OP / <---Receipts---> / Sales / Closing with Sale Val on the next line.
+        # Must beat pack/Op/Pur/Bal and generic Vision (which split the pair).
+        try:
+            wrap_img = _try_op_receipts_sales_closing_wrap_parse(
+                _op_stk_peek or "", filename, source_ext=ext or "jpg"
+            )
+            if wrap_img and wrap_img.get("line_items"):
+                logger.info(
+                    "[STOCK_EXTRACTION_PATH] stage=op_receipts_sales_closing_wrap "
+                    "file=%s line_items=%s",
+                    filename,
+                    len(wrap_img.get("line_items") or []),
+                )
+                return wrap_img
+            # OCR saw arrow chrome but wrap-pair parse failed — Vision merge.
+            if _looks_like_op_receipts_sales_closing_arrow_text(_op_stk_peek or ""):
+                wrap_vis = _extract_op_receipts_sales_closing_wrap_vision(
+                    file_bytes,
+                    filename,
+                    ext or "jpg",
+                    reason="op_receipts_wrap_arrow_chrome_vision",
+                )
+                if wrap_vis and wrap_vis.get("line_items"):
+                    logger.info(
+                        "[STOCK_EXTRACTION_PATH] "
+                        "stage=op_receipts_sales_closing_wrap_vision "
+                        "file=%s line_items=%s",
+                        filename,
+                        len(wrap_vis.get("line_items") or []),
+                    )
+                    return wrap_vis
+        except Exception as _wrap_exc:
+            logger.info(
+                "[SalesStatement] file=%s op-receipts-wrap skipped: %s",
+                filename,
+                type(_wrap_exc).__name__,
+            )
         # Opstk|Pur|PFree|Sale|CurStk|StkVal photos have no SalVal column.
         # Generic vision copies StkVal into sales value and can replace the
         # printed Sale qty with opening − closing.
@@ -95877,6 +97110,40 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
                         file_bytes, filename, ext
                     ),
                 )
+                # Blank-OCR PharmAssist (Sep|Aug|Op|Pur|Sale|Bal|BVal|SVal) must
+                # run before SSA dump skip-ocr — dump parks Sep/Aug into Op/Sale.
+                try:
+                    from services.stock_direct_vision import (
+                        extract_pharmassist_direct_vision,
+                        is_stock_vision_locked,
+                    )
+
+                    pharm_blank = _probe_or_none(
+                        "PharmAssist Stock and Sale blank-OCR",
+                        lambda: extract_pharmassist_direct_vision(
+                            file_bytes,
+                            filename,
+                            ext,
+                            reason="pharmassist_before_ssa_dump_blank_ocr",
+                        ),
+                    )
+                    if (
+                        pharm_blank
+                        and pharm_blank.get("line_items")
+                        and is_stock_vision_locked(pharm_blank)
+                    ):
+                        logger.info(
+                            "STOCK_PHARMASSIST_BEFORE_SSA_DUMP file=%s rows=%s",
+                            filename,
+                            len(pharm_blank.get("line_items") or []),
+                        )
+                        return pharm_blank
+                except Exception as pharm_blank_exc:
+                    logger.info(
+                        "STOCK_PHARMASSIST_BEFORE_SSA_DUMP file=%s skipped error=%s",
+                        filename,
+                        type(pharm_blank_exc).__name__,
+                    )
                 # Phone photos without Tesseract fail the OCR title gate even
                 # when OPENING|RECEIPT|ISSUE|CLOSING|DUMP is clearly printed —
                 # retry once with the gate skipped (same Vision reader).
@@ -95888,6 +97155,15 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
                         ),
                     )
                 if ssa_dump and ssa_dump.get("line_items"):
+                    if _ssa_dump_result_looks_like_pharmassist_sep_aug_shift(ssa_dump):
+                        diverted = _divert_pack_op_pur_bal_to_pharmassist(
+                            file_bytes,
+                            filename,
+                            ext,
+                            reason="ssa_dump_sep_aug_shift",
+                        )
+                        if diverted and diverted.get("line_items"):
+                            return diverted
                     return ssa_dump
                 marg_mexp = _probe_or_none(
                     "Marg CLOSING M.EXP photo",

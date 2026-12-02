@@ -19,7 +19,7 @@ class TestLabeledStockValueFooter(unittest.TestCase):
         """Regression: variable-width (?<!last\\s+month\\s) crashed re.compile."""
         pat = (
             r"(?<!previous\s)(?<!last\smonth\s)sales\s+value"
-            r"\s*[:\-–—]?\s*([0-9][0-9,]*(?:\.\d+)?)"
+            r"\s*(?:[:\-–—]\s*)*([0-9][0-9,]*(?:\.\d+)?)"
         )
         re.compile(pat, re.I)
 
@@ -57,6 +57,62 @@ class TestLabeledStockValueFooter(unittest.TestCase):
             out["totals"]["extra"].get("total_row_source"),
             "labeled_stock_value_footer",
         )
+
+    def test_opstk_curstk_double_colon_sales_value(self):
+        """Stock & Sales Report footers: Sales Value:: / Opg.Stk Val / Cl.Stk Val."""
+        blob = (
+            "Opg.Stk Val: 390961.60 Purc.Value: : 0.00 Sales Value:: 297121.61\n"
+            "Cl.Stk Val: 33802.20 Pur.RetVal :: 0.00 SalRet Val: : 0.00\n"
+        )
+        found = _parse_labeled_stock_value_footer(blob)
+        self.assertEqual(found.get("opening_value"), 390961.60)
+        self.assertEqual(found.get("purchase_value"), 0.00)
+        self.assertEqual(found.get("sales_value"), 297121.61)
+        self.assertEqual(found.get("closing_value"), 33802.20)
+
+    def test_sales_value_double_colon_alone(self):
+        self.assertEqual(
+            _parse_labeled_stock_value_footer("Sales Value:: 297121.61").get(
+                "sales_value"
+            ),
+            297121.61,
+        )
+
+    def test_gemini_footer_text_peel_via_apply(self):
+        result = {
+            "totals": {
+                "sales_value": None,
+                "closing_value": None,
+                "extra": {
+                    "opening_value": "390961.60",
+                    "purchase_value": "0.00",
+                    "footer_text": (
+                        "Opg.Stk Val: 390961.60 Purc.Value: : 0.00 "
+                        "Sales Value:: 297121.61\n"
+                        "Cl.Stk Val: 33802.20"
+                    ),
+                },
+            }
+        }
+        out = _apply_labeled_stock_value_footer(
+            result, result["totals"]["extra"]["footer_text"]
+        )
+        self.assertEqual(out["totals"]["sales_value"], 297121.61)
+        self.assertEqual(out["totals"]["closing_value"], 33802.20)
+
+    def test_op_stock_value_cl_stock_value_and_leading_dot(self):
+        """Stock And Sale Report(Month) footer: Op/Cl Stock Value + Purchase .00."""
+        blob = (
+            "Op Stock Value 472114.42\n"
+            "Purchase Value .00\n"
+            "Sales Value 190986.65\n"
+            "Cl Stock Value 266111.61\n"
+        )
+        found = _parse_labeled_stock_value_footer(blob)
+        self.assertEqual(found.get("opening_value"), 472114.42)
+        self.assertEqual(found.get("purchase_value"), 0.0)
+        self.assertEqual(found.get("sales_value"), 190986.65)
+        self.assertEqual(found.get("closing_value"), 266111.61)
 
 
 if __name__ == "__main__":

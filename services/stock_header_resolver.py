@@ -2280,6 +2280,29 @@ def _header_is_purc_like(norm: str) -> bool:
     )
 
 
+_CALENDAR_MONTH_LMS_NORMS = frozenset(
+    {
+        "jan",
+        "feb",
+        "mar",
+        "apr",
+        "may",
+        "jun",
+        "jul",
+        "aug",
+        "sep",
+        "oct",
+        "nov",
+        "dec",
+    }
+)
+
+
+def _header_is_calendar_month_lms(header_text: Any) -> bool:
+    """True for Sep|Aug-style history bands aliased to LMS (not printed L.M.S.)."""
+    return normalize_header(header_text) in _CALENDAR_MONTH_LMS_NORMS
+
+
 def _apply_lms_sales_return_sales_free_sequence(
     prelim: List[Dict[str, Any]],
     errors: List[Dict[str, Any]],
@@ -2291,6 +2314,9 @@ def _apply_lms_sales_return_sales_free_sequence(
       Purc after LMS → purchase_return_qty
       first SALES after → sales_qty
       second SALES → free_out_qty
+
+    Calendar-month LMS bands (Sep|Aug|Op|Pur|Sale|Bal|BVal|SVal) must not
+    trigger this — Pur stays purchase_qty.
     """
     if not _lms_sales_return_sales_free_sequence_enabled() or len(prelim) < 6:
         return False
@@ -2303,7 +2329,15 @@ def _apply_lms_sales_return_sales_free_sequence(
     ]
     if not lms_idxs:
         return False
-    lms_i = lms_idxs[0]
+    # Prefer a printed L.M.S. column; month aliases alone are not this pattern.
+    literal_lms = [
+        i
+        for i in lms_idxs
+        if not _header_is_calendar_month_lms(prelim[i].get("header_text"))
+    ]
+    if not literal_lms:
+        return False
+    lms_i = literal_lms[0]
     # Need a closing column somewhere after LMS.
     if not any(
         prelim[j].get("canonical") == "closing_qty" for j in range(lms_i + 1, len(prelim))

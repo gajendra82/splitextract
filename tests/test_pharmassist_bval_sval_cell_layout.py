@@ -60,8 +60,12 @@ class PharmAssistBvalCellLayoutTests(unittest.TestCase):
 
     def test_free_in_does_not_force_qty_value_repair(self):
         errors = ["DUPLICATE_CANONICAL"]
+        resolved = _resolved_columns()
+        by_header = {c["header_text"]: c["canonical"] for c in resolved}
+        # Sep|Aug are calendar LMS aliases — must not remap Pur → purchase_return.
+        self.assertEqual(by_header["Pur"], "purchase_qty")
         out = _apply_cell_layout_qty_value_repair(
-            _resolved_columns(),
+            resolved,
             rows=[
                 {
                     "cells": [
