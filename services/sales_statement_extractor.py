@@ -15135,6 +15135,11 @@ def _pdf_maybe_native_resolver(
         return result
     if layout == "group_wise_received_issue_value":
         return result
+    if (
+        method == "company_wise_consolidated_stock_register"
+        or layout == "company_wise_consolidated_stock_register"
+    ):
+        return result
     if extra.get("vision_table_final"):
         return result
     request_id = "-"
@@ -62204,6 +62209,13 @@ def _parse_pdf(file_bytes: bytes, filename: str) -> Dict[str, Any]:
             stock_register["totals"]["extra"]["statement_count"] = 1
             return stock_register
 
+        consolidated_register = _parse_company_wise_consolidated_stock_register(
+            doc, filename
+        )
+        if consolidated_register and consolidated_register.get("line_items"):
+            consolidated_register["totals"]["extra"]["statement_count"] = 1
+            return consolidated_register
+
         closstock = _parse_psr_closstock_statement(doc, filename)
         if closstock and closstock.get("line_items"):
             closstock["totals"]["extra"]["statement_count"] = 1
@@ -64334,6 +64346,253 @@ def _parse_stock_register_summary(doc, filename: str) -> Optional[Dict[str, Any]
     extra["layout"] = "ob_pur_srtn_sale_prtn_cb"
     extra["rows_detected"] = len(items)
     extra["fallback_used"] = False
+    return result
+
+
+def _is_company_wise_consolidated_stock_register_text(text: str) -> bool:
+    """Detect COMPANY WISE CONSOLIDATED STOCK REGISTER (OPENING/RECEIPT/ISSUE/CLOSING/PURC./VALUE)."""
+    if not text or not re.search(
+        r"COMPANY\s+WISE\s+CONSOLIDATED\s+STOCK\s+REGISTER", text, re.I
+    ):
+        return False
+    return bool(
+        re.search(r"\bOPENING\b", text, re.I)
+        and re.search(r"\bRECEIPT\b", text, re.I)
+        and re.search(r"\bISSUE\b", text, re.I)
+        and re.search(r"\bCLOSING\b", text, re.I)
+        and re.search(r"\bPURC\.?", text, re.I)
+        and re.search(r"\bVALUE\b", text, re.I)
+    )
+
+
+def _consolidated_register_buckets(
+    row: Dict[str, Any],
+) -> Optional[Tuple[float, Dict[str, float]]]:
+    """Extract name boundary x and 6 column centres from the top header band."""
+    centres: Dict[str, float] = {}
+    opening_x0: Optional[float] = None
+    for x0, x1, cx, raw_txt in row.get("words") or []:
+        tok = re.sub(r"[│|]", "", str(raw_txt or "")).strip().upper()
+        if not tok:
+            continue
+        x0 = float(x0)
+        cx = float(cx)
+        if tok == "OPENING" and "opening" not in centres:
+            centres["opening"] = cx
+            opening_x0 = x0
+        elif tok == "RECEIPT" and "receipt" not in centres:
+            centres["receipt"] = cx
+        elif tok == "ISSUE" and "issue" not in centres:
+            centres["issue"] = cx
+        elif tok == "CLOSING" and "closing" not in centres:
+            centres["closing"] = cx
+        elif tok.startswith("PURC") and "purc" not in centres:
+            centres["purc"] = cx
+        elif tok == "VALUE" and "value" not in centres:
+            centres["value"] = cx
+    if len(centres) < 6 or opening_x0 is None:
+        return None
+    if not (
+        centres["opening"]
+        < centres["receipt"]
+        < centres["issue"]
+        < centres["closing"]
+        < centres["purc"]
+        < centres["value"]
+    ):
+        return None
+    return opening_x0, centres
+
+
+def _parse_company_wise_consolidated_stock_register(
+    doc, filename: str
+) -> Optional[Dict[str, Any]]:
+    """Parse COMPANY WISE CONSOLIDATED STOCK REGISTER with PURCHASE RATE & VALUE columns."""
+    page_texts = [(page.get_text("text") or "") for page in doc]
+    if not any(
+        _is_company_wise_consolidated_stock_register_text(t) for t in page_texts
+    ):
+        return None
+
+    result = empty_result(filename, "pdf")
+    result["report_title"] = "COMPANY WISE CONSOLIDATED STOCK REGISTER"
+    joined = "\n".join(page_texts)
+    for line in joined.splitlines():
+        raw = line.strip()
+        if not raw:
+            continue
+        if re.search(
+            r"COMPANY\s+WISE\s+CONSOLIDATED\s+STOCK\s+REGISTER", raw, re.I
+        ):
+            break
+        if re.search(r"^(?:DISTRIBUTION|Page\s*:|\d{1,2}:\d{2})$", raw, re.I):
+            continue
+        if not result.get("stockist_name"):
+            result["stockist_name"] = _clean_name(raw)
+            break
+    period = re.search(
+        r"From\s*:\s*(\d{1,2}[-/]\d{1,2}[-/]\d{4})\s*(?:\[[^\]]*\]\s*)?"
+        r"To\s*:\s*(\d{1,2}[-/]\d{1,2}[-/]\d{4})",
+        joined,
+        re.I,
+    )
+    if period:
+        result["period_from"] = _normalize_date(period.group(1))
+        result["period_to"] = _normalize_date(period.group(2))
+
+    items: List[Dict[str, Any]] = []
+    manufacturers: List[str] = []
+    current_company: Optional[str] = None
+    has_company_totals = False
+    sum_comp_op_val = 0.0
+    sum_comp_rec_val = 0.0
+    sum_comp_iss_val = 0.0
+    sum_comp_cls_val = 0.0
+    last_grand_totals: Dict[str, float] = {}
+
+    col_keys = ("opening", "receipt", "issue", "closing", "purc", "value")
+    num_re = re.compile(r"^-?\d+(?:\.\d+)?$")
+
+    for page in doc:
+        rows = _swil_land_group_words(page.get_text("words") or [], y_tol=2.5)
+        opening_x0: Optional[float] = None
+        centres: Optional[Dict[str, float]] = None
+        header_y = 0.0
+        for row in rows:
+            blob = _swil_land_row_blob(row)
+            if (
+                re.search(r"\bOPENING\b", blob, re.I)
+                and re.search(r"\bISSUE\b", blob, re.I)
+                and re.search(r"\bVALUE\b", blob, re.I)
+            ):
+                built = _consolidated_register_buckets(row)
+                if built:
+                    opening_x0, centres = built
+                    header_y = max(header_y, row["y"])
+                continue
+            if not centres or opening_x0 is None or row["y"] <= header_y + 2.0:
+                continue
+            stripped_blob = re.sub(r"[│|─┌┐└┘┬┴\s]+", "", blob)
+            if not stripped_blob:
+                continue
+            if re.search(r"\bITEM\s+NAME\b|\bQUANTITY\b|\bRs\.p\.?\b", blob, re.I):
+                continue
+
+            words = sorted(row.get("words") or [], key=lambda w: float(w[0]))
+            name_parts: List[str] = []
+            slots: Dict[str, Optional[float]] = {k: None for k in col_keys}
+            for x0, _x1, cx, raw_txt in words:
+                txt = str(raw_txt or "").strip()
+                if not txt or re.fullmatch(r"[│|─┌┐└┘┬┴]+", txt):
+                    continue
+                x0 = float(x0)
+                cx = float(cx)
+                clean_num = txt.replace(",", "")
+                if x0 >= opening_x0 - 6.0 and num_re.fullmatch(clean_num):
+                    nearest = min(col_keys, key=lambda k: abs(cx - centres[k]))
+                    slots[nearest] = _to_float(clean_num)
+                elif x0 < opening_x0:
+                    name_parts.append(txt)
+
+            name_raw = _clean_name(" ".join(name_parts))
+            if not name_raw:
+                continue
+            if re.match(r"^COMPANY\s+TOTAL\b", name_raw, re.I):
+                has_company_totals = True
+                if slots["opening"] is not None:
+                    sum_comp_op_val += slots["opening"]
+                if slots["receipt"] is not None:
+                    sum_comp_rec_val += slots["receipt"]
+                if slots["issue"] is not None:
+                    sum_comp_iss_val += slots["issue"]
+                if slots["closing"] is not None:
+                    sum_comp_cls_val += slots["closing"]
+                elif slots["value"] is not None:
+                    sum_comp_cls_val += slots["value"]
+                continue
+            if re.match(r"^GRAND\s+TOTAL\b", name_raw, re.I):
+                for k in ("opening", "receipt", "issue", "closing", "value"):
+                    if slots[k] is not None:
+                        last_grand_totals[k] = slots[k]
+                continue
+
+            if all(slots[k] is None for k in col_keys):
+                if re.search(r"[A-Za-z]{3}", name_raw):
+                    current_company = name_raw
+                    manufacturers.append(name_raw)
+                continue
+
+            if not re.search(r"[A-Za-z]", name_raw):
+                continue
+
+            op = float(slots["opening"] or 0.0)
+            rc = float(slots["receipt"] or 0.0)
+            sl = float(slots["issue"] or 0.0)
+            cl = float(slots["closing"] or 0.0)
+            rate = float(slots["purc"] or 0.0)
+            cv = float(slots["value"] or 0.0)
+            sv = round(sl * rate, 2) if (sl != 0.0 and rate > 0.0) else 0.0
+
+            item = empty_line_item()
+            item["product_name"] = name_raw
+            item["packing"] = None
+            item["opening_qty"] = op
+            item["receipts_qty"] = rc
+            item["sales_qty"] = sl
+            item["sales_value"] = sv
+            item["closing_qty"] = cl
+            item["closing_value"] = cv
+            item_extra = item.setdefault("extra", {})
+            if isinstance(item_extra, dict):
+                item_extra["layout"] = "company_wise_consolidated_stock_register"
+                item_extra["rate"] = rate
+                if current_company:
+                    item_extra["manufacturer"] = current_company
+            items.append(item)
+
+    if not items:
+        return None
+
+    if manufacturers:
+        upper_m = [m.upper() for m in manufacturers]
+        if all("HIMALAYA" in m for m in upper_m):
+            result["company_name"] = "HIMALAYA"
+        else:
+            result["company_name"] = manufacturers[0]
+
+    result["line_items"] = items
+    sum_sv = round(sum(_to_float(it.get("sales_value")) for it in items), 2)
+    sum_cv = round(sum(_to_float(it.get("closing_value")) for it in items), 2)
+    totals = result["totals"]
+    if has_company_totals:
+        totals["sales_value"] = round(sum_comp_iss_val, 2)
+        totals["closing_value"] = round(sum_comp_cls_val, 2)
+    elif last_grand_totals:
+        totals["sales_value"] = round(
+            last_grand_totals.get("issue", sum_sv), 2
+        )
+        totals["closing_value"] = round(
+            last_grand_totals.get("value", last_grand_totals.get("closing", sum_cv)), 2
+        )
+    else:
+        totals["sales_value"] = sum_sv
+        totals["closing_value"] = sum_cv
+
+    extra = totals["extra"]
+    extra["extraction_method"] = "company_wise_consolidated_stock_register"
+    extra["layout"] = "company_wise_consolidated_stock_register"
+    extra["total_row_source"] = "printed_total"
+    extra["has_printed_sales_value"] = True
+    extra["rows_detected"] = len(items)
+    extra["fallback_used"] = False
+    extra["opening_qty"] = round(sum(_to_float(it.get("opening_qty")) for it in items), 2)
+    extra["receipts_qty"] = round(sum(_to_float(it.get("receipts_qty")) for it in items), 2)
+    extra["sales_qty"] = round(sum(_to_float(it.get("sales_qty")) for it in items), 2)
+    extra["closing_qty"] = round(sum(_to_float(it.get("closing_qty")) for it in items), 2)
+    if has_company_totals:
+        extra["opening_value"] = round(sum_comp_op_val, 2)
+        extra["receipts_value"] = round(sum_comp_rec_val, 2)
+        extra["purchase_value"] = round(sum_comp_rec_val, 2)
     return result
 
 
