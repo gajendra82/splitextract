@@ -556,6 +556,20 @@ def read_row_fields(line_item: Dict[str, Any]) -> Dict[str, Optional[float]]:
             fields[canonical] = None
             continue
         fields[canonical] = _lookup_alias(line_item, aliases)
+    # Side-channel for adaptive WSale identity (not a free_out alias by default).
+    for key in ("wholesale_qty", "wsale_qty", "w_sale_qty"):
+        if fs.get(key) in {"missing", "blank"}:
+            continue
+        raw = extra.get(key)
+        if raw is None:
+            raw = line_item.get(key)
+        if raw in (None, ""):
+            continue
+        try:
+            fields["_wholesale_qty"] = float(raw)
+        except (TypeError, ValueError):
+            pass
+        break
     return fields
 
 
@@ -1093,6 +1107,22 @@ def classify_row(
     if _diff_ok(expected, float(closing), minor_tol):
         info["tolerance"] = minor_tol
         return RowStatus.MINOR_DISCREPANCY, info
+
+    # MediVision WSale: when Sale-only misses but Sale+WSale matches printed Cl,
+    # treat wholesale as free_out for this row only (classic Sale-only unchanged).
+    trial_w = fields.get("_wholesale_qty")
+    if fields.get("free_out") is None and trial_w is not None and abs(float(trial_w)) > 1e-9:
+        trial = dict(fields)
+        trial["free_out"] = float(trial_w)
+        expected_w = expected_closing(trial)
+        if expected_w is not None and _diff_ok(expected_w, float(closing), valid_tol):
+            info["reason"] = "wholesale_outward_identity"
+            info["expected_closing"] = expected_w
+            info["diff"] = round(abs(expected_w - float(closing)), 4)
+            info["checks"] = list(info.get("checks") or []) + [
+                "wholesale_outward_identity"
+            ]
+            return RowStatus.VALID, info
 
     swap_candidates = _adjacent_swap_candidates(fields, float(closing), valid_tol)
     if swap_candidates:

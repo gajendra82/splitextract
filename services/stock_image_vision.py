@@ -1529,20 +1529,15 @@ def apply_direct_stock_image_gemini(
 
         # MediVision Op/Purc/Sale/WSale before Op_Stk — SSA misfile + Cl val
         # peek otherwise steals this chrome into Op_Stk/Rcpts column shift.
-        # Tall stacked Pack|Rate|Sale Value scans must stay on VISION_TABLE.
-        _skip_medivision_stacked = False
-        try:
-            from services.stock_vision_table import _needs_vertical_split
-
-            _skip_medivision_stacked = bool(_needs_vertical_split(file_bytes))
-        except Exception:
-            _skip_medivision_stacked = False
+        # Header gate already rejects Pack|Rate|Previous Sale stacks. Do NOT
+        # skip on _needs_vertical_split: clean A4 Op/WSale scans are
+        # clean_text_document and would otherwise fall through to vision_table
+        # with SaleW/Aug Sa / Cl val column drift.
         medivision = None
         if (
             _enabled()
             and _medivision_op_wsale_early_enabled()
             and _is_medivision_op_wsale_header(peek_text)
-            and not _skip_medivision_stacked
         ):
             try:
                 medivision = _extract_medivision_op_wsale_photo(
@@ -1556,12 +1551,6 @@ def apply_direct_stock_image_gemini(
                     exc,
                 )
                 medivision = None
-        elif _skip_medivision_stacked and _is_medivision_op_wsale_header(peek_text):
-            logger.info(
-                "STOCK_IMAGE_GEMINI file=%s medivision_op_wsale skipped "
-                "reason=stacked_multi_block_pack_rate",
-                filename,
-            )
         if medivision and medivision.get("line_items"):
             try:
                 from services.gemini_extraction_fallback import (

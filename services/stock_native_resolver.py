@@ -775,7 +775,19 @@ def fields_to_line_item(
                 item["product_code"] = code
             continue
         if canon == "pack":
-            item["packing"] = str(raw).strip() if raw not in (None, "") else None
+            pack = str(raw).strip() if raw not in (None, "") else None
+            # Op.Stk|…|Rate|CL.Val sheets park MRP (1401.63) under Pack — not a pack size.
+            if pack and re.fullmatch(r"\d{1,3}(?:,\d{3})*\.\d{2}", pack):
+                try:
+                    if abs(float(pack.replace(",", ""))) >= 20.0:
+                        extra["mrp_misfiled_as_pack"] = float(pack.replace(",", ""))
+                        logger.info(
+                            "STOCK_NATIVE_PACK_REJECT_MRP pack=%s", pack
+                        )
+                        pack = None
+                except (TypeError, ValueError):
+                    pass
+            item["packing"] = pack
             continue
         if raw is None or raw == "":
             # Blank printed cell in a present column — keep null, never invent 0.
@@ -857,8 +869,41 @@ def fields_to_line_item(
     _peel_leading_product_code(item)
     _peel_trailing_pack_from_product_code(item)
     _peel_trailing_rate_garbage_from_product_name(item)
+    _join_split_frac_pack_from_name(item)
     _recover_unit_rate_from_printed_pairs(item)
     return item
+
+
+def _join_split_frac_pack_from_name(item: Dict[str, Any]) -> None:
+    """Join ``NAME 14`` + packing ``1`` into packing ``14/1``.
+
+    Op.Stk|Pack sheets print pack as two tokens (numerator after |, denominator
+    under Pack). Never invents — only when both sides are bare small integers.
+    Does not peel MRP decimals glued onto the name (e.g. ``… 187.50``).
+    """
+    if not isinstance(item, dict):
+        return
+    name = str(item.get("product_name") or "").strip()
+    pack = str(item.get("packing") or "").strip()
+    if not name or not re.fullmatch(r"\d{1,3}", pack):
+        return
+    # Reject MRP tails like "187.50" / "187." — only bare whole pack counts.
+    if re.search(r"\.\d*$", name):
+        return
+    match = re.match(r"^(?P<head>.*[A-Za-z])\s+(?P<num>\d{1,3})$", name)
+    if not match:
+        return
+    head = str(match.group("head") or "").strip(" |")
+    num = str(match.group("num") or "")
+    if not head or not num:
+        return
+    item["product_name"] = head
+    item["packing"] = f"{num}/{pack}"
+    logger.info(
+        "STOCK_NATIVE_JOIN_FRAC_PACK name=%s pack=%s",
+        head[:40],
+        item["packing"],
+    )
 
 
 def _recover_unit_rate_enabled() -> bool:
@@ -1732,11 +1777,15 @@ def _recover_split_particular_name(
     if existing and re.search(r"[A-Za-z]", existing):
         return False
     leading: List[str] = []
+    seen_name = False
     for tok in tokens or []:
         if not isinstance(tok, dict):
             continue
         text = str(tok.get("text") or "").strip()
         if not text:
+            continue
+        # Skip leading row serial (No column) before the product title.
+        if not seen_name and re.fullmatch(r"\d{1,3}", text):
             continue
         if re.fullmatch(r"-?\d+(?:,\d{3})*(?:\.\d+)?", text.replace(",", "")):
             break
@@ -1748,6 +1797,7 @@ def _recover_split_particular_name(
             break
         if re.search(r"[A-Za-z]", text):
             leading.append(text)
+            seen_name = True
             continue
         break
     if not leading:
@@ -1758,6 +1808,17 @@ def _recover_split_particular_name(
     if not name or _is_total_row_name(name) or _is_sheet_total_name(name):
         return False
     item["product_name"] = name
+    # Pack often sits right after MRP when name/pack were ambiguous.
+    if not str(item.get("packing") or "").strip():
+        from services.stock_header_resolver import _unit_pack_token
+
+        for tok in tokens or []:
+            if not isinstance(tok, dict):
+                continue
+            text = str(tok.get("text") or "").strip()
+            if text and _unit_pack_token(text):
+                item["packing"] = text
+                break
     logger.info("STOCK_PDF_WORDS_SPLIT_PARTICULAR name=%s", name[:48])
     return True
 
@@ -4398,7 +4459,10 @@ _SKIP_VALUE_FOOTER_RE = re.compile(
     r"(?i)^(?:\((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\)\s+)?"
     r"(?:open(?:ing)?\s+stock\s+value|opening\s+value|purchase\s+value|"
     r"sale\s+value|sales\s+value\s+on\s+prate|closing\s+(?:stock\s+)?value|"
-    r"sale\s+return\s+value|purchase\s+return\s+value|st\s+value)$"
+    r"sale\s+return\s+value|purchase\s+return\s+value|st\s+value|"
+    r"avg\.?\s*\.?sal\.?\s*\.?val|act\.?\s*\.?sal\.?\s*\.?val|"
+    r"(?:op|pur|sal|cl)\.?\s*\.?val|"
+    r"goods\s+received\s+inv\.?\s*no)\.?$"
 )
 # Prefix match (vision-style): "Closing Value * - Near Expiry" is still a footer.
 _SKIP_LSTSL_VALUE_FOOTER_RE = re.compile(
@@ -4406,7 +4470,10 @@ _SKIP_LSTSL_VALUE_FOOTER_RE = re.compile(
     r"opening\s*(?:stock\s*)?value|receipt\s*value|"
     r"sales\s+value\s+on\s+prate|"
     r"sales?\s*(?:stock\s*)?value|closing\s*(?:stock\s*)?value|"
-    r"order\s*value)\b"
+    r"order\s*value|"
+    r"avg\.?\s*\.?sal\.?\s*\.?val|act\.?\s*\.?sal\.?\s*\.?val|"
+    r"(?:op|pur|sal|cl)\.?\s*\.?val|"
+    r"goods\s+received\s+inv\.?\s*no)\b"
 )
 _LSTSL_FOOTER_PAIR_RE = re.compile(
     r"(?ix)"
@@ -5796,16 +5863,23 @@ def force_total_value_into_line_sales_sum(result: Dict[str, Any]) -> Dict[str, A
     if sales_qty is None:
         sales_qty = _as_f(extra.get("sales_qty"))
     # ISSUE/SALE qty must be present (printed footer or line-derived).
-    if sales_qty is None:
-        line_sq = 0.0
-        for it in result.get("line_items") or []:
-            if not isinstance(it, dict):
-                continue
-            q = _as_f(it.get("sales_qty"))
-            if q is not None:
-                line_sq += q
-        if line_sq > 0.001:
-            sales_qty = line_sq
+    # A bare 0.0 from an absent qty footer is not a printed total — prefer lines.
+    line_sq = 0.0
+    for it in result.get("line_items") or []:
+        if not isinstance(it, dict):
+            continue
+        q = _as_f(it.get("sales_qty"))
+        if q is not None:
+            line_sq += q
+    if (sales_qty is None or abs(float(sales_qty)) < 0.001) and line_sq > 0.001:
+        sales_qty = line_sq
+        totals["sales_qty"] = float(line_sq)
+        extra["sales_qty"] = float(line_sq)
+        extra["sales_qty_source"] = extra.get("sales_qty_source") or "line_sales_qty_sum"
+        logger.info(
+            "STOCK_FORCE_TOTAL_VALUE_LINE_SALES_QTY_FROM_LINES sales_qty=%s",
+            line_sq,
+        )
     if sales_qty is None:
         return result
 
@@ -6423,6 +6497,82 @@ def _stvr_header_sale_close_indices(header_cells: List[Any]) -> Tuple[Optional[i
     return sale_idx, close_idx
 
 
+_STVR_INVOICE_LINE_RE = re.compile(
+    r"(?ix)"
+    # Goods Received Inv.No. chrome: "5016111759 ->> 12/09, D/1203 ->> 26/09"
+    r"\d{7,}\s*(?:->>|->|>>|>)"
+    r"|\b(?:inv\.?\s*no|invoice)\b"
+)
+
+
+_STVR_OP_STK_VAL_PAIR_RE = re.compile(
+    r"(?ix)"
+    r"\b(act\.?\s*sal\.?\s*val\.?|(?<!avg\.)(?<!act\.)sal\.?\s*val\.?|"
+    r"cl\.?\s*val\.?|op\.?\s*val\.?|pur\.?\s*val\.?)"
+    r"\s*[:\-–—]?\s*"
+    r"([0-9][0-9,]*(?:\.\d+)?)"
+)
+
+
+def _stvr_labeled_op_stk_val_footer(text: str) -> Dict[str, Any]:
+    """Peel Op.Val / Act.Sal.Val / CL.Val style Total Value bands.
+
+    Used when PyMuPDF splits ``Total Value :`` from its labeled amounts so the
+    unlabeled invoice strip must not win. Never invents. Does not consume
+    generic ``Sales value`` / ``TOTAL VALUE`` rows (those stay on the main path).
+    """
+    out: Dict[str, Any] = {
+        "sales_value": None,
+        "closing_value": None,
+        "source": None,
+        "label": None,
+        "page_or_sheet": None,
+        "raw_amounts": [],
+        "method": None,
+        "column_shift_detected": False,
+    }
+    if not (text or "").strip():
+        return out
+    sales: Optional[float] = None
+    closing: Optional[float] = None
+    opening: Optional[float] = None
+    purchase: Optional[float] = None
+    sales_label = ""
+    for match in _STVR_OP_STK_VAL_PAIR_RE.finditer(str(text)):
+        label = re.sub(r"[^a-z0-9]+", "", match.group(1).lower())
+        amount = _stvr_as_float(match.group(2).replace(",", ""))
+        if amount is None:
+            continue
+        if label.startswith("actsal") or label.startswith("salval"):
+            # Prefer Act.Sal.Val over later Sal.Val / Avg bleed.
+            if sales is None or label.startswith("actsal"):
+                sales = float(amount)
+                sales_label = match.group(1)
+        elif label.startswith("clval"):
+            closing = float(amount)
+        elif label.startswith("opval"):
+            opening = float(amount)
+        elif label.startswith("purval"):
+            purchase = float(amount)
+    if sales is not None and not _stvr_money_like(sales):
+        sales = None
+    if closing is not None and not (
+        _stvr_money_like(closing) or abs(float(closing)) >= 1.0
+    ):
+        closing = None
+    if sales is None and closing is None:
+        return out
+    out["sales_value"] = sales
+    out["closing_value"] = closing
+    out["raw_amounts"] = [
+        v for v in (opening, purchase, sales, closing) if v is not None
+    ]
+    out["label"] = sales_label or "CL.Val"
+    out["method"] = "labeled_op_stk_val_footer"
+    out["source"] = "sales_total_value_recovery"
+    return out
+
+
 def extract_sales_total_value_from_text(text: str) -> Dict[str, Any]:
     """Find TOTAL VALUE / GRAND TOTAL / NET SALES / unlabeled trailing money.
 
@@ -6441,6 +6591,18 @@ def extract_sales_total_value_from_text(text: str) -> Dict[str, Any]:
     }
     if not (text or "").strip():
         return out
+    # Prefer printed Op.Val / Act.Sal.Val / CL.Val pairs (split PDF chrome).
+    labeled_hit = _stvr_labeled_op_stk_val_footer(text)
+    if labeled_hit.get("sales_value") is not None or labeled_hit.get(
+        "closing_value"
+    ) is not None:
+        logger.info(
+            "STOCK_SALES_TOTAL_VALUE_RECOVERY method=labeled_op_stk_val_footer "
+            "sales=%s closing=%s",
+            labeled_hit.get("sales_value"),
+            labeled_hit.get("closing_value"),
+        )
+        return labeled_hit
     lines = [ln.strip() for ln in str(text).replace("\r", "\n").split("\n") if ln.strip()]
     candidates: List[Tuple[int, int, Dict[str, Any]]] = []
     sale_idx: Optional[int] = None
@@ -6497,6 +6659,9 @@ def extract_sales_total_value_from_text(text: str) -> Dict[str, Any]:
         label_m = _SALES_TOTAL_LABEL_RE.match(ln)
         unlabeled = False
         if not label_m:
+            # Never treat Goods Received Inv.No. date strips as money totals.
+            if _STVR_INVOICE_LINE_RE.search(ln):
+                continue
             # Unlabeled trailing summary: mostly numbers, no product letters.
             nums = _FOOTER_MONEY_TOKEN.findall(ln)
             if len(nums) < 2:
@@ -7757,6 +7922,33 @@ def apply_sales_total_value_recovery_fallback(
 
     # Apply recovered amounts when still needed.
     applied = False
+    _orig_sv = _stvr_as_float(log_base.get("original_sales_value"))
+    _rec_sv = _stvr_as_float(recovered.get("sales_value"))
+    _rec_method = str(recovered.get("method") or "")
+    # Never let Goods Received Inv.No. / unlabeled invoice digits replace a
+    # printed Act.Sal.Val / money footer already on totals.sales_value.
+    _keep_printed_sales = bool(
+        _orig_sv is not None
+        and _stvr_money_like(_orig_sv)
+        and _rec_sv is not None
+        and (
+            _rec_method == "unlabeled_trailing_summary"
+            or (
+                abs(_rec_sv - round(_rec_sv)) < 0.001
+                and abs(_rec_sv) >= 1_000_000
+                and abs(_rec_sv - _orig_sv) > max(1.0, abs(_orig_sv) * 0.5)
+            )
+        )
+    )
+    if _keep_printed_sales:
+        logger.info(
+            "STOCK_SALES_TOTAL_VALUE_RECOVERY keep_printed_sales "
+            "original=%s recovered=%s method=%s",
+            _orig_sv,
+            _rec_sv,
+            _rec_method,
+        )
+        need["need_sales"] = False
     if (
         need.get("need_sales")
         and recovered.get("sales_value") is not None
@@ -7866,6 +8058,17 @@ def apply_sales_total_value_recovery_fallback(
             log_base["label"] = recovered.get("label")
         if recovered.get("column_shift_detected"):
             log_base["column_shift_detected"] = True
+    elif need.get("need_sales") and not _stvr_missing(totals.get("sales_value")):
+        # Marg ORIC / main_stock printed TOTAL already parked sales_value —
+        # do not brand the run as absent.
+        log_base["status"] = "ok"
+        log_base["reason"] = "sales_value_already_present"
+        log_base["validation_result"] = "already_present"
+        log_base["sales_value_source"] = str(
+            extra.get("sales_value_source")
+            or extra.get("total_row_source")
+            or ""
+        )
     elif need.get("need_sales"):
         log_base["status"] = "absent"
         log_base["reason"] = "sales_value_not_found_in_source"
@@ -8698,7 +8901,26 @@ def stamp_opbal_qty_only_if_detected(result: Dict[str, Any]) -> bool:
         or str(extra.get("total_value_row_source") or "") == "footer_total_as_value"
         or extra.get("oric_footer_qty_remapped")
     ):
-        if not extra.get("product_rows_qty_only"):
+        # product_rows_qty_only means line items lack value columns. Marg ORIC
+        # prints qty|value per row — never stamp this when line money exists.
+        items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+        has_line_money = False
+        for it in items:
+            try:
+                if abs(float(it.get("sales_value") or 0.0)) > 0.01:
+                    has_line_money = True
+                    break
+                if abs(float(it.get("closing_value") or 0.0)) > 0.01:
+                    has_line_money = True
+                    break
+                if abs(float(it.get("opening_value") or 0.0)) > 0.01:
+                    has_line_money = True
+                    break
+            except (TypeError, ValueError):
+                continue
+        if has_line_money:
+            extra.pop("product_rows_qty_only", None)
+        elif not extra.get("product_rows_qty_only"):
             extra["product_rows_qty_only"] = True
         return False
     changed = False
@@ -10063,6 +10285,25 @@ def _maybe_upgrade_ssa_purchase_qty_grid_geometry(
     )
 
 
+def _pdf_built_has_sl_iss_split(built: Optional[Dict[str, Any]]) -> bool:
+    """True when header words split SL/Iss into SL + /Iss (Op.Stk family)."""
+    if not isinstance(built, dict):
+        return False
+    from services.stock_header_resolver import normalize_header
+
+    cells = built.get("header_cells") or []
+    for i in range(len(cells) - 1):
+        left = cells[i] if isinstance(cells[i], dict) else {}
+        right = cells[i + 1] if isinstance(cells[i + 1], dict) else {}
+        left_n = normalize_header(left.get("text") or left.get("header_text"))
+        right_raw = str(right.get("text") or right.get("header_text") or "").strip()
+        if left_n in {"sl", "sale", "sales"} and re.fullmatch(
+            r"(?i)/?\s*iss(?:ue|ued|ues)?s?", right_raw
+        ):
+            return True
+    return False
+
+
 def parse_pdf_free_column_statement(
     file_bytes: bytes, filename: str
 ) -> Optional[Dict[str, Any]]:
@@ -10094,14 +10335,16 @@ def parse_pdf_free_column_statement(
             mashed = pdf_built_has_mashed_headers(built)
             clone = pdf_built_has_clone_pages(built)
             empty = pdf_built_table_empty(built)
-            if nul or mashed or clone or empty:
+            sl_iss_split = _pdf_built_has_sl_iss_split(built)
+            if nul or mashed or clone or empty or sl_iss_split:
                 logger.info(
                     "STOCK_PDF_PSEUDO_DIGITS plumber_nul=%s mashed=%s clone=%s "
-                    "empty=%s fallback=fitz",
+                    "empty=%s sl_iss_split=%s fallback=fitz",
                     int(nul),
                     int(mashed),
                     int(clone),
                     int(empty),
+                    int(sl_iss_split),
                 )
                 built = from_fitz_pdf_bytes(file_bytes)
             peek = ""
@@ -10767,7 +11010,56 @@ def parse_pdf_free_column_statement(
         len(result["line_items"]),
         result["totals"].get("closing_value"),
     )
+    _mirror_totals_sales_qty_from_lines(result)
     return result
+
+
+def _mirror_totals_sales_qty_from_lines(result: Dict[str, Any]) -> None:
+    """When no printed sales-qty footer exists, mirror the line SL/Iss sum.
+
+    Never invents beyond printed line quantities. Leaves totals.sales_qty alone
+    when a non-zero printed footer is already present.
+    """
+    if not isinstance(result, dict):
+        return
+    totals = result.setdefault("totals", {})
+    if not isinstance(totals, dict):
+        return
+    extra = totals.setdefault("extra", {})
+    if not isinstance(extra, dict):
+        return
+    try:
+        existing = (
+            float(totals["sales_qty"])
+            if totals.get("sales_qty") not in (None, "")
+            else None
+        )
+    except (TypeError, ValueError):
+        existing = None
+    line_sq = 0.0
+    saw = False
+    for it in result.get("line_items") or []:
+        if not isinstance(it, dict):
+            continue
+        try:
+            if it.get("sales_qty") in (None, ""):
+                continue
+            line_sq += float(it["sales_qty"])
+            saw = True
+        except (TypeError, ValueError):
+            continue
+    if not saw or line_sq <= 0:
+        return
+    if existing is not None and abs(existing) > 0.001:
+        return
+    totals["sales_qty"] = float(line_sq)
+    extra["sales_qty"] = float(line_sq)
+    extra["line_sales_qty_sum"] = float(line_sq)
+    extra["sales_qty_source"] = extra.get("sales_qty_source") or "line_sales_qty_sum"
+    logger.info(
+        "STOCK_MIRROR_TOTALS_SALES_QTY_FROM_LINES sales_qty=%s",
+        line_sq,
+    )
 
 
 def parse_pdf_split_column_statement(

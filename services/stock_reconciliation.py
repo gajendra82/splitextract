@@ -484,6 +484,17 @@ def _open_pur_ret_sales_close_layout(item: Dict[str, Any]) -> bool:
     return False
 
 
+def _wholesale_qty(item: Dict[str, Any]) -> float:
+    """Printed WSale / wholesale outward (MediVision Stock and Sales side col)."""
+    extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+    for key in ("wholesale_qty", "wsale_qty", "w_sale_qty"):
+        if extra.get(key) is not None and extra.get(key) != "":
+            return _f(extra.get(key))
+        if item.get(key) is not None and item.get(key) != "":
+            return _f(item.get(key))
+    return 0.0
+
+
 def compute_closing_formula(item: Dict[str, Any]) -> Tuple[float, Dict[str, Any]]:
     """Return (expected_closing, formula metadata). Never mutates item."""
     opening = _printed_or_zero(item, "opening_qty")
@@ -495,6 +506,7 @@ def compute_closing_formula(item: Dict[str, Any]) -> Tuple[float, Dict[str, Any]
     sample = _sample_qty(item)
     sales_free = _sales_free_qty(item)
     br = _br_trf_qty(item)
+    wholesale = _wholesale_qty(item)
     other_plain = _other_out_qty(item, include_br_trf=False)
     others_signed = _others_qty(item)
     free_in = _free_in_qty(item)
@@ -571,6 +583,34 @@ def compute_closing_formula(item: Dict[str, Any]) -> Tuple[float, Dict[str, Any]
         - sample
         - other_plain
     )
+    # Adaptive WSale: some Stock and Sales sheets send wholesale out of stock
+    # (Op+Purc−Sale−WSale=Cl). Classic MediVision keeps WSale off the equation.
+    # Prefer the variant that matches printed closing; never rewrite numbers.
+    wsale_in_identity = False
+    closing_printed = item.get("closing_qty")
+    tol_ws = _qty_tolerance(opening, purchase, sales, wholesale, round(core, 4))
+    if (
+        wholesale > tol_ws
+        and closing_printed is not None
+        and closing_printed != ""
+    ):
+        cl_ws = _f(closing_printed)
+        core_wsale = round(core - wholesale, 4)
+        err_wsale = abs(cl_ws - core_wsale)
+        err_plain = abs(cl_ws - round(core, 4))
+        match_wsale = err_wsale <= tol_ws
+        match_sale_only = err_plain <= tol_ws
+        # Near-match: printed Cl is closer to Sale+WSale than Sale-only
+        # (sheet rounding / 1–10 unit OCR drift on dense grids).
+        near_wsale = (
+            not match_sale_only
+            and err_wsale + 1e-9 < err_plain
+            and err_wsale
+            <= max(tol_ws, 0.02 * max(abs(cl_ws), 1.0), 10.0)
+        )
+        if (match_wsale and not match_sale_only) or near_wsale:
+            core = core_wsale
+            wsale_in_identity = True
     expected_plain = round(core, 4)
     expected_with_br = round(core - br, 4)
 
@@ -578,8 +618,11 @@ def compute_closing_formula(item: Dict[str, Any]) -> Tuple[float, Dict[str, Any]
     # reflected in Cls.Qty; others need Br.Trf. as an outward. Prefer the
     # variant that matches printed closing; never rewrite printed numbers.
     br_in_identity = False
-    formula_variant = "opening_plus_purchase_minus_sales"
-    closing_printed = item.get("closing_qty")
+    formula_variant = (
+        "opening_plus_purchase_minus_sales_minus_wholesale"
+        if wsale_in_identity
+        else "opening_plus_purchase_minus_sales"
+    )
     tol = _qty_tolerance(opening, purchase, sales, br, expected_plain)
     if (
         stock_br_trf_adaptive_identity_enabled()
@@ -593,21 +636,32 @@ def compute_closing_formula(item: Dict[str, Any]) -> Tuple[float, Dict[str, Any]
         if match_br:
             expected = expected_with_br
             br_in_identity = True
-            formula_variant = "opening_plus_purchase_minus_sales_minus_br_trf"
+            formula_variant = (
+                "opening_plus_purchase_minus_sales_minus_wholesale_minus_br_trf"
+                if wsale_in_identity
+                else "opening_plus_purchase_minus_sales_minus_br_trf"
+            )
         elif match_plain:
             expected = expected_plain
             br_in_identity = False
-            formula_variant = "opening_plus_purchase_minus_sales_br_trf_excluded"
         else:
             # Layout default: Br.Trf. is an outward when neither matches.
             expected = expected_with_br
             br_in_identity = True
-            formula_variant = "opening_plus_purchase_minus_sales_minus_br_trf"
+            formula_variant = (
+                "opening_plus_purchase_minus_sales_minus_wholesale_minus_br_trf"
+                if wsale_in_identity
+                else "opening_plus_purchase_minus_sales_minus_br_trf"
+            )
     else:
         expected = expected_with_br if br > 0 else expected_plain
         br_in_identity = bool(br > 0)
         if br_in_identity:
-            formula_variant = "opening_plus_purchase_minus_sales_minus_br_trf"
+            formula_variant = (
+                "opening_plus_purchase_minus_sales_minus_wholesale_minus_br_trf"
+                if wsale_in_identity
+                else "opening_plus_purchase_minus_sales_minus_br_trf"
+            )
 
     other_out = other_plain + (br if br_in_identity else 0.0)
     meta = {
@@ -616,10 +670,12 @@ def compute_closing_formula(item: Dict[str, Any]) -> Tuple[float, Dict[str, Any]
         "base_qty": round(base, 4),
         "formula_variant": formula_variant,
         "br_trf_in_identity": bool(br_in_identity),
+        "wholesale_in_identity": bool(wsale_in_identity),
         "adjustments": {
             "sales_return_qty": round(sret_adj, 4),
             "sales_qty": round(sales, 4),
             "sales_free_qty": round(sales_free, 4),
+            "wholesale_qty": round(wholesale if wsale_in_identity else 0.0, 4),
             "purchase_return_qty": round(purchase_return, 4),
             "expiry_damage_qty": round(expiry, 4),
             "sample_qty": round(sample, 4),
@@ -1053,6 +1109,12 @@ def apply_printed_financial_validation(result: Dict[str, Any]) -> Dict[str, Any]
     )
     # Printed footer is authoritative. Line-sum cent drift is diagnostic only —
     # it must not fail financial extraction when the footer itself was recovered.
+    _printed_src = str(extra.get("total_row_source") or "")
+    _printed_authoritative_footer = (
+        _printed_src.startswith("main_stock_printed")
+        or _printed_src.startswith("main_stock_vision")
+        or bool(extra.get("has_printed_sales_value"))
+    )
     financial = {
         "kind": "printed_footer_vs_line_sums",
         "printed_values_authoritative": True,
@@ -1060,14 +1122,27 @@ def apply_printed_financial_validation(result: Dict[str, Any]) -> Dict[str, Any]
         "value_identity_applicable": not printed_money_layout,
         "line_sums": line_sums,
         "printed_totals": printed_totals,
-        "mismatches": mismatches,
-        "mismatch_count": len(mismatches),
+        # When the printed TOTAL bar is the source of truth, keep line-sum
+        # deltas only under diagnostics — do not list them as failing mismatches
+        # while is_valid stays true. is_valid scopes to the printed footer only.
+        "mismatches": [] if _printed_authoritative_footer else mismatches,
+        "mismatch_count": 0 if _printed_authoritative_footer else len(mismatches),
         "line_sum_diagnostics": list(mismatches),
+        "line_sum_diagnostic_count": len(mismatches),
+        "line_sum_reconcile_ok": len(mismatches) == 0,
         "row_value_identity_break_count": identity_break_n,
         "printed_footer_complete": printed_complete,
         "is_valid": printed_complete and len(items) > 0,
+        "validity_scope": "printed_footer_totals",
         "corrected_values": False,
     }
+    if _printed_authoritative_footer and mismatches:
+        financial["line_sum_vs_footer_diagnostic_only"] = True
+        financial["status"] = "printed_footer_ok_line_sums_incomplete"
+    elif printed_complete and len(items) > 0:
+        financial["status"] = "printed_footer_ok"
+    else:
+        financial["status"] = "printed_footer_incomplete"
     extra["financial_validation"] = financial
     # Merge into source_reconciliation: money + any prior qty mismatches.
     src = extra.get("source_reconciliation")

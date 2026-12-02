@@ -518,13 +518,30 @@ def _drop_same_name_garbage_pack_rows(
     return kept, removed
 
 
+def _pack_cores_look_like_ocr_drift(core_a: str, core_b: str) -> bool:
+    """True for 60↔50 style digit drift; false for distinct packs (1 vs 734)."""
+    a, b = str(core_a or ""), str(core_b or "")
+    if not a or not b:
+        return True
+    if a == b:
+        return True
+    # Different magnitude / shape = real pack variants (1KG vs 7X34G).
+    if abs(len(a) - len(b)) >= 2:
+        return False
+    if len(a) != len(b):
+        return False
+    diffs = sum(1 for x, y in zip(a, b) if x != y)
+    return diffs == 1
+
+
 def _collapse_cross_pack_core_near_dups(
     items: Sequence[Dict[str, Any]],
 ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
     """Collapse same-name rows split only by pack-core OCR drift (60 vs 50).
 
     Pack-core buckets keep 100ml vs 200ml separate for continuation safety; this
-    pass only merges when is_ocr_near_duplicate says the figures are one line.
+    pass only merges when is_ocr_near_duplicate says the figures are one line
+    AND pack cores look like OCR drift (never 1KG vs 7X34G).
     Prefers the identity-balancing / earlier-page row for printed values.
     """
     ordered = sorted(
@@ -545,6 +562,9 @@ def _collapse_cross_pack_core_near_dups(
             cb = pack_numeric_core(nxt.get("packing"))
             # Same pack core already reconciled inside the subgroup.
             if ca and cb and ca == cb:
+                continue
+            # Distinct real packs (1KG vs 7X34G) must never collapse.
+            if ca and cb and not _pack_cores_look_like_ocr_drift(ca, cb):
                 continue
             if not is_ocr_near_duplicate(prev, nxt):
                 continue
@@ -1790,6 +1810,30 @@ def build_statement_from_page_group(
     resolved, dedup_diag = resolve_cross_page_product_rows(
         all_items, page_count=page_span
     )
+    # MediVision Op/WSale: scrub Sa-val-in-Jul and Cl-qty-in-nm60 after merge.
+    try:
+        from services.sales_statement_extractor import (
+            _repair_medivision_cl_qty_parked_in_nm60,
+            _repair_medivision_held_opening_blank_closing,
+            _repair_medivision_op_wsale_sales,
+            _repair_medivision_spurious_closing_on_empty_row,
+            _scrub_medivision_money_parked_in_qty_extras,
+        )
+
+        for _it in resolved:
+            if not isinstance(_it, dict):
+                continue
+            _ex = _it.get("extra") if isinstance(_it.get("extra"), dict) else {}
+            if str(_ex.get("layout") or "") != "medivision_op_wsale":
+                continue
+            _scrub_medivision_money_parked_in_qty_extras(_it)
+            _repair_medivision_op_wsale_sales(_it)
+            _repair_medivision_cl_qty_parked_in_nm60(_it)
+            _repair_medivision_spurious_closing_on_empty_row(_it)
+            _repair_medivision_held_opening_blank_closing(_it)
+            _scrub_medivision_money_parked_in_qty_extras(_it)
+    except Exception:
+        pass
     meta = _metadata_from_pages(pages)
     printed_totals = _pick_printed_page_totals(pages)
     extra = {

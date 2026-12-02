@@ -14331,7 +14331,12 @@ _LSTSL_FOOTER_LABEL_NAME = re.compile(
     r"closing\s*(?:stock\s*)?value|"
     r"open\.?\s*value|"
     r"opening\s*(?:stock\s*)?value|"
-    r"order\s*value"
+    r"order\s*value|"
+    # Op.Stk / SL/Iss Total Value band + Goods Received chrome.
+    r"avg\.?\s*sal\.?\s*val|"
+    r"act\.?\s*sal\.?\s*val|"
+    r"(?:op|pur|sal|cl)\.?\s*val|"
+    r"goods\s+received\s+inv\.?\s*no"
     r")\b"
 )
 
@@ -14359,7 +14364,12 @@ _VISION_TOTAL_ROW_NAME = re.compile(
 # Datewise / PROMPT footer labels printed as their own row: "Amount:" / "Bills:".
 _VISION_FOOTER_LABEL_NAME = re.compile(
     r"(?ix)^\s*(?:amounts?|amts?|bills?|bill\s*nos?|"
-    r"quantity|qty|values?)\s*[:.\-–—]*\s*$"
+    r"quantity|qty|values?|"
+    r"avg\.?\s*sal\.?\s*val|"
+    r"act\.?\s*sal\.?\s*val|"
+    r"(?:op|pur|sal|cl)\.?\s*val|"
+    r"goods\s+received\s+inv\.?\s*no(?:\.?\s*&\s*date)?)"
+    r"\s*[:.\-–—]*\s*$"
 )
 
 # Company / stockist letterhead when the row has no real movement quantities.
