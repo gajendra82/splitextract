@@ -799,22 +799,66 @@ def _log_identity_veto_override(
 def _attach_gemini_as_candidates(
     ocr_result: Dict[str, Any], gemini_result: Dict[str, Any]
 ) -> None:
-    """Attach Gemini rows onto OCR line items as candidates (never rewrite values)."""
-    gemini_items = gemini_result.get("line_items") or []
+    """Attach Gemini rows onto OCR line items as candidates (never rewrite values).
+
+    Match by product name (exact then fuzzy), never by list index — an inserted
+    or missing OCR row (e.g. dropped HIMPLASIA) must not shift every later
+    candidate onto the wrong SKU.
+    """
+    import difflib
+
+    gemini_items = [
+        g
+        for g in (gemini_result.get("line_items") or [])
+        if isinstance(g, dict) and not _is_total_row_name(g.get("product_name"))
+    ]
     ocr_items = ocr_result.get("line_items") or []
-    for index, item in enumerate(ocr_items):
+    remaining = list(range(len(gemini_items)))
+
+    def _pick_gemini(ocr_name: Any) -> Optional[Dict[str, Any]]:
+        ocr_key = _normalize_product_key(ocr_name)
+        if not ocr_key or not remaining:
+            return None
+        # Exact key match first.
+        for pos, gi in enumerate(list(remaining)):
+            g_key = _normalize_product_key(gemini_items[gi].get("product_name"))
+            if g_key and g_key == ocr_key:
+                remaining.pop(pos)
+                return gemini_items[gi]
+        # Stem containment (HIMPLASIA vs HIMPLASIA30S / HIORA D vs HIORAD...).
+        best_i = -1
+        best_ratio = 0.0
+        for pos, gi in enumerate(remaining):
+            g_key = _normalize_product_key(gemini_items[gi].get("product_name"))
+            if not g_key:
+                continue
+            if ocr_key in g_key or g_key in ocr_key:
+                if min(len(ocr_key), len(g_key)) >= 6:
+                    remaining.pop(pos)
+                    return gemini_items[gi]
+            ratio = difflib.SequenceMatcher(None, ocr_key, g_key).ratio()
+            if ratio > best_ratio:
+                best_ratio = ratio
+                best_i = pos
+        if best_i >= 0 and best_ratio >= 0.85:
+            gi = remaining.pop(best_i)
+            return gemini_items[gi]
+        return None
+
+    for item in ocr_items:
         if not isinstance(item, dict):
             continue
         extra = item.setdefault("extra", {})
         if not isinstance(extra, dict):
             continue
         candidates = list(extra.get("candidates") or [])
-        if index < len(gemini_items) and isinstance(gemini_items[index], dict):
+        gem = _pick_gemini(item.get("product_name"))
+        if gem is not None:
             candidates.append(
                 {
                     "source": "gemini_extraction_fallback",
                     "fields": {
-                        k: gemini_items[index].get(k)
+                        k: gem.get(k)
                         for k in (
                             "opening_qty",
                             "receipts_qty",
@@ -823,11 +867,42 @@ def _attach_gemini_as_candidates(
                             "sales_value",
                             "closing_value",
                             "product_name",
+                            "packing",
+                            "opening_value",
                         )
                     },
                 }
             )
         extra["candidates"] = candidates
+
+    # Unmatched Gemini products (dropped OCR rows) — attach as row-level
+    # extras so audits can see HIMPLASIA etc. without rewriting OCR values.
+    if remaining:
+        bag = ocr_result.setdefault("totals", {}).setdefault("extra", {})
+        if isinstance(bag, dict):
+            orphan_cands = list(bag.get("unmatched_gemini_row_candidates") or [])
+            for gi in remaining:
+                g = gemini_items[gi]
+                orphan_cands.append(
+                    {
+                        "source": "gemini_extraction_fallback",
+                        "fields": {
+                            k: g.get(k)
+                            for k in (
+                                "opening_qty",
+                                "receipts_qty",
+                                "sales_qty",
+                                "closing_qty",
+                                "sales_value",
+                                "closing_value",
+                                "product_name",
+                                "packing",
+                                "opening_value",
+                            )
+                        },
+                    }
+                )
+            bag["unmatched_gemini_row_candidates"] = orphan_cands
 
 
 def _normalize_product_key(name: Any) -> str:
@@ -959,15 +1034,25 @@ def maybe_apply_gemini_fallback(
             _extra0["stock_image_vision_decided"] = False
     # Qty-only ORIC preferred path that left sales_value empty while a printed
     # TOTAL VALUE / dual-footer validation failed — reopen full vision table.
+    # Do NOT reopen when the sheet is intentionally qty-only and the printed
+    # OPENING|RECEIPT|ISSUE|CLOSING TOTAL was kept (TOTAL_MISMATCH vs line sums
+    # is expected). Reopening caused kept_ocr_low_row_coverage to replace a
+    # dense Vision read with a short OCR seed and shift mid-table RIC tuples.
     _method0 = str(_extra0.get("extraction_method") or "")
     _ptv = _extra0.get("printed_total_validation")
     _ptv_failed = isinstance(_ptv, dict) and _ptv.get("compared") and _ptv.get("ok") is False
     _sv_missing = result.get("totals", {}).get("sales_value") in (None, "") if isinstance(
         result.get("totals"), dict
     ) else True
+    _oric_qty_only_kept = bool(
+        _extra0.get("qty_only")
+        or str(_extra0.get("layout") or "") == "opening_receipt_issue_closing_qty"
+        or str(_method0).startswith("ssa_oric_qty_only")
+    )
     if (
         decided
         and _sv_missing
+        and not _oric_qty_only_kept
         and (
             _method0.startswith("ssa_oric_qty_only")
             or _extra0.get("stock_image_gemini_status") == "ssa_oric_qty_only_preferred"
@@ -988,6 +1073,14 @@ def maybe_apply_gemini_fallback(
             "reason=oric_qty_only_missing_total_value method=%s",
             filename,
             _method0 or "ssa_oric_qty_only",
+        )
+    elif decided and _oric_qty_only_kept and _sv_missing:
+        logger.info(
+            "[SalesStatement] file=%s GEMINI_FALLBACK skip_reopen "
+            "reason=oric_qty_only_printed_footer method=%s total_row_source=%s",
+            filename,
+            _method0 or "ssa_oric_qty_only",
+            _extra0.get("total_row_source"),
         )
     if decided and not force_veto:
         _log_fallback_decision_current(
@@ -1452,15 +1545,74 @@ def maybe_apply_gemini_fallback(
         rid = _current_request_id(result)
         coverage = _gemini_row_coverage(result, gemini_result)
         if coverage < 0.90:
+            # Dense qty-only ORIC Vision beats a short OCR seed even when OCR
+            # product-name keys do not fuzzy-match (ZOFLET vs KOFLET).
+            _layout0 = str(
+                ((result.get("totals") or {}).get("extra") or {}).get("layout") or ""
+            )
+            if (
+                gemini_n >= max(28, int(native_n * 1.35))
+                and gemini_items
+                and (
+                    _layout0 == "opening_receipt_issue_closing_qty"
+                    or str(
+                        ((gemini_result.get("totals") or {}).get("extra") or {}).get(
+                            "layout"
+                        )
+                        or ""
+                    )
+                    == "opening_receipt_issue_closing_qty"
+                )
+                and not _pack_rate_prev_sale_shift_suspected(gemini_result)
+            ):
+                _stamp(gemini_result, gemini_quality, "success")
+                gextra = gemini_result.setdefault("totals", {}).setdefault("extra", {})
+                if isinstance(gextra, dict):
+                    gextra["stock_image_vision_decided"] = True
+                    gextra["final_selected_extraction"] = "gemini"
+                    gextra["gemini_fallback"] = "picked_gemini_dense_oric_over_ocr"
+                logger.info(
+                    "VETO_RESULT_PICK request_id=%s picked=gemini "
+                    "reason=DENSE_ORIC_OVER_LOW_COVERAGE coverage=%s "
+                    "ocr_n=%s gemini_n=%s",
+                    rid,
+                    round(coverage, 4),
+                    native_n,
+                    gemini_n,
+                )
+                return gemini_result
             _attach_gemini_as_candidates(result, gemini_result)
-            _stamp(result, quality, "kept_ocr_low_row_coverage")
             bag = result.setdefault("totals", {}).setdefault("extra", {})
+            _src0 = str((bag or {}).get("total_row_source") or "") if isinstance(bag, dict) else ""
+            _meth0 = str((bag or {}).get("extraction_method") or "") if isinstance(bag, dict) else ""
+            # Marg ORIC main_stock / Vision reads are not "OCR kept" — stamp clearly
+            # so gemini_extraction_fallback candidates do not look contradictory.
+            if (
+                _layout0
+                in {
+                    "opening_receive_issue_closing",
+                    "opening_receipt_issue_closing_qty",
+                }
+                or _src0.startswith("main_stock_printed")
+                or _src0.startswith("main_stock_vision")
+                or "main_stock" in _meth0
+            ):
+                _stamp(
+                    result,
+                    quality,
+                    "kept_main_stock_oric_gemini_candidates_only",
+                )
+                pick_reason = "MAIN_STOCK_ORIC_GEMINI_CANDIDATES_ONLY"
+            else:
+                _stamp(result, quality, "kept_ocr_low_row_coverage")
+                pick_reason = "LOW_ROW_COVERAGE"
             if isinstance(bag, dict) and force_veto:
                 bag["identity_veto_unresolved"] = True
             logger.info(
-                "VETO_RESULT_PICK request_id=%s picked=ocr reason=LOW_ROW_COVERAGE "
+                "VETO_RESULT_PICK request_id=%s picked=kept reason=%s "
                 "coverage=%s ocr_ratio=%s gemini_ratio=%s",
                 rid,
+                pick_reason,
                 round(coverage, 4),
                 ocr_ratio,
                 gemini_ratio,

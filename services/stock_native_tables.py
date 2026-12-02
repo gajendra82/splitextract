@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 
 from services.stock_header_resolver import (
     ALIASES,
+    _merge_sl_iss_header_cells,
     decode_pdf_pseudo_digits,
     normalize_header,
     parse_number,
@@ -3531,12 +3532,14 @@ def resolver_ready(header_cells: List[Dict[str, Any]]) -> Dict[str, Any]:
     """Run resolve_columns; return {resolved, columns, errors}."""
     if not header_cells:
         return {"resolved": False, "columns": [], "errors": ["NO_HEADER"]}
-    resolved = resolve_columns(header_cells)
+    # Merge SL+/Iss before resolve so col_index geometry stays aligned.
+    merged_headers = _merge_sl_iss_header_cells(header_cells)
+    resolved = resolve_columns(merged_headers)
     columns = list(resolved.get("columns") or [])
-    # Preserve geometry from the builder so assign_cells can use x centres.
+    # Preserve geometry from the (merged) builder so assign_cells can use x centres.
     by_idx = {
         int(h.get("col_index") or 0): h
-        for h in header_cells
+        for h in merged_headers
         if isinstance(h, dict)
     }
     for col in columns:

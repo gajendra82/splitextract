@@ -49,6 +49,11 @@ def live_gemini_allowed() -> bool:
     }
 
 
+def gemini_offline_guard_installed() -> bool:
+    """True when unit-test Gemini offline guard is active."""
+    return bool(_INSTALLED)
+
+
 def gemini_test_call_count() -> int:
     with _LOCK:
         return _CALL_COUNT

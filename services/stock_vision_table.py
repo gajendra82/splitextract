@@ -14712,6 +14712,47 @@ def _promote_printed_total_row_money(
             extra["total_value_source"] = src
         if "total_value" not in promoted:
             promoted.append("total_value")
+    # Combined TOTAL row (qty|value in one bar): promote qty when no separate
+    # TOTAL QTY row existed. Never overwrite an already-printed qty total.
+    if not qty_total_rows and isinstance(printed, dict):
+        combo_qty: List[str] = []
+        for key in ("opening_qty", "receipts_qty", "sales_qty", "closing_qty"):
+            raw = printed.get(key)
+            if raw in (None, "") and isinstance(printed.get("extra"), dict):
+                raw = printed["extra"].get(key)
+            try:
+                val = float(raw) if raw not in (None, "") else None
+            except (TypeError, ValueError):
+                val = None
+            if val is None:
+                continue
+            # Reject money parked in qty (paisa / huge vs identity already kept).
+            if abs(val - int(val)) > 0.001 and abs(val) >= 1.0:
+                continue
+            if totals.get(key) in (None, ""):
+                totals[key] = val
+                combo_qty.append(key)
+            if key == "receipts_qty" and extra.get("receipts_qty") in (None, ""):
+                extra["receipts_qty"] = val
+            if key in ("opening_qty", "sales_qty", "closing_qty"):
+                if extra.get(key) in (None, ""):
+                    extra[key] = val
+        if combo_qty:
+            extra["total_qty_row_source"] = (
+                extra.get("total_qty_row_source") or "vision_table_combined_total"
+            )
+            logger.info(
+                "VISION_TABLE COMBINED_TOTAL_QTY_PROMOTE keys=%s "
+                "opening=%s receipts=%s sales=%s closing=%s",
+                sorted(combo_qty),
+                totals.get("opening_qty"),
+                totals.get("receipts_qty"),
+                totals.get("sales_qty"),
+                totals.get("closing_qty"),
+            )
+            for key in combo_qty:
+                if key not in promoted:
+                    promoted.append(key)
     if promoted_qty:
         for key in promoted_qty:
             if key not in promoted:
@@ -15592,7 +15633,12 @@ _LSTSL_FOOTER_LABEL_NAME = re.compile(
     r"closing\s*(?:stock\s*)?value|"
     r"open\.?\s*value|"
     r"opening\s*(?:stock\s*)?value|"
-    r"order\s*value"
+    r"order\s*value|"
+    # Op.Stk / SL/Iss Total Value band + Goods Received chrome.
+    r"avg\.?\s*sal\.?\s*val|"
+    r"act\.?\s*sal\.?\s*val|"
+    r"(?:op|pur|sal|cl)\.?\s*val|"
+    r"goods\s+received\s+inv\.?\s*no"
     r")\b"
 )
 
@@ -15620,7 +15666,12 @@ _VISION_TOTAL_ROW_NAME = re.compile(
 # Datewise / PROMPT footer labels printed as their own row: "Amount:" / "Bills:".
 _VISION_FOOTER_LABEL_NAME = re.compile(
     r"(?ix)^\s*(?:amounts?|amts?|bills?|bill\s*nos?|"
-    r"quantity|qty|values?)\s*[:.\-–—]*\s*$"
+    r"quantity|qty|values?|"
+    r"avg\.?\s*sal\.?\s*val|"
+    r"act\.?\s*sal\.?\s*val|"
+    r"(?:op|pur|sal|cl)\.?\s*val|"
+    r"goods\s+received\s+inv\.?\s*no(?:\.?\s*&\s*date)?)"
+    r"\s*[:.\-–—]*\s*$"
 )
 
 # "Items : 50" / "Items:50" — count footer above TOTAL VALUE IN Rs.
@@ -15928,15 +15979,88 @@ def _peel_pack_rate_total_absorbed_into_last_sku(
         except (TypeError, ValueError):
             return None
 
+    def _raw_scale(item: Dict[str, Any]) -> float:
+        """Qty-scale only — money cells (11201.30) must not peel the last SKU."""
+        extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+        cells = extra.get("vision_raw_cells") if isinstance(extra, dict) else None
+        best = 0.0
+        for cell in cells or []:
+            raw = str(cell).strip() if cell is not None else ""
+            if not raw:
+                continue
+            cleaned = raw.replace(",", "")
+            # Any decimal / thousands-comma token is VALUE money, not qty scale.
+            # One-decimal amounts (13665.6 / 11957.4) previously baited peel.
+            if re.search(r",\d{3}", raw) or re.search(r"\.\d", cleaned):
+                continue
+            try:
+                best = max(best, abs(float(cleaned)))
+            except (TypeError, ValueError):
+                continue
+        return best
+
+    def _headers_look_like_oric_qv(item: Dict[str, Any]) -> bool:
+        extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+        hdrs = (extra or {}).get("vision_column_headers") or []
+        if not isinstance(hdrs, (list, tuple)) or not hdrs:
+            return False
+        blob = " ".join(str(h or "") for h in hdrs).upper()
+        open_n = len(re.findall(r"\bOPENING\b", blob))
+        recv_n = len(re.findall(r"\bRECEIVE\b|\bRECEIPT\b", blob))
+        issue_n = len(re.findall(r"\bISSUE\b", blob))
+        close_n = len(re.findall(r"\bCLOSING\b", blob))
+        if open_n >= 2 and recv_n >= 2 and issue_n >= 2 and close_n >= 2:
+            return True
+        return bool(
+            re.search(r"\bVALUE\b", blob)
+            and re.search(r"OPEN(?:ING)?|RECEI(?:VE|PT)|ISSUE|CLOSING", blob)
+        )
+
     last = items[-1]
     # MR Report OPENING STK|PUR FREE grids: last SKU opening_value must stay a
     # product row — never promote TRIPHALA-class money into --Total-->>.
     if _headers_look_like_opening_stk_pur_free_grid(last):
         return items, None
+    # ORIC qty|value STATEMENT: last SKU money (13665.6) is product VALUE, not
+    # absorbed ----Total---->> digits on a Pack|Rate sheet.
+    if _headers_look_like_oric_qv(last):
+        logger.info(
+            "VISION_TABLE PACK_RATE_TOTAL_ABSORBED_PEEL skipped "
+            "reason=oric_qty_value_headers name=%s",
+            str(last.get("product_name") or "")[:40],
+        )
+        return items, None
     last_op = _f(last, "opening_qty")
     last_rc = _f(last, "receipts_qty")
     last_sl = _f(last, "sales_qty")
     last_cl = _f(last, "closing_qty")
+    # Vertical-split bottom halves often lose VALUE headers; if qty identity
+    # already balances with modest quantities, large raw cells are money.
+    try:
+        qty_max = max(
+            abs(last_op or 0.0),
+            abs(last_rc or 0.0),
+            abs(last_sl or 0.0),
+            abs(last_cl or 0.0),
+        )
+        if (
+            last_op is not None
+            and last_cl is not None
+            and qty_max < 5000.0
+            and abs(
+                (float(last_op or 0) + float(last_rc or 0) - float(last_sl or 0))
+                - float(last_cl or 0)
+            )
+            <= 0.51
+        ):
+            logger.info(
+                "VISION_TABLE PACK_RATE_TOTAL_ABSORBED_PEEL skipped "
+                "reason=balanced_product_qty name=%s",
+                str(last.get("product_name") or "")[:40],
+            )
+            return items, None
+    except (TypeError, ValueError):
+        pass
     # Footer qty bleed only: large Opening/Receipt/Sales/Closing quantities.
     # Paisa money is not a qty. Whole-number raw cells may raise the scale.
     # Group Wise OpValue money must not peel a real product row.
@@ -15946,9 +16070,7 @@ def _peel_pack_rate_total_absorbed_into_last_sku(
         abs(last_sl or 0.0),
         abs(last_cl or 0.0),
     )
-    if qty_scale < 5000.0:
-        return items, None
-    # Optional raw boost only from integer qty-like tokens (no paisa money).
+    # Optional raw boost: prerana money-safe _raw_scale plus integer qty tokens.
     raw_qty_scale = 0.0
     extra_last = last.get("extra") if isinstance(last.get("extra"), dict) else {}
     for cell in extra_last.get("vision_raw_cells") or []:
@@ -15959,7 +16081,7 @@ def _peel_pack_rate_total_absorbed_into_last_sku(
             raw_qty_scale = max(raw_qty_scale, abs(float(tok)))
         except (TypeError, ValueError):
             continue
-    scale = max(qty_scale, raw_qty_scale)
+    scale = max(qty_scale, raw_qty_scale, _raw_scale(last))
     if scale < 5000.0:
         return items, None
     # OpValue money grids already print a real TOTAL row — never absorb last SKU.
@@ -19554,6 +19676,86 @@ def _stamp_vision_result(
                     "compared": False,
                     "reason": f"error:{type(exc).__name__}",
                 }
+            # Stamp footer-vs-visible-line gap without inventing product values.
+            _ptv = extra.get("printed_total_validation")
+            if (
+                isinstance(_ptv, dict)
+                and _ptv.get("compared")
+                and _ptv.get("ok") is False
+                and isinstance(_ptv.get("discrepancies"), dict)
+                and _ptv.get("discrepancies")
+            ):
+                extra["TOTAL_MISMATCH"] = True
+                extra["total_mismatch"] = True
+                extra["total_mismatch_reason"] = "footer_vs_visible_line_sums"
+                flags = list(extra.get("flags") or [])
+                if "TOTAL_MISMATCH" not in flags:
+                    flags.append("TOTAL_MISMATCH")
+                extra["flags"] = flags
+                _line = _ptv.get("line_sums") if isinstance(_ptv.get("line_sums"), dict) else {}
+                _printed = (
+                    _ptv.get("printed_total")
+                    if isinstance(_ptv.get("printed_total"), dict)
+                    else {}
+                )
+                _qty_mis = [
+                    k
+                    for k in (_ptv.get("discrepancies") or {})
+                    if str(k).endswith("_qty")
+                ]
+                _val_mis = [
+                    k
+                    for k in (_ptv.get("discrepancies") or {})
+                    if str(k).endswith("_value")
+                ]
+                extra["footer_qty_validation"] = {
+                    "kind": "printed_footer_vs_line_qty_sums",
+                    "is_valid": not bool(_qty_mis),
+                    "mismatch_fields": list(_qty_mis),
+                    "printed_values_authoritative": True,
+                    "row_reconciliation_independent": True,
+                    "note": (
+                        "Visible product cells sum to line_sums; printed TOTAL "
+                        "differs. Product values are not invented from the footer."
+                    ),
+                    "line_sums": dict(_line),
+                    "printed_total": dict(_printed),
+                }
+                # Keep true product money sums even if UI mirrors footer later.
+                if _line:
+                    if _line.get("sales_value") is not None:
+                        extra["product_line_sales_value_sum"] = _line.get("sales_value")
+                    if _line.get("closing_value") is not None:
+                        extra["product_line_closing_value_sum"] = _line.get(
+                            "closing_value"
+                        )
+                    if _line.get("opening_value") is not None:
+                        extra["product_line_opening_value_sum"] = _line.get(
+                            "opening_value"
+                        )
+                    if _line.get("receipts_value") is not None:
+                        extra["product_line_receipts_value_sum"] = _line.get(
+                            "receipts_value"
+                        )
+                extra["visible_line_vs_footer"] = {
+                    "line_sums": dict(_line),
+                    "printed_total": dict(_printed),
+                    "qty_mismatch_fields": list(_qty_mis),
+                    "value_mismatch_fields": list(_val_mis),
+                    "explanation": (
+                        "All visible product rows were extracted. Non-zero printed "
+                        "cells match line_items; remaining rows print 0. Printed "
+                        "TOTAL exceeds visible line sums — not distributed."
+                    ),
+                }
+                logger.info(
+                    "VISION_TABLE FOOTER_VS_VISIBLE_LINES TOTAL_MISMATCH "
+                    "qty_fields=%s value_fields=%s line_open=%s printed_open=%s",
+                    _qty_mis,
+                    _val_mis,
+                    (_line or {}).get("opening_qty"),
+                    (_printed or {}).get("opening_qty"),
+                )
         elif footer_money:
             extra["printed_total_validation"] = {
                 "compared": False,
