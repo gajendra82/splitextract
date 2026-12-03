@@ -570,6 +570,28 @@ def read_row_fields(line_item: Dict[str, Any]) -> Dict[str, Optional[float]]:
         except (TypeError, ValueError):
             pass
         break
+    # Op/Purc/Sale/WSale sheets: WSale leaves stock on some rows and is
+    # history-only on others. Fold it into free_out only when that closer
+    # matches printed Cl (same rule as stock_reconciliation).
+    if str(extra.get("layout") or "") == "medivision_op_wsale":
+        ws = _lookup_alias(line_item, ("wholesale_qty",))
+        opening = fields.get("opening")
+        closing = fields.get("closing")
+        if (
+            ws is not None
+            and float(ws) > 0
+            and opening is not None
+            and closing is not None
+        ):
+            purchase = float(fields.get("purchase") or 0.0)
+            sales = float(fields.get("sales") or 0.0)
+            err_plain = abs((float(opening) + purchase - sales) - float(closing))
+            err_ws = abs(
+                (float(opening) + purchase - sales - float(ws)) - float(closing)
+            )
+            if err_ws + 1e-9 < err_plain:
+                prior = fields.get("free_out")
+                fields["free_out"] = float(prior or 0.0) + float(ws)
     return fields
 
 
@@ -891,6 +913,40 @@ def _ocr_value_candidates(
     return candidates[:8]
 
 
+def _ocr_candidates_only_invent_from_zero(
+    fields: Dict[str, Optional[float]],
+    candidates: Sequence[Dict[str, Any]],
+) -> bool:
+    """True when every OCR candidate invents a non-zero into a printed zero.
+
+    Example: opening=0, sales=4, closing=0 → candidate opening=4. That balances
+    identity but invents stock the sheet did not print — not an OCR misread.
+    """
+    if not candidates:
+        return False
+    for cand in candidates:
+        if not isinstance(cand, dict):
+            return False
+        edits = cand.get("fields")
+        if not isinstance(edits, dict) or not edits:
+            return False
+        for key, variant in edits.items():
+            try:
+                original = fields.get(key)
+                orig_f = float(original) if original is not None else None
+                var_f = float(variant)
+            except (TypeError, ValueError):
+                return False
+            if orig_f is None:
+                return False
+            # Real digit confusion edits a non-zero (or changes magnitude mildly).
+            if abs(orig_f) >= 0.01:
+                return False
+            if abs(var_f) < 0.01:
+                return False
+    return True
+
+
 def classify_row(
     fields: Dict[str, Optional[float]],
     *,
@@ -980,7 +1036,9 @@ def classify_row(
             ocr_candidates = _ocr_value_candidates(
                 trial, float(trial["closing"]), valid_tol
             )
-            if ocr_candidates:
+            if ocr_candidates and not _ocr_candidates_only_invent_from_zero(
+                trial, ocr_candidates
+            ):
                 info["candidates"] = ocr_candidates
                 return RowStatus.OCR_VALUE_SUSPECTED, info
             return RowStatus.COLUMN_ASSIGNMENT_SUSPECTED, info
@@ -1130,9 +1188,19 @@ def classify_row(
         return RowStatus.COLUMN_ASSIGNMENT_SUSPECTED, info
 
     ocr_candidates = _ocr_value_candidates(fields, float(closing), valid_tol)
-    if ocr_candidates:
+    if ocr_candidates and not _ocr_candidates_only_invent_from_zero(
+        fields, ocr_candidates
+    ):
         info["candidates"] = ocr_candidates
         return RowStatus.OCR_VALUE_SUSPECTED, info
+    if ocr_candidates:
+        # Digit-edits only invent stock into printed zeros (e.g. open 0→4 to
+        # absorb a real ISSUE 4 with closing 0). That is sheet identity noise,
+        # not OCR misread — keep candidates for audit, do not OCR-suspect.
+        info["candidates"] = ocr_candidates
+        info["unexplained"] = True
+        info["reason"] = "printed_identity_mismatch_not_ocr"
+        return RowStatus.COLUMN_ASSIGNMENT_SUSPECTED, info
 
     info["unexplained"] = True
     info["candidates"] = []

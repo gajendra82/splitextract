@@ -788,6 +788,10 @@ def fields_to_line_item(
                 except (TypeError, ValueError):
                     pass
             item["packing"] = pack
+            # PDF fonts often emit backtick for apostrophe in 60'S / 30'S.
+            if pack:
+                pack = pack.replace("`", "'")
+            item["packing"] = pack or None
             continue
         if raw is None or raw == "":
             # Blank printed cell in a present column — keep null, never invent 0.
@@ -4672,6 +4676,167 @@ def _company_from_division_banner(name: Any) -> Optional[str]:
     if not cleaned or re.search(r"\d", cleaned) or len(cleaned) > 60:
         return None
     return cleaned
+def _resolved_qty_only_columns_enabled() -> bool:
+    """Op/Pur/Sale/Bal (or Cl) qty columns with no value headers.
+
+    Default OFF. Stock & Sale Report style sheets print only qty columns and a
+    money footer under those bands; requiring closing_value skipped the native
+    word path and fell into OCR/Gemini with shifted Total Qty → sales.
+    """
+    return os.getenv(
+        "STOCK_PDF_RESOLVED_QTY_ONLY_COLUMNS", "false"
+    ).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _qty_column_footer_values_enabled() -> bool:
+    """Map money-only footer rows under qty headers into totals (default OFF)."""
+    return os.getenv(
+        "STOCK_PDF_QTY_COLUMN_FOOTER_VALUES", "false"
+    ).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _parse_op_s_lms_sal_q_printed_totals(
+    text: str,
+) -> Optional[Dict[str, float]]:
+    """Read Sal Val / Stk.Valu footer totals from Stock and Sale Report (Period).
+
+    Footer lines look like:
+      1545  256  0  473  429  1372  57255.66 202811.6
+    LMS is not receipts. Only the trailing decimal money pair is returned.
+    """
+    if not text or not re.search(r"\bLMS\b", text, re.I):
+        return None
+    if not re.search(r"\bsal\.?\s*q\b", text, re.I):
+        return None
+    from services.stock_header_resolver import parse_number
+
+    for ln in reversed(text.splitlines()):
+        if not re.search(r"\d+\.\d+", ln):
+            continue
+        if re.search(r"[A-Za-z]{3,}", ln) and not re.search(
+            r"total|value|stk|sal", ln, re.I
+        ):
+            continue
+        # Prefer full decimals (57255.66) before short \d{1,3} chunks.
+        raw_nums = re.findall(
+            r"-?\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|-?\d+\.\d{1,2}|-?\d+",
+            ln,
+        )
+        money: List[float] = []
+        for raw in raw_nums:
+            number = parse_number(raw)
+            if number is None:
+                continue
+            if "." in raw or abs(float(number)) >= 1000:
+                money.append(float(number))
+        if len(money) < 2:
+            continue
+        sales_v, closing_v = money[-2], money[-1]
+        if closing_v < sales_v:
+            continue
+        return {"sales_value": sales_v, "closing_value": closing_v}
+    return None
+
+
+def _qty_column_footer_values_from_pages(
+    page_results: List[Dict[str, Any]],
+) -> Dict[str, Optional[float]]:
+    """Report-level money printed under Op/Pur/Sale/Bal qty column centres.
+
+    Qty-only Stock & Sale sheets often put opening/purchase/sales/closing value
+    totals on a nameless row aligned to the qty headers. Never invents amounts;
+    only reads printed numbers and maps by x-centre.
+    """
+    from services.stock_header_resolver import parse_number
+    from services.stock_native_tables import resolver_ready
+
+    summary: Dict[str, Optional[float]] = {}
+    if not _qty_column_footer_values_enabled():
+        return summary
+
+    qty_to_value = {
+        "opening_qty": "opening_value",
+        "purchase_qty": "purchase_value",
+        "sales_qty": "sales_value",
+        "closing_qty": "closing_value",
+    }
+    for page in page_results or []:
+        ready = resolver_ready(page.get("header_cells") or [])
+        if not ready.get("resolved"):
+            continue
+        columns = [
+            c
+            for c in (ready.get("columns") or [])
+            if isinstance(c, dict)
+            and str(c.get("canonical") or "") in qty_to_value
+            and c.get("x_center") is not None
+        ]
+        if len(columns) < 3:
+            continue
+        # Words path stores normalised 0..1 centres on both headers and tokens.
+        bands: List[Tuple[str, float]] = []
+        for col in columns:
+            canon = str(col.get("canonical") or "")
+            try:
+                xf = float(col.get("x_center"))
+            except (TypeError, ValueError):
+                continue
+            bands.append((canon, xf))
+        if len(bands) < 3:
+            continue
+        # Median pitch across qty bands → tolerance for footer money x.
+        ordered_xc = sorted(b[1] for b in bands)
+        gaps = [
+            ordered_xc[i + 1] - ordered_xc[i]
+            for i in range(len(ordered_xc) - 1)
+            if ordered_xc[i + 1] > ordered_xc[i]
+        ]
+        pitch = sorted(gaps)[len(gaps) // 2] if gaps else 0.08
+        tol = max(0.04, 0.55 * pitch)
+
+        for row in page.get("data_rows") or []:
+            tokens = [t for t in row if isinstance(t, dict)]
+            if not tokens:
+                continue
+            texts = [str(t.get("text") or "").strip() for t in tokens]
+            if any(re.search(r"[A-Za-z]", t) for t in texts):
+                continue
+            nums: List[Tuple[float, float]] = []
+            for tok in tokens:
+                raw = str(tok.get("text") or "").strip()
+                number = parse_number(raw)
+                if number is None or tok.get("x") is None:
+                    continue
+                # Money footers are decimal (or large) amounts, not small ints.
+                if "." not in raw and abs(float(number)) < 1000:
+                    continue
+                try:
+                    xf = float(tok["x"])
+                except (TypeError, ValueError):
+                    continue
+                nums.append((xf, float(number)))
+            if len(nums) < 3:
+                continue
+            chosen: Dict[str, Tuple[float, float]] = {}
+            for xf, number in nums:
+                band = min(bands, key=lambda b: abs(b[1] - xf))
+                dist = abs(band[1] - xf)
+                if dist > tol:
+                    continue
+                value_key = qty_to_value[band[0]]
+                prev = chosen.get(value_key)
+                if prev is None or dist < prev[0]:
+                    chosen[value_key] = (dist, number)
+            if len(chosen) < 3:
+                continue
+            for key, (_dist, number) in chosen.items():
+                summary[key] = number
+            logger.info(
+                "STOCK_PDF_QTY_COLUMN_FOOTER_VALUES keys=%s",
+                sorted(summary.keys()),
+            )
+            return summary
+    return summary
 
 
 def _items_from_resolved_word_columns(
@@ -4681,7 +4846,8 @@ def _items_from_resolved_word_columns(
 
     Requires opening, purchase, sales, and closing together so a partial header
     does not replace a later parser. Sales-return is optional (many pipe-ruled
-    Op.Qnt/Pur.Qnt/Sl.Qnt/Cl.Qnt sheets omit it).
+    Op.Qnt/Pur.Qnt/Sl.Qnt/Cl.Qnt sheets omit it). Qty-only Op/Pur/Sale/Bal is
+    optional behind STOCK_PDF_RESOLVED_QTY_ONLY_COLUMNS.
     """
     from services.stock_native_tables import resolver_ready
 
@@ -4710,6 +4876,9 @@ def _items_from_resolved_word_columns(
     ready_pages = []
     qty_only = False
     for page in cleaned_pages:
+    ready_pages = []
+    match_kind = ""
+    for page in page_results or []:
         ready = resolver_ready(page.get("header_cells") or [])
         if not ready.get("resolved"):
             continue
@@ -4737,8 +4906,22 @@ def _items_from_resolved_word_columns(
             ready_pages.append(page)
             qty_only = True
             logger.info("STOCK_PDF_WORDS_RESOLVED_COLUMNS match=qty_only")
+        if needed_with_return <= canons:
+            ready_pages.append(page)
+            match_kind = "with_sales_return"
+        elif _resolved_movement_columns_enabled() and needed_movement <= canons:
+            ready_pages.append(page)
+            match_kind = "op_pur_sl_cl"
+        elif _resolved_qty_only_columns_enabled() and needed_qty_only <= canons:
+            ready_pages.append(page)
+            match_kind = "qty_only_op_pur_sl_cl"
     if not ready_pages:
         return None
+    if match_kind:
+        logger.info(
+            "STOCK_PDF_WORDS_RESOLVED_COLUMNS match=%s",
+            match_kind,
+        )
     items = build_items_from_pdf_page_results(ready_pages)
     kept: List[Dict[str, Any]] = []
     division_company: Optional[str] = None
@@ -4776,6 +4959,8 @@ def _items_from_resolved_word_columns(
             r"UAM/UDYAM|UDYAM-|\bARKAY\s+MEDICOS\b|"
             r"^manufacturer\s*(?:name\s*)?:|"
             r"^report\s*date\b|^page\s+\d+\s+of\s+\d+\b",
+            r"^himalaya\b|company\s*total|value\s*->|qnt\s*->|"
+            r"document\s*footer|footer\s*text",
             name,
             re.I,
         ):
@@ -4792,6 +4977,27 @@ def _items_from_resolved_word_columns(
         # Company / division banners have a name but no movement numbers.
         # Keep printed zero-stock SKUs that still have a packing column.
         # Printed 0 is a real qty — do not treat all-zero product rows as banners.
+        # Overlapped OCR (product + Document Footer) yields mixed-case junk
+        # like "SHADTAoVAcRuIm SeYnP t" with foot/text fragments in packing.
+        pack_blob = str(item.get("packing") or "")
+        if re.search(r"(?i)\b(?:footer|f\s*o\s*o\s*t|t\s*e\s*x\s*t)\b", pack_blob):
+            logger.info(
+                "STOCK_PDF_WORDS_RESOLVED_COLUMNS drop_footer_pack name=%r pack=%r",
+                name[:60],
+                pack_blob[:40],
+            )
+            continue
+        if re.search(r"[a-z][A-Z]|[A-Z]{2,}[a-z]{2,}[A-Z]", name) and re.search(
+            r"(?i)o\s*v\s*a|a\s*c\s*r|f\s*o\s*o\s*t|seyn",
+            name,
+        ):
+            logger.info(
+                "STOCK_PDF_WORDS_RESOLVED_COLUMNS drop_garbled_name name=%r",
+                name[:60],
+            )
+            continue
+        # Company / division banners have a name but no packing and no movement.
+        # Printed all-zero product rows keep their packing and must stay.
         qty_vals = [
             item.get("opening_qty"),
             item.get("receipts_qty"),
@@ -4852,6 +5058,7 @@ def _items_from_resolved_word_columns(
             if isinstance(extra_co, dict):
                 extra_co["company_name"] = division_company
         if qty_blank:
+        if all(v in (None, "", 0, 0.0) for v in qty_vals) and not item.get("packing"):
             extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
             pack_txt = str(item.get("packing") or "").strip()
             has_pack = bool(pack_txt) and pack_txt not in {"0", "0.0", "0.00", "-"}
@@ -10302,6 +10509,60 @@ def _pdf_built_has_sl_iss_split(built: Optional[Dict[str, Any]]) -> bool:
         ):
             return True
     return False
+    # Some Period-report PDFs reprint the full word stream on every page.
+    # Drop exact qty duplicates so 3 identical pages do not triple line_items.
+    deduped: List[Dict[str, Any]] = []
+    seen_qty: set = set()
+    for item in kept:
+        key = (
+            _norm_name(item.get("product_name")),
+            _norm_name(item.get("packing")),
+            item.get("opening_qty"),
+            item.get("receipts_qty"),
+            item.get("sales_qty"),
+            item.get("closing_qty"),
+        )
+        if key in seen_qty:
+            continue
+        seen_qty.add(key)
+        deduped.append(item)
+    if len(deduped) < len(kept):
+        logger.info(
+            "STOCK_PDF_WORDS_RESOLVED_COLUMNS dedupe before=%s after=%s",
+            len(kept),
+            len(deduped),
+        )
+        kept = deduped
+    logger.info("STOCK_PDF_WORDS_RESOLVED_COLUMNS rows=%s", len(kept))
+    if match_kind == "qty_only_op_pur_sl_cl":
+        # No value columns printed on the grid — do not leave invented 0.0 money.
+        for item in kept:
+            if not isinstance(item, dict):
+                continue
+            item["sales_value"] = None
+            item["closing_value"] = None
+            extra = item.setdefault("extra", {})
+            if not isinstance(extra, dict):
+                continue
+            fs = extra.setdefault("field_source", {})
+            if isinstance(fs, dict):
+                fs["sales_value"] = "missing"
+                fs["closing_value"] = "missing"
+                fs.setdefault("opening_value", "missing")
+                fs.setdefault("receipts_value", "missing")
+    out: Dict[str, Any] = {
+        "line_items": kept,
+        "prefer_letterhead_stockist": True,
+        "letterhead_is_stockist_only": True,
+    }
+    value_summary = _qty_column_footer_values_from_pages(page_results)
+    if value_summary:
+        out["value_summary"] = value_summary
+        if value_summary.get("sales_value") is not None:
+            out["sales_value"] = value_summary["sales_value"]
+        if value_summary.get("closing_value") is not None:
+            out["closing_value"] = value_summary["closing_value"]
+    return out
 
 
 def parse_pdf_free_column_statement(
@@ -10494,6 +10755,10 @@ def parse_pdf_free_column_statement(
         list(parsed["line_items"] or [])
     )
     if re.search(r"Sale\s+And\s+Stock\s+Statement", peek, re.I):
+    result["line_items"] = parsed["line_items"]
+    if re.search(r"Stock\s+and\s+Sale\s+Report", peek, re.I):
+        result["report_title"] = "Stock and Sale Report"
+    elif re.search(r"Sale\s+And\s+Stock\s+Statement", peek, re.I):
         result["report_title"] = "Sale And Stock Statement"
     elif re.search(r"STOCK\s*&\s*SALES\s+ANALYSIS", peek, re.I):
         result["report_title"] = "STOCK & SALES ANALYSIS"
@@ -10514,6 +10779,15 @@ def parse_pdf_free_column_statement(
             ):
                 result["report_title"] = re.sub(r"\s+", " ", line).strip()
                 break
+    _headerish = re.compile(
+        r"(?i)\b(?:item\s+name|product\s+name|op\s*qty|pur\s*qty|sale\s*qty|"
+        r"bal\s*qty|total\s*qty|opening|closing|packing|pack\b)\b"
+    )
+    _strong_stockist = re.compile(
+        r"(?i)\b(?:distributors?|distribution|pharma(?:ceuticals?)?|"
+        r"medical\s+stores?|medico(?:s|se)?|enterprises?|traders?|"
+        r"associates|agenc(?:y|ies))\b"
+    )
     first = ""
     for line in peek.splitlines():
         if line.strip():
@@ -10521,6 +10795,16 @@ def parse_pdf_free_column_statement(
             break
     stated = re.search(r"Statements\s+of\s+(.+)", peek, re.I)
     company = re.search(r"Company\s*:\s*(.+)", peek, re.I)
+    # Prefer a distributor/agency letterhead over the first stream line (tight
+    # extract_text can put the glued column header first).
+    letterhead = ""
+    for line in peek.splitlines():
+        stripped = line.strip()
+        if not stripped or _headerish.search(stripped):
+            continue
+        if _strong_stockist.search(stripped) and re.search(r"[A-Za-z]{3,}", stripped):
+            letterhead = stripped
+            break
     if stated:
         result["stockist_name"] = stated.group(1).strip()
     elif (
@@ -10541,6 +10825,19 @@ def parse_pdf_free_column_statement(
         stockist_first = _LETTERHEAD_FY_RE.sub("", first).strip(" -")
         stockist_first = re.sub(r"\s+", " ", stockist_first).strip() or first
         result["stockist_name"] = stockist_first
+    elif letterhead:
+        result["stockist_name"] = letterhead
+        logger.info(
+            "STOCK_PDF_WORDS_LETTERHEAD stockist=%r",
+            letterhead[:80],
+        )
+    elif (
+        first
+        and re.search(r"[A-Za-z]", first)
+        and not re.search(r"\d{2,}", first)
+        and not _headerish.search(first)
+    ):
+        result["stockist_name"] = first
         if not parsed.get("letterhead_is_stockist_only"):
             # FY letterhead is the stockist, not the manufacturer/company.
             if not _letterhead_digits_are_fy_only(first):
@@ -10583,6 +10880,8 @@ def parse_pdf_free_column_statement(
                 r"stock\s+statement|stock\s+and\s+sale|company\s*:|item type|"
                 r"product name|page\s*:|product\s+description|item\s+description|"
                 r"report\s*date",
+                r"stock\s+statement|company\s*:|item type|product name|page\s*:|"
+                r"item\s+name|op\s*qty|pur\s*qty|sale\s*qty|bal\s*qty",
                 stripped,
                 re.I,
             ):
@@ -10601,6 +10900,14 @@ def parse_pdf_free_column_statement(
         peek,
         re.I,
     )
+    if not period:
+        # "Stock and Sale Report From Date 01-10-26 to 31-10-26"
+        period = re.search(
+            r"From\s+Date\s+(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})\s+"
+            r"to\s+(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})",
+            peek,
+            re.I,
+        )
     if period:
         def _iso(day: str, month: str, year: str) -> str:
             yr = year if len(year) == 4 else ("20" + year)
@@ -10769,6 +11076,68 @@ def parse_pdf_free_column_statement(
             result["company_name"],
         )
     _apply_op_qty_pur_sale_bal_meta(result, peek)
+        stockist_now = str(result.get("stockist_name") or "").strip()
+        addr_line = ""
+        if stockist_now:
+            for idx, ln in enumerate(lines):
+                if stockist_now[:20].upper() in ln.upper() and idx + 1 < len(lines):
+                    cand = lines[idx + 1]
+                    if (
+                        re.search(r"[A-Za-z]", cand)
+                        and not _headerish.search(cand)
+                        and "PRODUCT" not in cand.upper()
+                        and not re.search(
+                            r"(?i)stock\s+and\s+sale|from\s+date",
+                            cand,
+                        )
+                    ):
+                        addr_line = cand
+                    break
+        if not addr_line and len(lines) >= 2:
+            cand = lines[1]
+            if (
+                re.search(r"[A-Za-z]", cand)
+                and not re.search(r"\d{1,2}[./-]\d{1,2}[./-]\d{4}", cand)
+                and "PRODUCT" not in cand.upper()
+                and not _headerish.search(cand)
+            ):
+                addr_line = cand
+        if addr_line:
+            result["stockist_address"] = addr_line
+        if not result.get("company_name"):
+            for ln in lines[:12]:
+                mfr = re.match(
+                    r"^(HIMALAYA(?:\s*\([^)]+\))?)\s*(?:\[\d+\])?\s*$",
+                    ln,
+                    re.I,
+                )
+                if mfr:
+                    result["company_name"] = mfr.group(1).strip()
+                    break
+            if not result.get("company_name"):
+                # "for HIMALAYA ZANDRA" / "HIMALAYA ZANDRA" on Period reports.
+                for ln in lines[:12]:
+                    for_mfr = re.search(
+                        r"(?i)(?:^|\bfor\s+)(HIMALAYA(?:\s+[A-Z][A-Za-z0-9.-]*)?)\b",
+                        ln,
+                    )
+                    if for_mfr and not _headerish.search(ln):
+                        result["company_name"] = for_mfr.group(1).strip()
+                        logger.info(
+                            "STOCK_PDF_WORDS_COMPANY_FOR name=%r",
+                            result["company_name"],
+                        )
+                        break
+    # Strip FY chrome from letterhead stockist when native peek set it.
+    if result.get("stockist_name"):
+        try:
+            from services.sales_statement_extractor import _clean_stockist_label
+
+            result["stockist_name"] = _clean_stockist_label(
+                str(result["stockist_name"])
+            )
+        except Exception:
+            pass
     extra = result.setdefault("totals", {}).setdefault("extra", {})
     extra["extraction_method"] = (
         "pdf_words_lms_qty"
@@ -11004,6 +11373,38 @@ def parse_pdf_free_column_statement(
     except Exception:
         pass
     result = finalize_lms_qty_only_statement(result)
+    if parsed.get("value_summary"):
+        # Keep footer money through qty-only sanitize (line value sums are 0).
+        extra["total_row_source"] = "qty_column_footer_values"
+        extra["has_printed_sales_value"] = (
+            parsed.get("sales_value") is not None
+            or (parsed.get("value_summary") or {}).get("sales_value") is not None
+        )
+    # Stock and Sale Report (Period): Sal Val / Stk.Valu footer totals. Word
+    # builders drop the dashed total row, so read the printed pair from peek.
+    if (
+        result["totals"].get("sales_value") is None
+        or result["totals"].get("closing_value") is None
+    ):
+        printed_totals = _parse_op_s_lms_sal_q_printed_totals(peek)
+        if printed_totals:
+            if result["totals"].get("sales_value") is None and printed_totals.get(
+                "sales_value"
+            ) is not None:
+                result["totals"]["sales_value"] = printed_totals["sales_value"]
+            if result["totals"].get("closing_value") is None and printed_totals.get(
+                "closing_value"
+            ) is not None:
+                result["totals"]["closing_value"] = printed_totals["closing_value"]
+            extra["total_row_source"] = "op_s_lms_sal_q_footer"
+            extra["has_printed_sales_value"] = (
+                result["totals"].get("sales_value") is not None
+            )
+            logger.info(
+                "STOCK_PDF_WORDS_OP_S_LMS_TOTALS sales=%s closing=%s",
+                result["totals"].get("sales_value"),
+                result["totals"].get("closing_value"),
+            )
     logger.info(
         "STOCK_PDF_WORDS_TABLE file=%s items=%s closing_value=%s",
         filename,

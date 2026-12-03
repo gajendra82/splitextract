@@ -3877,7 +3877,7 @@ def extract_handwritten_stock_direct_vision(
     handwritten: str = "true",
 ) -> Optional[Dict[str, Any]]:
     """Original-image handwritten Vision-first (Gemini before numeric OCR)."""
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     max_attempts = _max_attempts()
     schema = "opening_purchase_total_sale_saleret_exp_closing"
     _log(
@@ -4428,6 +4428,8 @@ def extract_pharmassist_direct_vision(
         max_attempts = _max_attempts()
     else:
         max_attempts = max(1, min(2, int(max_attempts)))
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
+    max_attempts = _max_attempts()
     layout = "pharmassist_stock_sale"
     schema = "pharmassist_op_pur_sale_bal"
     _log(
@@ -5390,6 +5392,8 @@ def extract_stock_sales_op_qty_val_direct_vision(
         max_attempts = _max_attempts()
     else:
         max_attempts = max(1, min(2, int(max_attempts)))
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
+    max_attempts = _max_attempts()
     layout = "stock_sales_op_qty_val"
     schema = "stock_sales_op_qty_val"
     _log(
@@ -8690,6 +8694,8 @@ def extract_opqty_qoh_direct_vision(
 ) -> Optional[Dict[str, Any]]:
     """Vision for O.Stk/Qoh/Value/Age and OpQty/Qoh Stock & Sales Statement."""
     model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    """Vision for OpQty/PurQty/SaleQty/Qoh Stock & Sales Statement (Balaji etc.)."""
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     max_attempts = _max_attempts()
     layout = "opqty_qoh_stock_sales"
     schema = "opqty_purqty_saleqty_qoh"
@@ -9755,7 +9761,7 @@ def extract_normal_stock_open_recp_direct_vision(
     if ocr_result and (ocr_result.get("line_items") or []):
         return ocr_result
 
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     max_attempts = _max_attempts()
     layout = "normal_stock_open_recp"
     schema = "open_recp_sales_clsg"
@@ -9883,7 +9889,7 @@ def extract_saleret_direct_vision(
     reason: str = "forced_saleret_route",
 ) -> Optional[Dict[str, Any]]:
     """Original-image SaleRet/ClosStock Vision without re-classifying peek text."""
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     max_attempts = _max_attempts()
     layout = "product_stock_report_saleret"
     schema = "saleret_closstock"
@@ -10244,7 +10250,7 @@ def try_stock_direct_vision(
         numeric_source="gemini_vision",
     )
 
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     max_attempts = _max_attempts()
 
     if layout in {"handwritten_order_form", "handwritten_stock_statement"}:

@@ -1446,7 +1446,7 @@ class HandwrittenStockVisionTests(unittest.TestCase):
                 vision_bytes=b"\xff\xd8\xff",
                 image_meta={"normalized": False},
                 candidate=1,
-                model="gemini-2.5-flash-lite",
+                model="gemini-3.5-flash-lite",
                 route="handwritten_order_form",
                 reason="unit",
                 handwritten="true",

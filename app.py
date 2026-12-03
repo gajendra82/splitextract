@@ -386,7 +386,7 @@ except Exception as _vertex_init_err:
 
 GEMINI_MODELS = [
     {
-        "name": "gemini-2.5-flash-lite",
+        "name": "gemini-3.5-flash-lite",
         "max_requests_per_minute": GEMINI_MAX_REQUESTS_PER_MINUTE,
         "max_requests_per_day": GEMINI_MAX_REQUESTS_PER_DAY,
         "max_output_tokens": 16384,
