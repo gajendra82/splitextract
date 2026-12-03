@@ -1,0 +1,1569 @@
+{
+  "company_name": "HIMALAYA DRUG CO (ZANDRA)",
+  "stockist_name": "A K PHARMA(UNIT OF AKP HEALTHCARE",
+  "period_from": "2026-10-01",
+  "period_to": "2026-10-31",
+  "totals": {
+    "sales_value": 175500.06,
+    "closing_value": 227660.3,
+    "extra": {
+      "extraction_method": "stock_sales_op_qty_val_vision",
+      "extraction_engine": "stock_sales_op_qty_val_vision",
+      "multi_page": true,
+      "is_multi_page": true,
+      "page_count": 3,
+      "pages_processed": 3,
+      "geometry_pages": 0,
+      "vision_pages": 3,
+      "gemini_calls": 3,
+      "image_multipage": true,
+      "geometry_cell_ocr_final": false,
+      "vision_table_final": false,
+      "skip_post_pipeline_gemini": true,
+      "geometry_skipped_vision_table": false,
+      "geometry_called": false,
+      "vision_called": true,
+      "stockist_id": null,
+      "month": null,
+      "processing_time_ms": 89458.0,
+      "period_group_count": 1,
+      "layout": "stock_sales_op_qty_val",
+      "statement_count": 1,
+      "final_statement_count": 1,
+      "external_extraction_request_count": 1,
+      "cross_page_dedup": {
+        "multi_page": true,
+        "page_count": 3,
+        "input_rows": 54,
+        "dedup_candidates": 9,
+        "merged_rows": 1,
+        "ambiguous_rows": 0,
+        "kept_separate": 0,
+        "exact_duplicates_collapsed": 8,
+        "continuations_merged": 0,
+        "fingerprint_dedup": true,
+        "duplicates_removed": 8,
+        "removed_duplicates": [
+          {
+            "product_name": "SEPTILIN",
+            "kept_product_name": "SEPTILIN",
+            "reason": "row_fingerprint_match",
+            "page": 3
+          },
+          {
+            "product_name": "SEPTILIN",
+            "kept_product_name": "SEPTILIN",
+            "reason": "row_fingerprint_match",
+            "page": 3
+          },
+          {
+            "product_name": "SEPTILIN",
+            "kept_product_name": "SEPTILIN",
+            "reason": "row_fingerprint_match",
+            "page": 3
+          },
+          {
+            "product_name": "SEPTILIN",
+            "kept_product_name": "SEPTILIN",
+            "reason": "row_fingerprint_match",
+            "page": 3
+          },
+          {
+            "product_name": "SEPTILIN",
+            "kept_product_name": "SEPTILIN",
+            "reason": "row_fingerprint_match",
+            "page": 3
+          },
+          {
+            "product_name": "SEPTILIN",
+            "kept_product_name": "SEPTILIN",
+            "reason": "row_fingerprint_match",
+            "page": 3
+          },
+          {
+            "product_name": "SEPTILIN",
+            "kept_product_name": "SEPTILIN",
+            "reason": "row_fingerprint_match",
+            "page": 3
+          },
+          {
+            "product_name": "SEPTILIN",
+            "kept_product_name": "SEPTILIN",
+            "reason": "row_fingerprint_match",
+            "page": 3
+          }
+        ],
+        "per_page_extracted_rows": {
+          "1": 16,
+          "2": 22,
+          "3": 16
+        },
+        "total_before_dedupe": 54,
+        "output_rows": 46,
+        "total_after_dedupe": 46
+      },
+      "sales_qty": 0.0,
+      "closing_qty": 446.0
+    }
+  },
+  "item_count": 46,
+  "page_results": [
+    {
+      "page": 1,
+      "n": 16,
+      "method": "stock_sales_op_qty_val_vision"
+    },
+    {
+      "page": 2,
+      "n": 22,
+      "method": "stock_sales_op_qty_val_vision"
+    },
+    {
+      "page": 3,
+      "n": 16,
+      "method": "stock_sales_op_qty_val_vision"
+    }
+  ],
+  "line_items": [
+    {
+      "product_code": null,
+      "product_name": "ARJUNA TAB 60S",
+      "packing": "60S",
+      "opening_qty": 24.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 14.0,
+      "sales_value": 3466.68,
+      "closing_qty": 10.0,
+      "closing_value": 2476.2,
+      "extra": {
+        "sale_return": 0.0,
+        "exp_damage": 0.0,
+        "sales_scheme_qty": 0,
+        "opening_value": 5942.88,
+        "purchase_return_qty": 0,
+        "purchase_return": 0,
+        "layout": "stock_sales_op_qty_val",
+        "stock_identity_ok": true,
+        "identity_valid": true,
+        "page_number": 1,
+        "source_pages": [
+          1
+        ],
+        "field_source": {},
+        "cross_page_resolution": "single",
+        "identity_match_method": "name"
+      },
+      "opening_value": 5942.88,
+      "page_number": 1
+    },
+    {
+      "product_code": null,
+      "product_name": "BONNISAN DROPS",
+      "packing": null,
+      "opening_qty": 119.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 121.0,
+      "sales_value": 9033.86,
+      "closing_qty": 78.0,
+      "closing_value": 5823.48,
+      "extra": {
+        "sale_return": 0.0,
+        "exp_damage": 0.0,
+        "sales_scheme_qty": 0,
+        "opening_value": 8884.54,
+        "purchase_return_qty": 0,
+        "purchase_return": 0,
+        "layout": "stock_sales_op_qty_val",
+        "stock_identity_ok": true,
+        "identity_valid": false,
+        "identity_gap_document": true,
+        "identity_expected_closing": -2.0,
+        "page_number": 1,
+        "source_pages": [
+          1
+        ],
+        "field_source": {},
+        "cross_page_resolution": "single",
+        "identity_match_method": "name"
+      },
+      "opening_value": 8884.54,
+      "page_number": 1
+    },
+    {
+      "product_code": null,
+      "product_name": "BONNISAN LIQ 100ML",
+      "packing": "100ML",
+      "opening_qty": 157.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 131.0,
+      "sales_value": 8881.8,
+      "closing_qty": 26.0,
+      "closing_value": 1762.8,
+      "extra": {
+        "sale_return": 0.0,
+        "exp_damage": 0.0,
+        "sales_scheme_qty": 0,
+        "opening_value": 10644.6,
+        "purchase_return_qty": 0,
+        "purchase_return": 0,
+        "layout": "stock_sales_op_qty_val",
+        "stock_identity_ok": true,
+        "identity_valid": true,
+        "page_number": 1,
+        "source_pages": [
+          1
+        ],
+        "field_source": {},
+        "cross_page_resolution": "single",
+        "identity_match_method": "name"
+      },
+      "opening_value": 10644.6,
+      "page_number": 1
+    },
+    {
+      "product_code": null,
+      "product_name": "BONNISAN LIQUID 200ML",
+      "packing": "200ML",
+      "opening_qty": 35.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 52.0,
+      "sales_value": 5931.86,
+      "closing_qty": 68.0,
+      "closing_value": 7771.04,
+      "extra": {
+        "sale_return": 0.0,
+        "exp_damage": 0.0,
+        "sales_scheme_qty": 0,
+        "opening_value": 3999.8,
+        "purchase_return_qty": 0,
+        "purchase_return": 0,
+        "layout": "stock_sales_op_qty_val",
+        "stock_identity_ok": true,
+        "identity_valid": false,
+        "identity_gap_document": true,
+        "identity_expected_closing": -17.0,
+        "page_number": 1,
+        "source_pages": [
+          1
+        ],
+        "field_source": {},
+        "cross_page_resolution": "single",
+        "identity_match_method": "name"
+      },
+      "opening_value": 3999.8,
+      "page_number": 1
+    },
+    {
+      "product_code": null,
+      "product_name": "BONNISPAZ DROPS 15ML",
+      "packing": "15ML",
+      "opening_qty": 52.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "sales_value": 1088.0,
+      "closing_qty": 35.0,
+      "closing_value": 2240.0,
+      "extra": {
+        "sale_return": 0.0,
+        "exp_damage": 0.0,
+        "sales_scheme_qty": 0,
+        "opening_value": 3328.0,
+        "purchase_return_qty": 0,
+        "purchase_return": 0,
+        "layout": "stock_sales_op_qty_val",
+        "stock_identity_ok": true,
+        "identity_valid": false,
+        "identity_gap_document": true,
+        "identity_expected_closing": 52.0,
+        "page_number": 1,
+        "source_pages": [
+          1
+        ],
+        "field_source": {},
+        "cross_page_resolution": "single",
+        "identity_match_method": "name"
+      },
+      "opening_value": 3328.0,
+      "page_number": 1
+    },
+    {
+      "product_code": null,
+      "product_name": "BRESOL NS SALINE NASAL SOLUTION",
+      "packing": null,
+      "opening_qty": 33.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 10.0,
+      "sales_value": 571.4,
+      "closing_qty": 23.0,
+      "closing_value": 1314.22,
+      "extra": {
+        "sale_return": 0.0,
+        "exp_damage": 0.0,
+        "sales_scheme_qty": 0,
+        "opening_value": 1885.62,
+        "purchase_return_qty": 0,
+        "purchase_return": 0,
+        "layout": "stock_sales_op_qty_val",
+        "stock_identity_ok": true,
+        "identity_valid": true,
+        "page_number": 1,
+        "source_pages": [
+          1
+        ],
+        "field_source": {},
+        "cross_page_resolution": "single",
+        "identity_match_method": "name"
+      },
+      "opening_value": 1885.62,
+      "page_number": 1
+    },
+    {
+      "product_code": null,
+      "product_name": "BRESOL SYP",
+      "packing": null,
+      "opening_qty": 36.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 29.0,
+      "sales_value": 4750.2,
+      "closing_qty": 46.0,
+      "closing_value": 8692.16,
+      "extra": {
+        "sale_return": 0.0,
+        "exp_damage": 0.0,
+        "sales_scheme_qty": 0,
+        "opening_value": 5896.8,
+        "purchase_return_qty": 0,
+        "purchase_return": 0,
+        "layout": "stock_sales_op_qty_val",
+        "stock_identity_ok": true,
+        "identity_valid": false,
+        "identity_gap_document": true,
+        "identity_expected_closing": 7.0,
+        "page_number": 1,
+        "source_pages": [
+          1
+        ],
+        "field_source": {},
+        "cross_page_resolution": "single",
+        "identity_match_method": "name"
+      },
+      "opening_value": 5896.8,
+      "page_number": 1
+    },
+    {
+      "product_code": null,
+      "product_name": "BRESOL TAB 60S",
+      "packing": "60S",
+      "opening_qty": 16.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 20.0,
+      "sales_value": 3779.2,
+      "closing_qty": 31.0,
+      "closing_value": 3755.34,
+      "extra": {
+        "sale_return": 0.0,
+        "exp_damage": 0.0,
+        "sales_scheme_qty": 0,
+        "opening_value": 3023.36,
+        "purchase_return_qty": 0,
+        "purchase_return": 0,
+        "layout": "stock_sales_op_qty_val",
+        "stock_identity_ok": true,
+        "identity_valid": false,
+        "identity_gap_document": true,
+        "identity_expected_closing": -4.0,
+        "page_number": 1,
+        "source_pages": [
+          1
+        ],
+        "field_source": {},
+        "cross_page_resolution": "single",
+        "identity_match_method": "name"
+      },
+      "opening_value": 3023.36,
+      "page_number": 1
+    },
+    {
+      "product_code": null,
+      "product_name": "CYSTONE FORTE TAB 30S",
+      "packing": "30S",
+      "opening_qty": 16.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 41.0,
+      "sales_value": 4966.74,
+      "closing_qty": 53.0,
+      "closing_value": 10943.44,
+      "extra": {
+        "sale_return": 0.0,
+        "exp_damage": 0.0,
+        "sales_scheme_qty": 0,
+        "opening_value": 1938.24,
+        "purchase_return_qty": 0,
+        "purchase_return": 0,
+        "layout": "stock_sales_op_qty_val",
+        "stock_identity_ok": true,
+        "identity_valid": false,
+        "identity_gap_document": true,
+        "identity_expected_closing": -25.0,
+        "page_number": 1,
+        "source_pages": [
+          1
+        ],
+        "field_source": {},
+        "cross_page_resolution": "single",
+        "identity_match_method": "name"
+      },
+      "opening_value": 1938.24,
+      "page_number": 1
+    },
+    {
+      "product_code": null,
+      "product_name": "CYSTONE SYP 200ML",
+      "packing": "200ML",
+      "opening_qty": 70.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 45.0,
+      "sales_value": 9291.6,
+      "closing_qty": 205.0,
+      "closing_value": 38138.84,
+      "extra": {
+        "sale_return": 0.0,
+        "exp_damage": 0.0,
+        "sales_scheme_qty": 0,
+        "opening_value": 14453.6,
+        "purchase_return_qty": 0,
+        "purchase_return": 0,
+        "layout": "stock_sales_op_qty_val",
+        "stock_identity_ok": true,
+        "identity_valid": false,
+        "identity_gap_document": true,
+        "identity_expected_closing": 25.0,
+        "page_number": 1,
+        "source_pages": [
+          1
+        ],
+        "field_source": {},
+        "cross_page_resolution": "single",
+        "identity_match_method": "name"
+      },
+      "opening_value": 14453.6,
+      "page_number": 1
+    },
+    {
+      "product_code": null,
+      "product_name": "CYSTONE TABS",
+      "packing": null,
+      "opening_qty": 210.0,
+      "receipts_qty": 3.0,
+      "sales_qty": 268.0,
+      "sales_value": 49582.72,
+      "closing_qty": 62.0,
+      "closing_value": 11478.68,
+      "extra": {
+        "sale_return": 0.0,
+        "exp_damage": 0.0,
+        "sales_scheme_qty": 0,
+        "opening_value": 38879.4,
+        "receipts_value": 48746.61,
+        "purchase_value": 48746.61,
+        "purchase_return_qty": 0,
+        "purchase_return": 0,
+        "layout": "stock_sales_op_qty_val",
+        "stock_identity_ok": true,
+        "identity_valid": false,
+        "identity_gap_document": true,
+        "identity_expected_closing": -55.0,
+        "page_number": 1,
+        "source_pages": [
+          1
+        ],
+        "field_source": {},
+        "cross_page_resolution": "single",
+        "identity_match_method": "name"
+      },
+      "opening_value": 38879.4,
+      "receipts_value": 48746.61,
+      "page_number": 1
+    },
+    {
+      "product_code": null,
+      "product_name": "EVECARE CAPS 30S",
+      "packing": "30S",
+      "opening_qty": 96.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "sales_value": 0.0,
+      "closing_qty": 0.0,
+      "closing_value": 0.0,
+      "extra": {
+        "sale_return": 0.0,
+        "exp_damage": 0.0,
+        "sales_scheme_qty": 0,
+        "opening_value": 17773.44,
+        "purchase_return_qty": 0,
+        "purchase_return": 0,
+        "layout": "stock_sales_op_qty_val",
+        "stock_identity_ok": true,
+        "identity_valid": false,
+        "identity_gap_document": true,
+        "identity_expected_closing": 96.0,
+        "page_number": 1,
+        "source_pages": [
+          1
+        ],
+        "field_source": {},
+        "cross_page_resolution": "single",
+        "identity_match_method": "name"
+      },
+      "opening_value": 17773.44,
+      "page_number": 1
+    },
+    {
+      "product_code": null,
+      "product_name": "EVECARE FORTE SYR 200ML",
+      "packing": "200ML",
+      "opening_qty": 0.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "sales_value": 0.0,
+      "closing_qty": 0.0,
+      "closing_value": 0.0,
+      "extra": {
+        "sale_return": 0.0,
+        "exp_damage": 0.0,
+        "sales_scheme_qty": 0,
+        "opening_value": 0.0,
+        "purchase_return_qty": 0,
+        "purchase_return": 0,
+        "layout": "stock_sales_op_qty_val",
+        "stock_identity_ok": true,
+        "identity_valid": true,
+        "page_number": 1,
+        "source_pages": [
+          1
+        ],
+        "field_source": {},
+        "cross_page_resolution": "single",
+        "identity_match_method": "name"
+      },
+      "opening_value": 0.0,
+      "page_number": 1
+    },
+    {
+      "product_code": null,
+      "product_name": "EVECARE FORTE TAB 10S",
+      "packing": "10S",
+      "opening_qty": 58.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "sales_value": 0.0,
+      "closing_qty": 58.0,
+      "closing_value": 4242.12,
+      "extra": {
+        "sale_return": 0.0,
+        "exp_damage": 0.0,
+        "sales_scheme_qty": 0,
+        "opening_value": 4242.12,
+        "purchase_return_qty": 0,
+        "purchase_return": 0,
+        "layout": "stock_sales_op_qty_val",
+        "stock_identity_ok": true,
+        "identity_valid": true,
+        "page_number": 1,
+        "source_pages": [
+          1
+        ],
+        "field_source": {},
+        "cross_page_resolution": "single",
+        "identity_match_method": "name"
+      },
+      "opening_value": 4242.12,
+      "page_number": 1
+    },
+    {
+      "product_code": null,
+      "product_name": "EVECARE SYP 400ML",
+      "packing": "400ML",
+      "opening_qty": 13.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "sales_value": 0.0,
+      "closing_qty": 13.0,
+      "closing_value": 3248.7,
+      "extra": {
+        "sale_return": 0.0,
+        "exp_damage": 0.0,
+        "sales_scheme_qty": 0,
+        "opening_value": 3248.7,
+        "purchase_return_qty": 0,
+        "purchase_return": 0,
+        "layout": "stock_sales_op_qty_val",
+        "stock_identity_ok": true,
+        "identity_valid": true,
+        "page_number": 1,
+        "source_pages": [
+          1
+        ],
+        "field_source": {},
+        "cross_page_resolution": "single",
+        "identity_match_method": "name"
+      },
+      "opening_value": 3248.7,
+      "page_number": 1
+    },
+    {
+      "product_code": null,
+      "product_name": "EVECARE SYRUP",
+      "packing": null,
+      "opening_qty": 128.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "sales_value": 0.0,
+      "closing_qty": 84.0,
+      "closing_value": 11587.76,
+      "extra": {
+        "sale_return": 0.0,
+        "exp_damage": 0.0,
+        "sales_scheme_qty": 0,
+        "opening_value": 20966.4,
+        "purchase_return_qty": 0,
+        "purchase_return": 0,
+        "layout": "stock_sales_op_qty_val",
+        "stock_identity_ok": true,
+        "identity_valid": false,
+        "identity_gap_document": true,
+        "identity_expected_closing": 128.0,
+        "page_number": 1,
+        "source_pages": [
+          1
+        ],
+        "field_source": {},
+        "cross_page_resolution": "single",
+        "identity_match_method": "name"
+      },
+      "opening_value": 20966.4,
+      "page_number": 1
+    },
+    {
+      "product_code": null,
+      "product_name": "GERIFORTE TABS 100S",
+      "packing": null,
+      "opening_qty": 0.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "sales_value": 0.0,
+      "closing_qty": 370.28,
+      "closing_value": 0.0,
+      "extra": {
+        "opening_value": 0.0,
+        "receipts_value": 0.0,
+        "purchase_value": 0.0,
+        "layout": "stock_sales_op_qty_val",
+        "stock_identity_ok": true,
+        "identity_valid": false,
+        "identity_gap_document": true,
+        "identity_expected_closing": 0.0,
+        "page_number": 2,
+        "source_pages": [
+          2
+        ],
+        "field_source": {},
+        "cross_page_resolution": "single",
+        "identity_match_method": "name"
+      },
+      "opening_value": 0.0,
+      "receipts_value": 0.0,
+      "page_number": 2
+    },
+    {
+      "product_code": null,
+      "product_name": "LIV 52 DS SYP 200ML",
+      "packing": null,
+      "opening_qty": 70.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 29.0,
+      "sales_value": 16580.04,
+      "closing_qty": 62.0,
+      "closing_value": 11231.64,
+      "extra": {
+        "opening_value": 16097.06,
+        "receipts_value": 0.0,
+        "purchase_value": 0.0,
+        "layout": "stock_sales_op_qty_val",
+        "stock_identity_ok": true,
+        "identity_valid": false,
+        "identity_gap_document": true,
+        "identity_expected_closing": 41.0,
+        "page_number": 2,
+        "source_pages": [
+          2
+        ],
+        "field_source": {},
+        "cross_page_resolution": "single",
+        "identity_match_method": "name"
+      },
+      "opening_value": 16097.06,
+      "receipts_value": 0.0,
+      "page_number": 2
+    },
+    {
+      "product_code": null,
+      "product_name": "LIV 52 DS SYP SUGAR FREE 200ML",
+      "packing": null,
+      "opening_qty": 10.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "sales_value": 0.0,
+      "closing_qty": 0.0,
+      "closing_value": 0.0,
+      "extra": {
+        "opening_value": 2712.4,
+        "receipts_value": 0.0,
+        "purchase_value": 0.0,
+        "layout": "stock_sales_op_qty_val",
+        "stock_identity_ok": true,
+        "identity_valid": false,
+        "identity_gap_document": true,
+        "identity_expected_closing": 10.0,
+        "page_number": 2,
+        "source_pages": [
+          2
+        ],
+        "field_source": {},
+        "cross_page_resolution": "single",
+        "identity_match_method": "name"
+      },
+      "opening_value": 2712.4,
+      "receipts_value": 0.0,
+      "page_number": 2
+    },
+    {
+      "product_code": null,
+      "product_name": "LIV 52 DS SYR 100ML",
+      "packing": null,
+      "opening_qty": 50.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 70.0,
+      "sales_value": 10318.08,
+      "closing_qty": 86.0,
+      "closing_value": 14742.12,
+      "extra": {
+        "opening_value": 8571.0,
+        "receipts_value": 0.0,
+        "purchase_value": 0.0,
+        "layout": "stock_sales_op_qty_val",
+        "stock_identity_ok": true,
+        "identity_valid": false,
+        "identity_gap_document": true,
+        "identity_expected_closing": -20.0,
+        "page_number": 2,
+        "source_pages": [
+          2
+        ],
+        "field_source": {},
+        "cross_page_resolution": "single",
+        "identity_match_method": "name"
+      },
+      "opening_value": 8571.0,
+      "receipts_value": 0.0,
+      "page_number": 2
+    },
+    {
+      "product_code": null,
+      "product_name": "LIV 52 DS TABS",
+      "packing": null,
+      "opening_qty": 102.0,
+      "receipts_qty": 200.0,
+      "sales_qty": 3408.0,
+      "sales_value": 5405.4,
+      "closing_qty": 3302.2,
+      "closing_value": 0.0,
+      "extra": {
+        "opening_value": 21838.2,
+        "receipts_value": 7924.0,
+        "purchase_value": 7924.0,
+        "layout": "stock_sales_op_qty_val",
+        "stock_identity_ok": true,
+        "identity_valid": false,
+        "identity_gap_document": true,
+        "identity_expected_closing": -3106.0,
+        "page_number": 2,
+        "source_pages": [
+          2
+        ],
+        "field_source": {},
+        "cross_page_resolution": "single",
+        "identity_match_method": "name"
+      },
+      "opening_value": 21838.2,
+      "receipts_value": 7924.0,
+      "page_number": 2
+    },
+    {
+      "product_code": null,
+      "product_name": "LIV 52 SYRUP SUGAR FREE 100ML",
+      "packing": null,
+      "opening_qty": 0.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "sales_value": 0.0,
+      "closing_qty": 0.0,
+      "closing_value": 0.0,
+      "extra": {
+        "opening_value": 0.0,
+        "receipts_value": 0.0,
+        "purchase_value": 0.0,
+        "layout": "stock_sales_op_qty_val",
+        "stock_identity_ok": true,
+        "identity_valid": true,
+        "page_number": 2,
+        "source_pages": [
+          2
+        ],
+        "field_source": {},
+        "cross_page_resolution": "single",
+        "identity_match_method": "name"
+      },
+      "opening_value": 0.0,
+      "receipts_value": 0.0,
+      "page_number": 2
+    },
+    {
+      "product_code": null,
+      "product_name": "LIV S2 DS SYRUP SUGAR FREE 100ML",
+      "packing": null,
+      "opening_qty": 0.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "sales_value": 0.0,
+      "closing_qty": 0.0,
+      "closing_value": 0.0,
+      "extra": {
+        "opening_value": 0.0,
+        "receipts_value": 0.0,
+        "purchase_value": 0.0,
+        "layout": "stock_sales_op_qty_val",
+        "stock_identity_ok": true,
+        "identity_valid": true,
+        "page_number": 2,
+        "source_pages": [
+          2
+        ],
+        "field_source": {},
+        "cross_page_resolution": "single",
+        "identity_match_method": "name"
+      },
+      "opening_value": 0.0,
+      "receipts_value": 0.0,
+      "page_number": 2
+    },
+    {
+      "product_code": null,
+      "product_name": "LUKOL SYP 200ML",
+      "packing": null,
+      "opening_qty": 17.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "sales_value": 0.0,
+      "closing_qty": 0.0,
+      "closing_value": 0.0,
+      "extra": {
+        "opening_value": 3030.76,
+        "receipts_value": 0.0,
+        "purchase_value": 0.0,
+        "layout": "stock_sales_op_qty_val",
+        "stock_identity_ok": true,
+        "identity_valid": false,
+        "identity_gap_document": true,
+        "identity_expected_closing": 17.0,
+        "page_number": 2,
+        "source_pages": [
+          2
+        ],
+        "field_source": {},
+        "cross_page_resolution": "single",
+        "identity_match_method": "name"
+      },
+      "opening_value": 3030.76,
+      "receipts_value": 0.0,
+      "page_number": 2
+    },
+    {
+      "product_code": null,
+      "product_name": "LUKOL TABS",
+      "packing": null,
+      "opening_qty": 40.0,
+      "receipts_qty": 50.0,
+      "sales_qty": 0.0,
+      "sales_value": 0.0,
+      "closing_qty": 2674.2,
+      "closing_value": 0.0,
+      "extra": {
+        "opening_value": 7710.4,
+        "receipts_value": 8949.0,
+        "purchase_value": 8949.0,
+        "layout": "stock_sales_op_qty_val",
+        "stock_identity_ok": true,
+        "identity_valid": false,
+        "identity_gap_document": true,
+        "identity_expected_closing": 90.0,
+        "page_number": 2,
+        "source_pages": [
+          2
+        ],
+        "field_source": {},
+        "cross_page_resolution": "single",
+        "identity_match_method": "name"
+      },
+      "opening_value": 7710.4,
+      "receipts_value": 8949.0,
+      "page_number": 2
+    },
+    {
+      "product_code": null,
+      "product_name": "MENOSAN TAB 30S",
+      "packing": null,
+      "opening_qty": 30.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "sales_value": 0.0,
+      "closing_qty": 8251.3,
+      "closing_value": 0.0,
+      "extra": {
+        "opening_value": 5554.2,
+        "receipts_value": 0.0,
+        "purchase_value": 0.0,
+        "layout": "stock_sales_op_qty_val",
+        "stock_identity_ok": true,
+        "identity_valid": false,
+        "identity_gap_document": true,
+        "identity_expected_closing": 30.0,
+        "page_number": 2,
+        "source_pages": [
+          2
+        ],
+        "field_source": {},
+        "cross_page_resolution": "single",
+        "identity_match_method": "name"
+      },
+      "opening_value": 5554.2,
+      "receipts_value": 0.0,
+      "page_number": 2
+    },
+    {
+      "product_code": null,
+      "product_name": "MENTAT GUMMIES 30S",
+      "packing": null,
+      "opening_qty": 0.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "sales_value": 0.0,
+      "closing_qty": 5183.92,
+      "closing_value": 0.0,
+      "extra": {
+        "opening_value": 0.0,
+        "receipts_value": 0.0,
+        "purchase_value": 0.0,
+        "layout": "stock_sales_op_qty_val",
+        "stock_identity_ok": true,
+        "identity_valid": false,
+        "identity_gap_document": true,
+        "identity_expected_closing": 0.0,
+        "page_number": 2,
+        "source_pages": [
+          2
+        ],
+        "field_source": {},
+        "cross_page_resolution": "single",
+        "identity_match_method": "name"
+      },
+      "opening_value": 0.0,
+      "receipts_value": 0.0,
+      "page_number": 2
+    },
+    {
+      "product_code": null,
+      "product_name": "MENTAT SYRUP",
+      "packing": null,
+      "opening_qty": 56.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "sales_value": 0.0,
+      "closing_qty": 356.56,
+      "closing_value": 0.0,
+      "extra": {
+        "opening_value": 10964.8,
+        "receipts_value": 0.0,
+        "purchase_value": 0.0,
+        "layout": "stock_sales_op_qty_val",
+        "stock_identity_ok": true,
+        "identity_valid": false,
+        "identity_gap_document": true,
+        "identity_expected_closing": 56.0,
+        "page_number": 2,
+        "source_pages": [
+          2
+        ],
+        "field_source": {},
+        "cross_page_resolution": "single",
+        "identity_match_method": "name"
+      },
+      "opening_value": 10964.8,
+      "receipts_value": 0.0,
+      "page_number": 2
+    },
+    {
+      "product_code": null,
+      "product_name": "MENTAT TABS",
+      "packing": null,
+      "opening_qty": 54.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "sales_value": 0.0,
+      "closing_qty": 6662.7,
+      "closing_value": 0.0,
+      "extra": {
+        "opening_value": 8475.84,
+        "receipts_value": 0.0,
+        "purchase_value": 0.0,
+        "layout": "stock_sales_op_qty_val",
+        "stock_identity_ok": true,
+        "identity_valid": false,
+        "identity_gap_document": true,
+        "identity_expected_closing": 54.0,
+        "page_number": 2,
+        "source_pages": [
+          2
+        ],
+        "field_source": {},
+        "cross_page_resolution": "single",
+        "identity_match_method": "name"
+      },
+      "opening_value": 8475.84,
+      "receipts_value": 0.0,
+      "page_number": 2
+    },
+    {
+      "product_code": null,
+      "product_name": "MESHASHRIN GI TABS 60S",
+      "packing": null,
+      "opening_qty": 0.0,
+      "receipts_qty": 60.0,
+      "sales_qty": 0.0,
+      "sales_value": 0.0,
+      "closing_qty": 8171.46,
+      "closing_value": 0.0,
+      "extra": {
+        "opening_value": 0.0,
+        "receipts_value": 13237.8,
+        "purchase_value": 13237.8,
+        "layout": "stock_sales_op_qty_val",
+        "stock_identity_ok": true,
+        "identity_valid": false,
+        "identity_gap_document": true,
+        "identity_expected_closing": 60.0,
+        "page_number": 2,
+        "source_pages": [
+          2
+        ],
+        "field_source": {},
+        "cross_page_resolution": "single",
+        "identity_match_method": "name"
+      },
+      "opening_value": 0.0,
+      "receipts_value": 13237.8,
+      "page_number": 2
+    },
+    {
+      "product_code": null,
+      "product_name": "PUNARNAVA TABS 60S",
+      "packing": null,
+      "opening_qty": 0.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "sales_value": 0.0,
+      "closing_qty": 2825.28,
+      "closing_value": 0.0,
+      "extra": {
+        "opening_value": 0.0,
+        "receipts_value": 0.0,
+        "purchase_value": 0.0,
+        "layout": "stock_sales_op_qty_val",
+        "stock_identity_ok": true,
+        "identity_valid": false,
+        "identity_gap_document": true,
+        "identity_expected_closing": 0.0,
+        "page_number": 2,
+        "source_pages": [
+          2
+        ],
+        "field_source": {},
+        "cross_page_resolution": "single",
+        "identity_match_method": "name"
+      },
+      "opening_value": 0.0,
+      "receipts_value": 0.0,
+      "page_number": 2
+    },
+    {
+      "product_code": null,
+      "product_name": "PURE HANDS ADVANCED 500ML",
+      "packing": null,
+      "opening_qty": 0.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "sales_value": 0.0,
+      "closing_qty": 3720.2,
+      "closing_value": 0.0,
+      "extra": {
+        "opening_value": 0.0,
+        "receipts_value": 0.0,
+        "purchase_value": 0.0,
+        "layout": "stock_sales_op_qty_val",
+        "stock_identity_ok": true,
+        "identity_valid": false,
+        "identity_gap_document": true,
+        "identity_expected_closing": 0.0,
+        "page_number": 2,
+        "source_pages": [
+          2
+        ],
+        "field_source": {},
+        "cross_page_resolution": "single",
+        "identity_match_method": "name"
+      },
+      "opening_value": 0.0,
+      "receipts_value": 0.0,
+      "page_number": 2
+    },
+    {
+      "product_code": null,
+      "product_name": "QUISTA KIDZ 200GM POWDER [VANILLA]",
+      "packing": null,
+      "opening_qty": 13.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "sales_value": 0.0,
+      "closing_qty": 652.88,
+      "closing_value": 0.0,
+      "extra": {
+        "opening_value": 4243.72,
+        "receipts_value": 0.0,
+        "purchase_value": 0.0,
+        "layout": "stock_sales_op_qty_val",
+        "stock_identity_ok": true,
+        "identity_valid": false,
+        "identity_gap_document": true,
+        "identity_expected_closing": 13.0,
+        "page_number": 2,
+        "source_pages": [
+          2
+        ],
+        "field_source": {},
+        "cross_page_resolution": "single",
+        "identity_match_method": "name"
+      },
+      "opening_value": 4243.72,
+      "receipts_value": 0.0,
+      "page_number": 2
+    },
+    {
+      "product_code": null,
+      "product_name": "RENALKA SYRUP 100ML",
+      "packing": null,
+      "opening_qty": 79.0,
+      "receipts_qty": 112.0,
+      "sales_qty": 0.0,
+      "sales_value": 0.0,
+      "closing_qty": 7765.94,
+      "closing_value": 0.0,
+      "extra": {
+        "opening_value": 6741.86,
+        "receipts_value": 8472.8,
+        "purchase_value": 8472.8,
+        "layout": "stock_sales_op_qty_val",
+        "stock_identity_ok": true,
+        "identity_valid": false,
+        "identity_gap_document": true,
+        "identity_expected_closing": 191.0,
+        "page_number": 2,
+        "source_pages": [
+          2
+        ],
+        "field_source": {},
+        "cross_page_resolution": "single",
+        "identity_match_method": "name"
+      },
+      "opening_value": 6741.86,
+      "receipts_value": 8472.8,
+      "page_number": 2
+    },
+    {
+      "product_code": null,
+      "product_name": "RENALKA SYRUP 200ML",
+      "packing": null,
+      "opening_qty": 27.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "sales_value": 0.0,
+      "closing_qty": 320.0,
+      "closing_value": 0.0,
+      "extra": {
+        "opening_value": 4320.0,
+        "receipts_value": 0.0,
+        "purchase_value": 0.0,
+        "layout": "stock_sales_op_qty_val",
+        "stock_identity_ok": true,
+        "identity_valid": false,
+        "identity_gap_document": true,
+        "identity_expected_closing": 27.0,
+        "page_number": 2,
+        "source_pages": [
+          2
+        ],
+        "field_source": {},
+        "cross_page_resolution": "single",
+        "identity_match_method": "name"
+      },
+      "opening_value": 4320.0,
+      "receipts_value": 0.0,
+      "page_number": 2
+    },
+    {
+      "product_code": null,
+      "product_name": "RENOSANTE CAPS 60S",
+      "packing": null,
+      "opening_qty": 16.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "sales_value": 0.0,
+      "closing_qty": 0.0,
+      "closing_value": 0.0,
+      "extra": {
+        "opening_value": 5851.52,
+        "receipts_value": 0.0,
+        "purchase_value": 0.0,
+        "layout": "stock_sales_op_qty_val",
+        "stock_identity_ok": true,
+        "identity_valid": false,
+        "identity_gap_document": true,
+        "identity_expected_closing": 16.0,
+        "page_number": 2,
+        "source_pages": [
+          2
+        ],
+        "field_source": {},
+        "cross_page_resolution": "single",
+        "identity_match_method": "name"
+      },
+      "opening_value": 5851.52,
+      "receipts_value": 0.0,
+      "page_number": 2
+    },
+    {
+      "product_code": null,
+      "product_name": "REOSTO TABS 30S",
+      "packing": null,
+      "opening_qty": 3.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "sales_value": 0.0,
+      "closing_qty": 944.8,
+      "closing_value": 0.0,
+      "extra": {
+        "opening_value": 566.88,
+        "receipts_value": 0.0,
+        "purchase_value": 0.0,
+        "layout": "stock_sales_op_qty_val",
+        "stock_identity_ok": true,
+        "identity_valid": false,
+        "identity_gap_document": true,
+        "identity_expected_closing": 3.0,
+        "page_number": 2,
+        "source_pages": [
+          2
+        ],
+        "field_source": {},
+        "cross_page_resolution": "single",
+        "identity_match_method": "name"
+      },
+      "opening_value": 566.88,
+      "receipts_value": 0.0,
+      "page_number": 2
+    },
+    {
+      "product_code": null,
+      "product_name": "SEPTILIN GUMMIES 30S",
+      "packing": null,
+      "opening_qty": 0.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "sales_value": 0.0,
+      "closing_qty": 0.0,
+      "closing_value": 0.0,
+      "extra": {
+        "opening_value": 9380.56,
+        "receipts_value": 0.0,
+        "purchase_value": 0.0,
+        "layout": "stock_sales_op_qty_val",
+        "stock_identity_ok": true,
+        "identity_valid": true,
+        "page_number": 2,
+        "source_pages": [
+          2
+        ],
+        "field_source": {},
+        "cross_page_resolution": "single",
+        "identity_match_method": "name"
+      },
+      "opening_value": 9380.56,
+      "receipts_value": 0.0,
+      "page_number": 2
+    },
+    {
+      "product_code": null,
+      "product_name": "SEPTILIN",
+      "packing": null,
+      "opening_qty": 0.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "sales_value": 1958.0,
+      "closing_qty": 0.0,
+      "closing_value": 0.0,
+      "extra": {
+        "opening_value": 0.0,
+        "receipts_value": 0.0,
+        "purchase_value": 0.0,
+        "layout": "stock_sales_op_qty_val",
+        "stock_identity_ok": true,
+        "identity_valid": true,
+        "page_number": 3,
+        "source_pages": [
+          3
+        ],
+        "field_source": {},
+        "cross_page_resolution": "merged",
+        "identity_match_method": "name",
+        "cross_page_merged": true
+      },
+      "opening_value": 0.0,
+      "receipts_value": 0.0,
+      "page_number": 3
+    },
+    {
+      "product_code": null,
+      "product_name": "SEPTILIN SYRUP",
+      "packing": null,
+      "opening_qty": 79.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "sales_value": 8297.02,
+      "closing_qty": 56.0,
+      "closing_value": 10799.46,
+      "extra": {
+        "opening_value": 13542.18,
+        "receipts_value": 0.0,
+        "purchase_value": 0.0,
+        "layout": "stock_sales_op_qty_val",
+        "stock_identity_ok": true,
+        "identity_valid": false,
+        "identity_gap_document": true,
+        "identity_expected_closing": 79.0,
+        "page_number": 3,
+        "source_pages": [
+          3
+        ],
+        "field_source": {},
+        "cross_page_resolution": "single",
+        "identity_match_method": "name"
+      },
+      "opening_value": 13542.18,
+      "receipts_value": 0.0,
+      "page_number": 3
+    },
+    {
+      "product_code": null,
+      "product_name": "SEPTILIN TABS",
+      "packing": null,
+      "opening_qty": 104.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "sales_value": 16838.8,
+      "closing_qty": 0.0,
+      "closing_value": 0.0,
+      "extra": {
+        "opening_value": 20363.2,
+        "receipts_value": 0.0,
+        "purchase_value": 0.0,
+        "layout": "stock_sales_op_qty_val",
+        "stock_identity_ok": true,
+        "identity_valid": false,
+        "identity_gap_document": true,
+        "identity_expected_closing": 104.0,
+        "page_number": 3,
+        "source_pages": [
+          3
+        ],
+        "field_source": {},
+        "cross_page_resolution": "single",
+        "identity_match_method": "name"
+      },
+      "opening_value": 20363.2,
+      "receipts_value": 0.0,
+      "page_number": 3
+    },
+    {
+      "product_code": null,
+      "product_name": "SHATAVARI TAB 60S",
+      "packing": "60S",
+      "opening_qty": 22.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "sales_value": 5714.5,
+      "closing_qty": 60.0,
+      "closing_value": 12219.6,
+      "extra": {
+        "opening_value": 5028.76,
+        "receipts_value": 0.0,
+        "purchase_value": 0.0,
+        "layout": "stock_sales_op_qty_val",
+        "stock_identity_ok": true,
+        "identity_valid": false,
+        "identity_gap_document": true,
+        "identity_expected_closing": 22.0,
+        "page_number": 3,
+        "source_pages": [
+          3
+        ],
+        "field_source": {},
+        "cross_page_resolution": "single",
+        "identity_match_method": "name"
+      },
+      "opening_value": 5028.76,
+      "receipts_value": 0.0,
+      "page_number": 3
+    },
+    {
+      "product_code": null,
+      "product_name": "SHUDDHA GUGGULU TAB 60S ( HIMALAYA)",
+      "packing": "60S",
+      "opening_qty": 55.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "sales_value": 571.44,
+      "closing_qty": 0.0,
+      "closing_value": 0.0,
+      "extra": {
+        "opening_value": 15714.6,
+        "receipts_value": 0.0,
+        "purchase_value": 0.0,
+        "layout": "stock_sales_op_qty_val",
+        "stock_identity_ok": true,
+        "identity_valid": false,
+        "identity_gap_document": true,
+        "identity_expected_closing": 55.0,
+        "page_number": 3,
+        "source_pages": [
+          3
+        ],
+        "field_source": {},
+        "cross_page_resolution": "single",
+        "identity_match_method": "name"
+      },
+      "opening_value": 15714.6,
+      "receipts_value": 0.0,
+      "page_number": 3
+    },
+    {
+      "product_code": null,
+      "product_name": "SPEMAN TAB",
+      "packing": null,
+      "opening_qty": 79.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "sales_value": 3968.16,
+      "closing_qty": 0.0,
+      "closing_value": 0.0,
+      "extra": {
+        "opening_value": 14927.84,
+        "receipts_value": 0.0,
+        "purchase_value": 0.0,
+        "layout": "stock_sales_op_qty_val",
+        "stock_identity_ok": true,
+        "identity_valid": false,
+        "identity_gap_document": true,
+        "identity_expected_closing": 79.0,
+        "page_number": 3,
+        "source_pages": [
+          3
+        ],
+        "field_source": {},
+        "cross_page_resolution": "single",
+        "identity_match_method": "name"
+      },
+      "opening_value": 14927.84,
+      "receipts_value": 0.0,
+      "page_number": 3
+    },
+    {
+      "product_code": null,
+      "product_name": "STYPLON TABS",
+      "packing": null,
+      "opening_qty": 29.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "sales_value": 3200.0,
+      "closing_qty": 25.0,
+      "closing_value": 5673.5,
+      "extra": {
+        "opening_value": 3712.0,
+        "receipts_value": 0.0,
+        "purchase_value": 0.0,
+        "layout": "stock_sales_op_qty_val",
+        "stock_identity_ok": true,
+        "identity_valid": false,
+        "identity_gap_document": true,
+        "identity_expected_closing": 29.0,
+        "page_number": 3,
+        "source_pages": [
+          3
+        ],
+        "field_source": {},
+        "cross_page_resolution": "single",
+        "identity_match_method": "name"
+      },
+      "opening_value": 3712.0,
+      "receipts_value": 0.0,
+      "page_number": 3
+    },
+    {
+      "product_code": null,
+      "product_name": "V-GEL 30GM",
+      "packing": "30GM",
+      "opening_qty": 12.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "sales_value": 1215.28,
+      "closing_qty": 11.0,
+      "closing_value": 2448.5,
+      "extra": {
+        "opening_value": 1325.76,
+        "receipts_value": 0.0,
+        "purchase_value": 0.0,
+        "layout": "stock_sales_op_qty_val",
+        "stock_identity_ok": true,
+        "identity_valid": true,
+        "page_number": 3,
+        "source_pages": [
+          3
+        ],
+        "field_source": {},
+        "cross_page_resolution": "single",
+        "identity_match_method": "name"
+      },
+      "opening_value": 1325.76,
+      "receipts_value": 0.0,
+      "page_number": 3
+    }
+  ]
+}

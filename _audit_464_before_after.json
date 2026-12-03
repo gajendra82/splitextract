@@ -1,0 +1,619 @@
+{
+  "before_fail": 15,
+  "after_fail": 12,
+  "aggregate_before": -821.0,
+  "aggregate_after": 174.0,
+  "financial_after": {
+    "kind": "printed_footer_vs_line_sums",
+    "printed_values_authoritative": true,
+    "value_identity_enforced": false,
+    "value_identity_applicable": false,
+    "line_sums": {
+      "opening_value": null,
+      "purchase_value": null,
+      "total_value": null,
+      "sales_value": null,
+      "closing_value": null,
+      "profit": null
+    },
+    "printed_totals": {
+      "opening_value": 1525348.73,
+      "purchase_value": 425709.11,
+      "total_value": null,
+      "sales_value": 793445.19,
+      "closing_value": 1162789.74,
+      "profit": null
+    },
+    "mismatches": [],
+    "mismatch_count": 0,
+    "row_value_identity_break_count": 0,
+    "is_valid": true,
+    "corrected_values": false,
+    "line_value_columns": false,
+    "unresolved_reason": null
+  },
+  "row_status_counts": {
+    "VALID": 30,
+    "MINOR_DISCREPANCY": 3,
+    "CLOSING_DERIVED": 0,
+    "COLUMN_ASSIGNMENT_SUSPECTED": 5,
+    "OCR_VALUE_SUSPECTED": 8,
+    "MISSING_VALUE": 15,
+    "STRUCTURAL_ERROR": 0
+  },
+  "row_status_actual": {
+    "VALID": 30,
+    "OCR_VALUE_SUSPECTED": 8,
+    "MISSING_VALUE": 15,
+    "COLUMN_ASSIGNMENT_SUSPECTED": 5,
+    "MINOR_DISCREPANCY": 3
+  },
+  "critical": {
+    "SHALLAKI TAB": {
+      "before": [
+        {
+          "name": "SHALLAKI TAB",
+          "pack": "60'S",
+          "op": 104.0,
+          "pur": null,
+          "sale": null,
+          "sval": 0.0,
+          "sfree": null,
+          "sret": null,
+          "oth": null,
+          "cl": 54.0,
+          "id_ok": false,
+          "status": "OCR_VALUE_SUSPECTED"
+        }
+      ],
+      "after": [
+        {
+          "name": "SHALLAKI TAB",
+          "pack": "60'S",
+          "op": 104.0,
+          "pur": null,
+          "sale": 50.0,
+          "sval": null,
+          "sfree": null,
+          "sret": null,
+          "oth": null,
+          "cl": 54.0,
+          "id_ok": true,
+          "status": "OCR_VALUE_SUSPECTED"
+        }
+      ]
+    },
+    "SHIGRU CAP*": {
+      "before": [
+        {
+          "name": "SHIGRU CAP*",
+          "pack": "60\u00b0C",
+          "op": 41.0,
+          "pur": null,
+          "sale": null,
+          "sval": 0.0,
+          "sfree": null,
+          "sret": null,
+          "oth": null,
+          "cl": 24.0,
+          "id_ok": false,
+          "status": "COLUMN_ASSIGNMENT_SUSPECTED"
+        }
+      ],
+      "after": [
+        {
+          "name": "SHIGRU CAP*",
+          "pack": "60\u00b0C",
+          "op": 41.0,
+          "pur": null,
+          "sale": 17.0,
+          "sval": null,
+          "sfree": null,
+          "sret": null,
+          "oth": null,
+          "cl": 24.0,
+          "id_ok": true,
+          "status": "COLUMN_ASSIGNMENT_SUSPECTED"
+        }
+      ]
+    },
+    "TAGARA TAB": {
+      "before": [
+        {
+          "name": "TAGARA TAB",
+          "pack": "60'S",
+          "op": 70.0,
+          "pur": null,
+          "sale": null,
+          "sval": 0.0,
+          "sfree": null,
+          "sret": null,
+          "oth": null,
+          "cl": 28.0,
+          "id_ok": false,
+          "status": "COLUMN_ASSIGNMENT_SUSPECTED"
+        }
+      ],
+      "after": [
+        {
+          "name": "TAGARA TAB",
+          "pack": "60'S",
+          "op": 70.0,
+          "pur": null,
+          "sale": 42.0,
+          "sval": null,
+          "sfree": null,
+          "sret": null,
+          "oth": null,
+          "cl": 28.0,
+          "id_ok": true,
+          "status": "COLUMN_ASSIGNMENT_SUSPECTED"
+        }
+      ]
+    },
+    "TALEKT CAP": {
+      "before": [
+        {
+          "name": "TALEKT CAP",
+          "pack": "60'S",
+          "op": 13.0,
+          "pur": null,
+          "sale": null,
+          "sval": 0.0,
+          "sfree": null,
+          "sret": null,
+          "oth": null,
+          "cl": 1.0,
+          "id_ok": false,
+          "status": "OCR_VALUE_SUSPECTED"
+        }
+      ],
+      "after": [
+        {
+          "name": "TALEKT CAP",
+          "pack": "60'S",
+          "op": 13.0,
+          "pur": null,
+          "sale": 12.0,
+          "sval": null,
+          "sfree": null,
+          "sret": null,
+          "oth": null,
+          "cl": 1.0,
+          "id_ok": true,
+          "status": "OCR_VALUE_SUSPECTED"
+        }
+      ]
+    },
+    "TRIKATU TAB": {
+      "before": [
+        {
+          "name": "TRIKATU TAB",
+          "pack": "60'S",
+          "op": 54.0,
+          "pur": null,
+          "sale": null,
+          "sval": 0.0,
+          "sfree": null,
+          "sret": null,
+          "oth": null,
+          "cl": 42.0,
+          "id_ok": false,
+          "status": "COLUMN_ASSIGNMENT_SUSPECTED"
+        }
+      ],
+      "after": [
+        {
+          "name": "TRIKATU TAB",
+          "pack": "60'S",
+          "op": 54.0,
+          "pur": null,
+          "sale": 12.0,
+          "sval": null,
+          "sfree": null,
+          "sret": null,
+          "oth": null,
+          "cl": 42.0,
+          "id_ok": true,
+          "status": "COLUMN_ASSIGNMENT_SUSPECTED"
+        }
+      ]
+    },
+    "LIV-52 SYP 100ML": {
+      "before": [
+        {
+          "name": "LIV-52 SYP 100ML",
+          "pack": "60'S",
+          "op": 0.0,
+          "pur": null,
+          "sale": null,
+          "sval": null,
+          "sfree": null,
+          "sret": null,
+          "oth": null,
+          "cl": 535.0,
+          "id_ok": false,
+          "status": "VALID"
+        }
+      ],
+      "after": [
+        {
+          "name": "LIV-52 SYP 100ML",
+          "pack": "100ML",
+          "op": null,
+          "pur": 1050.0,
+          "sale": 517.0,
+          "sval": null,
+          "sfree": null,
+          "sret": 2.0,
+          "oth": -96.0,
+          "cl": 535.0,
+          "id_ok": false,
+          "status": "VALID"
+        }
+      ]
+    },
+    "LIV-52 SYP 200ML": {
+      "before": [
+        {
+          "name": "LIV-52 SYP 200ML",
+          "pack": "200ML",
+          "op": 1876.0,
+          "pur": null,
+          "sale": null,
+          "sval": 1255.0,
+          "sfree": null,
+          "sret": null,
+          "oth": null,
+          "cl": 623.0,
+          "id_ok": false,
+          "status": "COLUMN_ASSIGNMENT_SUSPECTED"
+        }
+      ],
+      "after": [
+        {
+          "name": "LIV-52 SYP 200ML",
+          "pack": "200ML",
+          "op": 1876.0,
+          "pur": null,
+          "sale": 1255.0,
+          "sval": null,
+          "sfree": 1.0,
+          "sret": 4.0,
+          "oth": 1.0,
+          "cl": 623.0,
+          "id_ok": true,
+          "status": "COLUMN_ASSIGNMENT_SUSPECTED"
+        }
+      ]
+    },
+    "LIV-52 TAB": {
+      "before": [
+        {
+          "name": "LIV-52 TAB",
+          "pack": "100'S",
+          "op": 1028.0,
+          "pur": 200.0,
+          "sale": 907.0,
+          "sval": null,
+          "sfree": null,
+          "sret": null,
+          "oth": null,
+          "cl": 326.0,
+          "id_ok": true,
+          "status": "OCR_VALUE_SUSPECTED"
+        }
+      ],
+      "after": [
+        {
+          "name": "LIV-52 TAB",
+          "pack": "100'S",
+          "op": 1028.0,
+          "pur": 200.0,
+          "sale": 907.0,
+          "sval": null,
+          "sfree": null,
+          "sret": null,
+          "oth": null,
+          "cl": 326.0,
+          "id_ok": true,
+          "status": "OCR_VALUE_SUSPECTED"
+        }
+      ]
+    },
+    "SHILAJIT CAP": {
+      "before": [
+        {
+          "name": "SHILAJIT CAP",
+          "pack": "60'S",
+          "op": null,
+          "pur": null,
+          "sale": null,
+          "sval": 0.0,
+          "sfree": null,
+          "sret": null,
+          "oth": null,
+          "cl": null,
+          "id_ok": true,
+          "status": "MISSING_VALUE"
+        },
+        {
+          "name": "SHILAJIT CAP",
+          "pack": "60'S",
+          "op": 41.0,
+          "pur": 30.0,
+          "sale": 24.0,
+          "sval": 0.0,
+          "sfree": null,
+          "sret": null,
+          "oth": null,
+          "cl": 48.0,
+          "id_ok": true,
+          "status": "VALID"
+        }
+      ],
+      "after": [
+        {
+          "name": "SHILAJIT CAP",
+          "pack": "60'S",
+          "op": null,
+          "pur": null,
+          "sale": null,
+          "sval": null,
+          "sfree": null,
+          "sret": null,
+          "oth": null,
+          "cl": null,
+          "id_ok": true,
+          "status": "MISSING_VALUE"
+        },
+        {
+          "name": "SHILAJIT CAP",
+          "pack": "60'S",
+          "op": 41.0,
+          "pur": 30.0,
+          "sale": 24.0,
+          "sval": null,
+          "sfree": null,
+          "sret": null,
+          "oth": null,
+          "cl": 48.0,
+          "id_ok": true,
+          "status": "VALID"
+        }
+      ]
+    },
+    "SHILAJIT GOLD CAP": {
+      "before": [
+        {
+          "name": "SHILAJIT GOLD CAP",
+          "pack": "20'S",
+          "op": 30.0,
+          "pur": null,
+          "sale": null,
+          "sval": 0.0,
+          "sfree": null,
+          "sret": null,
+          "oth": null,
+          "cl": 24.0,
+          "id_ok": false,
+          "status": "OCR_VALUE_SUSPECTED"
+        }
+      ],
+      "after": [
+        {
+          "name": "SHILAJIT GOLD CAP",
+          "pack": "20'S",
+          "op": 30.0,
+          "pur": null,
+          "sale": null,
+          "sval": null,
+          "sfree": null,
+          "sret": null,
+          "oth": null,
+          "cl": 24.0,
+          "id_ok": false,
+          "status": "OCR_VALUE_SUSPECTED"
+        }
+      ]
+    }
+  },
+  "unresolved": [
+    {
+      "name": "ABANA TAB",
+      "op": 190.0,
+      "pur": null,
+      "sale": 97.0,
+      "sfree": null,
+      "sret": null,
+      "oth": null,
+      "cl": 99.0,
+      "issues": [
+        "identity_fail"
+      ]
+    },
+    {
+      "name": "ALTHEA LOTION",
+      "op": 29.0,
+      "pur": null,
+      "sale": 18.0,
+      "sfree": null,
+      "sret": null,
+      "oth": null,
+      "cl": 17.0,
+      "issues": [
+        "identity_fail"
+      ]
+    },
+    {
+      "name": "HEAL LIP 10GM",
+      "op": null,
+      "pur": 146.0,
+      "sale": null,
+      "sfree": 200.0,
+      "sret": null,
+      "oth": null,
+      "cl": null,
+      "issues": [
+        "identity_fail"
+      ]
+    },
+    {
+      "name": "HERBOLAX TAB* (100'S)",
+      "op": 188.0,
+      "pur": 200.0,
+      "sale": 78.0,
+      "sfree": 78.0,
+      "sret": -2.0,
+      "oth": 31.0,
+      "cl": 310.0,
+      "issues": [
+        "identity_fail"
+      ]
+    },
+    {
+      "name": "LIV-52 SYP 100ML",
+      "op": null,
+      "pur": 1050.0,
+      "sale": 517.0,
+      "sfree": null,
+      "sret": 2.0,
+      "oth": -96.0,
+      "cl": 535.0,
+      "issues": [
+        "identity_fail"
+      ]
+    },
+    {
+      "name": "OPHTHACARE E/D",
+      "op": 510.0,
+      "pur": null,
+      "sale": 198.0,
+      "sfree": null,
+      "sret": null,
+      "oth": null,
+      "cl": 308.0,
+      "issues": [
+        "identity_fail"
+      ]
+    },
+    {
+      "name": "OXITARD CAP",
+      "op": 134.0,
+      "pur": null,
+      "sale": 18.0,
+      "sfree": null,
+      "sret": null,
+      "oth": null,
+      "cl": 119.0,
+      "issues": [
+        "identity_fail"
+      ]
+    },
+    {
+      "name": "PILEX FORTE TAB",
+      "op": 206.0,
+      "pur": null,
+      "sale": 62.0,
+      "sfree": null,
+      "sret": null,
+      "oth": null,
+      "cl": 148.0,
+      "issues": [
+        "identity_fail"
+      ]
+    },
+    {
+      "name": "PILEX KIT(COMBO PACK)",
+      "op": null,
+      "pur": 50.0,
+      "sale": null,
+      "sfree": 447.0,
+      "sret": null,
+      "oth": null,
+      "cl": 50.0,
+      "issues": [
+        "identity_fail"
+      ]
+    },
+    {
+      "name": "QUISTA ACTIVE CHOCO",
+      "op": null,
+      "pur": null,
+      "sale": null,
+      "sfree": null,
+      "sret": null,
+      "oth": null,
+      "cl": 5.0,
+      "issues": [
+        "identity_fail"
+      ]
+    },
+    {
+      "name": "QUISTA ACTIVE MILK MASALA",
+      "op": null,
+      "pur": null,
+      "sale": 1.0,
+      "sfree": null,
+      "sret": null,
+      "oth": null,
+      "cl": null,
+      "issues": [
+        "identity_fail"
+      ]
+    },
+    {
+      "name": "QUISTA DN VANILLA 200GM",
+      "op": null,
+      "pur": 12.0,
+      "sale": null,
+      "sfree": 50.0,
+      "sret": null,
+      "oth": null,
+      "cl": null,
+      "issues": [
+        "identity_fail"
+      ]
+    },
+    {
+      "name": "SHILAJIT GOLD CAP",
+      "op": 30.0,
+      "pur": null,
+      "sale": null,
+      "sfree": null,
+      "sret": null,
+      "oth": null,
+      "cl": 24.0,
+      "issues": [
+        "sale want 6 got None",
+        "identity_fail"
+      ]
+    },
+    {
+      "name": "TRIPHALA SYP 200ML",
+      "op": null,
+      "pur": null,
+      "sale": null,
+      "sfree": null,
+      "sret": 287.0,
+      "oth": null,
+      "cl": null,
+      "issues": [
+        "identity_fail"
+      ]
+    },
+    {
+      "name": "TRIPHALA TAB",
+      "op": 410.0,
+      "pur": null,
+      "sale": 287.0,
+      "sfree": null,
+      "sret": null,
+      "oth": null,
+      "cl": 127.0,
+      "issues": [
+        "identity_fail"
+      ]
+    }
+  ]
+}

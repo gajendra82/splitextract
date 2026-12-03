@@ -1,0 +1,475 @@
+{
+  "n": 30,
+  "totals": {
+    "sales_value": null,
+    "closing_value": null,
+    "extra": {
+      "statement_period_source": "report_header",
+      "extraction_method": "ssa_oric_qty_only_ocr",
+      "qty_only": true,
+      "total_row_raw": "TOTAL 188426 326075 311934 204606",
+      "total_row_numbers": [
+        188426.0,
+        326075.0,
+        311934.0,
+        204606.0
+      ],
+      "total_row_format": "opening_receipt_issue_closing",
+      "total_row_labels": [
+        "OPENING",
+        "RECEIPT",
+        "ISSUE",
+        "CLOSING"
+      ],
+      "total_row_source": "footer_total",
+      "line_opening_qty_sum": 1410.0,
+      "line_receipts_qty_sum": 794.0,
+      "line_sales_qty_sum": 880.0,
+      "line_closing_qty_sum": 1327.0,
+      "line_item_qty_sums": {
+        "opening_qty": 1410.0,
+        "receipts_qty": 794.0,
+        "sales_qty": 880.0,
+        "closing_qty": 1327.0
+      },
+      "TOTAL_MISMATCH": true,
+      "total_mismatch": true,
+      "flags": [
+        "TOTAL_MISMATCH"
+      ],
+      "total_mismatch_fields": {
+        "opening_qty": {
+          "printed": 188426.0,
+          "calculated": 1410.0
+        },
+        "receipts_qty": {
+          "printed": 326075.0,
+          "calculated": 794.0
+        },
+        "sales_qty": {
+          "printed": 311934.0,
+          "calculated": 880.0
+        },
+        "closing_qty": {
+          "printed": 204606.0,
+          "calculated": 1327.0
+        }
+      },
+      "printed_total_validation": {
+        "compared": true,
+        "ok": false,
+        "printed": {
+          "opening_qty": 188426.0,
+          "receipts_qty": 326075.0,
+          "sales_qty": 311934.0,
+          "closing_qty": 204606.0
+        },
+        "calculated": {
+          "opening_qty": 1410.0,
+          "receipts_qty": 794.0,
+          "sales_qty": 880.0,
+          "closing_qty": 1327.0
+        },
+        "mismatched": {
+          "opening_qty": {
+            "printed": 188426.0,
+            "calculated": 1410.0
+          },
+          "receipts_qty": {
+            "printed": 326075.0,
+            "calculated": 794.0
+          },
+          "sales_qty": {
+            "printed": 311934.0,
+            "calculated": 880.0
+          },
+          "closing_qty": {
+            "printed": 204606.0,
+            "calculated": 1327.0
+          }
+        }
+      },
+      "total_mismatch_reason": "closing_qty_mismatch",
+      "layout": "opening_receipt_issue_closing_qty",
+      "oric_ocr_passes": [
+        "up2",
+        "band_mid",
+        "band_low",
+        "geom"
+      ],
+      "statement_month": "2026-10",
+      "statement_period_confidence": "high",
+      "line_sales_value_sum": null,
+      "line_closing_value_sum": null,
+      "sales_qty": 880.0,
+      "closing_qty": 1327.0,
+      "no_sales_value": true,
+      "stock_identity_kind": "opening_receipts_sales_closing",
+      "stock_identity_formula": "closing=opening+receipts-sales",
+      "stock_identity_fail_count": 1,
+      "stock_validation": {
+        "opening_plus_purchase": 2204.0,
+        "expected_total": 2204.0,
+        "calculated_closing": 1324.0,
+        "extracted_closing": 1327.0,
+        "credit_qty": 0.0,
+        "adj_qty": 0.0,
+        "is_valid": false,
+        "extracted_opening": 1410.0,
+        "extracted_purchase": 794.0,
+        "extracted_sales_qty": 880.0,
+        "aggregate_qty_variance": 3.0,
+        "closing_qty_variance": 3.0,
+        "row_discrepancy_count": 1,
+        "row_reconciled_count": 29,
+        "row_skipped_count": 0,
+        "printed_values_authoritative": false
+      },
+      "stock_reconciliation_fail_count": 1,
+      "stock_reconciliation_pass_count": 29,
+      "stock_reconciliation_skip_count": 0,
+      "stock_reconciliation_discrepancy_count": 1,
+      "stock_reconciliation_reconciled_count": 29,
+      "aggregate_qty_variance": 3.0,
+      "request_id": "a9b95feb2904",
+      "shadow_row_classification": {
+        "row_status_counts": {
+          "VALID": 29,
+          "MINOR_DISCREPANCY": 0,
+          "CLOSING_DERIVED": 0,
+          "COLUMN_ASSIGNMENT_SUSPECTED": 1,
+          "OCR_VALUE_SUSPECTED": 0,
+          "MISSING_VALUE": 0,
+          "STRUCTURAL_ERROR": 0
+        },
+        "valid_ratio": 0.9667,
+        "classified_rows": 30,
+        "valid_like_ratio": 0.9667
+      },
+      "quality_decision": {
+        "needs_direct_gemini": false,
+        "reasons": [],
+        "schema": "opening_receipt_issue_closing_qty",
+        "header_confidence": null,
+        "numeric_coverage": 1.0,
+        "identity_failure_rate": 0.0333,
+        "extraction_confidence": 0.75,
+        "trusted_structured_reader": false,
+        "row_count": 30
+      },
+      "stock_image_vision_decided": true,
+      "final_selected_extraction": "structured",
+      "sales_total_value_recovery": {
+        "status": "skipped",
+        "reason": "qty_only_oric"
+      }
+    },
+    "opening_qty": 188426.0,
+    "receipts_qty": 326075.0,
+    "sales_qty": 311934.0,
+    "closing_qty": 204606.0
+  },
+  "method": "ssa_oric_qty_only_ocr",
+  "items": [
+    {
+      "product_name": "ABANA#-TAB 1*60TAB",
+      "packing": "PCS",
+      "opening_qty": 2.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "closing_qty": 2.0,
+      "sales_value": null,
+      "closing_value": null
+    },
+    {
+      "product_name": "ALTHEA LOTION 1*100ML",
+      "packing": "PCS",
+      "opening_qty": 0.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "closing_qty": 0.0,
+      "sales_value": null,
+      "closing_value": null
+    },
+    {
+      "product_name": "BLEMINOR ANTIBLEMISH C 1*30ML",
+      "packing": "PCS",
+      "opening_qty": 0.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "closing_qty": 0.0,
+      "sales_value": null,
+      "closing_value": null
+    },
+    {
+      "product_name": "CLARINA#-ANTI-CREAM 1*30GM",
+      "packing": "PCS",
+      "opening_qty": 0.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "closing_qty": 0.0,
+      "sales_value": null,
+      "closing_value": null
+    },
+    {
+      "product_name": "CONFIDO#-TAB 1*60TAB",
+      "packing": "PCS",
+      "opening_qty": 20.0,
+      "receipts_qty": 100.0,
+      "sales_qty": 6.0,
+      "closing_qty": 114.0,
+      "sales_value": null,
+      "closing_value": null
+    },
+    {
+      "product_name": "DIABECON#-DS TAB 1*60TAB",
+      "packing": "PCS",
+      "opening_qty": 2.0,
+      "receipts_qty": 50.0,
+      "sales_qty": 50.0,
+      "closing_qty": 2.0,
+      "sales_value": null,
+      "closing_value": null
+    },
+    {
+      "product_name": "DIABECON#-TAB 1*60TAB",
+      "packing": "PCS",
+      "opening_qty": 85.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "closing_qty": 85.0,
+      "sales_value": null,
+      "closing_value": null
+    },
+    {
+      "product_name": "DIAREX#-TAB 1*30TAB",
+      "packing": "PCS",
+      "opening_qty": 49.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "closing_qty": 49.0,
+      "sales_value": null,
+      "closing_value": null
+    },
+    {
+      "product_name": "HADJOD#-TAB 1*60TAB",
+      "packing": "PCS",
+      "opening_qty": 23.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 1.0,
+      "closing_qty": 22.0,
+      "sales_value": null,
+      "closing_value": null
+    },
+    {
+      "product_name": "HAIRZONE#-SOLUTION 1*60ML",
+      "packing": "PCS",
+      "opening_qty": 0.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "closing_qty": 0.0,
+      "sales_value": null,
+      "closing_value": null
+    },
+    {
+      "product_name": "HERBOLAX#-TAB 1*100TAB",
+      "packing": "PCS",
+      "opening_qty": 2.0,
+      "receipts_qty": 50.0,
+      "sales_qty": 50.0,
+      "closing_qty": 2.0,
+      "sales_value": null,
+      "closing_value": null
+    },
+    {
+      "product_name": "HIMCOLIN#-GEL 1*30G",
+      "packing": "PCS",
+      "opening_qty": 22.0,
+      "receipts_qty": 50.0,
+      "sales_qty": 52.0,
+      "closing_qty": 20.0,
+      "sales_value": null,
+      "closing_value": null
+    },
+    {
+      "product_name": "KAPIKACHHU TAB 1*60TAB",
+      "packing": "PCS",
+      "opening_qty": 0.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "closing_qty": 0.0,
+      "sales_value": null,
+      "closing_value": null
+    },
+    {
+      "product_name": "LIV#-52-200ML 1*200ML",
+      "packing": "PCS",
+      "opening_qty": 130.0,
+      "receipts_qty": 525.0,
+      "sales_qty": 635.0,
+      "closing_qty": 20.0,
+      "sales_value": null,
+      "closing_value": null
+    },
+    {
+      "product_name": "LIV#-52-DROPS 1*60ML",
+      "packing": "PCS",
+      "opening_qty": 21.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 12.0,
+      "closing_qty": 9.0,
+      "sales_value": null,
+      "closing_value": null
+    },
+    {
+      "product_name": "LIV#-S52TAB 1*30TAB",
+      "packing": null,
+      "opening_qty": 0.0,
+      "receipts_qty": 12.0,
+      "sales_qty": 0.0,
+      "closing_qty": 12.0,
+      "sales_value": null,
+      "closing_value": null
+    },
+    {
+      "product_name": "LIV#-52-HB-CAP 1*10CAP",
+      "packing": null,
+      "opening_qty": 0.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "closing_qty": 0.0,
+      "sales_value": null,
+      "closing_value": null
+    },
+    {
+      "product_name": "LIV#-S2TAB 1*30TAB STR",
+      "packing": null,
+      "opening_qty": 2.0,
+      "receipts_qty": 7.0,
+      "sales_qty": 12.0,
+      "closing_qty": 0.0,
+      "sales_value": null,
+      "closing_value": null
+    },
+    {
+      "product_name": "OPTHACARE#-E/D 1*10ML",
+      "packing": "PCS",
+      "opening_qty": 69.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "closing_qty": 69.0,
+      "sales_value": null,
+      "closing_value": null
+    },
+    {
+      "product_name": "ORA-T-RINASE 1*100ML",
+      "packing": "PCS",
+      "opening_qty": 14.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "closing_qty": 14.0,
+      "sales_value": null,
+      "closing_value": null
+    },
+    {
+      "product_name": "PILEX#-FORTE-OINT 1*30GM",
+      "packing": "PCS",
+      "opening_qty": 46.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "closing_qty": 46.0,
+      "sales_value": null,
+      "closing_value": null
+    },
+    {
+      "product_name": "PILEX#-TABLET 1*60TAB",
+      "packing": "PCS",
+      "opening_qty": 107.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 24.0,
+      "closing_qty": 83.0,
+      "sales_value": null,
+      "closing_value": null
+    },
+    {
+      "product_name": "PURIM#-TAB 1*60TAB",
+      "packing": "PCS",
+      "opening_qty": 0.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "closing_qty": 0.0,
+      "sales_value": null,
+      "closing_value": null
+    },
+    {
+      "product_name": "QUISTA#-DN-MILK MASALA 1*200GM",
+      "packing": "PCS",
+      "opening_qty": 0.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "closing_qty": 0.0,
+      "sales_value": null,
+      "closing_value": null
+    },
+    {
+      "product_name": "SHALLAKI#-TAB 1*60TAB",
+      "packing": "PCS",
+      "opening_qty": 60.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "closing_qty": 60.0,
+      "sales_value": null,
+      "closing_value": null
+    },
+    {
+      "product_name": "TENTEX#-FORTE 1*10TAB STR",
+      "packing": null,
+      "opening_qty": 699.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 38.0,
+      "closing_qty": 661.0,
+      "sales_value": null,
+      "closing_value": null
+    },
+    {
+      "product_name": "TRIKATU#-TAB 1*60TAB",
+      "packing": "PCS",
+      "opening_qty": 0.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "closing_qty": 0.0,
+      "sales_value": null,
+      "closing_value": null
+    },
+    {
+      "product_name": "TRIPHALA#-SYP 1*200ML",
+      "packing": "PCS",
+      "opening_qty": 1.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "closing_qty": 1.0,
+      "sales_value": null,
+      "closing_value": null
+    },
+    {
+      "product_name": "TRIPHALA#-TAB 1*60TAB",
+      "packing": "PCS",
+      "opening_qty": 56.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "closing_qty": 56.0,
+      "sales_value": null,
+      "closing_value": null
+    },
+    {
+      "product_name": "VRIKSHAMLA#-TAB 1*60TAB",
+      "packing": "PCS",
+      "opening_qty": 0.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "closing_qty": 0.0,
+      "sales_value": null,
+      "closing_value": null
+    }
+  ]
+}
