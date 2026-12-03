@@ -119,6 +119,17 @@ _OPEN_RCPT_SALE_SVALUE_TRUNC: Tuple[str, ...] = (
     "sales_value",
 )
 
+# ORIC qty-only grid + trailing Closing Value + Sales Value (6 columns):
+# Op | Rec/Pur | Sales | Closing | Cl Val | Sale Val
+_ORIC_QTY_CLOSE_VALUE_SALE_VALUE: Tuple[str, ...] = (
+    "opening_qty",
+    "purchase_qty",
+    "sales_qty",
+    "closing_qty",
+    "closing_value",
+    "sales_value",
+)
+
 
 def _cell_layout_repair_enabled() -> bool:
     return os.getenv("STOCK_VISION_CELL_LAYOUT_REPAIR", "false").strip().lower() in {
@@ -1148,6 +1159,17 @@ def _try_open_rcpt_sale_value_close_layout(
         if not _col_has_closing_money(rows, movement[-1]):
             return None
         return rate_idxs, prev_idxs, list(movement), _OPEN_RCPT_SALE_VALUE_CLOSE_NO_RTN
+    if len(movement) == len(_ORIC_QTY_CLOSE_VALUE_SALE_VALUE):
+        # ORIC qty grid + trailing Cl Val + Sale Val.
+        # Last 2 columns must look like money; first 4 must look qty-only.
+        if _col_has_sale_or_close_money(rows, movement[-2]) or _col_has_sale_or_close_money(rows, movement[-1]):
+            # Verify first 4 do NOT look like money (they should be small ints).
+            first_4_money = sum(
+                1 for ci in movement[:4]
+                if _col_has_sale_or_close_money(rows, ci, min_abs=100.0)
+            )
+            if first_4_money == 0:
+                return rate_idxs, prev_idxs, list(movement), _ORIC_QTY_CLOSE_VALUE_SALE_VALUE
     if len(movement) == len(_OPEN_RCPT_SALE_SVALUE_TRUNC):
         # Truncated Vision rows: Opening|Receipt|Sales|Sale Value (last is money).
         if not _col_has_sale_or_close_money(rows, movement[-1]):
@@ -2872,6 +2894,34 @@ def _apply_cell_layout_qty_value_repair(
         repaired.append(item)
 
     errors.append("CELL_LAYOUT_QTY_VALUE_REPAIR")
+    # Header-aware correction: when cell geometry assigns a canonical but
+    # the header text clearly names a different stock field, prefer the
+    # header.  Covers layouts where qty-only columns precede trailing
+    # value columns (e.g. OQ|RQ|SQ|CQ|ClVal|SIVal) which cell geometry
+    # misreads as paired (OQ|OV|PQ|PV|SQ|SV).
+    _HEADER_CANON_OVERRIDES = {
+        # Header regex → canonical override
+        r"(?i)^(?:close|closing|cl\.?\s*qty)$": "closing_qty",
+        r"(?i)^(?:cl\.?\s*val|closing\s*val)$": "closing_value",
+        r"(?i)^(?:si\s*val|sale?\s*(?:inv|invoice)?\s*val)$": "sales_value",
+    }
+    _header_corrected = False
+    for item in repaired:
+        hdr = str(item.get("header_text") or "").strip()
+        if not hdr:
+            continue
+        for pat, override in _HEADER_CANON_OVERRIDES.items():
+            if re.match(pat, hdr) and item["canonical"] != override:
+                old_canon = item["canonical"]
+                item["canonical"] = override
+                item["is_value"] = override.endswith("_value")
+                _header_corrected = True
+                break
+    if _header_corrected:
+        logger.info(
+            "VISION_TABLE cell_layout_header_correction cols=%s",
+            [(c["col_index"], c["canonical"]) for c in repaired],
+        )
     logger.info(
         "VISION_TABLE cell_layout_qty_value_repair cols=%s",
         [(c["col_index"], c["canonical"]) for c in repaired],

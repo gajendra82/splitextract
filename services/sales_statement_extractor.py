@@ -34676,6 +34676,17 @@ def _item_looks_like_ssa_qty_value_dump(item: Dict[str, Any]) -> bool:
         r"\b(?:QTY|VALUE|DUMP|OPEN|ISSUE)\b", blob
     ):
         return True
+    # Paired duplicate headers without explicit VALUE label: OPENING OPENING
+    # RECEIVE RECEIVE ISSUE ISSUE CLOSING CLOSING — each section appears
+    # exactly twice, indicating a QTY|VALUE column pair per movement.
+    section_tokens = re.findall(
+        r"\b(OPEN(?:ING)?|RECEIPTS?|RECEIVE|ISSUE|CLOSING)\b", blob
+    )
+    if len(section_tokens) >= 6:
+        from collections import Counter as _Ctr
+        _pairs = sum(1 for c in _Ctr(section_tokens).values() if c == 2)
+        if _pairs >= 3:
+            return True
     # Header-less continuation: alternating whole qty + money in physical_cells.
     phys = extra.get("physical_cells")
     if not isinstance(phys, dict) or len(phys) < 8:
@@ -37849,7 +37860,7 @@ def _is_statement_total_product_name(name: Any) -> bool:
     return bool(
         re.match(
             r"(?ix)^\s*(?:[-–—_=.*]{2,}\s*)?"
-            r"(?:grand\s+|page\s+|sub\s+|net\s+|amount\s+)?"
+            r"(?:grand\s+|group\s*|page\s+|sub\s+|net\s+|amount\s+)?"
             r"totals?\s*"
             r"(?:[:.\-–—_=>*]*)\s*"
             r"(?:"
@@ -51927,6 +51938,26 @@ def _parse_opening_sales_purchase_statement(doc, filename: str) -> Optional[Dict
 
     if not items:
         return None
+    # Repair fractional sales_qty using stock identity when possible.
+    # Only when OQ + RQ - CQ gives a whole number AND the fractional part
+    # is NOT explained by sale_free_qty (a separate outflow column).
+    for item in items:
+        sq = float(item.get("sales_qty") or 0)
+        if sq == 0 or abs(sq - round(sq)) < 0.001:
+            continue
+        oq = float(item.get("opening_qty") or 0)
+        rq = float(item.get("receipts_qty") or 0)
+        cq = float(item.get("closing_qty") or 0)
+        if oq + rq + cq == 0:
+            continue
+        ex = item.get("extra") or {}
+        free = float(ex.get("sale_free_qty") or 0)
+        if free > 0 and abs((oq + rq - sq - free) - cq) <= 1:
+            continue
+        derived = oq + rq - cq
+        if derived > 0 and abs(derived - round(derived)) < 0.001:
+            item["sales_qty"] = round(derived)
+            item.setdefault("extra", {})["osp_fractional_sq_repaired"] = True
     result["line_items"] = items
     extra = result["totals"]["extra"]
     extra["extraction_method"] = "item_desc_opening_sales_purchase"
