@@ -83,7 +83,7 @@ class VisionTableNoTimeoutFallbackTests(unittest.TestCase):
             MagicMock(side_effect=AssertionError("must not fall back on timeout")),
         ), patch(
             "app.get_current_model_config",
-            return_value={"name": "gemini-2.5-flash-lite", "timeout": 1},
+            return_value={"name": "gemini-3.5-flash-lite", "timeout": 1},
         ):
             with self.assertRaises(TimeoutError):
                 svt.extract_stock_table_vision(

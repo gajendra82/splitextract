@@ -40,7 +40,7 @@ class GeminiProvider429CooldownTests(unittest.TestCase):
             side_effect=flaky,
         ), patch.object(runtime, "mark_sales_stage", MagicMock()):
             result = runtime.sales_generate_content_via_vertex(
-                model="gemini-2.5-flash-lite",
+                model="gemini-3.5-flash-lite",
                 payload={"contents": []},
                 timeout=5,
                 label="test_vertex",

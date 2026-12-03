@@ -93,7 +93,7 @@ class ExtractionConfig:
         default_factory=lambda: os.getenv("VISION_PROVIDER", "gemini").strip().lower()
     )
     vision_model: str = field(
-        default_factory=lambda: os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+        default_factory=lambda: os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     )
 
     # Vertex AI Gemini

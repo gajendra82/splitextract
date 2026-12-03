@@ -54388,6 +54388,11 @@ def _repair_medivision_held_opening_blank_closing(item: Dict[str, Any]) -> None:
 
 
 def _repair_medivision_op_wsale_sales(item: Dict[str, Any]) -> None:
+    # Consolidation note (prerana-vodo merge): rejected incomplete wholesale-fold
+    # (sales_includes_wholesale). prerana tip sales_statement_extractor.py does not
+    # parse (dangling if/return-bool, broken docstring) and fold contradicted dilip
+    # leave-alone. Kept dilip HEAD body; prerana extractor tip not merged. New
+    # prerana modules/tests outside this file still merge.
     """Sale is period sales_qty. Jul/Jun Sa never are. WSale/Sep/Aug stay side columns.
 
     Some sheets close with Sale alone; others with Sale+WSale. Never rewrite

@@ -238,6 +238,12 @@ def _trusted_printed_total(item: Dict[str, Any]) -> Optional[float]:
         str(item.get("product_name") or "")[:80],
     )
     return None
+def _wholesale_qty(item: Dict[str, Any]) -> float:
+    """Printed WSale / wholesale qty when that column was read. Not Aug/Jul Sa."""
+    extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+    if extra.get("wholesale_qty") is None or extra.get("wholesale_qty") == "":
+        return 0.0
+    return _f(extra.get("wholesale_qty"))
 
 
 def _br_trf_qty(item: Dict[str, Any]) -> float:
@@ -617,6 +623,23 @@ def compute_closing_formula(item: Dict[str, Any]) -> Tuple[float, Dict[str, Any]
     expected_plain = round(core, 4)
     expected_with_br = round(core - br, 4)
 
+    # WSale leaves stock on some Op/Purc/Sale sheets and is history-only on
+    # others. Prefer the variant closer to printed Cl. Never rewrite Sale,
+    # WSale, or Cl qty. Aug/Jul Sa are not part of this adjustment.
+    ws = _wholesale_qty(item)
+    wholesale_in_identity = False
+    closing_for_ws = item.get("closing_qty")
+    if ws > 0 and closing_for_ws not in (None, ""):
+        cl_ws = _f(closing_for_ws)
+        tol_ws = _qty_tolerance(opening, purchase, sales, ws, expected_plain)
+        err_plain = abs(cl_ws - expected_plain)
+        err_ws = abs(cl_ws - (expected_plain - ws))
+        # Closer match wins. Equal distance keeps Sale-only (classic sheet).
+        if err_ws + 1e-9 < err_plain and err_ws <= tol_ws:
+            expected_plain = round(expected_plain - ws, 4)
+            expected_with_br = round(expected_with_br - ws, 4)
+            wholesale_in_identity = True
+
     # Adaptive: some CONSOLIDATED sheets print Br.Trf. that is already
     # reflected in Cls.Qty; others need Br.Trf. as an outward. Prefer the
     # variant that matches printed closing; never rewrite printed numbers.
@@ -665,8 +688,13 @@ def compute_closing_formula(item: Dict[str, Any]) -> Tuple[float, Dict[str, Any]
                 if wsale_in_identity
                 else "opening_plus_purchase_minus_sales_minus_br_trf"
             )
+            formula_variant = "opening_plus_purchase_minus_sales_minus_br_trf"
+    if wholesale_in_identity:
+        formula_variant = formula_variant + "_minus_wholesale"
 
-    other_out = other_plain + (br if br_in_identity else 0.0)
+    other_out = other_plain + (br if br_in_identity else 0.0) + (
+        ws if wholesale_in_identity else 0.0
+    )
     meta = {
         "base_source": base_source,
         "sales_return_in_total": bool(sret_in_total),
@@ -674,6 +702,7 @@ def compute_closing_formula(item: Dict[str, Any]) -> Tuple[float, Dict[str, Any]
         "formula_variant": formula_variant,
         "br_trf_in_identity": bool(br_in_identity),
         "wholesale_in_identity": bool(wsale_in_identity),
+        "wholesale_in_identity": bool(wholesale_in_identity),
         "adjustments": {
             "sales_return_qty": round(sret_adj, 4),
             "sales_qty": round(sales, 4),
@@ -685,6 +714,7 @@ def compute_closing_formula(item: Dict[str, Any]) -> Tuple[float, Dict[str, Any]
             "other_outward_qty": round(other_out, 4),
             "others_qty": round(others_signed, 4),
             "br_trf_qty": round(br, 4),
+            "wholesale_qty": round(ws if wholesale_in_identity else 0.0, 4),
         },
         "expected_closing_qty": expected,
         "expected_closing_without_br_trf": expected_plain,
@@ -1502,6 +1532,43 @@ def _short_op_pi_clqty_row(item: Dict[str, Any]) -> bool:
         if extra.get(key) not in (None, "", 0, 0.0):
             return False
     return True
+def _skip_blank_movement_recon_enabled() -> bool:
+    return os.getenv("STOCK_RECON_SKIP_BLANK_MOVEMENT", "true").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+
+
+def _blank_movement_row(item: Dict[str, Any], fs: Dict[str, Any]) -> bool:
+    """True when Op/Purc/Sale/Close cells are all absent (inactive catalog rows).
+
+    A lone printed P.R 0 does not create an identity to fail; do not treat
+    missing closing as closing_ok=false when no movement was printed.
+    """
+    if not _skip_blank_movement_recon_enabled():
+        return False
+
+    def _absent(field: str, *aliases: str) -> bool:
+        if fs.get(field) == "missing":
+            return True
+        if item.get(field) not in (None, ""):
+            return False
+        extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+        for alias in aliases:
+            if fs.get(alias) == "missing":
+                return True
+            if item.get(alias) not in (None, "") or extra.get(alias) not in (None, ""):
+                return False
+        return True
+
+    return bool(
+        _absent("opening_qty")
+        and _absent("receipts_qty", "purchase_qty")
+        and _absent("sales_qty")
+        and _absent("closing_qty")
+    )
 
 
 def reconcile_row(item: Dict[str, Any]) -> Dict[str, Any]:
@@ -1710,6 +1777,30 @@ def reconcile_row(item: Dict[str, Any]) -> Dict[str, Any]:
             "sales_qty": sales,
             "extracted_closing_qty": closing_f,
             "base_source": "sale_closing_only",
+            "sales_return_in_total": False,
+            "base_qty": None,
+            "adjustments": {},
+        }
+
+    if _blank_movement_row(item, fs):
+        logger.info(
+            "STOCK_RECONCILIATION_SKIP reason=blank_movement product=%s",
+            str(item.get("product_name") or "")[:80],
+        )
+        return {
+            "expected_total_qty": None,
+            "expected_closing_qty": None,
+            "actual_closing_qty": None,
+            "quantity_difference": 0.0,
+            "total_ok": True,
+            "closing_ok": True,
+            "valid": True,
+            "skipped": "blank_movement",
+            "opening_qty": None,
+            "purchase_qty": None,
+            "sales_qty": None,
+            "extracted_closing_qty": None,
+            "base_source": "blank_movement",
             "sales_return_in_total": False,
             "base_qty": None,
             "adjustments": {},

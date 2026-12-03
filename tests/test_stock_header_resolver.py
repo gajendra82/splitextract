@@ -1051,6 +1051,86 @@ class OpeningObSlashTests(unittest.TestCase):
         self.assertEqual(by_header["Sales Value"], "sales_value")
         self.assertEqual(by_header["Stock Value"], "closing_value")
         self.assertEqual(by_header["SNo"], "ignore")
+class TrailingSalesClosingMoneyTests(unittest.TestCase):
+    def _value_columns(self):
+        labels = [
+            ("product_name", 0.05),
+            ("closing_qty", 0.55),
+            ("sales_value", 0.70),
+            ("closing_value", 0.82),
+            ("order_qty", 0.92),
+        ]
+        return [
+            {
+                "col_index": i,
+                "header_text": canon,
+                "canonical": canon,
+                "confidence": 0.9,
+                "is_value": canon.endswith("value"),
+                "reason": "test",
+                "x_center": x,
+            }
+            for i, (canon, x) in enumerate(labels)
+        ]
+
+    def test_two_trailing_money_overwrite_band_swap(self):
+        columns = self._value_columns()
+        # Nearest-band would put 762.15 on sales and 9092.28 on order; pair
+        # assign must force left→sales_value, right→closing_value.
+        tokens = [
+            {"x": 0.05, "text": "LIV 52 DS SYP"},
+            {"x": 0.55, "text": "144"},
+            {"x": 0.68, "text": "762.15"},
+            {"x": 0.84, "text": "9092.28"},
+        ]
+        with patch.dict(
+            "os.environ",
+            {"STOCK_HEADER_TRAILING_SALES_CLOSING_MONEY": "true"},
+        ):
+            out = assign_cells(tokens, columns)
+        self.assertEqual(out["fields"]["sales_value"], "762.15")
+        self.assertEqual(out["fields"]["closing_value"], "9092.28")
+        self.assertIsNone(out["fields"].get("order_qty"))
+
+    def test_pack_collision_keeps_unit_token(self):
+        columns = [
+            {
+                "col_index": 0,
+                "header_text": "Product",
+                "canonical": "product_name",
+                "confidence": 0.9,
+                "is_value": False,
+                "reason": "test",
+                "x_center": 0.1,
+            },
+            {
+                "col_index": 1,
+                "header_text": "Pack",
+                "canonical": "pack",
+                "confidence": 0.9,
+                "is_value": False,
+                "reason": "test",
+                "x_center": 0.3,
+            },
+            {
+                "col_index": 2,
+                "header_text": "Opening",
+                "canonical": "opening_qty",
+                "confidence": 0.9,
+                "is_value": False,
+                "reason": "test",
+                "x_center": 0.5,
+            },
+        ]
+        tokens = [
+            {"x": 0.1, "text": "EVECARE FORTE LIQ"},
+            {"x": 0.28, "text": "60`S"},
+            {"x": 0.32, "text": "60`S"},
+            {"x": 0.5, "text": "10"},
+        ]
+        out = assign_cells(tokens, columns)
+        self.assertEqual(out["fields"]["pack"], "60`S")
+        self.assertFalse(any(e["code"] == "CELL_COLLISION" for e in out["errors"]))
 
 
 class OpeingStockLmsSalesQtyLayoutTests(unittest.TestCase):

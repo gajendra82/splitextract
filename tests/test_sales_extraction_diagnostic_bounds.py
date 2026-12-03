@@ -110,7 +110,7 @@ class SalesExtractionDiagnosticBoundsTests(unittest.TestCase):
             slot_cm.return_value.__exit__ = MagicMock(return_value=False)
             with self.assertRaises(TimeoutError):
                 runtime.sales_generate_content_via_vertex(
-                    model="gemini-2.5-flash-lite",
+                    model="gemini-3.5-flash-lite",
                     payload={"contents": []},
                     timeout=1,
                     label="diag_timeout",

@@ -113,11 +113,11 @@ class TestSanitizeVertexErrorDetails(unittest.TestCase):
         self.assertTrue(exc.message)
         self.assertTrue(hasattr(exc, "details"))
         self.assertTrue(hasattr(exc, "response"))
-        diag = _vertex_provider_error_diag(exc, "gemini-2.5-flash-lite")
+        diag = _vertex_provider_error_diag(exc, "gemini-3.5-flash-lite")
         self.assertEqual(diag["event"], "VERTEX_GEMINI_PROVIDER_ERROR")
         self.assertEqual(diag["http_code"], 429)
         self.assertEqual(diag["status"], "RESOURCE_EXHAUSTED")
-        self.assertEqual(diag["model"], "gemini-2.5-flash-lite")
+        self.assertEqual(diag["model"], "gemini-3.5-flash-lite")
         self.assertIn("quotaMetric", str(diag["details"]))
         self.assertEqual(diag["headers"].get("Retry-After"), "8")
         self.assertNotIn("hide-me", str(diag))
@@ -157,7 +157,7 @@ class TestGenerateContentViaVertexErrors(unittest.TestCase):
             ) as logs:
                 with self.assertRaises(GeminiProviderError) as caught:
                     vertex_mod.generate_content_via_vertex(
-                        "gemini-2.5-flash-lite", self._payload, timeout=5
+                        "gemini-3.5-flash-lite", self._payload, timeout=5
                     )
         self.assertEqual(caught.exception.code, 429)
         self.assertEqual(str(caught.exception), str(exc))
@@ -178,7 +178,7 @@ class TestGenerateContentViaVertexErrors(unittest.TestCase):
         ):
             with self.assertRaises(GeminiProviderError) as caught:
                 vertex_mod.generate_content_via_vertex(
-                    "gemini-2.5-flash-lite", self._payload, timeout=5
+                    "gemini-3.5-flash-lite", self._payload, timeout=5
                 )
         self.assertEqual(caught.exception.code, 503)
         self.assertEqual(str(caught.exception), str(exc))
@@ -191,7 +191,7 @@ class TestGenerateContentViaVertexErrors(unittest.TestCase):
         ):
             with self.assertRaises(genai_errors.APIError) as caught:
                 vertex_mod.generate_content_via_vertex(
-                    "gemini-2.5-flash-lite", self._payload, timeout=5
+                    "gemini-3.5-flash-lite", self._payload, timeout=5
                 )
         self.assertIs(caught.exception, exc)
         self.assertEqual(caught.exception.code, 400)

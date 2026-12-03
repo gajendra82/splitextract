@@ -2994,7 +2994,7 @@ def build_table_prompt() -> str:
         "cell in unreadable_cells and set that cell to null (do not guess). "
         "Include rows that continue from a previous page — never copy another "
         "product's quantity cells onto a different product. Emit the last product "
-        "row above any Quantity/Total footer. "
+        "row above any Quantity/Total footer. Emit EVERY product row top-to-bottom including all-zero qty rows — never skip a product between two neighbors (e.g. do not drop a middle KOFLET / HIOWNA / RUMALAYA line just because all qty cells are 0). "
         "ALWAYS emit the bottom TOTAL / --Total-->> / GRAND TOTAL / Total Value "
         "row as is_total_row=true with every printed qty and value cell, even "
         "when you must omit middle product rows due to length — never drop the "

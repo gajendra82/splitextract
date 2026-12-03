@@ -2419,6 +2419,126 @@ def _header_is_calendar_month_lms(header_text: Any) -> bool:
     return normalize_header(header_text) in _CALENDAR_MONTH_LMS_NORMS
 
 
+def _apply_lastmon_open_comp_band_sequence(
+    prelim: List[Dict[str, Any]],
+    errors: List[Dict[str, Any]],
+) -> None:
+    """Map collapsed Receipts/Issues parent bands on LASTMON|OPEN sheets."""
+    if not _lastmon_open_comp_enabled() or len(prelim) < 8:
+        return
+    has_lms = any(
+        c.get("canonical") == "lms"
+        or re.search(
+            r"(?i)\blastmon\b|\blast\s*mon\b|\blstsl\b|\blms\b",
+            str(c.get("header_text") or ""),
+        )
+        for c in prelim
+    )
+    open_idx = next(
+        (
+            i
+            for i, c in enumerate(prelim)
+            if c.get("canonical") == "opening_qty"
+            or normalize_header(c.get("header_text")) in {"open", "opening", "op"}
+        ),
+        None,
+    )
+    if not has_lms or open_idx is None:
+        return
+
+    i = open_idx + 1
+    receipt_run: List[int] = []
+    while i < len(prelim) and _header_is_receipts_parent_band(
+        normalize_header(prelim[i].get("header_text"))
+    ):
+        receipt_run.append(i)
+        i += 1
+    issue_run: List[int] = []
+    while i < len(prelim) and _header_is_issues_parent_band(
+        normalize_header(prelim[i].get("header_text"))
+    ):
+        issue_run.append(i)
+        i += 1
+    # Need collapsed parent bands (not already COMP/FREE/SALE child labels).
+    if len(receipt_run) < 3 and len(issue_run) < 3:
+        return
+
+    receipt_plan = [
+        ("purchase_qty", "purchase", 0.88),
+        ("free_in_qty", None, 0.8),
+        ("ignore", None, 0.0),  # REPL Co. Replacement
+        ("sales_return_qty", "sales_return", 0.8),  # CUST
+    ]
+    for j, idx in enumerate(receipt_run[:4]):
+        canon, group, conf = receipt_plan[j]
+        prelim[idx]["canonical"] = canon
+        prelim[idx]["group"] = group
+        prelim[idx]["is_value"] = False
+        prelim[idx]["confidence"] = conf
+        prelim[idx]["reason"] = "lastmon_receipts_band"
+    issue_plan = [
+        ("sales_qty", "sales", 0.88),
+        ("free_out_qty", None, 0.8),
+        ("ignore", None, 0.0),  # Issues REPL
+        ("expiry_damage_qty", "expiry_damage", 0.75),  # E&B
+        ("ignore", None, 0.0),  # T&S (or 2nd expiry)
+    ]
+    for j, idx in enumerate(issue_run[:5]):
+        canon, group, conf = issue_plan[j]
+        prelim[idx]["canonical"] = canon
+        prelim[idx]["group"] = group
+        prelim[idx]["is_value"] = False
+        prelim[idx]["confidence"] = conf
+        prelim[idx]["reason"] = "lastmon_issues_band"
+    # Trailing Cl.Stk / Cl.Stk Value after Order is closing money, not a
+    # second closing_qty (Vision often drops the word Value).
+    for i, col in enumerate(prelim):
+        if col.get("canonical") != "order_qty":
+            continue
+        if i + 1 >= len(prelim):
+            break
+        nxt = prelim[i + 1]
+        n = normalize_header(nxt.get("header_text"))
+        compact = re.sub(r"\s+", "", n)
+        if not (
+            compact.startswith("clstk")
+            or compact.startswith("cistk")
+            or n.startswith("cl stk")
+            or "stkval" in compact
+            or "stkvalue" in compact
+            or n.endswith("value")
+        ):
+            continue
+        nxt["canonical"] = "closing_value"
+        nxt["group"] = "closing"
+        nxt["is_value"] = True
+        nxt["confidence"] = 0.85
+        nxt["reason"] = "lastmon_clstk_value"
+        logger.info(
+            "STOCK_HEADER_LASTMON_CLSTK_VALUE col=%s text=%r",
+            nxt.get("col_index"),
+            nxt.get("header_text"),
+        )
+    logger.info(
+        "STOCK_HEADER_LASTMON_OPEN_COMP open_col=%s receipts=%s issues=%s",
+        open_idx,
+        receipt_run,
+        issue_run,
+    )
+    errors.append(
+        {
+            "code": "LASTMON_OPEN_COMP_BAND",
+            "message": (
+                f"Mapped collapsed Receipts({len(receipt_run)})/"
+                f"Issues({len(issue_run)}) bands after OPEN"
+            ),
+            "open_col": open_idx,
+        }
+    )
+
+
+
+
 def _apply_lms_sales_return_sales_free_sequence(
     prelim: List[Dict[str, Any]],
     errors: List[Dict[str, Any]],
@@ -5095,6 +5215,8 @@ def resolve_columns(
 
     # SALE+FREE|CL STCK|ORDER VALUE: ORDER VALUE is closing stock money.
     _promote_order_value_after_closing(prelim)
+    # LASTMON|OPEN with collapsed Receipts/Issues parent bands (no COMP/SALE).
+    _apply_lastmon_open_comp_band_sequence(prelim, errors)
 
     # Op.Stk / SL/Iss / CL.Stk: glued "SL" + "/Iss" is one sales_qty band.
     _coalesce_sl_iss_qty_headers(prelim)

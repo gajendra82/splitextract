@@ -52,13 +52,14 @@ _NOISE_NAME = re.compile(
 
 # Metadata / banner lines that OCR often promotes to product_name.
 _HEADER_AS_PRODUCT = re.compile(
-    r"(?i)^\s*(?:"
+    r"(?i)^\s*[\"'“”]?\s*(?:"
     r"STOCK\s*REPORT|STOCK\s*&\s*SALES|SALES\s*&\s*STOCK|COMPANY\s+WISE|"
     r"COMPANY\s*NAME\s*:|AT/?PO\s*-|GST\s*:|GSTIN\s*:|"
     r"ITEM\s+DESCRIPTION|PRODUCT\s*NAME|SNO\s+ITEM|"
     r"Page\s*No\.?|CONT\s+ON\s+NEXT|END\s+OF\s+REPORT|"
     r"TOTAL\s*VAL|FREE\s+VALUE|RETURNED\s+VALUE|"
-    r"Phone\s*[+:]|E-?Mail\s*:"
+    r"Phone\s*[+:]|E-?Mail\s*:|"
+    r"Licen[cs]e\s*No\.?|D\.?\s*L\.?\s*No\.?|Food\s*Lic|Mfg\.?\s*Lic"
     r")",
 )
 
@@ -171,8 +172,12 @@ def _header_as_product_count(items: List[Dict[str, Any]]) -> int:
         if _HEADER_AS_PRODUCT.search(name):
             count += 1
             continue
-        # Address/GST lines OCR promotes to products (Nilakantha).
-        if re.search(r"GST\s*:|GSTIN|AT/?PO\s*-", name, re.I):
+        # Address/GST/licence lines OCR promotes to products (Nilakantha).
+        if re.search(
+            r"GST\s*:|GSTIN|AT/?PO\s*-|Licen[cs]e\s*No|D\.?\s*L\.?\s*No",
+            name,
+            re.I,
+        ):
             count += 1
     return count
 
