@@ -2419,6 +2419,55 @@ def _header_is_calendar_month_lms(header_text: Any) -> bool:
     return normalize_header(header_text) in _CALENDAR_MONTH_LMS_NORMS
 
 
+def _lastmon_open_comp_enabled() -> bool:
+    """STOCK_HEADER_LASTMON_OPEN_COMP — LASTMON|OPEN|Receipts|Issues band map.
+
+    When Vision collapses COMP/FREE/SALE child headers into repeated parent
+    Receipts/Issues labels, assign COMP→purchase, FREE→free_in/out, CUST→
+    sales_return, SALE→sales_qty by position after OPEN. Default ON.
+    """
+    return os.getenv("STOCK_HEADER_LASTMON_OPEN_COMP", "true").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+
+
+
+
+def _header_is_receipts_parent_band(norm: str) -> bool:
+    compact = re.sub(r"\s+", "", norm or "")
+    if not compact:
+        return False
+    if compact in {"receipts", "receipt", "reciepts", "reciept"}:
+        return True
+    # Vision often emits "<-----Receipts----->" chrome around the band name.
+    return bool(re.fullmatch(r"receipts?", compact)) or (
+        "receipt" in compact
+        and not any(
+            tok in compact
+            for tok in ("comp", "free", "repl", "cust", "value", "qty")
+        )
+    )
+
+
+
+
+def _header_is_issues_parent_band(norm: str) -> bool:
+    compact = re.sub(r"\s+", "", norm or "")
+    if not compact:
+        return False
+    if compact in {"issues", "issue"}:
+        return True
+    return "issue" in compact and not any(
+        tok in compact
+        for tok in ("sale", "free", "repl", "exp", "eb", "ts", "value", "qty")
+    )
+
+
+
+
 def _apply_lastmon_open_comp_band_sequence(
     prelim: List[Dict[str, Any]],
     errors: List[Dict[str, Any]],
