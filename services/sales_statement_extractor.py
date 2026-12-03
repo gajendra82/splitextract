@@ -7034,6 +7034,8 @@ def _is_swilerp_sales_stock_statement(text: str) -> bool:
 def _opbal_layout(text: str) -> str:
     """Return qty column layout for OpBal statements.
 
+    - issue_shortage_expiry_closing: OpBal Receipt Total Issue Shortage Expiry Closing [Near]
+      (SwilERP sheets with LastPurc Date + Shortage before Expiry Breakage)
     - issue_expiry_closing: OpBal Receipt Total Issue Expiry Closing Near
       (MAHAJAN & MAHAJAN)
     - issue_closing_near: OpBal Receipt Total Issue Closing NearExpiry
@@ -7044,6 +7046,15 @@ def _opbal_layout(text: str) -> str:
     header = "\n".join(ln for ln in (text or "").splitlines()[:50] if ln.strip())
     # "Near Expiry" is a Dump-layout column — never treat as Issue/Expiry/Closing.
     header_for_expiry = re.sub(r"Near\s+Expiry", "NearExpiry", header, flags=re.I)
+    # Shortage between Issue and Expiry/Breakage (8-column SwilERP sheet).
+    if re.search(
+        r"Issue.{0,60}Shortage.{0,60}(?:Expiry|Breakage).{0,60}Closing",
+        header_for_expiry,
+        re.I | re.S,
+    ) and not re.search(
+        r"Rcpt\s*Oth|Receipt\s*Oth|\bSurplus\b", header_for_expiry, re.I
+    ):
+        return "issue_shortage_expiry_closing"
     # Expiry/Breakage column sits between Issue and Closing
     if re.search(
         r"Issue\s+Expiry\s+Closing|Issue\s+\S*\s*Expiry\s+\S*\s*Closing|"
@@ -8065,6 +8076,512 @@ def _parse_swil_tax_pack_dump_near_pdf(
             filename,
             len(items),
         )
+    return result
+
+
+# ---------------------------------------------------------------------------
+# SwilERP Op.Bal / Receipt / LastPurc Date / Total / Issue / [Shortage] /
+# [Expiry Breakage] / Closing Balance / Near Expiry (portrait multi-division PDF)
+# ---------------------------------------------------------------------------
+
+_SWIL_LASTPURC_HDR_RE = re.compile(
+    r"(?:Last\s*Purc|LastPurc)",
+    re.I,
+)
+
+
+def _is_swil_opbal_lastpurc_pdf_text(text: str) -> bool:
+    """True for SwilERP Sales & Stock Statement with LastPurc Date + Op.Bal/Issue/Closing."""
+    if not text:
+        return False
+    blob = "\n".join(ln.strip() for ln in text.splitlines()[:80] if ln.strip())
+    if not (
+        re.search(r"Sales\s*&\s*Stock|Stock\s*&\s*Sales", blob, re.I)
+        or re.search(r"Powered\s+By\s+SwilERP", blob, re.I)
+    ):
+        return False
+    if not _SWIL_LASTPURC_HDR_RE.search(blob):
+        return False
+    if not (
+        re.search(r"Op\.?\s*Bal|Opal\.?|OpBal", blob, re.I)
+        and re.search(r"\bReceipt\b", blob, re.I)
+        and re.search(r"\bTotal\b", blob, re.I)
+        and re.search(r"\bIssue\b", blob, re.I)
+        and re.search(r"\bClosing\b", blob, re.I)
+    ):
+        return False
+    if re.search(
+        r"Rcpt\s*Oth|Receipt\s*Oth|\bRetrn\b|Tax\s*Rate|Shelf\s*Tax|\bDump\b",
+        blob,
+        re.I,
+    ):
+        return False
+    return True
+
+
+def _split_swil_lastpurc_name_pack(
+    left_words: List[Tuple[float, float, float, float, str]],
+    pack_x0: float,
+) -> Tuple[str, Optional[str]]:
+    """Separate product name and packing cleanly even when narrow cells touch."""
+    pack_boundary = pack_x0 - 2.5
+    name_ws = [w for w in left_words if float(w[0]) < pack_boundary]
+    pack_ws = [w for w in left_words if float(w[0]) >= pack_boundary]
+    name_ws.sort(key=lambda w: float(w[0]))
+    pack_ws.sort(key=lambda w: float(w[0]))
+    name = _clean_name(" ".join(str(w[4]) for w in name_ws))
+    pack = _clean_name(" ".join(str(w[4]) for w in pack_ws)) or None
+
+    # Case 1: bare unit in PACKING while trailing digits glued onto product word
+    # (e.g. "RUMALAYA LINIMENT60" + "ML", "HIMCOCID SF BANANA200" + "ML").
+    if (
+        pack
+        and re.fullmatch(
+            r"(?:ML|MG|GM|G|TAB|TABS|CAP|CAPS|SYP|S|'S)", pack, re.I
+        )
+        and name_ws
+    ):
+        last_tok = str(name_ws[-1][4]).strip()
+        m_gl = re.fullmatch(r"^(.*[A-Za-z\)])(\d+(?:\.\d+)?)$", last_tok)
+        if m_gl and len(re.sub(r"[^A-Za-z]", "", name)) >= 3:
+            prefix_tok = m_gl.group(1)
+            qty_tok = m_gl.group(2)
+            rebuilt = [_clean_name(str(w[4])) for w in name_ws[:-1]]
+            if prefix_tok:
+                rebuilt.append(prefix_tok)
+            name = _clean_name(" ".join(t for t in rebuilt if t))
+            pack = f"{qty_tok} {pack}".strip()
+
+    # Case 2: packing completely inside name band (e.g. "GALACTOSURE GRAN200GM",
+    # "HIORA-D TOOTHPASTE100GM", "LIV 52 DS SUGAR FREE100ML", "OPHTHACARE EYE D10ML").
+    if not pack and name_ws:
+        last_tok = str(name_ws[-1][4]).strip()
+        m_pk = re.match(
+            r"^(.*?)(\d+(?:\.\d+)?\s*(?:ML|GM|G|MG|TAB|TABS|CAP|CAPS|SYP|"
+            r"DROP|DROPS)|1\s*[xX]\s*\d+)\s*$",
+            last_tok,
+            re.I,
+        )
+        if m_pk and m_pk.group(1) and len(re.sub(r"[^A-Za-z]", "", name)) >= 4:
+            prefix_tok = m_pk.group(1).strip()
+            pk_tok = m_pk.group(2).strip()
+            rebuilt = [str(w[4]).strip() for w in name_ws[:-1]]
+            if prefix_tok:
+                rebuilt.append(prefix_tok)
+            cand_name = _clean_name(" ".join(rebuilt))
+            if len(re.sub(r"[^A-Za-z]", "", cand_name)) >= 3:
+                name = cand_name
+                pack = pk_tok
+
+    if pack:
+        pack = re.sub(r"\s+", " ", pack).strip()
+    return name, pack
+
+
+def _swil_opbal_lastpurc_header_layout(
+    row_words: List[Tuple[float, float, float, float, str]]
+) -> Optional[Tuple[float, List[Tuple[str, float, float]]]]:
+    """Build (pack_x0, [(col_key, col_x0, col_x1), ...]) from a header row."""
+    pack_x0: Optional[float] = None
+    cols: List[Tuple[str, float, float]] = []
+    seen_keys = set()
+    for w in sorted(row_words, key=lambda x: float(x[0])):
+        x0, x1, raw = float(w[0]), float(w[2]), str(w[4]).strip()
+        low = re.sub(r"[^a-z]", "", raw.lower())
+        if low in {"packing", "pack"}:
+            pack_x0 = x0
+            continue
+        key: Optional[str] = None
+        if low in {"opbal", "opal"} or re.fullmatch(r"op\.?\s*bal\.?", raw, re.I):
+            key = "opening_qty"
+        elif low == "receipt":
+            key = "receipts_qty"
+        elif low.startswith("lastpurc") or low == "lastp":
+            key = "last_purchase_date"
+        elif low == "total":
+            key = "total_stock"
+        elif low == "issue":
+            key = "sales_qty"
+        elif low == "shortage":
+            key = "shortage_qty"
+        elif low in {"expiry", "breakage"}:
+            if "closing_qty" not in seen_keys:
+                key = "expiry_breakage_qty"
+            else:
+                key = "near_expiry_qty"
+        elif low == "closing":
+            key = "closing_qty"
+        elif low in {"near", "nearexpiry"}:
+            key = "near_expiry_qty"
+        if key and key not in seen_keys:
+            seen_keys.add(key)
+            cols.append((key, x0, x1))
+    needed = {"opening_qty", "receipts_qty", "total_stock", "sales_qty", "closing_qty"}
+    if not needed.issubset(seen_keys) or "last_purchase_date" not in seen_keys:
+        return None
+    cols.sort(key=lambda c: c[1])
+    if pack_x0 is None:
+        pack_x0 = max(90.0, cols[0][1] - 55.0)
+    return pack_x0, cols
+
+
+def _parse_swil_opbal_lastpurc_pdf(
+    doc, filename: str
+) -> Optional[Dict[str, Any]]:
+    """Parse native word-aligned SwilERP Op.Bal/Receipt/LastPurc/Total/Issue/Closing PDFs."""
+    page_texts = [(page.get_text("text", sort=True) or "") for page in doc]
+    blob = "\n".join(page_texts)
+    if not _is_swil_opbal_lastpurc_pdf_text(blob):
+        return None
+
+    result = empty_result(filename, "pdf")
+    p1_lines = [ln.strip() for ln in (page_texts[0].splitlines() if page_texts else []) if ln.strip()]
+    for ln in p1_lines[:8]:
+        if re.search(r"Page\s*No|Sales\s*&\s*Stock|PRODUCT\s*NAME", ln, re.I):
+            break
+        if re.search(r"HIMALAYA|Powered\s+By|SwilERP", ln, re.I):
+            continue
+        if not result.get("stockist_name"):
+            result["stockist_name"] = _clean_name(ln)
+        elif not result.get("stockist_address"):
+            cand_addr = _clean_name(ln)
+            if cand_addr.upper() != str(result.get("stockist_name") or "").upper():
+                result["stockist_address"] = cand_addr
+
+    m_title = re.search(r"(Sales\s*&\s*Stock\s*Statement[^\n]*)", blob, re.I)
+    if m_title:
+        result["report_title"] = _clean_name(m_title.group(1))
+    m_period = re.search(
+        r"(?:From\s+)?(\d{1,2}[./-]\d{1,2}[./-]\d{2,4})\s*(?:Upto|to|[-–])\s*"
+        r"(\d{1,2}[./-]\d{1,2}[./-]\d{2,4})",
+        blob,
+        re.I,
+    )
+    if m_period:
+        result["period_from"] = _normalize_date(m_period.group(1))
+        result["period_to"] = _normalize_date(m_period.group(2))
+
+    items: List[Dict[str, Any]] = []
+    divisions: List[str] = []
+    current_division: Optional[str] = None
+    division_totals: List[Dict[str, Any]] = []
+    grand_total_vals: Optional[Dict[str, float]] = None
+    last_layout: Optional[Tuple[float, List[Tuple[str, float, float]]]] = None
+    skip_meta = {
+        str(result.get("stockist_name") or "").upper(),
+        str(result.get("stockist_address") or "").upper(),
+    }
+
+    for page in doc:
+        raw_words = sorted(
+            page.get_text("words") or [],
+            key=lambda w: (float(w[1]), float(w[0])),
+        )
+        visual_rows: List[Dict[str, Any]] = []
+        for w in raw_words:
+            y0 = float(w[1])
+            if visual_rows and abs(y0 - visual_rows[-1]["y"]) <= 3.5:
+                visual_rows[-1]["words"].append(w)
+            else:
+                visual_rows.append({"y": y0, "words": [w]})
+
+        active_layout = last_layout
+        in_table = False
+
+        for r in visual_rows:
+            ws = sorted(r["words"], key=lambda w: float(w[0]))
+            joined = " ".join(str(w[4]).strip() for w in ws if str(w[4]).strip())
+            if not joined:
+                continue
+
+            if re.search(r"PRODUCT", joined, re.I) and re.search(r"Op\.?\s*Bal", joined, re.I):
+                hdr_layout = _swil_opbal_lastpurc_header_layout(ws)
+                if hdr_layout:
+                    active_layout = hdr_layout
+                    last_layout = hdr_layout
+                in_table = True
+                continue
+
+            if re.match(
+                r"^(?:Qty\.|Date\b|Page\s*No\.?|Sales\s*&\s*Stock|"
+                r"Powered\s+By\s+SwilERP|\*{2,}|\.{0,3}\s*Continued)",
+                joined,
+                re.I,
+            ):
+                continue
+            if re.search(r"Powered\s+By\s+SwilERP|^\.\.\.Continued\b", joined, re.I):
+                continue
+            if joined.upper() in skip_meta:
+                continue
+
+            is_grand = bool(re.match(r"^\s*GRAND\s+TOTAL\b", joined, re.I))
+            is_sub_total = bool(not is_grand and re.match(r"^\s*TOTAL\b", joined, re.I))
+            if (is_grand or is_sub_total) and active_layout:
+                _pack_x0, cols = active_layout
+                first_data_x0 = cols[0][1]
+                mapped_tot: Dict[str, float] = {}
+                for w in ws:
+                    tok = str(w[4]).strip().replace(",", "")
+                    wx1 = float(w[2])
+                    if wx1 <= first_data_x0 - 10.0:
+                        continue
+                    if not re.fullmatch(r"-?\d+(?:\.\d+)?", tok):
+                        continue
+                    val = _to_float(tok)
+                    best_col = min(cols, key=lambda c: abs(wx1 - c[2]))
+                    if abs(wx1 - best_col[2]) <= 18.0 and best_col[0] != "last_purchase_date":
+                        mapped_tot[best_col[0]] = val
+                if len(mapped_tot) >= 5:
+                    if is_grand:
+                        grand_total_vals = mapped_tot
+                    else:
+                        entry = dict(mapped_tot)
+                        if current_division:
+                            entry["company_name"] = current_division
+                        division_totals.append(entry)
+                in_table = False
+                continue
+
+            has_row_nums = sum(
+                1
+                for w in ws
+                if float(w[0]) >= 170.0 and re.fullmatch(r"-?[\d,]+(?:\.\d+)?", str(w[4]).strip())
+            ) >= 4
+            if not has_row_nums and not re.match(r"^(?:Qty\.|Breakage|Balance|Expiry|Date)\b", joined, re.I):
+                clean_banner = _clean_name(joined)
+                if (
+                    clean_banner
+                    and clean_banner.upper() not in skip_meta
+                    and not re.search(r"PRODUCT\s*NAME|Sales\s*&\s*Stock|Page\s*No|Powered|SwilERP", clean_banner, re.I)
+                    and len(re.sub(r"[^A-Za-z]", "", clean_banner)) >= 3
+                ):
+                    current_division = clean_banner
+                    if clean_banner not in divisions:
+                        divisions.append(clean_banner)
+                continue
+
+            if not in_table or not active_layout:
+                continue
+
+            pack_x0, cols = active_layout
+            first_data_x0 = cols[0][1]
+            left_ws = [
+                (float(w[0]), float(w[1]), float(w[2]), float(w[3]), str(w[4]))
+                for w in ws
+                if float(w[2]) <= first_data_x0 - 10.0
+            ]
+            name, pack = _split_swil_lastpurc_name_pack(left_ws, pack_x0)
+            if not name or len(re.sub(r"[^A-Za-z]", "", name)) < 2:
+                continue
+            if re.match(r"^(?:TOTAL|GRAND\s+TOTAL|Powered\s+By|SwilERP)\b", name, re.I):
+                continue
+
+            row_vals: Dict[str, float] = {}
+            date_tokens: List[str] = []
+            for w in ws:
+                wx1 = float(w[2])
+                if wx1 <= first_data_x0 - 10.0:
+                    continue
+                tok = str(w[4]).strip()
+                if not tok:
+                    continue
+                best_col = min(cols, key=lambda c: abs(wx1 - c[2]))
+                if abs(wx1 - best_col[2]) > 20.0:
+                    continue
+                ckey = best_col[0]
+                if ckey == "last_purchase_date":
+                    if re.search(r"\d{1,2}[/-]\d{1,2}[/-]\d{2,4}", tok):
+                        date_tokens.append(tok)
+                    continue
+                num = _ocr_qty_token(tok.replace(",", ""))
+                if num is not None:
+                    row_vals[ckey] = num
+
+            if not {"opening_qty", "sales_qty", "closing_qty"}.issubset(row_vals):
+                continue
+
+            op_q = float(row_vals.get("opening_qty") or 0.0)
+            rec_q = float(row_vals.get("receipts_qty") or 0.0)
+            tot_q = float(row_vals.get("total_stock") or (op_q + rec_q))
+            iss_q = float(row_vals.get("sales_qty") or 0.0)
+            shrt_q = float(row_vals.get("shortage_qty") or 0.0)
+            exp_q = float(row_vals.get("expiry_breakage_qty") or 0.0)
+            cl_q = float(row_vals.get("closing_qty") or 0.0)
+            near_q = float(row_vals.get("near_expiry_qty") or 0.0)
+
+            item = empty_line_item()
+            item["product_name"] = name
+            item["packing"] = pack
+            item["opening_qty"] = op_q
+            item["receipts_qty"] = rec_q
+            item["sales_qty"] = iss_q
+            item["closing_qty"] = cl_q
+            item["sales_value"] = None
+            item["closing_value"] = None
+            item["shortage_qty"] = shrt_q
+            item["expiry_damage_qty"] = exp_q
+            extra_i = item["extra"]
+            extra_i["layout"] = "opbal_issue_closing"
+            extra_i["total_stock"] = tot_q
+            extra_i["total_stock_qty"] = tot_q
+            extra_i["shortage_qty"] = shrt_q
+            extra_i["expiry_breakage_qty"] = exp_q
+            extra_i["expiry_damage_qty"] = exp_q
+            extra_i["near_expiry_qty"] = near_q
+            if current_division:
+                extra_i["company_name"] = current_division
+            if date_tokens:
+                extra_i["last_purchase_date"] = date_tokens[0]
+            extra_i["field_source"] = {
+                "opening_qty": "printed",
+                "receipts_qty": "printed",
+                "sales_qty": "printed",
+                "closing_qty": "printed",
+                "sales_value": "missing",
+                "closing_value": "missing",
+                "near_expiry_qty": "printed",
+            }
+            items.append(item)
+
+    if len(items) < 3:
+        return None
+
+    if divisions and not result.get("company_name"):
+        result["company_name"] = divisions[0]
+    result["line_items"] = items
+
+    sum_op = round(sum(float(it.get("opening_qty") or 0.0) for it in items), 2)
+    sum_rec = round(sum(float(it.get("receipts_qty") or 0.0) for it in items), 2)
+    sum_sale = round(sum(float(it.get("sales_qty") or 0.0) for it in items), 2)
+    sum_close = round(sum(float(it.get("closing_qty") or 0.0) for it in items), 2)
+
+    totals = result["totals"]
+    extra = totals["extra"]
+    totals["opening_qty"] = sum_op
+    totals["receipts_qty"] = sum_rec
+    totals["sales_qty"] = sum_sale
+    totals["closing_qty"] = sum_close
+    extra["opening_qty"] = sum_op
+    extra["receipts_qty"] = sum_rec
+    extra["sales_qty"] = sum_sale
+    extra["closing_qty"] = sum_close
+    extra["line_opening_qty_sum"] = sum_op
+    extra["line_receipts_qty_sum"] = sum_rec
+    extra["line_sales_qty_sum"] = sum_sale
+    extra["line_closing_qty_sum"] = sum_close
+    extra["extraction_method"] = "swil_opbal_lastpurc_pdf"
+    extra["layout"] = "opbal_issue_closing"
+    extra["opbal_layout"] = "issue_shortage_expiry_closing"
+    extra["total_row_format"] = "opbal_receipt_total_issue_shortage_expiry_closing"
+    extra["statement_count"] = 1
+    if divisions:
+        extra["company_divisions"] = divisions
+    if division_totals:
+        extra["division_totals"] = division_totals
+
+    footer_ref = grand_total_vals or (division_totals[-1] if division_totals else None)
+    if footer_ref:
+        f_op = float(footer_ref.get("opening_qty") or 0.0)
+        f_rec = float(footer_ref.get("receipts_qty") or 0.0)
+        f_tot = float(footer_ref.get("total_stock") or 0.0)
+        f_sale = float(footer_ref.get("sales_qty") or 0.0)
+        f_close = float(footer_ref.get("closing_qty") or 0.0)
+        f_near = float(footer_ref.get("near_expiry_qty") or 0.0)
+
+        extra["total_row_numbers"] = [
+            footer_ref.get(k)
+            for k in (
+                "opening_qty",
+                "receipts_qty",
+                "total_stock",
+                "sales_qty",
+                "shortage_qty",
+                "expiry_breakage_qty",
+                "closing_qty",
+                "near_expiry_qty",
+            )
+            if k in footer_ref
+        ]
+        is_money_footer = (
+            (sum_close > 0 and f_close >= 20.0 * sum_close)
+            and (
+                (sum_sale > 0 and f_sale >= 20.0 * sum_sale)
+                or (sum_op > 0 and f_op >= 20.0 * sum_op)
+            )
+        )
+        if is_money_footer:
+            sv = round(f_sale, 2)
+            cv = round(f_close, 2)
+            ov = round(f_op, 2)
+            rv = round(f_rec, 2)
+            totals["sales_value"] = sv
+            totals["closing_value"] = cv
+            extra["opening_value"] = ov
+            extra["receipts_value"] = rv
+            extra["purchase_value"] = rv
+            extra["sales_value"] = sv
+            extra["closing_value"] = cv
+            if f_tot:
+                extra["total_stock_value"] = round(f_tot, 2)
+            if "near_expiry_qty" in footer_ref:
+                extra["near_expiry_value"] = round(f_near, 2)
+            extra["line_sales_value_sum"] = sv
+            extra["line_closing_value_sum"] = cv
+            extra["line_sales_value_sum_source"] = "footer_total_as_value"
+            extra["line_closing_value_sum_source"] = "footer_total_as_value"
+            extra["sales_value_source"] = "footer_total_as_value"
+            extra["closing_value_source"] = "footer_total_as_value"
+            extra["total_value_row_source"] = "footer_total_as_value"
+            extra["total_row_source"] = "line_item_sum"
+            extra["oric_footer_qty_remapped"] = "swil_opbal_lastpurc_money_footer"
+            extra["has_printed_sales_value"] = True
+            extra["footer_totals_are_value"] = True
+            extra["product_rows_qty_only"] = True
+            extra["qty_only"] = False
+            extra["no_sales_value"] = False
+            extra["printed_values_authoritative"] = True
+            extra["printed_total_row"] = {
+                "opening_value": ov,
+                "purchase_value": rv,
+                "total_value": round(f_tot, 2) if f_tot else None,
+                "sales_value": sv,
+                "closing_value": cv,
+            }
+        else:
+            totals["opening_qty"] = f_op
+            totals["receipts_qty"] = f_rec
+            totals["sales_qty"] = f_sale
+            totals["closing_qty"] = f_close
+            extra["opening_qty"] = f_op
+            extra["receipts_qty"] = f_rec
+            extra["sales_qty"] = f_sale
+            extra["closing_qty"] = f_close
+            totals["sales_value"] = None
+            totals["closing_value"] = None
+            extra["line_sales_value_sum"] = None
+            extra["line_closing_value_sum"] = None
+            extra["qty_only"] = True
+            extra["no_sales_value"] = True
+            extra["total_row_source"] = "footer_total"
+            extra["printed_values_authoritative"] = True
+    else:
+        totals["sales_value"] = None
+        totals["closing_value"] = None
+        extra["qty_only"] = True
+        extra["no_sales_value"] = True
+
+    logger.info(
+        "SWIL_OPBAL_LASTPURC_PDF file=%s items=%s open_qty=%s rec_qty=%s "
+        "sales_qty=%s close_qty=%s sales_val=%s close_val=%s",
+        filename,
+        len(items),
+        totals.get("opening_qty"),
+        totals.get("receipts_qty"),
+        totals.get("sales_qty"),
+        totals.get("closing_qty"),
+        totals.get("sales_value"),
+        totals.get("closing_value"),
+    )
     return result
 
 
@@ -9727,8 +10244,8 @@ def _parse_statement_total_row(text: str) -> Optional[Dict[str, Any]]:
         label = stock_lines[start_idx]
         chunks: List[str] = []
         j = start_idx + 1
-        # Double-Retrn + Surplus/Shortage/Expiry needs 10 qty totals; classic
-        # Op.Bal/Expiry/Near and Retrn7 stop at 7.
+        # Double-Retrn + Surplus/Shortage/Expiry needs 10 qty totals; Shortage +
+        # Expiry/Breakage needs 8; classic Op.Bal/Expiry/Near and Retrn7 stop at 7.
         max_nums = 7
         if (
             re.search(r"\bSurplus\b", header_blob, re.I)
@@ -9736,6 +10253,8 @@ def _parse_statement_total_row(text: str) -> Optional[Dict[str, Any]]:
             and len(re.findall(r"\bRetrn\b", header_blob, re.I)) >= 2
         ):
             max_nums = 10
+        elif _opbal_layout(text) == "issue_shortage_expiry_closing":
+            max_nums = 8
         while j < len(stock_lines) and len(chunks) < 12:
             nxt = stock_lines[j]
             if re.match(r"^\s*(?:GRAND\s*)?TOTALS?\b", nxt, re.I):
@@ -9891,6 +10410,34 @@ def _parse_statement_total_row(text: str) -> Optional[Dict[str, Any]]:
             parsed["dump_qty"] = nums[8]
         if len(nums) >= 10:
             parsed["near_expiry_qty"] = nums[9]
+        return parsed
+
+    # SwilERP 8-col: OpBal Receipt Total Issue Shortage Expiry Closing [Near]
+    if _opbal_layout(text) == "issue_shortage_expiry_closing" and len(nums) >= 7:
+        parsed.update(
+            {
+                "opening_qty": nums[0],
+                "receipts_qty": nums[1],
+                "total_stock_qty": nums[2],
+                "sales_qty": nums[3],  # ISSUE
+                "shortage_qty": nums[4],
+                "expiry_breakage_qty": nums[5],
+                "closing_qty": nums[6],  # Closing Balance (NOT Shortage/Expiry)
+                "total_row_format": "opbal_receipt_total_issue_shortage_expiry_closing",
+                "total_row_labels": [
+                    "OpBal",
+                    "Receipt",
+                    "Total",
+                    "Issue",
+                    "Shortage",
+                    "Expiry",
+                    "Closing",
+                ],
+            }
+        )
+        if len(nums) >= 8:
+            parsed["near_expiry_qty"] = nums[7]
+            parsed["total_row_labels"].append("NearExpiry")
         return parsed
 
     # Mahajan & Mahajan: OpBal Receipt Total Issue Expiry Closing Near
@@ -10424,6 +10971,7 @@ def _promote_rejected_footer_qty_as_values(
         "opening_receipt_issue_closing",
         "opbal_receipt_total_issue_closing",
         "opbal_receipt_total_issue_expiry_closing",
+        "opbal_receipt_total_issue_shortage_expiry_closing",
         "qty4_generic",
     }:
         if totals.get("sales_value") is not None:
@@ -10533,6 +11081,7 @@ def _apply_total_row_to_result(result: Dict[str, Any], text: str) -> Dict[str, A
         "opbal_receipt_total_issue_closing",
         "opbal_receipt_total_issue_closing_near",
         "opbal_receipt_total_issue_expiry_closing",
+        "opbal_receipt_total_issue_shortage_expiry_closing",
         "swilerp_retrn_sales_stock",
         "swilerp_retrn_surplus_shortage_expiry",
     }
@@ -10554,7 +11103,11 @@ def _apply_total_row_to_result(result: Dict[str, Any], text: str) -> Dict[str, A
 
     if (
         reject_reason
-        and _fmt == "opbal_receipt_total_issue_closing"
+        and _fmt
+        in {
+            "opbal_receipt_total_issue_closing",
+            "opbal_receipt_total_issue_shortage_expiry_closing",
+        }
         and _footer_is_clearly_money()
     ):
         return _apply_oric_value_scale_footer_totals(
@@ -10668,6 +11221,7 @@ def _apply_total_row_to_result(result: Dict[str, Any], text: str) -> Dict[str, A
         "opbal_receipt_total_issue_closing",
         "opbal_receipt_total_issue_closing_near",
         "opbal_receipt_total_issue_expiry_closing",
+        "opbal_receipt_total_issue_shortage_expiry_closing",
         "swilerp_retrn_sales_stock",
         "swilerp_retrn_surplus_shortage_expiry",
         "qty4_generic",
@@ -17164,6 +17718,7 @@ def _pdf_maybe_native_resolver(
     if (
         method == "company_detail_op_closing_pdf"
         or layout == "company_detail_op_closing"
+        or method == "swil_opbal_lastpurc_pdf"
     ):
         return result
     if extra.get("vision_table_final"):
@@ -67777,6 +68332,12 @@ def _parse_pdf(file_bytes: bytes, filename: str) -> Dict[str, Any]:
         swil_tax_pack = _parse_swil_tax_pack_dump_near_pdf(doc, filename)
         if swil_tax_pack and swil_tax_pack.get("line_items"):
             return swil_tax_pack
+
+        # SwilERP Op.Bal + Receipt + LastPurc Date + Total + Issue + Shortage +
+        # Expiry Breakage + Closing Balance + Near Expiry (portrait multi-division PDF).
+        swil_lastpurc = _parse_swil_opbal_lastpurc_pdf(doc, filename)
+        if swil_lastpurc and swil_lastpurc.get("line_items"):
+            return swil_lastpurc
 
         # Landscape Code/PACKING Qty+Value grid (Kalyani etc.) before OpBal
         # qty-only stacked parser — OpBal would eat Value cells as Issue qty.

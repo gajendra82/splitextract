@@ -1311,6 +1311,12 @@ def maybe_apply_gemini_fallback(
         return result
 
     if _allowlist_skip(
+        "swil_opbal_lastpurc_pdf",
+        str(extra.get("extraction_method") or "") == "swil_opbal_lastpurc_pdf",
+    ):
+        return result
+
+    if _allowlist_skip(
         "opbal_issue_closing_photo",
         str(extra.get("extraction_method") or "")
         in {

@@ -5576,6 +5576,13 @@ def apply_universal_stock_footer_financials(
     if _is_company_detail_op_closing_result(result):
         _mirror_line_value_sums_from_totals(result)
         return result
+    if (
+        str(extra0.get("extraction_method") or "") == "swil_opbal_lastpurc_pdf"
+        and extra0.get("has_printed_sales_value")
+        and str(extra0.get("total_value_row_source") or "") == "footer_total_as_value"
+    ):
+        _mirror_line_value_sums_from_totals(result)
+        return result
     # Op.Bal Dump/Near qty-only: no real money footer — keep secondary ISSUE
     # mirror on sales_value / line_sales_value_sum; skip OCR money peel.
     if (
@@ -5585,6 +5592,7 @@ def apply_universal_stock_footer_financials(
             "issue_closing_dump",
             "issue_closing_near",
             "issue_expiry_closing",
+            "issue_shortage_expiry_closing",
         }
         or str(extra0.get("extraction_method") or "")
         in {
@@ -7470,6 +7478,7 @@ def apply_sales_total_value_recovery_fallback(
             "issue_expiry_closing",
             "issue_closing_near",
             "issue_closing_dump",
+            "issue_shortage_expiry_closing",
         }
         or str(extra.get("total_row_format") or "").startswith("opbal_")
         or _swil_retrn_qty
@@ -7499,6 +7508,7 @@ def apply_sales_total_value_recovery_fallback(
             "issue_closing_dump",
             "issue_closing_near",
             "issue_expiry_closing",
+            "issue_shortage_expiry_closing",
         }
         or _method
         in {
@@ -9831,7 +9841,7 @@ def apply_universal_sales_qty_value_fallback(
     _method_u = str(extra.get("extraction_method") or "")
     _layout_u = str(extra.get("layout") or "")
     if (
-        _method_u == "swilerp_retrn_sales_stock"
+        _method_u in {"swilerp_retrn_sales_stock", "swil_opbal_lastpurc_pdf"}
         or _layout_u == "swilerp_retrn_sales_stock"
         or str(extra.get("total_row_format") or "").startswith("swilerp_retrn")
         or _is_company_detail_op_closing_result(result)
