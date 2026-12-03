@@ -1360,6 +1360,13 @@ def maybe_apply_gemini_fallback(
     ):
         return result
 
+    if _allowlist_skip(
+        "company_detail_op_closing",
+        str(extra.get("extraction_method") or "") == "company_detail_op_closing_pdf"
+        or str(extra.get("layout") or "") == "company_detail_op_closing",
+    ):
+        return result
+
     # TXT/HTML have no visual page — do not invent Vision input.
     if (ext or "").lower() in {".txt", ".htm", ".html"}:
         _stamp(result, quality, "unavailable_text_only")

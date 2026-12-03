@@ -10894,7 +10894,7 @@ def _sanitize_compute_totals(result: Dict[str, Any]) -> Dict[str, Any]:
     # Keep already-peeled TOTAL VALUE UI mirrors; only fill from line sums
     # when product rows actually print money.
     if _has_line_sales_value:
-        totals["extra"]["line_sales_value_sum"] = sum_sales_value
+        totals["extra"]["line_sales_value_sum"] = round(sum_sales_value, 2)
         if _main_stock_layout:
             totals["extra"]["line_sales_value_sum_source"] = (
                 "sales_value_field_sum_after_dedupe"
@@ -10902,7 +10902,7 @@ def _sanitize_compute_totals(result: Dict[str, Any]) -> Dict[str, Any]:
     elif totals["extra"].get("line_sales_value_sum") in (None, ""):
         totals["extra"]["line_sales_value_sum"] = None
     if _has_line_closing_value:
-        totals["extra"]["line_closing_value_sum"] = sum_closing_value
+        totals["extra"]["line_closing_value_sum"] = round(sum_closing_value, 2)
     elif totals["extra"].get("line_closing_value_sum") in (None, ""):
         totals["extra"]["line_closing_value_sum"] = None
     # Qty-only product rows have no money cells, so line sums stay 0 even when
@@ -11375,10 +11375,10 @@ def _sanitize_compute_totals(result: Dict[str, Any]) -> Dict[str, Any]:
             _cv = None
         if _footer_money or _sv is not None or _cv is not None:
             totals["extra"]["product_line_sales_value_sum"] = (
-                sum_sales_value if _has_line_sales_value else None
+                round(sum_sales_value, 2) if _has_line_sales_value else None
             )
             totals["extra"]["product_line_closing_value_sum"] = (
-                sum_closing_value if _has_line_closing_value else None
+                round(sum_closing_value, 2) if _has_line_closing_value else None
             )
         _sv_src_now = str(totals["extra"].get("sales_value_source") or "")
         _issue_slot_sv = (
@@ -17159,6 +17159,11 @@ def _pdf_maybe_native_resolver(
     if (
         method == "company_wise_consolidated_stock_register"
         or layout == "company_wise_consolidated_stock_register"
+    ):
+        return result
+    if (
+        method == "company_detail_op_closing_pdf"
+        or layout == "company_detail_op_closing"
     ):
         return result
     if extra.get("vision_table_final"):
@@ -29021,6 +29026,296 @@ def _parse_company_summary_op_in_out_pdf_doc(
     extra["extraction_method"] = "company_summary_op_in_out_pdf"
     extra["total_row_source"] = "pdf_grand_total"
     extra["statement_count"] = 1
+    return result
+
+
+_CD_OP_CL_HEADER_RE = re.compile(
+    r"PRODUCT\s*/\s*COMPANY\s+OP\s*QTY\s+OP\s*AMT\s+"
+    r"(?:CLOSING|CL)\s*Q(?:TY)?\s+(?:CLOSING|CL)\s*AMT",
+    re.I,
+)
+_CD_OP_CL_ROW_CODE_RE = re.compile(
+    r"^\s*(?P<code>\d{3,6})\s+(?P<name>\S.*?)\s+"
+    r"(?P<oq>" + _CS_PDF_NUM + r")\s+(?P<ov>" + _CS_PDF_NUM + r")\s+"
+    r"(?P<cq>" + _CS_PDF_NUM + r")\s+(?P<cv>" + _CS_PDF_NUM + r")\s*$"
+)
+_CD_OP_CL_ROW_NOCODE_RE = re.compile(
+    r"^\s*(?P<name>[A-Za-z]\S.*?)\s+"
+    r"(?P<oq>" + _CS_PDF_NUM + r")\s+(?P<ov>" + _CS_PDF_NUM + r")\s+"
+    r"(?P<cq>" + _CS_PDF_NUM + r")\s+(?P<cv>" + _CS_PDF_NUM + r")\s*$"
+)
+_CD_OP_CL_TOTAL2_RE = re.compile(
+    r"^\s*(?P<name>(?:GRAND\s+)?TOTAL\s*:?\s*\d*)\s+"
+    r"(?P<a>" + _CS_PDF_NUM + r")\s+(?P<b>" + _CS_PDF_NUM + r")\s*$",
+    re.I,
+)
+_CD_OP_CL_TOTAL4_RE = re.compile(
+    r"^\s*(?P<name>(?:GRAND\s+)?TOTAL\s*:?\s*\d*)\s+"
+    r"(?P<oq>" + _CS_PDF_NUM + r")\s+(?P<ov>" + _CS_PDF_NUM + r")\s+"
+    r"(?P<cq>" + _CS_PDF_NUM + r")\s+(?P<cv>" + _CS_PDF_NUM + r")\s*$",
+    re.I,
+)
+
+
+_CD_OP_CL_EXCL_COL_RE = re.compile(
+    r"\b(?:IN|OUT|SALE|SALES|ISSUE|RECEIPT)\s+(?:QTY|AMT|VAL)\b",
+    re.I,
+)
+
+
+def _is_company_detail_op_closing_pdf_text(text: str) -> bool:
+    """True for Sales & Stock Statement Company [Detail] (OP + CLOSING only)."""
+    if not text:
+        return False
+    norm_lines = [re.sub(r"\s+", " ", ln).strip() for ln in text.splitlines()]
+    norm_lines = [ln for ln in norm_lines if ln]
+    if not norm_lines:
+        return False
+    if _CS_PDF_HEADER_RE.search(" ".join(norm_lines)):
+        return False
+    for idx, ln in enumerate(norm_lines):
+        nxt = norm_lines[idx + 1] if idx + 1 < len(norm_lines) else ""
+        nxt_is_hdr_cont = bool(nxt) and not re.search(r"\d+\.\d{2}", nxt)
+        window = f"{ln} {nxt}".strip() if nxt_is_hdr_cont else ln
+        if _CD_OP_CL_HEADER_RE.search(ln) and not _CD_OP_CL_EXCL_COL_RE.search(window):
+            return True
+        if (
+            nxt_is_hdr_cont
+            and _CD_OP_CL_HEADER_RE.search(window)
+            and not _CD_OP_CL_EXCL_COL_RE.search(window)
+        ):
+            return True
+    return False
+
+
+def _parse_company_detail_op_closing_pdf_doc(
+    doc: Any, filename: str
+) -> Optional[Dict[str, Any]]:
+    """PDF print of Sales & Stock Statement Company [Detail] (OP QTY/AMT, CLOSING Q/AMT).
+
+    Derives sales as max(0, opening - closing) and receipts as max(0, closing - opening)
+    per row so opening amount is never mistaken for sales value.
+    """
+    result = empty_result(filename, "pdf")
+    result["report_title"] = "Sales & Stock Statement Company [Detail]"
+
+    head_lines: List[str] = []
+    seen_any_header = False
+    items: List[Dict[str, Any]] = []
+    company_banner: Optional[str] = None
+    distinct_banners: List[str] = []
+    printed_totals: Optional[Dict[str, float]] = None
+    printed_total_label: Optional[str] = None
+
+    for page in doc:
+        page_lines = (page.get_text("text", sort=True) or "").splitlines()
+        in_page_table = False
+        for raw in page_lines:
+            ln = raw.strip()
+            if not ln:
+                continue
+            flat = re.sub(r"\s+", " ", ln)
+            if _CD_OP_CL_HEADER_RE.search(flat):
+                seen_any_header = True
+                in_page_table = True
+                continue
+            if re.search(r"Sales\s*&{1,2}\s*Stock\s*Statement", flat, re.I):
+                title_part = _clean_name(
+                    re.split(r"From\s*:", flat, maxsplit=1, flags=re.I)[0]
+                ).strip(" -|")
+                if title_part:
+                    result["report_title"] = title_part
+                period = re.search(
+                    r"From\s*:?\s*(\d{1,2}[./-]\d{1,2}[./-]\d{2,4})\s+To\s*:?\s*"
+                    r"(\d{1,2}[./-]\d{1,2}[./-]\d{2,4})",
+                    flat,
+                    re.I,
+                )
+                if period and not result.get("period_from"):
+                    result["period_from"] = _normalize_date(period.group(1))
+                    result["period_to"] = _normalize_date(period.group(2))
+                continue
+            if not seen_any_header:
+                head_lines.append(flat)
+                continue
+            if not in_page_table:
+                continue
+            if re.match(r"^Page\s+\d+\s+of\s+\d+$", flat, re.I):
+                continue
+
+            mt4 = _CD_OP_CL_TOTAL4_RE.match(ln)
+            mt2 = _CD_OP_CL_TOTAL2_RE.match(ln) if not mt4 else None
+            if mt4 or mt2:
+                m_tot = mt4 or mt2
+                label = re.sub(r"\s+", " ", m_tot.group("name")).strip()
+                if mt4:
+                    tot_entry = {
+                        "opening_qty": _to_float(mt4.group("oq").replace(",", "")),
+                        "opening_value": _to_float(mt4.group("ov").replace(",", "")),
+                        "closing_qty": _to_float(mt4.group("cq").replace(",", "")),
+                        "closing_value": _to_float(mt4.group("cv").replace(",", "")),
+                    }
+                else:
+                    tot_entry = {
+                        "opening_value": _to_float(mt2.group("a").replace(",", "")),
+                        "closing_value": _to_float(mt2.group("b").replace(",", "")),
+                    }
+                if printed_totals is None or re.search(r"GRAND", label, re.I):
+                    printed_totals = tot_entry
+                    printed_total_label = label
+                continue
+
+            mr = _CD_OP_CL_ROW_CODE_RE.match(ln)
+            code: Optional[str] = None
+            if mr:
+                code = mr.group("code").strip()
+            else:
+                mr = _CD_OP_CL_ROW_NOCODE_RE.match(ln)
+                if not mr:
+                    if re.search(r"\[\s*\d+\s*\]\s*$", flat):
+                        company_banner = flat
+                        if flat not in distinct_banners:
+                            distinct_banners.append(flat)
+                    continue
+                if re.match(r"^(?:GRAND\s+)?TOTAL\b", mr.group("name"), re.I):
+                    continue
+
+            name = _clean_name(mr.group("name"))
+            if not name or len(name) < 2:
+                continue
+            oq = _to_float(mr.group("oq").replace(",", ""))
+            ov = round(_to_float(mr.group("ov").replace(",", "")), 2)
+            cq = _to_float(mr.group("cq").replace(",", ""))
+            cv = round(_to_float(mr.group("cv").replace(",", "")), 2)
+
+            sq = round(max(0.0, oq - cq), 4)
+            sv = round(max(0.0, ov - cv), 2)
+            rq = round(max(0.0, cq - oq), 4)
+            rv = round(max(0.0, cv - ov), 2)
+
+            item = empty_line_item()
+            item["product_code"] = code
+            item["product_name"] = name
+            item["opening_qty"] = oq
+            item["opening_value"] = ov
+            item["receipts_qty"] = rq
+            item["receipts_value"] = rv
+            item["sales_qty"] = sq
+            item["sales_value"] = sv
+            item["closing_qty"] = cq
+            item["closing_value"] = cv
+            item["extra"] = {
+                "layout": "company_detail_op_closing",
+                "values_source": "derived_opening_minus_closing",
+                "opening_value": ov,
+                "purchase_value": rv,
+                "receipts_value": rv,
+                "field_source": {
+                    "opening_qty": "printed",
+                    "opening_value": "printed",
+                    "closing_qty": "printed",
+                    "closing_value": "printed",
+                    "sales_qty": "derived",
+                    "sales_value": "derived",
+                    "receipts_qty": "derived",
+                    "receipts_value": "derived",
+                },
+            }
+            if company_banner:
+                item["extra"]["company_banner"] = company_banner
+            items.append(item)
+
+    if not seen_any_header or len(items) < 3:
+        return None
+
+    letter = [
+        h for h in head_lines
+        if not re.search(r"Sales\s*&|^Page\b|^\W+$", h, re.I)
+    ]
+    if letter:
+        result["stockist_name"] = _clean_name(letter[0])
+        addr = [
+            h for h in letter[1:]
+            if not re.search(r"\bPage\b|\([OMF]\)|^\s*[\d,\s/\-+()OM]+\s*$", h, re.I)
+        ]
+        if addr:
+            result["stockist_address"] = _clean_name(", ".join(addr))
+    if len(distinct_banners) == 1:
+        result["company_name"] = (
+            re.sub(r"\s*\[\s*\d+\s*\]\s*$", "", distinct_banners[0]).strip()
+            or distinct_banners[0]
+        )
+
+    op_qty_sum = round(sum(_to_float(it.get("opening_qty")) for it in items), 4)
+    op_val_sum = round(sum(_to_float(it.get("opening_value")) for it in items), 2)
+    rc_qty_sum = round(sum(_to_float(it.get("receipts_qty")) for it in items), 4)
+    rc_val_sum = round(sum(_to_float(it.get("receipts_value")) for it in items), 2)
+    sl_qty_sum = round(sum(_to_float(it.get("sales_qty")) for it in items), 4)
+    sl_val_sum = round(sum(_to_float(it.get("sales_value")) for it in items), 2)
+    cl_qty_sum = round(sum(_to_float(it.get("closing_qty")) for it in items), 4)
+    cl_val_sum = round(sum(_to_float(it.get("closing_value")) for it in items), 2)
+
+    result["line_items"] = items
+    totals = result.setdefault("totals", {})
+    totals["sales_qty"] = sl_qty_sum
+    totals["sales_value"] = sl_val_sum
+    totals["closing_qty"] = cl_qty_sum
+    totals["closing_value"] = (
+        round(printed_totals["closing_value"], 2)
+        if printed_totals and printed_totals.get("closing_value") is not None
+        else cl_val_sum
+    )
+    extra = totals.setdefault("extra", {})
+    extra["extraction_method"] = "company_detail_op_closing_pdf"
+    extra["layout"] = "company_detail_op_closing"
+    extra["parser_used"] = "company_detail_op_closing_pdf"
+    extra["ocr_used"] = False
+    extra["llm_used"] = False
+    extra["derived_sales"] = True
+    extra["derived_sales_formula"] = (
+        "sales=max(0, opening - closing); receipts=max(0, closing - opening)"
+    )
+    extra["opening_qty"] = op_qty_sum
+    extra["opening_value"] = (
+        round(printed_totals["opening_value"], 2)
+        if printed_totals and printed_totals.get("opening_value") is not None
+        else op_val_sum
+    )
+    extra["receipts_qty"] = rc_qty_sum
+    extra["purchase_qty"] = rc_qty_sum
+    extra["receipts_value"] = rc_val_sum
+    extra["purchase_value"] = rc_val_sum
+    extra["sales_qty"] = sl_qty_sum
+    extra["sales_value"] = sl_val_sum
+    extra["closing_qty"] = cl_qty_sum
+    extra["closing_value"] = totals["closing_value"]
+    extra["line_sales_qty_sum"] = sl_qty_sum
+    extra["line_closing_qty_sum"] = cl_qty_sum
+    extra["line_sales_value_sum"] = sl_val_sum
+    extra["line_closing_value_sum"] = cl_val_sum
+    extra["sales_value_source"] = "derived_opening_minus_closing"
+    extra["closing_value_source"] = (
+        "footer_total"
+        if printed_totals and printed_totals.get("closing_value") is not None
+        else "line_item_sum"
+    )
+    extra["total_row_source"] = "company_detail_derived_opening_minus_closing"
+    extra["statement_count"] = 1
+    if printed_totals:
+        extra["total_row_label"] = printed_total_label
+        extra["printed_total_row"] = dict(printed_totals)
+        extra["printed_values_authoritative"] = True
+    logger.info(
+        "COMPANY_DETAIL_OP_CLOSING_PDF file=%s items=%s opening_val=%s "
+        "receipts_val=%s sales_qty=%s sales_val=%s closing_val=%s",
+        filename,
+        len(items),
+        extra["opening_value"],
+        rc_val_sum,
+        sl_qty_sum,
+        sl_val_sum,
+        totals["closing_value"],
+    )
     return result
 
 
@@ -66842,6 +67137,14 @@ def _parse_pdf(file_bytes: bytes, filename: str) -> Dict[str, Any]:
             cs_pdf = _parse_company_summary_op_in_out_pdf_doc(doc, filename)
             if cs_pdf and cs_pdf.get("line_items"):
                 return cs_pdf
+
+        # Sales & Stock Statement Company [Detail] PDF print (OP + CLOSING only).
+        # Must run before generic semantic_text_table + STVR (which otherwise
+        # mis-maps GRAND TOTAL OP AMT into totals.sales_value).
+        if _is_company_detail_op_closing_pdf_text(marg_analysis_text):
+            cd_pdf = _parse_company_detail_op_closing_pdf_doc(doc, filename)
+            if cd_pdf and cd_pdf.get("line_items"):
+                return cd_pdf
 
         # Tally Stock Category Summary / Opening Balance|Inwards|Outwards|
         # Closing Balance × Qty/Rate/Value — prefer native group_qty_value
