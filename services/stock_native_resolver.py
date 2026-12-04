@@ -5706,6 +5706,19 @@ def _footer_financials_from_vision_total_rows(
     return out
 
 
+def _is_company_detail_op_closing_result(result: Dict[str, Any]) -> bool:
+    """True for Company [Detail] OP+CLOSING parses with derived opening-closing sales."""
+    if not isinstance(result, dict):
+        return False
+    extra = ((result.get("totals") or {}).get("extra") or {})
+    if not isinstance(extra, dict):
+        return False
+    return (
+        str(extra.get("extraction_method") or "") == "company_detail_op_closing_pdf"
+        or str(extra.get("layout") or "") == "company_detail_op_closing"
+    )
+
+
 def apply_universal_stock_footer_financials(
     result: Dict[str, Any],
     *,
@@ -5767,6 +5780,16 @@ def apply_universal_stock_footer_financials(
     ):
         _mirror_line_value_sums_from_totals(result)
         return result
+    if _is_company_detail_op_closing_result(result):
+        _mirror_line_value_sums_from_totals(result)
+        return result
+    if (
+        str(extra0.get("extraction_method") or "") == "swil_opbal_lastpurc_pdf"
+        and extra0.get("has_printed_sales_value")
+        and str(extra0.get("total_value_row_source") or "") == "footer_total_as_value"
+    ):
+        _mirror_line_value_sums_from_totals(result)
+        return result
     # Op.Bal Dump/Near qty-only: no real money footer — keep secondary ISSUE
     # mirror on sales_value / line_sales_value_sum; skip OCR money peel.
     if (
@@ -5776,6 +5799,7 @@ def apply_universal_stock_footer_financials(
             "issue_closing_dump",
             "issue_closing_near",
             "issue_expiry_closing",
+            "issue_shortage_expiry_closing",
         }
         or str(extra0.get("extraction_method") or "")
         in {
@@ -6151,6 +6175,7 @@ def force_total_value_into_line_sales_sum(result: Dict[str, Any]) -> Dict[str, A
         _method0 == "swilerp_retrn_sales_stock"
         or _layout0 == "swilerp_retrn_sales_stock"
         or str(extra.get("total_row_format") or "").startswith("swilerp_retrn")
+        or _is_company_detail_op_closing_result(result)
     ):
         return result
 
@@ -6988,6 +7013,7 @@ def extract_sales_total_value_from_text(text: str) -> Dict[str, Any]:
             sale_idx = _order.index("issue")
             close_idx = _order.index("closing")
     # Track a recent header for column geometry (PyMuPDF often splits Closing).
+    header_opening_closing_only = False
     for i, ln in enumerate(lines):
         headerish = bool(
             re.search(
@@ -7012,6 +7038,14 @@ def extract_sales_total_value_from_text(text: str) -> Dict[str, Any]:
         ):
             parts = list(parts) + [lines[i + 1]]
         sale_idx, close_idx = _stvr_header_sale_close_indices(parts)
+        has_op_hdr = bool(re.search(r"(?i)\b(?:op|opn|opening)\b", ln))
+        has_cl_hdr = bool(re.search(r"(?i)\b(?:closing|cl\.?\s*q|cl\.?\s*amt|cl\.?\s*stk)\b", ln))
+        has_sale_hdr = bool(
+            re.search(r"(?i)\b(?:sale|sales|issue|out\s*qty|out\s*amt|outward)\b", ln)
+        )
+        header_opening_closing_only = (
+            has_op_hdr and has_cl_hdr and not has_sale_hdr and sale_idx is None
+        )
 
     def _stvr_absorb_amount_continuations(
         start_order: int, seed: List[float]
@@ -7069,9 +7103,14 @@ def extract_sales_total_value_from_text(text: str) -> Dict[str, Any]:
             amounts = _stvr_absorb_amount_continuations(order, amounts)
         if len(amounts) < 1:
             continue
-        sales, closing = _stvr_pick_sales_closing_from_amounts(
-            amounts, sale_idx=sale_idx, close_idx=close_idx
-        )
+        if header_opening_closing_only:
+            money = [a for a in amounts if _stvr_money_like(a)]
+            sales = None
+            closing = float(money[-1]) if money else None
+        else:
+            sales, closing = _stvr_pick_sales_closing_from_amounts(
+                amounts, sale_idx=sale_idx, close_idx=close_idx
+            )
         if sales is None and closing is None:
             continue
         pair = (
@@ -7614,6 +7653,14 @@ def apply_sales_total_value_recovery_fallback(
         _mirror_line_value_sums_from_totals(result)
         return result
 
+    if _is_company_detail_op_closing_result(result):
+        extra.setdefault(
+            "sales_total_value_recovery",
+            {"status": "skipped", "reason": "company_detail_op_closing_derived"},
+        )
+        _mirror_line_value_sums_from_totals(result)
+        return result
+
     _value_scale_footer = (
         bool(extra.get("has_printed_sales_value"))
         or str(extra.get("total_value_row_source") or "") == "footer_total_as_value"
@@ -7638,6 +7685,7 @@ def apply_sales_total_value_recovery_fallback(
             "issue_expiry_closing",
             "issue_closing_near",
             "issue_closing_dump",
+            "issue_shortage_expiry_closing",
         }
         or str(extra.get("total_row_format") or "").startswith("opbal_")
         or _swil_retrn_qty
@@ -7667,6 +7715,7 @@ def apply_sales_total_value_recovery_fallback(
             "issue_closing_dump",
             "issue_closing_near",
             "issue_expiry_closing",
+            "issue_shortage_expiry_closing",
         }
         or _method
         in {
@@ -9344,6 +9393,26 @@ def result_looks_like_opbal_qty_only(result: Dict[str, Any]) -> bool:
             qty_rows += 1
     if qty_rows < 3:
         return False
+    col_map = extra.get("column_map") or []
+    money_cols = {
+        str(c.get("canonical") or "")
+        for c in col_map
+        if isinstance(c, dict)
+        and str(c.get("canonical") or "")
+        in {
+            "opening_value",
+            "purchase_value",
+            "receipts_value",
+            "sales_value",
+            "closing_value",
+        }
+    }
+    if len(money_cols) >= 2 and money_rows >= 1:
+        return False
+    # Sparse Qty+Value sheets (e.g. 4 active rows + 38 zero-stock rows) have real
+    # rupee amounts on active rows — measure money density against qty_rows too.
+    if money_rows >= 2 and money_rows >= max(2, int(0.5 * qty_rows)):
+        return False
     if money_rows > max(1, int(0.2 * len(items))):
         return False
     return balanced >= max(3, int(0.5 * len(items)))
@@ -9517,6 +9586,8 @@ def apply_universal_sales_qty_value_guard(result: Dict[str, Any]) -> Dict[str, A
     if not _universal_sales_qty_value_guard_enabled():
         return result
     if not isinstance(result, dict):
+        return result
+    if _is_company_detail_op_closing_result(result):
         return result
     totals = result.get("totals") if isinstance(result.get("totals"), dict) else {}
     extra = totals.get("extra") if isinstance(totals.get("extra"), dict) else {}
@@ -9997,13 +10068,15 @@ def apply_universal_sales_qty_value_fallback(
     _method_u = str(extra.get("extraction_method") or "")
     _layout_u = str(extra.get("layout") or "")
     if (
-        _method_u == "swilerp_retrn_sales_stock"
+        _method_u in {"swilerp_retrn_sales_stock", "swil_opbal_lastpurc_pdf"}
         or _layout_u == "swilerp_retrn_sales_stock"
         or str(extra.get("total_row_format") or "").startswith("swilerp_retrn")
+        or _is_company_detail_op_closing_result(result)
     ):
         logger.info(
             "STOCK_UNIVERSAL_SALES_QTY_VALUE_FALLBACK status=skipped "
-            "reason=swilerp_retrn_sales_stock receipt_fixed=%s",
+            "reason=%s receipt_fixed=%s",
+            _method_u or "swilerp_retrn_sales_stock",
             receipt_fixed,
         )
         return result

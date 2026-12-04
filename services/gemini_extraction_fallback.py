@@ -1311,6 +1311,12 @@ def maybe_apply_gemini_fallback(
         return result
 
     if _allowlist_skip(
+        "swil_opbal_lastpurc_pdf",
+        str(extra.get("extraction_method") or "") == "swil_opbal_lastpurc_pdf",
+    ):
+        return result
+
+    if _allowlist_skip(
         "opbal_issue_closing_photo",
         str(extra.get("extraction_method") or "")
         in {
@@ -1357,6 +1363,13 @@ def maybe_apply_gemini_fallback(
         "header_driven_stock_photo",
         str(extra.get("extraction_method") or "") == "header_driven_stock_photo"
         or str(extra.get("layout") or "") == "header_driven_stock_photo",
+    ):
+        return result
+
+    if _allowlist_skip(
+        "company_detail_op_closing",
+        str(extra.get("extraction_method") or "") == "company_detail_op_closing_pdf"
+        or str(extra.get("layout") or "") == "company_detail_op_closing",
     ):
         return result
 

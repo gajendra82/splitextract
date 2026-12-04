@@ -1665,9 +1665,11 @@ def classify_result(result: Dict[str, Any]) -> Dict[str, Any]:
                     if sret is None and ex.get("sale_return") not in (None, ""):
                         sret = float(ex.get("sale_return"))
                     total_recv = None
+                    total_recv_key = None
                     for key in ("total_receive_qty", "total_stock", "total_qty"):
                         if ex.get(key) not in (None, ""):
                             total_recv = float(ex.get(key))
+                            total_recv_key = key
                             break
                     if (
                         sales is not None
@@ -1682,6 +1684,10 @@ def classify_result(result: Dict[str, Any]) -> Dict[str, Any]:
                         and total_recv is not None
                         and abs(float(closing) - float(total_recv)) < 0.01
                         and abs(float(closing)) > 0.001
+                        and (
+                            total_recv_key == "total_receive_qty"
+                            or abs(float(sales or 0.0)) > 0.001
+                        )
                     ):
                         status = RowStatus.COLUMN_ASSIGNMENT_SUSPECTED
                         info["reason"] = "closing_qty_equals_total_receive"
