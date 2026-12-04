@@ -5543,6 +5543,42 @@ def _fill_trailing_sales_closing_money(
 
     if len(money) == 2:
         sales_t, closing_t = money[0][1], money[1][1]
+        # A qty printed just right of the closing header (57.00) matches the
+        # money pattern. Never write that qty over a real sales/closing value.
+        _qty_fields = (
+            "opening_qty",
+            "purchase_qty",
+            "receipts_qty",
+            "sales_qty",
+            "closing_qty",
+        )
+
+        def _same_qty(raw: str) -> bool:
+            try:
+                num = float(str(raw).replace(",", ""))
+            except (TypeError, ValueError):
+                return False
+            for key in _qty_fields:
+                other = fields.get(key)
+                if other in (None, ""):
+                    continue
+                try:
+                    if abs(num - float(str(other).replace(",", ""))) < 0.011:
+                        return True
+                except (TypeError, ValueError):
+                    continue
+            return False
+
+        if _same_qty(sales_t) or _same_qty(closing_t):
+            logger.info(
+                "STOCK_HEADER_TRAILING_SALES_CLOSING_MONEY skip_qty_token "
+                "sales=%s closing=%s was_sales=%s was_closing=%s",
+                sales_t,
+                closing_t,
+                fields.get("sales_value"),
+                fields.get("closing_value"),
+            )
+            return
         if (
             fields.get("sales_value") != sales_t
             or fields.get("closing_value") != closing_t
@@ -5600,7 +5636,35 @@ def _fill_trailing_sales_closing_money(
         str(fields.get("sales_value") or "").strip(),
         str(fields.get("closing_value") or "").strip(),
     }
-    unused = [text for _x, text in money if text not in claimed]
+    unused = []
+    for _x, text in money:
+        if text in claimed:
+            continue
+        try:
+            num = float(str(text).replace(",", ""))
+        except (TypeError, ValueError):
+            num = None
+        qty_hit = False
+        if num is not None:
+            for key in (
+                "opening_qty",
+                "purchase_qty",
+                "receipts_qty",
+                "sales_qty",
+                "closing_qty",
+            ):
+                other = fields.get(key)
+                if other in (None, ""):
+                    continue
+                try:
+                    if abs(num - float(str(other).replace(",", ""))) < 0.011:
+                        qty_hit = True
+                        break
+                except (TypeError, ValueError):
+                    continue
+        if qty_hit:
+            continue
+        unused.append(text)
     for canon, text in zip(slots, unused):
         fields[canon] = text
         logger.info(
