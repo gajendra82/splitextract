@@ -6310,7 +6310,7 @@ def _extract_ssa_oric_qty_only_vision(
     import os
 
     mime = "image/jpeg"
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     source_fmt = (ext or ".jpg").lstrip(".") or "jpg"
     band_jpegs: List[bytes] = []
     if _ssa_oric_qty_only_vision_bands_enabled():
@@ -16382,7 +16382,7 @@ def _extract_op_receipts_sales_closing_wrap_vision(
     elif file_bytes[:8] == b"\x89PNG\r\n\x1a\n":
         mime = "image/png"
     b64 = base64.b64encode(file_bytes).decode("ascii")
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     payload = {
         "contents": [
             {
@@ -20552,7 +20552,7 @@ def _extract_product_packg_sales_closing_ord_vision(
 
     mime = _image_mime(ext)
     b64 = base64.b64encode(file_bytes).decode("ascii")
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     payload = {
         "contents": [
             {
@@ -21883,7 +21883,7 @@ def _extract_mfr_wise_stock_sales_vision(
 
     mime = _image_mime(ext)
     b64 = base64.b64encode(file_bytes).decode("ascii")
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     hint_blob = str(ocr_hint or "")
 
     def _vision_once(prompt_text: str) -> Optional[Dict[str, Any]]:
@@ -28281,7 +28281,7 @@ def _extract_marg_closing_mexp_photo(
             except Exception:
                 pass
 
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     band_cap = max(1, min(2, int(max_bands or 1)))
     if band_cap > 1:
         band_jpegs = _ssa_oric_qty_only_band_jpegs(file_bytes) or [file_bytes]
@@ -32719,7 +32719,7 @@ def _extract_free_return_total_value_vision(
                 )
     except Exception:
         pass
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     payload = {
         "contents": [
             {
@@ -38937,7 +38937,7 @@ def _gemini_column_remap_stock_pdf(
         sales_generate_content_via_vertex as generate_content_via_vertex,
     )
 
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
 
     try:
         doc = fitz.open(stream=file_bytes, filetype="pdf")
@@ -41026,7 +41026,7 @@ def _extract_zl_opening_bal_sheet_vision(
 
     mime = _image_mime(ext)
     b64 = base64.b64encode(file_bytes).decode("ascii")
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     prompt = _ZL_OPENING_BAL_SHEET_PROMPT
     if prompt_extra:
         prompt = f"{prompt}\n\n{prompt_extra.strip()}"
@@ -41157,7 +41157,7 @@ def _extract_zl_opening_bal_sheet_strips(
     strips = _zl_opening_bal_sheet_strips(file_bytes)
     if len(strips) <= 1 and strips[:1] == [file_bytes]:
         return None
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     prompt = _ZL_OPENING_BAL_SHEET_PROMPT.replace(
         "Example: BONNISAN LIQUID 100ml INDIA\n"
         "opening_qty=45, receipts_qty=0, closing_qty=35, extra.mrp=null-or-printed, "
@@ -42827,7 +42827,7 @@ def _extract_op_stk_rcpts_stock_sale_vision(
 
     mime = _image_mime(ext)
     b64 = base64.b64encode(file_bytes).decode("ascii")
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
 
     def _call(prompt_text: str, *, attempts: int = 2) -> Optional[Dict[str, Any]]:
         payload = {
@@ -43018,7 +43018,7 @@ def _extract_zandra_stock_sale_vision(
 
     mime = _image_mime(ext)
     b64 = base64.b64encode(file_bytes).decode("ascii")
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     payload = {
         "contents": [
             {
@@ -43993,7 +43993,7 @@ def _vision_call_pack_op_pur_bal(
     if file_bytes[:3] == b"\xff\xd8\xff":
         mime = "image/jpeg"
     b64 = base64.b64encode(file_bytes).decode("ascii")
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     payload = {
         "contents": [
             {
@@ -44866,7 +44866,7 @@ def _extract_product_wise_stock_sale_vision(
 
     from services.sales_extraction_runtime import sales_generate_content_via_vertex as generate_content_via_vertex
 
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     crops = _product_wise_table_crops(file_bytes)
     merged: List[Dict[str, Any]] = []
     seen = set()
@@ -49327,7 +49327,7 @@ def _extract_code_item_stock_statement_vision(
         sales_generate_content_via_vertex as generate_content_via_vertex,
     )
 
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     merged: List[Dict[str, Any]] = []
     seen: Dict[str, float] = {}
     parsed_meta: Dict[str, Any] = {}
@@ -52012,7 +52012,7 @@ def _extract_lstsl_open_recd_vision(
 
     mime = _image_mime(ext)
     b64 = base64.b64encode(file_bytes).decode("ascii")
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     payload = {
         "contents": [
             {
@@ -56874,6 +56874,22 @@ def _medivision_op_wsale_realign_from_ocr(
     return result
 
 
+def _medivision_op_wsale_request_cache() -> Optional[Dict[str, Any]]:
+    """Per-request cache so the same upload does not re-call MediVision Vertex."""
+    try:
+        from services.sales_extraction_runtime import _deadline_local
+
+        if not getattr(_deadline_local, "request_id", None):
+            return None
+        store = getattr(_deadline_local, "medivision_op_wsale_cache", None)
+        if store is None:
+            store = {}
+            _deadline_local.medivision_op_wsale_cache = store
+        return store
+    except Exception:
+        return None
+
+
 def _extract_medivision_op_wsale_photo(
     file_bytes: bytes,
     filename: str,
@@ -56881,9 +56897,29 @@ def _extract_medivision_op_wsale_photo(
     force: bool = False,
 ) -> Optional[Dict[str, Any]]:
     """Read the MediVision Op / Purc / Sale / WSale photo. Other images return None."""
+    import hashlib
     import os
 
-    from services.vertex_gemini_client import generate_content_via_vertex
+    from services.sales_extraction_runtime import (
+        sales_generate_content_via_vertex as generate_content_via_vertex,
+    )
+
+    cache_key = (
+        f"{hashlib.sha256(file_bytes or b'').hexdigest()}:force={int(bool(force))}"
+    )
+    cache_store = _medivision_op_wsale_request_cache()
+    if cache_store is not None and cache_key in cache_store:
+        logger.info(
+            "MEDIVISION_OP_WSALE_CACHE_HIT file=%s force=%s",
+            filename,
+            bool(force),
+        )
+        return cache_store[cache_key]
+
+    def _cache_and_return(value: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        if cache_store is not None:
+            cache_store[cache_key] = value
+        return value
 
     try:
         preview = _ocr_image_to_text(file_bytes)
@@ -56895,12 +56931,12 @@ def _extract_medivision_op_wsale_photo(
             "MediVision Op/WSale skipped file=%s reason=opstk_opv_pair_grid",
             filename,
         )
-        return None
+        return _cache_and_return(None)
     if not force and not _is_medivision_op_wsale_header(preview):
-        return None
+        return _cache_and_return(None)
     mime = _image_mime(ext)
     b64 = base64.b64encode(file_bytes).decode("ascii")
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     # Wide MediVision grids (~40 SKUs + side cols) truncate at 8192.
     max_tokens = 16384
     try:
@@ -56926,7 +56962,10 @@ def _extract_medivision_op_wsale_photo(
     for attempt in range(2):
         try:
             response = generate_content_via_vertex(
-                model=model, payload=payload, timeout=120
+                model=model,
+                payload=payload,
+                timeout=120,
+                label="medivision_op_wsale",
             )
             raw_text = _gemini_response_text(response)
             parsed = _extract_json_object(raw_text)
@@ -56944,11 +56983,11 @@ def _extract_medivision_op_wsale_photo(
             logger.warning("MediVision Op/WSale photo skipped: %s", exc)
             time.sleep(min(2 ** attempt, 4))
     if not parsed or not parsed.get("line_items"):
-        return None
+        return _cache_and_return(None)
     result = empty_result(filename, ext.lstrip(".") or "jpg")
     result = _apply_parsed_sales_json(result, parsed)
     result = _medivision_op_wsale_realign_from_ocr(result, preview or "")
-    return _finalize_medivision_op_wsale(result)
+    return _cache_and_return(_finalize_medivision_op_wsale(result))
 
 
 _PHARMA_HUB_PRIOR_MONTHS = (
@@ -57429,7 +57468,7 @@ def _extract_pharma_hub_jun_jul_photo(
         model = (
             "gemini-2.5-flash"
             if _pharma_hub_photo_enhance_enabled()
-            else "gemini-2.5-flash-lite"
+            else "gemini-3.5-flash-lite"
         )
     prompt = _PHARMA_HUB_JUN_JUL_PROMPT
     if _pharma_hub_photo_enhance_enabled():
@@ -58424,7 +58463,7 @@ def _extract_opbal_rec_sales_excess_vision(
         sales_generate_content_via_vertex as generate_content_via_vertex,
     )
 
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     mime = _image_mime(ext)
     b64 = base64.b64encode(file_bytes).decode("ascii")
     payload = {
@@ -75520,7 +75559,7 @@ def _structure_sales_text(text: str, filename: str, source_format: str) -> Dict[
     try:
         from services.sales_extraction_runtime import sales_generate_content_via_vertex as generate_content_via_vertex
 
-        model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+        model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
         payload = {
             "contents": [
                 {
@@ -78011,7 +78050,7 @@ def _extract_rate_qty_value_vision(
 
     mime = _image_mime(ext)
     b64 = base64.b64encode(file_bytes).decode("ascii")
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     payload = {
         "contents": [
             {
@@ -78483,7 +78522,7 @@ def _extract_ssa_qty_value_vision(
     vision_bytes = _ssa_qty_value_vision_bytes(file_bytes)
     mime = _image_mime(".jpg" if vision_bytes is not file_bytes else ext)
     b64 = base64.b64encode(vision_bytes).decode("ascii")
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     payload = {
         "contents": [
             {
@@ -79522,7 +79561,7 @@ receipts_qty (do not park RECEIVE under OPENING).
         "Empty/zero rows must stay empty/zero. Do NOT include section banners "
         "in line_items."
     )
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
 
     def _ssa_dump_vision_parse(
         prompt_text: str,
@@ -84369,7 +84408,7 @@ def _extract_op_pur_sale_bal_qnty_photo(
         payload_bytes = file_bytes
         mime = _image_mime(ext)
     b64 = base64.b64encode(payload_bytes).decode("ascii")
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     payload = {
         "contents": [
             {
@@ -84641,7 +84680,7 @@ def _extract_opening_purchase_sale_balance_photo(
         payload_bytes = file_bytes
         mime = _image_mime(ext)
     b64 = base64.b64encode(payload_bytes).decode("ascii")
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     payload = {
         "contents": [
             {
@@ -85339,7 +85378,7 @@ def _call_packing_opstk_scan_vision(image_bytes: bytes) -> Optional[Dict[str, An
         sales_generate_content_via_vertex as generate_content_via_vertex,
     )
 
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     payload = {
         "contents": [
             {
@@ -86680,7 +86719,7 @@ def _extract_swil_receipt_value_vision(
     if skip_rotate:
         mime = "image/png"
     b64 = base64.b64encode(upright).decode("ascii")
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     prompt = (
         _SWIL_RECEIPT_VALUE_CONTINUATION_PROMPT
         if continuation
@@ -87534,7 +87573,7 @@ def _sap_order_form_vision_rows(
             int(width * right),
             int(height * bottom),
         )
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     payload = {
         "contents": [
             {
@@ -87753,7 +87792,7 @@ def _zandra_order_form_rows(file_bytes: bytes, box: tuple, prompt: str) -> List[
     crop = ImageEnhance.Contrast(crop).enhance(1.45)
     if crop.width < 1000:
         crop = crop.resize((crop.width * 2, crop.height * 2), Image.Resampling.LANCZOS)
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     payload = {
         "contents": [
             {
@@ -87817,7 +87856,7 @@ def _zandra_order_form_stockist(
     )
     if crop.width < 1400:
         crop = crop.resize((crop.width * 2, crop.height * 2), Image.Resampling.LANCZOS)
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     if party_lines:
         prompt = (
             "This crop is the header of a Zeal order form. "
@@ -88281,7 +88320,7 @@ def _zandra_order_form_handwritten_header(
     crop = image.crop((0, int(height * top), width, int(height * bottom)))
     if crop.width > 1800:
         crop.thumbnail((1800, 1800))
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     prompt = (
         "This crop is the header of a Zandra order form used as a sale and stock statement. "
         "stockist_name is the handwritten party after From. Do not include the word From. "
@@ -89932,7 +89971,7 @@ def _medica_fill_header_from_image(
         ],
         "generationConfig": {"temperature": 0.0, "maxOutputTokens": 512},
     }
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     try:
         response = generate_content_via_vertex(
             model=model, payload=payload, timeout=60, label="medica_letterhead"
@@ -90298,7 +90337,7 @@ def _extract_medica_stock_statement_vision(
                 len(geo.get("line_items") or []),
             )
 
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     branch_prompt = branch_probe or _branch_sales_prompt_for_image(file_bytes)
     vision_prompt = branch_prompt or _medica_stock_statement_prompt()
     merged: List[Dict[str, Any]] = []
@@ -95066,7 +95105,7 @@ def _main_stock_fill_missing_names_vision(
 
     from services.sales_extraction_runtime import sales_generate_content_via_vertex as generate_content_via_vertex
 
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     prompt = (
         "This is a Marg STOCK & SALES STATEMENT photo.\n"
         "List EVERY product in the PRODUCT DESCRIPTION column from top to bottom.\n"
@@ -95213,7 +95252,7 @@ def _extract_main_stock_sales_vision(
 
     from services.sales_extraction_runtime import sales_generate_content_via_vertex as generate_content_via_vertex
 
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     merged: List[Dict[str, Any]] = []
     seen: Dict[str, float] = {}
     parsed_meta: Dict[str, Any] = {}
@@ -97223,7 +97262,7 @@ def _extract_prompt_datewise_photo(
     jpeg = _upright_datewise_jpeg(file_bytes)
     if not jpeg:
         return None
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     payload = {
         "contents": [
             {
@@ -97373,7 +97412,7 @@ def _extract_two_column_closing_stock_photo(
     from services.sales_extraction_runtime import sales_generate_content_via_vertex as generate_content_via_vertex
 
     jpeg = _portrait_closing_stock_jpeg(file_bytes)
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     payload = {
         "contents": [
             {
@@ -97635,7 +97674,7 @@ def _extract_opening_purchased_sold_vision(
 
     from services.sales_extraction_runtime import sales_generate_content_via_vertex as generate_content_via_vertex
 
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     merged: Dict[str, Dict[str, Any]] = {}
     order: List[str] = []
     header: Dict[str, Any] = {}
@@ -97992,7 +98031,7 @@ def _extract_ssa_mexp_photo(
     bands = _ssa_mexp_photo_bands(upright)
     if not bands:
         return None
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     logger.info(
         "SECONDARY_SALES_READER file=%s engine=paid_gemini_vision stage=ssa_mexp_photo bands=%s",
         filename,
@@ -98280,7 +98319,7 @@ def _particular_packing_vision_rows(jpeg_bytes: bytes, prompt: str) -> List[Dict
         "generationConfig": {"temperature": 0.0, "maxOutputTokens": 8192},
     }
     response = generate_content_via_vertex(
-        model=os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip(),
+        model=os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip(),
         payload=payload,
         timeout=120,
     )
@@ -99856,7 +99895,7 @@ def _extract_stock_valuation_photo(
 
     mime = _image_mime(ext)
     b64 = base64.b64encode(file_bytes).decode("ascii")
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     payload = {
         "contents": [
             {
@@ -102016,7 +102055,7 @@ def _extract_header_driven_stock_photo(
         bands = _header_driven_image_bands(file_bytes)
     except Exception:
         return None
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     parsed_bands: List[Dict[str, Any]] = []
     groups: List[List[Dict[str, Any]]] = []
     roles: set = set()
@@ -102704,7 +102743,7 @@ def _parse_swilerp_sales_stock_image(
 
     page_bytes_list = _split_stacked_statement_image_pages(file_bytes)
     mime = _image_mime(ext)
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
 
     # 1) Page-split Gemini vision with SwilERP-specific column prompt (preferred).
     # Dense two-page phone captures scramble when sent as one image.
@@ -103070,7 +103109,7 @@ def _extract_qty_only_issue_ssa_photo(
     bands = _qty_only_issue_ssa_band_jpegs(image, centers) if len(centers) >= 12 else []
     if len(bands) < 2:
         return None
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     merged: List[Dict[str, Any]] = []
     seen: Dict[str, int] = {}
     stockist = None
@@ -103294,7 +103333,7 @@ def _extract_phone_rate_ssa_screenshot(
     jpeg = _phone_pdf_viewer_statement_jpeg(file_bytes)
     if not jpeg:
         return None
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     payload = {
         "contents": [
             {
@@ -103447,7 +103486,7 @@ def _extract_sideways_rate_ssa_photo(
             _ocr_exc,
         )
 
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     payload = {
         "contents": [
             {
@@ -107417,7 +107456,7 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
 
     mime = _image_mime(ext)
     b64 = base64.b64encode(file_bytes).decode("ascii")
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
 
     vision_payload = {
         "contents": [

@@ -4312,7 +4312,7 @@ def _pharmassist_reread_unbalanced_rows(
         + "\n\nProducts to re-read:\n"
         + "\n".join(f"- {n}" for n in names)
     )
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     payload = {
         "contents": [
             {
@@ -4688,7 +4688,7 @@ def extract_pharmassist_direct_vision(
     max_attempts: Optional[int] = None,
 ) -> Optional[Dict[str, Any]]:
     """Original-image Vision for PharmAssist Op./Pur/Sale/Bal. Stock and Sale Report."""
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     if max_attempts is None:
         max_attempts = _max_attempts()
     else:
@@ -5014,7 +5014,7 @@ def _pharmassist_footer_money_vision(
         )
     except Exception:
         return {}
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     payload = {
         "contents": [
             {
@@ -8144,7 +8144,7 @@ def _call_op_qty_val_multi_image(
         empty_result,
     )
 
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     parts: List[Dict[str, Any]] = [{"text": prompt}]
     for image in images:
         parts.append(
@@ -8740,7 +8740,7 @@ def extract_op_stock_pur_sales_cl_scanned_pdf(
         )
         return None
 
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     seed = _call_psr_vision(
         images[0],
         filename,
@@ -9823,7 +9823,7 @@ def extract_opqty_qoh_direct_vision(
     reason: str = "opqty_qoh_stock_sales_headers",
 ) -> Optional[Dict[str, Any]]:
     """Vision for O.Stk/Qoh/Value/Age and OpQty/Qoh Stock & Sales Statement."""
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     """Vision for OpQty/PurQty/SaleQty/Qoh Stock & Sales Statement (Balaji etc.)."""
     model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     max_attempts = _max_attempts()
@@ -10429,7 +10429,7 @@ def extract_op_qty_pur_sale_bal_direct_vision(
     reason: str = "op_qty_pur_sale_bal_headers",
 ) -> Optional[Dict[str, Any]]:
     """Vision for Op.Qty/Pur.Qty/Sale.Qty/Bal qty grids (Mfac SAS Summary)."""
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     max_attempts = _max_attempts()
     layout = "op_qty_pur_sale_bal"
     schema = "op_qty_pur_sale_bal"

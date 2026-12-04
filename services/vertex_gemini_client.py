@@ -6,6 +6,8 @@ import base64
 import json
 import logging
 import os
+import random
+import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
@@ -485,10 +487,144 @@ def sdk_response_to_rest_dict(response) -> Dict[str, Any]:
     }
 
 
+_BILLING_REGION_403_NEEDLE = (
+    "Access requires an eligible paid billing account in a supported region"
+)
+_VERTEX_BILLING_REGION_403_MAX_ATTEMPTS = 3
+
+
+def _is_billing_region_403(exc: Any) -> bool:
+    """True only for the intermittent Vertex billing-region 403."""
+    if int(getattr(exc, "code", 0) or 0) != 403:
+        return False
+    message = str(getattr(exc, "message", None) or exc or "")
+    return _BILLING_REGION_403_NEEDLE in message
+
+
+def _payload_diag_stats(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Safe payload metrics only — never returns prompt text or image bytes."""
+    prompt_chars = 0
+    image_bytes = 0
+    mime_type: Optional[str] = None
+    for item in payload.get("contents") or []:
+        if not isinstance(item, dict):
+            continue
+        for part in item.get("parts") or []:
+            if not isinstance(part, dict):
+                continue
+            text = part.get("text")
+            if text is not None:
+                prompt_chars += len(str(text))
+            inline = part.get("inline_data") or part.get("inlineData")
+            if not isinstance(inline, dict):
+                continue
+            mime_type = (
+                inline.get("mime_type")
+                or inline.get("mimeType")
+                or mime_type
+            )
+            raw = inline.get("data", b"")
+            if isinstance(raw, (bytes, bytearray)):
+                image_bytes += len(raw)
+            elif isinstance(raw, str):
+                # Approximate decoded size from base64 without decoding payload.
+                image_bytes += max(0, (len(raw) * 3) // 4)
+    return {
+        "prompt_chars": int(prompt_chars),
+        "image_bytes": int(image_bytes),
+        "mime_type": mime_type,
+    }
+
+
+def _client_api_version(client: Any) -> str:
+    try:
+        api = getattr(client, "_api_client", None) or getattr(client, "api_client", None)
+        opts = getattr(api, "_http_options", None) if api is not None else None
+        version = getattr(opts, "api_version", None) if opts is not None else None
+        if version:
+            return str(version)
+    except Exception:
+        pass
+    return "v1beta1"
+
+
+def _vertex_request_id() -> Optional[str]:
+    try:
+        from services.sales_extraction_runtime import _deadline_local
+
+        rid = getattr(_deadline_local, "request_id", None)
+        return str(rid) if rid else None
+    except Exception:
+        return None
+
+
+def _vertex_deadline_remaining_seconds() -> Optional[float]:
+    try:
+        from services.sales_extraction_runtime import sales_deadline_remaining_seconds
+
+        rem = sales_deadline_remaining_seconds()
+        return float(rem) if rem is not None else None
+    except Exception:
+        return None
+
+
+def _sleep_vertex_retry(seconds: float) -> None:
+    """Backoff that yields to the sales deadline when one is active."""
+    delay = max(0.0, float(seconds or 0.0))
+    if delay <= 0:
+        return
+    try:
+        from services.sales_extraction_runtime import sales_sleep_respecting_deadline
+
+        sales_sleep_respecting_deadline(delay, "vertex_billing_region_403_retry")
+        return
+    except Exception:
+        time.sleep(delay)
+
+
+def _billing_region_403_backoff_seconds(attempt: int) -> float:
+    """Short exponential backoff with jitter. attempt is 1-based failure count."""
+    base = min(2.0, (2 ** max(0, attempt - 1)) * 0.25)
+    return base + random.uniform(0.0, 0.25)
+
+
+def _log_vertex_call_diag(
+    *,
+    label: str,
+    model: str,
+    attempt: int,
+    http_status: Any,
+    duration_ms: float,
+    payload_stats: Dict[str, Any],
+    api_version: str,
+    error: Optional[str] = None,
+) -> None:
+    payload = {
+        "event": "VERTEX_CALL_DIAG",
+        "request_id": _vertex_request_id(),
+        "label": label,
+        "model": model,
+        "project": GOOGLE_CLOUD_PROJECT or None,
+        "location": GOOGLE_CLOUD_LOCATION or None,
+        "api_version": api_version,
+        "mime_type": payload_stats.get("mime_type"),
+        "image_bytes": payload_stats.get("image_bytes"),
+        "prompt_chars": payload_stats.get("prompt_chars"),
+        "attempt": int(attempt),
+        "http_status": http_status,
+        "duration_ms": round(float(duration_ms), 1),
+    }
+    if error:
+        payload["error"] = _vertex_error_clip(str(error))
+    logger.info("VERTEX_CALL_DIAG %s", json.dumps(payload, default=str, sort_keys=True))
+
+
 def generate_content_via_vertex(
     model: str,
     payload: Dict[str, Any],
     timeout: int,
+    *,
+    label: str = "vertex_gemini",
 ) -> GeminiRestResponse:
     """Invoke Vertex AI generate_content and return REST-shaped response."""
     use_api_key_fallback = (
@@ -508,27 +644,110 @@ def generate_content_via_vertex(
         payload_to_generate_config(payload),
         eff_timeout,
     )
+    payload_stats = _payload_diag_stats(payload)
+    api_version = _client_api_version(client)
+    call_label = str(label or "vertex_gemini")
+    timeout_label = "gemini_api_key" if use_api_key_fallback else "vertex_gemini"
 
-    def _invoke():
+    last_exc: Optional[BaseException] = None
+    for attempt in range(1, _VERTEX_BILLING_REGION_403_MAX_ATTEMPTS + 1):
+        rem = _vertex_deadline_remaining_seconds()
+        if rem is not None and rem < 3.0 and attempt > 1:
+            if last_exc is not None:
+                raise last_exc
+            raise TimeoutError("Vertex retry aborted: sales deadline nearly exhausted")
+
+        def _invoke():
+            try:
+                return client.models.generate_content(
+                    model=model,
+                    contents=contents,
+                    config=config,
+                )
+            except genai_errors.APIError as exc:
+                if exc.code in (429, 503):
+                    _log_vertex_provider_error(exc, model)
+                    raise GeminiProviderError(exc.code, str(exc)) from exc
+                raise
+
+        started = time.monotonic()
         try:
-            return client.models.generate_content(
-                model=model,
-                contents=contents,
-                config=config,
+            response = run_callable_with_timeout(
+                _invoke,
+                eff_timeout,
+                label=timeout_label,
             )
+            _log_vertex_call_diag(
+                label=call_label,
+                model=model,
+                attempt=attempt,
+                http_status=200,
+                duration_ms=(time.monotonic() - started) * 1000.0,
+                payload_stats=payload_stats,
+                api_version=api_version,
+            )
+            return GeminiRestResponse(
+                status_code=200,
+                _data=sdk_response_to_rest_dict(response),
+            )
+        except GeminiProviderError as exc:
+            _log_vertex_call_diag(
+                label=call_label,
+                model=model,
+                attempt=attempt,
+                http_status=getattr(exc, "code", None),
+                duration_ms=(time.monotonic() - started) * 1000.0,
+                payload_stats=payload_stats,
+                api_version=api_version,
+                error=str(exc),
+            )
+            raise
         except genai_errors.APIError as exc:
-            if exc.code in (429, 503):
-                _log_vertex_provider_error(exc, model)
-                raise GeminiProviderError(exc.code, str(exc)) from exc
+            duration_ms = (time.monotonic() - started) * 1000.0
+            _log_vertex_call_diag(
+                label=call_label,
+                model=model,
+                attempt=attempt,
+                http_status=getattr(exc, "code", None),
+                duration_ms=duration_ms,
+                payload_stats=payload_stats,
+                api_version=api_version,
+                error=str(getattr(exc, "message", None) or exc),
+            )
+            if (
+                _is_billing_region_403(exc)
+                and attempt < _VERTEX_BILLING_REGION_403_MAX_ATTEMPTS
+            ):
+                last_exc = exc
+                backoff = _billing_region_403_backoff_seconds(attempt)
+                rem_after = _vertex_deadline_remaining_seconds()
+                if rem_after is not None and rem_after < (backoff + 1.0):
+                    raise
+                logger.warning(
+                    "VERTEX_BILLING_REGION_403_RETRY label=%s model=%s attempt=%s/%s "
+                    "backoff_s=%.2f",
+                    call_label,
+                    model,
+                    attempt,
+                    _VERTEX_BILLING_REGION_403_MAX_ATTEMPTS,
+                    backoff,
+                )
+                _sleep_vertex_retry(backoff)
+                continue
+            raise
+        except TimeoutError as exc:
+            _log_vertex_call_diag(
+                label=call_label,
+                model=model,
+                attempt=attempt,
+                http_status="timeout",
+                duration_ms=(time.monotonic() - started) * 1000.0,
+                payload_stats=payload_stats,
+                api_version=api_version,
+                error=str(exc),
+            )
             raise
 
-    response = run_callable_with_timeout(
-        _invoke,
-        eff_timeout,
-        label="gemini_api_key" if use_api_key_fallback else "vertex_gemini",
-    )
-
-    return GeminiRestResponse(
-        status_code=200,
-        _data=sdk_response_to_rest_dict(response),
-    )
+    if last_exc is not None:
+        raise last_exc
+    raise RuntimeError("generate_content_via_vertex exhausted retries without result")

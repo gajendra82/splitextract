@@ -1870,7 +1870,12 @@ def sales_generate_content_via_vertex(
         )
         try:
             with gemini_call_slot(label):
-                response = _raw(model=model, payload=payload, timeout=eff_timeout)
+                response = _raw(
+                    model=model,
+                    payload=payload,
+                    timeout=eff_timeout,
+                    label=label,
+                )
             note_gemini_provider_success()
             return response
         except GeminiProviderError as exc:
