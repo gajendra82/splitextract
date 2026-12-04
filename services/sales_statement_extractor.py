@@ -78056,6 +78056,8 @@ opening_value=1064.00). When there is no receipt/issue, opening_value equals
 the printed CLOSING VALUE on that same row.
 A printed dash is 0. Do not shift later columns left to fill a dash.
 Keep each product's numbers on that same row.
+Never shift any row's numbers up/down across section banners (like HIMALAYA ZANDRA) or all-dash zero rows.
+Do NOT invent CLOSING VALUE by subtracting values — always copy the exact printed CLOSING VALUE cell on that row.
 Never assign a number to a different column than the one it is printed under.
 Never put VALUE money into a QTY field.
 Always emit packing when printed (30GM, 1X60). Packing is never a quantity.
@@ -78065,16 +78067,17 @@ CLOSING QTY and CLOSING VALUE are the rightmost stock columns — never leave
 them 0 when the printed Closing cell is non-zero (e.g. ARJUNA Opening 26 /
 Issue 0 / Closing 26).
 If a TOTAL / GRAND TOTAL footer row is printed, copy its ISSUE VALUE into
-totals.sales_value and its CLOSING VALUE into totals.closing_value, and put
-OPENING/RECEIPT/ISSUE/CLOSING qty+value into totals.extra. Never invent
-totals when the footer is absent or unreadable.
+totals.sales_value and its CLOSING VALUE into totals.closing_value, and ALSO
+populate opening_qty, opening_value, receipts_qty, receipts_value, sales_qty,
+closing_qty inside totals.extra (when printed). Never invent totals when absent.
+When a DUMP QTY column is printed, always include extra.dump_qty on every row
+(0 when dash/zero). DUMP QTY often repeats CLOSING QTY — still copy ISSUE,
+CLOSING, and DUMP from their own columns; never swap them.
 Keep each product on its own row. Do not move one product's CLOSING onto the
 next product. Negative OPENING is allowed when printed (e.g. -3 / -610.98).
-DUMP QTY often repeats CLOSING QTY — still copy ISSUE and CLOSING from their
-own columns; never swap them. After DUMP QTY, month bands SEP/AUG (or other
-calendar months) are last-month history — map to extra.lms / ignore, NEVER
-sales_qty or closing_qty. Period day 31 in 01-10-2026 - 31-10-2026 is 31,
-never 11.
+After DUMP QTY, month bands SEP/AUG (or other calendar months) are last-month
+history — map to extra.lms / ignore, NEVER sales_qty or closing_qty. Period day
+31 in 01-10-2026 - 31-10-2026 is 31, never 11.
 Continuation / page-2 grids: never slide one product's OPENING/RECEIVE/ISSUE/
 CLOSING block onto the next product name. An all-zero printed row stays all
 zero — do not copy the previous row's quantities onto it. If OPENING is blank
@@ -78085,12 +78088,31 @@ receipts_qty (do not park RECEIVE under OPENING).
         prompt
         + "\nRETRY FOCUS: prior read slid whole qty blocks onto neighbour rows. "
         "Re-read every product row independently. Match digits only to the "
-        "printed cells on that same horizontal line. Empty/zero rows must stay "
-        "empty/zero."
+        "printed cells on that same horizontal line across banners and dash rows. "
+        "Empty/zero rows must stay empty/zero. Do NOT include section banners "
+        "in line_items."
     )
     model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
 
-    def _ssa_dump_vision_parse(prompt_text: str) -> Optional[Dict[str, Any]]:
+    def _ssa_dump_vision_parse(
+        prompt_text: str,
+        *,
+        model_name: Optional[str] = None,
+        thinking_zero: bool = False,
+        img_bytes: Optional[bytes] = None,
+        max_tokens: int = 16384,
+    ) -> Optional[Dict[str, Any]]:
+        use_model = (model_name or model).strip()
+        payload_bytes = vision_bytes if img_bytes is None else img_bytes
+        payload_mime = (
+            _image_mime(ext_for_mime) if img_bytes is None else "image/jpeg"
+        )
+        gen_cfg: Dict[str, Any] = {"temperature": 0.0, "maxOutputTokens": max_tokens}
+        if thinking_zero:
+            gen_cfg["thinkingConfig"] = {
+                "thinkingBudget": 0,
+                "includeThoughts": False,
+            }
         local_payload = {
             "contents": [
                 {
@@ -78099,8 +78121,8 @@ receipts_qty (do not park RECEIVE under OPENING).
                         {"text": prompt_text},
                         {
                             "inline_data": {
-                                "mime_type": _image_mime(ext_for_mime),
-                                "data": base64.b64encode(vision_bytes).decode(
+                                "mime_type": payload_mime,
+                                "data": base64.b64encode(payload_bytes).decode(
                                     "ascii"
                                 ),
                             }
@@ -78108,13 +78130,13 @@ receipts_qty (do not park RECEIVE under OPENING).
                     ],
                 }
             ],
-            "generationConfig": {"temperature": 0.0, "maxOutputTokens": 16384},
+            "generationConfig": gen_cfg,
         }
         local_parsed = None
         for attempt in range(2):
             try:
                 response = generate_content_via_vertex(
-                    model=model, payload=local_payload, timeout=90
+                    model=use_model, payload=local_payload, timeout=90
                 )
                 local_parsed = _extract_json_object(
                     _gemini_response_text(response)
@@ -78128,22 +78150,30 @@ receipts_qty (do not park RECEIVE under OPENING).
                 time.sleep(min(2 ** attempt, 4))
         return local_parsed if local_parsed and local_parsed.get("line_items") else None
 
-    def _ssa_dump_clean_and_repair(
-        raw_parsed: Dict[str, Any],
-    ) -> List[Dict[str, Any]]:
+    def _ssa_dump_clean_raw_rows(raw_parsed: Dict[str, Any]) -> List[Dict[str, Any]]:
         cleaned_raw: List[Dict[str, Any]] = []
         for raw in raw_parsed.get("line_items") or []:
             if not isinstance(raw, dict):
                 continue
-            name = str(raw.get("product_name") or "")
+            name = str(raw.get("product_name") or "").strip()
+            if not name:
+                continue
             if re.match(r"^\s*(?:TOTAL|GRAND\s+TOTAL|CONTINUED)\b", name, re.I):
                 continue
             if re.search(
                 r"HIMALAYA\s+WELLNESS|END\s+OF\s+REPORT|PAGE\s*NO", name, re.I
             ):
                 continue
+            if _is_statement_division_banner(name):
+                continue
             cleaned_raw.append(raw)
-        return _ssa_dump_repair_items(cleaned_raw)
+        return cleaned_raw
+
+    def _ssa_dump_clean_and_repair(
+        raw_parsed: Dict[str, Any],
+    ) -> List[Dict[str, Any]]:
+        _rt = raw_parsed.get("totals") if isinstance(raw_parsed.get("totals"), dict) else None
+        return _ssa_dump_repair_items(_ssa_dump_clean_raw_rows(raw_parsed), raw_totals=_rt)
 
     def _ssa_dump_identity_fail_count(items: List[Dict[str, Any]]) -> int:
         fails = 0
@@ -78165,6 +78195,59 @@ receipts_qty (do not park RECEIVE under OPENING).
                 fails += 1
         return fails
 
+    def _ssa_dump_footer_drift(
+        items: List[Dict[str, Any]], raw_parsed: Dict[str, Any]
+    ) -> Tuple[bool, float]:
+        raw_totals = (
+            raw_parsed.get("totals")
+            if isinstance(raw_parsed.get("totals"), dict)
+            else {}
+        )
+        raw_extra = (
+            raw_totals.get("extra")
+            if isinstance(raw_totals.get("extra"), dict)
+            else {}
+        )
+        def _ptot(key: str) -> Optional[float]:
+            val = raw_totals.get(key)
+            if val in (None, ""):
+                val = raw_extra.get(key)
+            if val in (None, ""):
+                return None
+            return _to_float(val)
+
+        drift = False
+        score = 0.0
+        for key, item_getter in (
+            ("opening_qty", lambda it: _to_float(it.get("opening_qty"))),
+            ("receipts_qty", lambda it: _to_float(it.get("receipts_qty"))),
+            ("sales_qty", lambda it: _to_float(it.get("sales_qty"))),
+            ("closing_qty", lambda it: _to_float(it.get("closing_qty"))),
+        ):
+            pv = _ptot(key)
+            if pv is None or abs(pv) < 1.0:
+                continue
+            sv = sum(item_getter(it) for it in items if isinstance(it, dict))
+            diff = abs(sv - pv)
+            score += diff * 10.0
+            if diff > 1.5:
+                drift = True
+        for key, item_getter in (
+            ("opening_value", lambda it: _ssa_dump_item_opening_value(it)),
+            ("receipts_value", lambda it: _line_receipts_value(it)),
+            ("sales_value", lambda it: _to_float(it.get("sales_value"))),
+            ("closing_value", lambda it: _to_float(it.get("closing_value"))),
+        ):
+            pv = _ptot(key)
+            if pv is None or abs(pv) < 10.0:
+                continue
+            sv = sum(item_getter(it) for it in items if isinstance(it, dict))
+            diff = abs(sv - pv)
+            score += diff
+            if diff > max(50.0, 0.05 * abs(pv)):
+                drift = True
+        return drift, score
+
     parsed = _ssa_dump_vision_parse(prompt)
     if not parsed or not parsed.get("line_items"):
         logger.info(
@@ -78173,7 +78256,10 @@ receipts_qty (do not park RECEIVE under OPENING).
             skip_ocr_gate,
         )
         return None
-    repaired_items = _ssa_dump_clean_and_repair(parsed)
+    cleaned_raw_rows = _ssa_dump_clean_raw_rows(parsed)
+    raw_fail_n = _ssa_dump_identity_fail_count(cleaned_raw_rows)
+    _parsed_totals = parsed.get("totals") if isinstance(parsed.get("totals"), dict) else None
+    repaired_items = _ssa_dump_repair_items(cleaned_raw_rows, raw_totals=_parsed_totals)
     # Unit-sale slide already proves association failure — do not spend the
     # second Gemini call on identity retry; callers reject and use vision_table.
     _unit_sale_slide = _ssa_dump_items_look_like_unit_sale_slide(repaired_items)
@@ -78194,39 +78280,58 @@ receipts_qty (do not park RECEIVE under OPENING).
             filename,
             len(repaired_items),
         )
-    # One anti-slide retry when association repairs still leave broken rows.
-    # Forward-absorb sheets retry on a single remaining fail (continuation
-    # pages often leave one hollow duplicate after the cascade unwinds).
+    # One anti-slide retry when association repairs still leave broken rows or
+    # footer/raw-row drift reveals a concealed slide across adjacent SKUs.
     _fail_n = _ssa_dump_identity_fail_count(repaired_items)
     _had_forward = any(
         isinstance(it, dict) and _ssa_dump_item_has_forward_flag(it)
         for it in repaired_items
     )
+    _drift, _drift_score = _ssa_dump_footer_drift(repaired_items, parsed)
     if (
         (not _unit_sale_slide)
         and (not _sale_closing_misfile)
         and _ssa_dump_identity_retry_enabled()
-        and _fail_n >= (1 if _had_forward else 2)
+        and (
+            _fail_n >= (1 if _had_forward else 2)
+            or (raw_fail_n >= 2 and _drift)
+            or _drift
+        )
     ):
         logger.info(
-            "SSA_DUMP_IDENTITY_RETRY file=%s fails=%s forward=%s",
+            "SSA_DUMP_IDENTITY_RETRY file=%s fails=%s raw_fails=%s drift=%s forward=%s",
             filename,
             _fail_n,
+            raw_fail_n,
+            _drift,
             _had_forward,
         )
         retry_parsed = _ssa_dump_vision_parse(anti_slide_prompt)
         if retry_parsed and retry_parsed.get("line_items"):
-            retry_items = _ssa_dump_clean_and_repair(retry_parsed)
-            if _ssa_dump_identity_fail_count(retry_items) <= _ssa_dump_identity_fail_count(
-                repaired_items
+            retry_raw = _ssa_dump_clean_raw_rows(retry_parsed)
+            _retry_totals = (
+                retry_parsed.get("totals")
+                if isinstance(retry_parsed.get("totals"), dict)
+                else None
+            )
+            retry_items = _ssa_dump_repair_items(retry_raw, raw_totals=_retry_totals)
+            r_fail = _ssa_dump_identity_fail_count(retry_items)
+            _r_drift, r_score = _ssa_dump_footer_drift(retry_items, retry_parsed)
+            if (r_fail, r_score) < (_fail_n, _drift_score) or (
+                r_fail <= _fail_n and not _r_drift and _drift
             ):
                 repaired_items = retry_items
                 parsed = retry_parsed
+                _fail_n = r_fail
+                _drift, _drift_score = _r_drift, r_score
     parsed["line_items"] = repaired_items
     result = empty_result(filename, ext.lstrip(".") or "jpg")
     result = _apply_ssa_qty_value_fields(result, parsed)
     # Repair before the quality gate — scanned sheets often omit opening_value.
-    result["line_items"] = _ssa_dump_repair_items(result.get("line_items") or [])
+    result["line_items"] = _ssa_dump_repair_items(
+        result.get("line_items") or [],
+        raw_totals=(result.get("totals") if isinstance(result.get("totals"), dict) else None),
+    )
     # SALE PURCHASES qty grid: keep payload so empty-OCR gates can reject +
     # force VISION_TABLE (TOTAL STOCK → sales_qty). Do this before usable gate.
     if _ssa_dump_result_looks_like_purchase_qty_misfile(result):
@@ -78239,7 +78344,228 @@ receipts_qty (do not park RECEIVE under OPENING).
             len(result.get("line_items") or []),
         )
         return result
-    if not _ssa_qty_value_result_usable(result):
+    _res_usable = _ssa_qty_value_result_usable(result)
+    _res_items = result.get("line_items") or []
+    _res_fail_n = _ssa_dump_identity_fail_count(_res_items)
+    _res_drift, _res_drift_score = _ssa_dump_footer_drift(_res_items, parsed)
+    _is_other_misfile = bool(
+        _unit_sale_slide
+        or _sale_closing_misfile
+        or _ssa_dump_result_looks_like_stock_and_sale_misfile(result)
+        or _ssa_dump_result_looks_like_op_pur_sval_c_stk_misfile(result)
+        or _ssa_dump_result_looks_like_item_pack_free_misfile(result)
+        or _ssa_dump_result_looks_like_sale_and_stock_analysis_misfile(result)
+        or _ssa_dump_result_looks_like_op_stk_misfile(result)
+    )
+    _flash_escalation_model = os.getenv(
+        "STOCK_SSA_DUMP_ESCALATION_MODEL", "gemini-2.5-flash"
+    ).strip()
+    if (
+        (not _res_usable or _res_fail_n >= 1 or _fail_n >= 1 or raw_fail_n >= 1 or _res_drift)
+        and not _is_other_misfile
+        and _ssa_oric_dump_flash_fallback_enabled()
+        and _flash_escalation_model
+        and _flash_escalation_model != model
+    ):
+        logger.info(
+            "SSA_DUMP_FLASH_ESCALATION file=%s usable=%s fails=%s pre_fails=%s drift=%s model=%s",
+            filename,
+            _res_usable,
+            _res_fail_n,
+            _fail_n,
+            _res_drift,
+            _flash_escalation_model,
+        )
+        flash_prompt = (
+            prompt
+            + "\nNever skip the very first product row directly beneath any section "
+            "banner or any all-zero rows."
+        )
+        flash_parsed = _ssa_dump_vision_parse(
+            flash_prompt,
+            model_name=_flash_escalation_model,
+            thinking_zero=True,
+        )
+        if flash_parsed and flash_parsed.get("line_items"):
+            flash_raw = _ssa_dump_clean_raw_rows(flash_parsed)
+            _flash_totals = (
+                flash_parsed.get("totals")
+                if isinstance(flash_parsed.get("totals"), dict)
+                else None
+            )
+            flash_repaired = _ssa_dump_repair_items(flash_raw, raw_totals=_flash_totals)
+            _f_pre_fail_n = _ssa_dump_identity_fail_count(flash_repaired)
+            _f_items_drift, _f_items_score = _ssa_dump_footer_drift(
+                flash_repaired, flash_parsed
+            )
+            # If Flash read every row cleanly (0 identity fails) yet fell short
+            # of the printed TOTALS because a leading row beneath the header
+            # banner was omitted, recover the missing leading row(s) from the
+            # top band crop.
+            if _f_pre_fail_n == 0 and _f_items_drift and flash_repaired:
+                raw_t = (
+                    flash_parsed.get("totals")
+                    if isinstance(flash_parsed.get("totals"), dict)
+                    else {}
+                )
+                ext_t = (
+                    raw_t.get("extra")
+                    if isinstance(raw_t.get("extra"), dict)
+                    else {}
+                )
+                p_op = raw_t.get("opening_qty")
+                if p_op in (None, ""):
+                    p_op = ext_t.get("opening_qty")
+                p_cl = raw_t.get("closing_qty")
+                if p_cl in (None, ""):
+                    p_cl = ext_t.get("closing_qty")
+                s_op = sum(
+                    _to_float(it.get("opening_qty"))
+                    for it in flash_repaired
+                    if isinstance(it, dict)
+                )
+                s_cl = sum(
+                    _to_float(it.get("closing_qty"))
+                    for it in flash_repaired
+                    if isinstance(it, dict)
+                )
+                shortage = (
+                    (p_op not in (None, "") and s_op + 0.5 < _to_float(p_op))
+                    or (p_cl not in (None, "") and s_cl + 0.5 < _to_float(p_cl))
+                )
+                if shortage:
+                    try:
+                        top_im = ImageOps.exif_transpose(
+                            Image.open(io.BytesIO(vision_bytes))
+                        ).convert("RGB")
+                        top_crop = top_im.crop(
+                            (0, 0, top_im.width, max(1, int(top_im.height * 0.42)))
+                        )
+                        tbuf = io.BytesIO()
+                        top_crop.save(tbuf, format="JPEG", quality=93)
+                        top_prompt = (
+                            prompt
+                            + "\nThis crop shows ONLY the header and top product rows. "
+                            "Read from the VERY FIRST product row below the banner "
+                            "downward, including all columns and extra.dump_qty."
+                        )
+                        top_parsed = _ssa_dump_vision_parse(
+                            top_prompt,
+                            model_name=_flash_escalation_model,
+                            thinking_zero=True,
+                            img_bytes=tbuf.getvalue(),
+                            max_tokens=4096,
+                        )
+                        if top_parsed and top_parsed.get("line_items"):
+                            def _norm_sku(nm: Any) -> str:
+                                return re.sub(r"[^A-Z0-9]", "", str(nm or "").upper())
+
+                            top_items = _ssa_dump_repair_opening_values(
+                                _ssa_dump_clean_raw_rows(top_parsed)
+                            )
+                            existing_idx: Dict[str, int] = {}
+                            for _idx_f, _it_f in enumerate(flash_repaired):
+                                if not isinstance(_it_f, dict):
+                                    continue
+                                _kf = _norm_sku(_it_f.get("product_name"))
+                                if _kf and _kf not in existing_idx:
+                                    existing_idx[_kf] = _idx_f
+                            first_sku = _norm_sku(
+                                flash_repaired[0].get("product_name")
+                            )
+                            prefix: List[Dict[str, Any]] = []
+                            seen_prefix: set = set()
+                            for tit in top_items:
+                                if not isinstance(tit, dict):
+                                    continue
+                                nkey = _norm_sku(tit.get("product_name"))
+                                if (
+                                    not nkey
+                                    or nkey == first_sku
+                                    or nkey in existing_idx
+                                    or nkey in seen_prefix
+                                ):
+                                    break
+                                if _ssa_dump_identity_fail_count([tit]) != 0:
+                                    break
+                                prefix.append(tit)
+                                seen_prefix.add(nkey)
+                            candidate = (
+                                prefix + list(flash_repaired)
+                                if prefix
+                                else list(flash_repaired)
+                            )
+                            offset = len(prefix)
+                            _, best_score = _ssa_dump_footer_drift(
+                                candidate, flash_parsed
+                            )
+                            replaced_names: List[str] = []
+                            for tit in top_items:
+                                if not isinstance(tit, dict):
+                                    continue
+                                nkey = _norm_sku(tit.get("product_name"))
+                                if not nkey or nkey not in existing_idx:
+                                    continue
+                                if _ssa_dump_identity_fail_count([tit]) != 0:
+                                    continue
+                                target_pos = existing_idx[nkey] + offset
+                                trial = list(candidate)
+                                trial[target_pos] = tit
+                                _t_drift, t_score = _ssa_dump_footer_drift(
+                                    trial, flash_parsed
+                                )
+                                if t_score + 0.5 < best_score:
+                                    candidate = trial
+                                    best_score = t_score
+                                    replaced_names.append(
+                                        str(tit.get("product_name") or "")
+                                    )
+                            if best_score + 0.5 < _f_items_score:
+                                logger.info(
+                                    "SSA_DUMP_TOP_CROP_RECOVER file=%s added=%s "
+                                    "replaced=%s drift_before=%.2f drift_after=%.2f",
+                                    filename,
+                                    [p.get("product_name") for p in prefix],
+                                    replaced_names,
+                                    _f_items_score,
+                                    best_score,
+                                )
+                                flash_repaired = candidate
+                    except Exception as _top_exc:
+                        logger.info(
+                            "SSA_DUMP_TOP_CROP_RECOVER skipped file=%s err=%s",
+                            filename,
+                            type(_top_exc).__name__,
+                        )
+            flash_parsed["line_items"] = flash_repaired
+            flash_result = empty_result(filename, ext.lstrip(".") or "jpg")
+            flash_result = _apply_ssa_qty_value_fields(flash_result, flash_parsed)
+            flash_result["line_items"] = _ssa_dump_repair_items(
+                flash_result.get("line_items") or [],
+                raw_totals=(
+                    flash_result.get("totals")
+                    if isinstance(flash_result.get("totals"), dict)
+                    else None
+                ),
+            )
+            _f_usable = _ssa_qty_value_result_usable(flash_result)
+            _f_items = flash_result.get("line_items") or []
+            _f_fail_n = _ssa_dump_identity_fail_count(_f_items)
+            _f_drift, _f_drift_score = _ssa_dump_footer_drift(
+                _f_items, flash_parsed
+            )
+            if _f_usable and (
+                not _res_usable
+                or (_f_fail_n, _f_pre_fail_n, _f_drift_score)
+                < (_res_fail_n, _fail_n, _res_drift_score)
+            ):
+                result = flash_result
+                parsed = flash_parsed
+                _res_usable = _f_usable
+                extra_f = result.setdefault("totals", {}).setdefault("extra", {})
+                if isinstance(extra_f, dict):
+                    extra_f["ssa_dump_flash_escalated"] = True
+    if not _res_usable:
         logger.info(
             "ssa_dump_vision_unusable file=%s rows=%s skip_ocr_gate=%s",
             filename,
@@ -78503,6 +78829,12 @@ def _ssa_dump_infer_opening_qty(item: Dict[str, Any]) -> float:
         return 0.0
     if abs(inferred + receipt - sales - closing) > 0.5:
         return 0.0
+    open_val = _ssa_dump_item_opening_value(item)
+    close_val = _to_float(item.get("closing_value"))
+    if inferred > 0.01 and open_val > 0.05 and closing > 0.01 and close_val > 0.05:
+        rate = close_val / closing
+        if rate > 0.01 and abs(inferred * rate - open_val) > max(1.0, 0.15 * open_val):
+            return 0.0
     return float(inferred)
 
 
@@ -79646,8 +79978,48 @@ def _ssa_dump_portrait_noise_candidate(file_bytes: bytes, peek: str) -> bool:
     return True
 
 
+def _ssa_portrait_buffer_is_already_upright(img: Any) -> Optional[float]:
+    """Return horizontal/vertical text-row projection std ratio (>= 1.15 means upright)."""
+    try:
+        import cv2
+        import numpy as np
+        from PIL import Image
+
+        gray_pil = img.convert("L")
+        longest = max(gray_pil.size)
+        if longest > 900:
+            scale = 900.0 / float(longest)
+            gray_pil = gray_pil.resize(
+                (
+                    max(1, int(gray_pil.width * scale)),
+                    max(1, int(gray_pil.height * scale)),
+                ),
+                Image.Resampling.BILINEAR,
+            )
+        gray = np.array(gray_pil)
+        blur = cv2.GaussianBlur(gray, (5, 5), 0)
+        h, w = blur.shape[:2]
+        if h < 40 or w < 40:
+            return None
+        center = blur[int(h * 0.15) : int(h * 0.85), int(w * 0.15) : int(w * 0.85)]
+        bh = cv2.morphologyEx(
+            center,
+            cv2.MORPH_BLACKHAT,
+            cv2.getStructuringElement(cv2.MORPH_RECT, (15, 15)),
+        )
+        _, bw = cv2.threshold(bh, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+        mask = bw > 0
+        row_std = float(mask.mean(axis=1).std())
+        col_std = float(mask.mean(axis=0).std())
+        if max(row_std, col_std) <= 0.015:
+            return None
+        return float(row_std / max(col_std, 1e-6))
+    except Exception:
+        return None
+
+
 def _ssa_dump_ensure_landscape_bytes(file_bytes: bytes) -> Tuple[bytes, bool]:
-    """Rotate portrait buffers 90° CCW so the grid is landscape for Vision."""
+    """Rotate sideways portrait buffers 90° CCW so the grid is landscape for Vision."""
     if not _ssa_dump_landscape_upright_enabled() or not file_bytes:
         return file_bytes, False
     try:
@@ -79658,6 +80030,15 @@ def _ssa_dump_ensure_landscape_bytes(file_bytes: bytes) -> Tuple[bytes, bool]:
             return file_bytes, False
         width, height = img.size
         if width >= height:
+            return file_bytes, False
+        proj_ratio = _ssa_portrait_buffer_is_already_upright(img)
+        if proj_ratio is not None and proj_ratio >= 1.15:
+            logger.info(
+                "SSA_DUMP_LANDSCAPE_UPRIGHT skip_already_upright size=%sx%s proj_ratio=%.2f",
+                width,
+                height,
+                proj_ratio,
+            )
             return file_bytes, False
         rotated = img.rotate(90, expand=True)
         buf = io.BytesIO()
@@ -79833,6 +80214,7 @@ def _ssa_dump_items_look_like_sale_closing_only(
     closing_hits = 0
     opening_nonzero = 0
     open_no_receipt = 0
+    balanced_open_movement = 0
     identity_fails = 0
     checked = 0
     purchase_hits = 0
@@ -79861,8 +80243,11 @@ def _ssa_dump_items_look_like_sale_closing_only(
         if abs(oq) + abs(rq) + abs(pq) + abs(sq) + abs(cq) < 0.05:
             continue
         checked += 1
-        if not _ssa_dump_row_balances(oq, rq if abs(rq) > 0.05 else pq, sq, cq):
+        eff_rq = rq if abs(rq) > 0.05 else pq
+        if not _ssa_dump_row_balances(oq, eff_rq, sq, cq):
             identity_fails += 1
+        elif oq > 0.05 and sq > 0.05 and abs(oq - cq) > 0.05:
+            balanced_open_movement += 1
     if dump_hits >= 2:
         return False
     # Opening/Purchase/Sale/Closing sheets are not SALE+CLOSING-only.
@@ -79878,6 +80263,10 @@ def _ssa_dump_items_look_like_sale_closing_only(
     if opening_nonzero <= max(1, len(rows) // 10):
         return True
     # SALE parked directly in opening (no receipt column on the print).
+    # Sheets that already balance opening+receipts-sales=closing across
+    # multiple movement rows are real OPENING|RECEIPT|ISSUE|CLOSING sheets.
+    if balanced_open_movement >= max(3, len(rows) // 6):
+        return False
     if (
         open_no_receipt >= max(3, len(rows) // 4)
         and identity_fails >= max(2, checked // 5 if checked else 2)
@@ -80792,7 +81181,10 @@ def _ssa_dump_repair_dump_holds_closing(item: Dict[str, Any]) -> bool:
     return True
 
 
-def _ssa_dump_repair_items(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def _ssa_dump_repair_items(
+    items: List[Dict[str, Any]],
+    raw_totals: Optional[Dict[str, Any]] = None,
+) -> List[Dict[str, Any]]:
     """Fill missing opening_qty/value and move a shifted 100ML block off the BIG row."""
     repaired: List[Dict[str, Any]] = []
     for raw in items:
@@ -80854,7 +81246,53 @@ def _ssa_dump_repair_items(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         for it in repaired
         if isinstance(it, dict) and _is_opening_bal_primary_closing_item(it)
     ) >= max(2, len([it for it in repaired if isinstance(it, dict)]) // 2)
-    if _skip_cross_row:
+    # When multiple movement rows already hold real OPENING>0 with sales>0
+    # and opening != closing (and balance identity), static open==close rows
+    # are true opening stock — never rewrite them into receipts_qty.
+    _real_opening_movement_rows = sum(
+        1
+        for it in repaired
+        if isinstance(it, dict)
+        and _to_float(it.get("opening_qty")) > 0.01
+        and _to_float(it.get("sales_qty")) > 0.01
+        and abs(_to_float(it.get("opening_qty")) - _ssa_dump_effective_closing_qty(it)) > 0.01
+        and _ssa_dump_row_balances(
+            _to_float(it.get("opening_qty")),
+            _to_float(it.get("receipts_qty")),
+            _to_float(it.get("sales_qty")),
+            _ssa_dump_effective_closing_qty(it),
+        )
+    )
+    _printed_zero_receipt_totals = False
+    if isinstance(raw_totals, dict):
+        _rt_ext = (
+            raw_totals.get("extra")
+            if isinstance(raw_totals.get("extra"), dict)
+            else {}
+        )
+        _p_rec = raw_totals.get("receipts_qty")
+        if _p_rec in (None, ""):
+            _p_rec = _rt_ext.get("receipts_qty")
+        _p_op = raw_totals.get("opening_qty")
+        if _p_op in (None, ""):
+            _p_op = _rt_ext.get("opening_qty")
+        _p_recv = raw_totals.get("receipts_value")
+        if _p_recv in (None, ""):
+            _p_recv = _rt_ext.get("receipts_value")
+        _p_opv = raw_totals.get("opening_value")
+        if _p_opv in (None, ""):
+            _p_opv = _rt_ext.get("opening_value")
+        _has_zero_rq = _p_rec not in (None, "") and abs(_to_float(_p_rec)) < 0.01
+        _has_pos_oq = _p_op not in (None, "") and _to_float(_p_op) >= 1.0
+        _has_zero_rv = _p_recv not in (None, "") and abs(_to_float(_p_recv)) < 0.05
+        _has_pos_ov = _p_opv not in (None, "") and _to_float(_p_opv) >= 10.0
+        if (_has_zero_rq and _has_pos_oq) or (_has_zero_rv and _has_pos_ov):
+            _printed_zero_receipt_totals = True
+    if (
+        _skip_cross_row
+        or _real_opening_movement_rows >= 2
+        or (_printed_zero_receipt_totals and _real_opening_movement_rows >= 1)
+    ):
         _skip_receipt_as_open = True
     for item in repaired:
         if not isinstance(item, dict):
@@ -103176,6 +103614,7 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
         elif (
             _op_stk_before_ssa_phone_enabled()
             and not _skip_vt_for_op_stk
+            and not _ssa_portrait_noise_early
             and not _opbal_excess_peek
             and not _clearly_ssa_peek
             and not _lstsl_chrome_peek
