@@ -1412,9 +1412,14 @@ def _parse_pack_mexp_qty_statement(
             if period:
                 result["period_from"] = _normalize_date(period.group(1))
                 result["period_to"] = _normalize_date(period.group(2))
+            paren = re.search(r"\(([^)]+)\)", stripped)
+            if paren and not result.get("company_name"):
+                result["company_name"] = _clean_name(paren.group(1))
             continue
         if not result.get("stockist_name") and re.search(
-            r"MEDICAL|STORE|AGENC|MEDICO|PHARMA|DISTRIBUT", stripped, re.I
+            r"MEDICAL|STORE|AGENC|MEDICO|PHARMA|DISTRIBUT|DRUG\s+HOUSE",
+            stripped,
+            re.I,
         ):
             if not re.search(r"STOCK\s*&\s*SALES|ITEM\s+DESCRIPTION", stripped, re.I):
                 result["stockist_name"] = _clean_name(stripped)
@@ -1543,15 +1548,13 @@ def _pack_mexp_apply_printed_total_values(
     _tot_oq, _tot_rq, _tot_sq, _tot_cq = vals[0], vals[1], vals[2], vals[3]
     _expected_cq = _tot_oq + _tot_rq - _tot_sq
     if _tot_cq > 0 and abs(_expected_cq - _tot_cq) <= max(1.0, abs(_tot_cq) * 0.02):
-        totals["opening_qty"] = _tot_oq
-        totals["receipts_qty"] = _tot_rq
-        totals["sales_qty"] = _tot_sq
-        totals["closing_qty"] = _tot_cq
-        extra["opening_qty"] = _tot_oq
-        extra["receipts_qty"] = _tot_rq
-        extra["sales_qty"] = _tot_sq
-        extra["closing_qty"] = _tot_cq
-        extra["total_row_source"] = "printed_total"
+        # Printed qty that balances is not money. Keep the product-row sums
+        # already written above; record the printed TOTAL beside them.
+        extra["printed_opening_qty"] = _tot_oq
+        extra["printed_receipts_qty"] = _tot_rq
+        extra["printed_sales_qty"] = _tot_sq
+        extra["printed_closing_qty"] = _tot_cq
+        extra["printed_total_qty_identity"] = True
         extra["qty_only"] = True
         extra["no_sales_value"] = True
         logger.info(
