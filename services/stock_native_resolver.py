@@ -3997,8 +3997,11 @@ def parse_grouped_qty_value_pdf(
                 return None
             built = from_pdf_words(pdf)
             peek = ""
-            if pdf.pages:
-                peek = pdf.pages[0].extract_text() or ""
+            full_text = ""
+            for _pg in pdf.pages:
+                _pt = _pg.extract_text() or ""
+                full_text += _pt + "\n"
+            peek = (pdf.pages[0].extract_text() or "") if pdf.pages else ""
     except Exception as exc:
         logger.info(
             "STOCK_PDF_GROUP_QTY_VALUE file=%s status=skipped error=%s",
@@ -4162,6 +4165,44 @@ def parse_grouped_qty_value_pdf(
     if is_opening_inwards_outwards_closing_layout(peek):
         extra["layout_family"] = _OPENING_INWARDS_OUTWARDS_CLOSING_FAMILY
         extra["layout"] = _OPENING_INWARDS_OUTWARDS_CLOSING_FAMILY
+        # FIX 8 — Opening/Inwards/Outwards/Closing footer remap
+        if totals.get("sales_value") in (None, 0, 0.0, ""):
+            _MONEY_RE = re.compile(
+                r"(?<!\d)(\d{1,3}(?:,\d{2,3})*\.\d{1,2})(?!\d)"
+            )
+            gt_match = re.search(
+                r"(?i)grand\s+total\s*:?\s*(.*)",
+                full_text,
+                re.DOTALL,
+            )
+            if gt_match:
+                gt_line = gt_match.group(1).split("\n")[0]
+                amounts = [
+                    float(m.replace(",", ""))
+                    for m in _MONEY_RE.findall(gt_line)
+                ]
+                if len(amounts) >= 8:
+                    # 8 amounts = 4 pairs of (qty, value)
+                    totals["opening_value"] = amounts[1]
+                    totals["receipts_value"] = amounts[3]
+                    totals["sales_value"] = amounts[5]
+                    totals["closing_value"] = amounts[7]
+                elif len(amounts) >= 4:
+                    # 4 amounts = just values
+                    totals["opening_value"] = amounts[0]
+                    totals["receipts_value"] = amounts[1]
+                    totals["sales_value"] = amounts[2]
+                    totals["closing_value"] = amounts[3]
+                if totals.get("sales_value") is not None:
+                    logger.info(
+                        "STOCK_OIWC_FOOTER_REMAP file=%s opening=%s "
+                        "receipts=%s sales=%s closing=%s",
+                        filename,
+                        totals.get("opening_value"),
+                        totals.get("receipts_value"),
+                        totals.get("sales_value"),
+                        totals.get("closing_value"),
+                    )
     logger.info(
         "STOCK_PDF_GROUP_QTY_VALUE file=%s items=%s period=%s..%s layout=%s",
         filename,
@@ -7660,9 +7701,25 @@ def apply_sales_total_value_recovery_fallback(
         _mirror_line_value_sums_from_totals(result)
         return result
 
+    # FIX 9f — define _is_opbal_qty_parser early so _value_scale_footer can use it.
+    _is_opbal_qty_parser = (
+        _method in {
+            "opbal_issue_closing_parser",
+            "swilerp_page_split_vision",
+            "swilerp_opbal_ocr_pages",
+            "swil_stacked_opbal_expiry_near",
+        }
+        or _method.startswith("ssa_oric_qty_only")
+        or str(extra.get("opbal_layout") or "") in {
+            "issue_closing_dump",
+            "issue_closing_near",
+            "issue_expiry_closing",
+        }
+    )
     _value_scale_footer = (
-        bool(extra.get("has_printed_sales_value"))
-        or str(extra.get("total_value_row_source") or "") == "footer_total_as_value"
+        (bool(extra.get("has_printed_sales_value")) and not _is_opbal_qty_parser)
+        or (str(extra.get("total_value_row_source") or "") == "footer_total_as_value"
+            and not _is_opbal_qty_parser)
         or bool(extra.get("oric_footer_qty_remapped"))
         or _stvr_has_printed_total_value_footer(extra)
     )
@@ -7697,7 +7754,7 @@ def apply_sales_total_value_recovery_fallback(
     _main_stock_value_grid = (
         _layout == "opening_receive_issue_closing"
         or _method.startswith("main_stock")
-        or bool(extra.get("has_printed_sales_value"))
+        or (bool(extra.get("has_printed_sales_value")) and not _is_opbal_qty_parser)
     )
     if _main_stock_value_grid:
         oric_qty_sheet = False
