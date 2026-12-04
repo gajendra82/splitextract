@@ -18384,13 +18384,13 @@ def _detect_qty_value_column_shift_indices(
     items: Sequence[Dict[str, Any]],
     column_map: Optional[Sequence[Dict[str, Any]]] = None,
 ) -> List[int]:
-    """Flag rows with an orphan monetary value under a 0-qty column while another
-    printed active quantity column on the same row has missing/zero value.
+    """Flag rows with an orphan monetary value under a 0-qty column.
 
     Triggered only on paired Qty+Value tables (e.g. OP QTY/AMT, PUR QTY/AMT,
-    SALE QTY/AMT, CLOSING QTY/AMT) so left/right monetary shifts on balanced
-    quantity rows (like static opening=closing rows where OP AMT shifted into
-    PUR AMT) are re-read cleanly on focused crops.
+    SALE QTY/AMT, CLOSING QTY/AMT) so both horizontal money shifts (active
+    qty missing its value on the same row) and vertical row-bleed orphans
+    (0-qty PUR/SALE stealing the next row's value while OP/CL remain intact)
+    are re-read cleanly on focused crops.
     """
     canons = {
         str(c.get("canonical") or "")
@@ -18456,7 +18456,11 @@ def _detect_qty_value_column_shift_indices(
             present and abs(q) > 0.01 and abs(v) <= 0.01
             for present, q, v in pairs
         )
-        if orphan_val and missing_val:
+        has_alt_qty = any(
+            abs(_f(extra.get(k))) > 0.01 or abs(_f(item.get(k))) > 0.01
+            for k in ("free_in_qty", "free_out_qty", "sales_free_qty", "wholesale_qty")
+        )
+        if orphan_val and (missing_val or not has_alt_qty):
             out.append(idx)
             logger.info(
                 "STOCK_VISION_MONEY_SHIFT_FLAG row=%s product=%r op=%s/%s pur=%s/%s sl=%s/%s cl=%s/%s",

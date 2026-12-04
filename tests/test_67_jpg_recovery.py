@@ -70,8 +70,21 @@ class OricQtyValue67JpgRegressionTests(unittest.TestCase):
                 "closing_value": 2036.4,
                 "extra": {"opening_value": 0.0, "purchase_value": 2036.4},
             },
+            {
+                # Vertical row-bleed orphan: OP & CL already have values, but
+                # 0-qty PUR & SALE stole 24 / 2651.52 from adjacent LIV.52 DROPS.
+                "product_name": "LIV.52 DROP VERT",
+                "opening_qty": 15.0,
+                "opening_value": 2036.4,
+                "receipts_qty": 0.0,
+                "sales_qty": 0.0,
+                "sales_value": 2651.52,
+                "closing_qty": 15.0,
+                "closing_value": 2036.4,
+                "extra": {"opening_value": 2036.4, "purchase_value": 24.0},
+            },
         ]
-        self.assertEqual(_detect_qty_value_column_shift_indices(items, col_map), [2])
+        self.assertEqual(_detect_qty_value_column_shift_indices(items, col_map), [2, 3])
 
     def test_sparse_oric_qty_value_not_stamped_opbal_qty_only(self):
         from services.stock_native_resolver import result_looks_like_opbal_qty_only
