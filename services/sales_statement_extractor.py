@@ -34461,10 +34461,25 @@ def _xls_fill_from_rows(
 # ---------------------------------------------------------------------------
 
 _STOCKIST_NAME_HINT = re.compile(
-    r"PHARMACEUTICAL|PHARMAC(?:Y|IES)|AGENC|MEDICOSE|MEDICOS|"
-    r"MEDICAL\s+(?:STORES|AGENC)|ASSOCIATES|DISTRIBUT|ENTERPRISES|"
-    r"TRADERS?|AGENCIES",
+    r"PHARMACEUTICAL|PHARMAC(?:Y|IES)|AGENC|MEDICOSE|MEDICOS|MEDISALES|"
+    r"MEDICAL\s+(?:STORES|AGENC)|DRUGS?\s+HOUSE|ASSOCIATES|DISTRIBUT|"
+    r"ENTERPRISES|TRADERS?|AGENCIES",
     re.I,
+)
+# Dosage / form tokens that mark a SKU line, not a distributor letterhead.
+_PRODUCT_FORM_TOKEN = re.compile(
+    r"(?i)\b(?:"
+    r"GEL|CREAM|OINT(?:MENT)?|PASTE|DROPS?|SYP|SYRUP|TAB(?:LET)?S?|"
+    r"CAP(?:SULE)?S?|WASH|MOUTH|LIQUID|LOTION|POWDER|SACHETS?|"
+    r"SPRAY|INJ(?:ECTION)?|SUSP(?:ENSION)?|SOLUTION|SOAP|OIL|"
+    r"TONIC|FORTE|KIT|GRANULES?|SOFTGELS?|LOZENGES?|RINSE|SHAMPOO"
+    r")\b"
+)
+_STOCKIST_ENTITY_TOKEN = re.compile(
+    r"(?i)\b(?:"
+    r"PVT\.?|LTD\.?|LIMITED|LLC|HOUSE|STORES?|CO\.?|COMPANY|"
+    r"BROS\.?|BROTHERS|AND\s+SONS|PROPRIETOR|PROP\.?"
+    r")\b"
 )
 _STATEMENT_TITLE_HINT = re.compile(
     r"STOCK\s*&\s*SALES|STOCK\s+AND\s+SALES|SALES\s*&\s*STOCK|"
@@ -34562,14 +34577,18 @@ def _stockist_name_looks_like_product_row(name: str) -> bool:
 
     Layout-family guard for Stock and Sales continuation pages where the first
     data row bleeds into letterhead (e.g. 'RESTORE REC. DRINK 60ML 60 60 1148').
+    Also rejects bare SKU banners such as HIORA GA GEL / LUKOL SYP that OCR
+    surfaces as ALL-CAPS lines without agency context.
     """
     s = re.sub(r"\s+", " ", (name or "").strip())
     if not s:
         return False
+    if _STOCKIST_NAME_HINT.search(s) or _STRONG_STOCKIST_HINT.search(s):
+        return False
     nums = re.findall(r"\b\d+(?:\.\d+)?\b", s)
     has_pack = bool(
         re.search(
-            r"\b\d+\s*(?:ML|MG|GM|TAB|TABS|CAP|CAPS|SYP|'S|S)\b",
+            r"\b\d+\s*(?:ML|MG|GM|GMS|TAB|TABS|CAP|CAPS|SYP|'S|S)\b",
             s,
             re.I,
         )
@@ -34577,6 +34596,9 @@ def _stockist_name_looks_like_product_row(name: str) -> bool:
     if has_pack and len(nums) >= 3:
         return True
     if len(nums) >= 4 and len(s) >= 28:
+        return True
+    # SKU form / dosage token without distributor evidence (HIORA GA GEL).
+    if _PRODUCT_FORM_TOKEN.search(s) and not _STOCKIST_ENTITY_TOKEN.search(s):
         return True
     return False
 
@@ -34632,10 +34654,12 @@ def _looks_like_stockist_header(line: str) -> bool:
         return False
     if _STOCKIST_NAME_HINT.search(s):
         return True
-    # ALL-CAPS agency-like short header. Reject OCR noise such as "CN SS OO GO".
+    # ALL-CAPS alone is not enough — SKUs (BONNISAN, CONFIDO) and truncated
+    # product lines are also ALL-CAPS. Require an entity token (PVT/LTD/HOUSE)
+    # or a multi-word firm-like banner without product-form tokens.
     letters = re.sub(r"[^A-Za-z]", "", s)
-    words = re.findall(r"[A-Za-z]{4,}", s)
-    if (
+    words = re.findall(r"[A-Za-z]{3,}", s)
+    if not (
         letters
         and letters.isupper()
         and len(s.split()) <= 8
@@ -34643,6 +34667,19 @@ def _looks_like_stockist_header(line: str) -> bool:
         and len(letters) / max(len(s), 1) >= 0.45
         and words
     ):
+        return False
+    if _PRODUCT_FORM_TOKEN.search(s):
+        return False
+    if _STOCKIST_ENTITY_TOKEN.search(s):
+        return True
+    # Multi-word ALL-CAPS without form tokens can still be a short firm name
+    # ("SATARA DRUG" before HOUSE on the next line is handled by join logic;
+    # require >=2 alpha words here so single SKU brands stay out).
+    if len(words) >= 2 and not re.search(r"\d", s):
+        # Still reject when every word looks like a short brand+variant code
+        # (e.g. "LIV DS") — those are rarely stockists without entity tokens.
+        if all(len(w) <= 4 for w in words) and len(words) <= 3:
+            return False
         return True
     return False
 
@@ -37148,14 +37185,23 @@ def _detect_stockist_from_page_text(text: str) -> Optional[str]:
         re.search(r"Stock\s+and\s+Sale\s+Report", text or "", re.I)
     )
     for i, ln in enumerate(lines[:15]):
+        # SKU / form lines never open a stockist group (HIORA GA GEL, LUKOL SYP).
+        if _stockist_name_looks_like_product_row(ln):
+            continue
         if skip_product_caps and not (
             _STRONG_STOCKIST_HINT.search(ln)
             or re.search(r"(?i)\b(?:PRIVATE\s+LIMITED|PVT\.?\s*LTD|MEDISALES)\b", ln)
         ):
             continue
         if not _looks_like_stockist_header(ln) and not _STRONG_STOCKIST_HINT.search(ln):
-            # Still consider ALL-CAPS short banners for pairing.
+            # Still consider ALL-CAPS short banners for pairing with a later
+            # DISTRIBUTORS line — but never product-form / single SKU brands.
             letters = re.sub(r"[^A-Za-z]", "", ln)
+            if (
+                _PRODUCT_FORM_TOKEN.search(ln)
+                or len(re.findall(r"[A-Za-z]{3,}", ln)) < 2
+            ):
+                continue
             if not (
                 letters
                 and letters.isupper()
@@ -44991,6 +45037,111 @@ def _extract_statement_from_pdf_group(
         result = _finalize_statement_period_fields(
             result, content_text=combined_text
         )
+    result = _corroborate_statement_line_items_against_pages(
+        result, combined_text, page_nos
+    )
+    return result
+
+
+def _product_name_support_tokens(name: str) -> List[str]:
+    """Significant alphabetic tokens from a product name for page corroboration."""
+    return [
+        t
+        for t in re.findall(r"[A-Za-z]{4,}", str(name or "").upper())
+        if t
+        not in {
+            "WITH",
+            "FROM",
+            "THIS",
+            "THAT",
+            "PACK",
+            "PACKING",
+            "TABLE",
+            "TOTAL",
+            "STOCK",
+            "SALES",
+            "OPENING",
+            "CLOSING",
+            "VALUE",
+            "QUANTITY",
+        }
+    ]
+
+
+def _corroborate_statement_line_items_against_pages(
+    result: Dict[str, Any],
+    page_text: str,
+    page_nos: Optional[Sequence[Any]] = None,
+) -> Dict[str, Any]:
+    """Flag / quarantine line_items that do not appear on the attributed pages.
+
+    Contaminated phantom groups historically carried tesseract_heuristic rows
+    from another statement. Prefer review markers over silent deletion: orphans
+    move to totals.extra.unconfirmed_line_items and needs_review is set.
+    """
+    if not isinstance(result, dict):
+        return result
+    items = result.get("line_items")
+    if not isinstance(items, list) or not items:
+        return result
+    blob = re.sub(r"[^A-Z0-9]+", "", (page_text or "").upper())
+    # Empty page text cannot corroborate — leave items but mark unknown.
+    extra = result.setdefault("totals", {}).setdefault("extra", {})
+    if not isinstance(extra, dict):
+        return result
+    if len(blob) < 8:
+        extra["line_item_page_corroboration"] = "skipped_empty_page_text"
+        return result
+
+    confirmed: List[Dict[str, Any]] = []
+    orphans: List[Dict[str, Any]] = []
+    orphan_names: List[str] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("product_name") or "").strip()
+        tokens = _product_name_support_tokens(name)
+        if not tokens:
+            confirmed.append(item)
+            continue
+        # Require at least one significant token from the product name in the
+        # attributed page text (OCR/native). Compact match absorbs spaces.
+        supported = any(tok in blob for tok in tokens[:4])
+        if supported:
+            confirmed.append(item)
+        else:
+            orphans.append(item)
+            orphan_names.append(name)
+
+    if not orphans:
+        extra["line_item_page_corroboration"] = "ok"
+        return result
+
+    extra["line_item_page_corroboration"] = (
+        "failed" if len(orphans) >= max(2, (len(items) + 1) // 2) else "partial"
+    )
+    extra["orphan_product_names"] = orphan_names[:30]
+    extra["orphan_line_item_count"] = len(orphans)
+    extra["unconfirmed_line_items"] = orphans
+    # Preserve original OCR evidence before quarantine.
+    if "line_items_pre_corroboration" not in extra:
+        extra["line_items_pre_corroboration"] = list(items)
+    extra["needs_review"] = True
+    reasons = list(extra.get("review_reasons") or [])
+    if "orphan_line_items_vs_pages" not in reasons:
+        reasons.append("orphan_line_items_vs_pages")
+    extra["review_reasons"] = reasons
+    if page_nos is not None:
+        extra["corroboration_split_pages"] = list(page_nos)
+    result["line_items"] = confirmed
+    logger.warning(
+        "STOCK_GROUP_ORPHAN_LINE_ITEMS pages=%s orphans=%s confirmed=%s "
+        "sample=%r",
+        page_nos,
+        len(orphans),
+        len(confirmed),
+        orphan_names[:5],
+    )
     return result
 
 
