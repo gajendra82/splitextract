@@ -17766,6 +17766,13 @@ def _pdf_maybe_native_resolver(
         or method == "swil_opbal_lastpurc_pdf"
     ):
         return result
+    if layout == "zl_opening_primary_closing":
+        logger.info(
+            "STOCK_ZL_OPENING_BAL_PDF skip_native_resolver method=%s layout=%s",
+            method or "-",
+            layout or "-",
+        )
+        return result
     if extra.get("vision_table_final"):
         return result
     request_id = "-"
@@ -19602,6 +19609,420 @@ def _parse_sale_closing_pack_lines(
     result["line_items"] = items
     extra["rows_detected"] = len(items)
     return result
+
+
+def _parse_arkay_split_page_pdf(
+    doc, filename: str
+) -> Optional[Dict[str, Any]]:
+    """Parse ARKAY MEDICOS split-page STOCK AND SALES STATEMENT.
+
+    Pages 1..N have: PCode+Name, Packing, BOX, OPSTK, OPV (5 lines/item).
+    Pages N+1..2N have: PURC, PURCV, SALE, SALEV, STOCK, STOCKV+Mfr (6 lines/item).
+    Header line 6 has SALE : <total> STOCK : <total> etc.
+    """
+    page_texts = [(page.get_text("text") or "") for page in doc]
+    blob = "\n".join(page_texts)
+    if not re.search(r"STOCK\s+AND\s+SALES\s+STATEMENT", blob, re.I):
+        return None
+    if not (re.search(r"\bOPSTK\b", blob, re.I) and re.search(r"\bOPV\b", blob, re.I)):
+        return None
+    if not (re.search(r"\bPURCV?\b", blob, re.I) and re.search(r"\bSALEV\b", blob, re.I)):
+        return None
+
+    split_at = -1
+    for pi, pt in enumerate(page_texts):
+        first_200 = pt[:300]
+        if re.search(r"\bPURC\b", first_200) and re.search(r"\bSALEV?\b", first_200):
+            split_at = pi
+            break
+        if re.search(r"\bPURCV?\b", first_200) and re.search(r"\bSALE\b", first_200):
+            split_at = pi
+            break
+
+    if split_at < 1:
+        return None
+
+    name_pages = list(range(split_at))
+    data_pages = list(range(split_at, len(page_texts)))
+
+    result = empty_result(filename, "pdf")
+    result["report_title"] = "STOCK AND SALES STATEMENT"
+    extra = result.setdefault("totals", {}).setdefault("extra", {})
+    extra["extraction_method"] = "arkay_split_page_text_pdf"
+    extra["layout"] = "arkay_opstk_purc_sale_split"
+
+    stockist_m = re.search(r"^(.+?)$", page_texts[0].strip(), re.M)
+    if stockist_m:
+        result["stockist_name"] = _clean_name(stockist_m.group(1))
+
+    period_m = re.search(
+        r"From\s+Date\s*:\s*(\d{1,2}/\d{1,2}/\d{4})\s+Upto\s+Date\s*:\s*(\d{1,2}/\d{1,2}/\d{4})",
+        blob, re.I,
+    )
+    if period_m:
+        result["period_from"] = _normalize_date(period_m.group(1))
+        result["period_to"] = _normalize_date(period_m.group(2))
+
+    mfgr_m = re.search(r"MFGR\s*:\s*(.+)", blob, re.I)
+    if mfgr_m:
+        result["company_name"] = _clean_name(mfgr_m.group(1))
+
+    def _parse_num(s):
+        s = s.strip()
+        m = re.match(r"^(-?\d+\.?\d*)", s.replace(",", ""))
+        return float(m.group(1)) if m else None
+
+    items: List[Dict[str, Any]] = []
+    for pi in data_pages:
+        lines = [l.strip() for l in page_texts[pi].splitlines() if l.strip()]
+        start = 0
+        if pi == data_pages[0]:
+            for i, l in enumerate(lines):
+                if re.search(r"Manufacturer|Division", l, re.I):
+                    start = i + 1
+                    break
+        data = lines[start:]
+        i = 0
+        while i + 5 < len(data):
+            purc = _parse_num(data[i])
+            purcv = _parse_num(data[i + 1])
+            sale = _parse_num(data[i + 2])
+            salev = _parse_num(data[i + 3])
+            stock = _parse_num(data[i + 4])
+            stockv = _parse_num(data[i + 5])
+            if all(v is not None for v in [purc, purcv, sale, salev, stock, stockv]):
+                items.append({
+                    "product_name": f"Item_{len(items) + 1}",
+                    "receipts_qty": purc,
+                    "receipts_value": purcv,
+                    "sales_qty": sale,
+                    "sales_value": salev,
+                    "closing_qty": stock,
+                    "closing_value": stockv,
+                    "extra": {},
+                })
+                i += 6
+            else:
+                i += 1
+
+    name_items: List[tuple] = []
+    for pi in name_pages:
+        lines = [l.strip() for l in page_texts[pi].splitlines() if l.strip()]
+        start = 0
+        if pi == name_pages[0]:
+            for i, l in enumerate(lines):
+                if re.search(r"\bOPV\b", l, re.I):
+                    start = i + 1
+                    break
+        data = lines[start:]
+        i = 0
+        while i + 4 < len(data):
+            name_line = data[i]
+            if re.search(r"^TOTAL$|^PURC\s*:|^SALE\s*:", name_line, re.I):
+                i += 1
+                continue
+            packing = data[i + 1]
+            box = _parse_num(data[i + 2])
+            opstk = _parse_num(data[i + 3])
+            opv = _parse_num(data[i + 4])
+            if all(v is not None for v in [box, opstk, opv]):
+                code_m = re.match(r"^(\d{3,})\s+(.+)", name_line)
+                pcode = code_m.group(1) if code_m else ""
+                pname = code_m.group(2).strip() if code_m else name_line
+                name_items.append((pcode, pname, packing, opstk, opv))
+                i += 5
+            else:
+                i += 1
+
+    for idx, item in enumerate(items):
+        if idx < len(name_items):
+            pcode, pname, packing, opstk, opv = name_items[idx]
+            item["product_code"] = pcode
+            item["product_name"] = pname
+            item["packing"] = packing
+            item["opening_qty"] = opstk
+            item["opening_value"] = opv
+
+    if not items:
+        return None
+
+    result["line_items"] = items
+    result["totals"]["sales_qty"] = sum(float(it.get("sales_qty") or 0) for it in items)
+    result["totals"]["sales_value"] = sum(float(it.get("sales_value") or 0) for it in items)
+    extra["rows_detected"] = len(items)
+
+    logger.info(
+        "ARKAY_SPLIT_PAGE_PDF file=%s items=%d sq=%.0f sv=%.2f",
+        filename, len(items),
+        result["totals"]["sales_qty"],
+        result["totals"]["sales_value"],
+    )
+    return result
+
+
+def _parse_neelkanth_split_page_pdf(
+    doc, filename: str
+) -> Optional[Dict[str, Any]]:
+    """Parse multi-company NEELKANTH format with split-page columns.
+
+    Pages 1..N columns: ITEM, PACK, OPENING, PURCHASE, TOTAL, SALE, CLOSING, OPEN_VAL, PUR_VAL.
+    Pages N+1..2N columns: SALE_VALUE, CLOSING_VALUE, ITEMCODE.
+    Company headers and 'Total Value' rows interrupt data.
+    """
+    page_texts = [(page.get_text("text") or "") for page in doc]
+    blob = "\n".join(page_texts)
+    p0 = page_texts[0][:400]
+    if not re.search(r"\bITEM\b", p0):
+        return None
+    if not re.search(r"\bOPENING\b", p0):
+        return None
+    if not re.search(r"\bPURCHASE\b", p0):
+        return None
+    if not re.search(r"\bSALE\b", p0):
+        return None
+    if not re.search(r"CLOSING", p0):
+        return None
+
+    half = doc.page_count // 2
+    if half < 2:
+        return None
+    second_half_text = "\n".join(page_texts[half:])
+    if not re.search(r"SALE\s*VALUE|CLOSING\s*VALUE|ITEMCODE|VALUEOSING", second_half_text, re.I):
+        return None
+
+    result = empty_result(filename, "pdf")
+    extra = result.setdefault("totals", {}).setdefault("extra", {})
+    extra["extraction_method"] = "neelkanth_split_page_text_pdf"
+    extra["layout"] = "neelkanth_item_pack_sale_split"
+
+    def _is_num_or_dash(s):
+        return s == "-" or bool(re.fullmatch(r"-?\d+\.?\d*", s.replace(",", "")))
+
+    def _to_num(s):
+        if s == "-":
+            return 0.0
+        return float(s.replace(",", ""))
+
+    items: List[Dict[str, Any]] = []
+    items_per_page: List[int] = []
+    for pi in range(half):
+        lines = [l.strip() for l in page_texts[pi].splitlines() if l.strip()]
+        start = 0
+        if pi == 0:
+            for i, l in enumerate(lines):
+                if re.search(r"CLOSING.*VALUE|PUR.*VALUE", l, re.I):
+                    start = i + 1
+                    break
+        data = lines[start:]
+        i = 0
+        page_item_count = 0
+        while i < len(data):
+            line = data[i]
+            if re.search(r"Company\s*:", line, re.I) or "Total Value" in line:
+                i += 1
+                continue
+            if not _is_num_or_dash(line) and not re.fullmatch(r"\d+\*\d+\w*", line):
+                if i + 8 <= len(data):
+                    vals = []
+                    valid = True
+                    for j in range(2, 9):
+                        v = data[i + j]
+                        if v == "-":
+                            vals.append(0.0)
+                        elif re.fullmatch(r"-?\d+\.?\d*", v.replace(",", "")):
+                            vals.append(float(v.replace(",", "")))
+                        else:
+                            valid = False
+                            break
+                    if valid and len(vals) == 7:
+                        items.append({
+                            "product_name": line,
+                            "packing": data[i + 1],
+                            "opening_qty": vals[0],
+                            "receipts_qty": vals[1],
+                            "sales_qty": vals[3],
+                            "closing_qty": vals[4],
+                            "opening_value": vals[5],
+                            "extra": {},
+                        })
+                        page_item_count += 1
+                        i += 9
+                        continue
+            i += 1
+        items_per_page.append(page_item_count)
+
+    sv_items: List[float] = []
+    for page_idx, pi in enumerate(range(half, doc.page_count)):
+        lines = [l.strip() for l in page_texts[pi].splitlines() if l.strip()]
+        start = 0
+        if pi == half:
+            for i, l in enumerate(lines):
+                if re.search(r"SALE\s*VALUE|ITEMCODE|VALUEOSING", l, re.I):
+                    start = i + 1
+                    break
+            for i2, l2 in enumerate(lines[start:start + 3]):
+                if re.search(r"ITEMCODE", l2, re.I):
+                    start = start + i2 + 1
+                    break
+        data = lines[start:]
+        expected = items_per_page[page_idx] if page_idx < len(items_per_page) else 999
+        i = 0
+        page_sv_count = 0
+        while i + 2 < len(data) and page_sv_count < expected:
+            sv_str = data[i]
+            cv_str = data[i + 1]
+            sv = None
+            cv = None
+            if sv_str == "-":
+                sv = 0.0
+            elif re.fullmatch(r"-?\d+\.?\d*", sv_str.replace(",", "")):
+                sv = float(sv_str.replace(",", ""))
+            if cv_str == "-":
+                cv = 0.0
+            elif re.fullmatch(r"-?\d+\.?\d*", cv_str.replace(",", "")):
+                cv = float(cv_str.replace(",", ""))
+            if sv is not None and cv is not None:
+                sv_items.append(sv)
+                page_sv_count += 1
+                i += 3
+            else:
+                i += 1
+
+    if not items:
+        return None
+
+    last_page_lines = [
+        l.strip() for l in page_texts[-1].splitlines() if l.strip()
+    ]
+    grand_sv = 0.0
+    nums_at_end: List[float] = []
+    for ll in reversed(last_page_lines):
+        m = re.fullmatch(r"-?\d+\.?\d*", ll.replace(",", ""))
+        if m:
+            nums_at_end.append(float(m.group()))
+        else:
+            break
+    if len(nums_at_end) >= 2:
+        grand_sv = nums_at_end[1]
+
+    result["line_items"] = items
+    result["totals"]["sales_qty"] = sum(float(it.get("sales_qty") or 0) for it in items)
+    result["totals"]["sales_value"] = grand_sv
+    extra["rows_detected"] = len(items)
+
+    logger.info(
+        "NEELKANTH_SPLIT_PAGE_PDF file=%s items=%d sq=%.0f sv=%.2f",
+        filename, len(items),
+        result["totals"]["sales_qty"],
+        grand_sv,
+    )
+    return result
+
+
+def _parse_sale_closing_only_text_pdf(
+    doc, filename: str
+) -> Optional[Dict[str, Any]]:
+    """Parse text-layer PDF with <===SALE===> <==CLOSING==> only columns.
+
+    Format: CODE | ITEM DESCRIPTION | PACK | SALE QTY | SALE VALUE | CLOSING QTY | CLOSING VALUE.
+    No Opening/Receipt columns. Used by MAN ENTERPRISES style STOCK & SALES ANALYSIS.
+    """
+    page_texts = [(page.get_text("text") or "") for page in doc]
+    blob = "\n".join(page_texts)
+    if not _is_sale_closing_only_header(blob):
+        return None
+
+    result = empty_result(filename, "pdf")
+    result["report_title"] = "STOCK & SALES ANALYSIS"
+    extra = result.setdefault("totals", {}).setdefault("extra", {})
+    extra["extraction_method"] = "sale_closing_only_text_pdf"
+    extra["layout"] = "sale_qty_value_closing_qty_value"
+    extra["stock_identity_kind"] = "sale_closing_only"
+
+    items: List[Dict[str, Any]] = []
+    last_total = None
+
+    for page_text in page_texts:
+        for raw_line in page_text.splitlines():
+            line = raw_line.strip()
+            if not line or re.fullmatch(r"-+", line):
+                continue
+            if re.search(
+                r"Phone|E-?Mail|GST|Licence|Food\s*Lic|TIN|S\.T\.\s*No|"
+                r"ITEM\s+DESCRIPTION|<\s*=+\s*SALE|<\s*=+\s*CLOSING|"
+                r"QTY\.\s+VALUE|Continued|Page\s*No|End of report",
+                line,
+                re.I,
+            ):
+                continue
+            titled = re.search(
+                r"STOCK\s*&\s*SALES\s*ANALYSIS\s+"
+                r"(\d{1,2}[./-]\d{1,2}[./-]\d{2,4})\s*-\s*"
+                r"(\d{1,2}[./-]\d{1,2}[./-]\d{2,4})",
+                line,
+                re.I,
+            )
+            if titled:
+                result["period_from"] = _normalize_date(titled.group(1))
+                result["period_to"] = _normalize_date(titled.group(2))
+                continue
+            if re.match(r"^STOCK\s*&\s*SALES\s*ANALYSIS\s*$", line, re.I):
+                continue
+            total_m = re.match(
+                r"^TOTAL\s+(-?[\d,.]+)\s+(-?[\d,.]+)\s+(-?[\d,.]+)\s+(-?[\d,.]+)\s*$",
+                line,
+                re.I,
+            )
+            if total_m:
+                last_total = (
+                    _to_float(total_m.group(1).replace(",", "")),
+                    _to_float(total_m.group(2).replace(",", "")),
+                    _to_float(total_m.group(3).replace(",", "")),
+                    _to_float(total_m.group(4).replace(",", "")),
+                )
+                continue
+            nums: List[float] = []
+            parts = line.split()
+            i = len(parts) - 1
+            while i >= 0 and len(nums) < 4:
+                raw = parts[i].replace(",", "")
+                if re.fullmatch(r"-?\d+(?:\.\d+)?", raw):
+                    nums.append(_to_float(raw))
+                    i -= 1
+                else:
+                    break
+            nums.reverse()
+            if len(nums) < 4:
+                if not items and re.search(r"[A-Za-z]{3,}", line):
+                    if not result.get("stockist_name"):
+                        result["stockist_name"] = _clean_name(line)
+                continue
+            name = _clean_name(" ".join(parts[: i + 1]))
+            if not name or len(name) < 2:
+                continue
+            if re.search(r"ITEM\s+DESC|<===|TOTAL", name, re.I):
+                continue
+            item = empty_line_item()
+            item["product_name"] = name
+            item["sales_qty"] = nums[0]
+            item["sales_value"] = nums[1]
+            item["closing_qty"] = nums[2]
+            item["closing_value"] = nums[3]
+            item["opening_qty"] = None
+            item["receipts_qty"] = None
+            item.setdefault("extra", {})["layout"] = "sale_qty_value_closing_qty_value"
+            items.append(item)
+
+    if len(items) < 3:
+        return None
+    result["line_items"] = items
+    if last_total:
+        result["totals"]["sales_value"] = last_total[1]
+        result["totals"]["closing_value"] = last_total[3]
+        extra["sales_qty"] = last_total[0]
+        extra["closing_qty"] = last_total[2]
+    extra["rows_detected"] = len(items)
+    return _stamp_sale_closing_only_result(result)
 
 
 # ---------------------------------------------------------------------------
@@ -22756,6 +23177,152 @@ def _normalize_group_wise_product_name(name: str) -> str:
         text,
     )
     return _clean_name(text)
+
+
+def _parse_group_wise_received_issue_value_doc(
+    doc: Any, filename: str
+) -> Optional[Dict[str, Any]]:
+    """Parse Group Wise Sales PDF with Op.Qty / Received / Issue Qty / Issue Value / Cl.Stock columns.
+
+    Stacked text layout: each product row is a name line followed by 8 numeric
+    lines (Op Qty, Received Qty, Total Qty, Issue Qty, Issue Value, Cl.Stock qty,
+    Cl.Stock Value, Near Expiry).  Company subtotals are 8 consecutive numbers
+    without a preceding name.
+    """
+    _NUM_RE = re.compile(r'^[\d,]+\.?\d*$')
+    _PAGE_RE = re.compile(r'Page\s+\d+\s+of\s+\d+', re.I)
+    _DATE_RE = re.compile(r'^\d{1,2}/\d{1,2}/\d{4}\s+\d{1,2}:\d{2}')
+    _HEADER_KW = re.compile(
+        r'^(Product\s*Name|Op\.?\s*Qty|Recevied|Received|Total\s*Qty|'
+        r'Issue$|Issue\s*Qty|Issue\s*Value|Cl\.?\s*Stock|As\s*On|'
+        r'Near\s*Expiry|Goods$|\s*Value$|Qty$)', re.I
+    )
+    _COMPANY_RE = re.compile(r'^\d+[A-Z].*\([A-Z]{2,}', re.I)
+
+    all_items: List[Dict[str, Any]] = []
+    stockist_name = None
+    total_sq = 0
+    total_sv = 0.0
+    total_cq = 0
+    total_cv = 0.0
+
+    # Concatenate all pages, then filter header/footer lines globally
+    # so cross-page product rows are not split.
+    all_lines: List[str] = []
+    for page in doc:
+        text = page.get_text("text") or ""
+        all_lines.extend(l.strip() for l in text.split('\n') if l.strip())
+
+    if all_lines:
+        for ln in all_lines[:5]:
+            if not re.search(r'Group\s*Wise', ln, re.I) and not _NUM_RE.match(ln):
+                stockist_name = _clean_name(ln)
+                break
+
+    # Also collect address lines to skip them later
+    _addr_lines: set = set()
+    if stockist_name:
+        _addr_lines.add(stockist_name)
+    for ln in all_lines[:10]:
+        if re.search(r'STREET|ROAD|LANE|HOOGHLY|KOLKATA|HOWRAH', ln, re.I):
+            _addr_lines.add(ln.strip())
+
+    tokens: List[str] = []
+    for ln in all_lines:
+        if _PAGE_RE.search(ln):
+            continue
+        if _DATE_RE.match(ln):
+            continue
+        if _HEADER_KW.match(ln):
+            continue
+        if re.match(r'^Group\s*Wise\s*Sales', ln, re.I):
+            continue
+        if ln.strip() in _addr_lines:
+            continue
+        tokens.append(ln)
+
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        num_val = tok.replace(',', '')
+        if _COMPANY_RE.match(tok):
+            i += 1
+            continue
+        if _NUM_RE.match(num_val):
+            if i + 7 < len(tokens):
+                vals = []
+                ok = True
+                for j in range(8):
+                    v = tokens[i + j].replace(',', '')
+                    if _NUM_RE.match(v):
+                        vals.append(float(v))
+                    else:
+                        ok = False
+                        break
+                if ok:
+                    i += 8
+                    continue
+            i += 1
+            continue
+
+        name_parts = [tok]
+        i += 1
+        while i < len(tokens) and not _NUM_RE.match(tokens[i].replace(',', '')) and not _COMPANY_RE.match(tokens[i]):
+            name_parts.append(tokens[i])
+            i += 1
+
+        if i + 7 < len(tokens):
+            vals = []
+            ok = True
+            for j in range(8):
+                v = tokens[i + j].replace(',', '')
+                if _NUM_RE.match(v):
+                    vals.append(float(v))
+                else:
+                    ok = False
+                    break
+            if ok:
+                pname = _normalize_group_wise_product_name(' '.join(name_parts))
+                if pname and not re.match(r'^(TOTAL|GRAND\s*TOTAL)', pname, re.I):
+                    item = {
+                        "product_name": pname,
+                        "packing": None,
+                        "opening_qty": vals[0],
+                        "receipts_qty": vals[1],
+                        "sales_qty": vals[3],
+                        "sales_value": vals[4],
+                        "closing_qty": vals[5],
+                    }
+                    all_items.append(item)
+                i += 8
+                continue
+        i += 1
+
+    if not all_items:
+        return None
+
+    for item in all_items:
+        total_sq += int(item.get("sales_qty") or 0)
+        total_sv += float(item.get("sales_value") or 0)
+        total_cq += int(item.get("closing_qty") or 0)
+        total_cv += 0
+
+    return {
+        "source_file": filename,
+        "source_format": "pdf",
+        "stockist_name": stockist_name,
+        "line_items": all_items,
+        "totals": {
+            "sales_qty": total_sq,
+            "sales_value": round(total_sv, 2),
+            "closing_value": None,
+            "extra": {
+                "extraction_path": "group_wise_received_issue_value_pdf",
+                "has_printed_sales_value": True,
+                "sales_value_source": "group_wise_issue_value_sum",
+            },
+        },
+    }
 
 
 def _tesseract_configure() -> None:
@@ -39786,12 +40353,17 @@ def _parse_zl_opening_bal_pdf_doc(doc, filename: str) -> Optional[Dict[str, Any]
             rows.setdefault(key, []).append((float(x0), str(token)))
 
         header_y: Optional[int] = None
+        _zl_has_year_month = False
         for y_key in sorted(rows):
             line = " ".join(t for _, t in sorted(rows[y_key], key=lambda p: p[0]))
             if re.search(r"Material_?name", line, re.I) and re.search(
                 r"Opening_?bal_?qty", line, re.I
             ):
                 header_y = y_key
+                if re.search(r"\bYear\b", line, re.I) and re.search(
+                    r"\bMonth\b", line, re.I
+                ):
+                    _zl_has_year_month = True
                 break
         if header_y is None:
             continue
@@ -39804,15 +40376,33 @@ def _parse_zl_opening_bal_pdf_doc(doc, filename: str) -> Optional[Dict[str, Any]
             if len(tokens) < 5:
                 continue
             # Trailing: Mrp Secondaryrate Opening Primary Closing
-            nums: List[float] = []
-            i = len(tokens) - 1
-            while i >= 0 and len(nums) < 5:
-                raw = tokens[i].replace(",", "")
-                if not re.fullmatch(r"-?\d+(?:\.\d+)?", raw):
-                    break
-                nums.append(_to_float(raw))
-                i -= 1
-            nums.reverse()
+            # (optionally followed by Year Month Division)
+            if _zl_has_year_month:
+                all_nums: List[float] = []
+                i = len(tokens) - 1
+                while i >= 0:
+                    raw = tokens[i].replace(",", "")
+                    if not re.fullmatch(r"-?\d+(?:\.\d+)?", raw):
+                        break
+                    all_nums.append(_to_float(raw))
+                    i -= 1
+                all_nums.reverse()
+                if len(all_nums) >= 7:
+                    nums = all_nums[:5]
+                elif len(all_nums) >= 5:
+                    nums = all_nums[:5]
+                else:
+                    continue
+            else:
+                nums: List[float] = []
+                i = len(tokens) - 1
+                while i >= 0 and len(nums) < 5:
+                    raw = tokens[i].replace(",", "")
+                    if not re.fullmatch(r"-?\d+(?:\.\d+)?", raw):
+                        break
+                    nums.append(_to_float(raw))
+                    i -= 1
+                nums.reverse()
             if len(nums) < 5:
                 continue
             name = _clean_name(" ".join(tokens[: i + 1]))
@@ -39835,6 +40425,98 @@ def _parse_zl_opening_bal_pdf_doc(doc, filename: str) -> Optional[Dict[str, Any]
             item["extra"]["unit_rate"] = rate
             item["extra"]["layout"] = "zl_opening_primary_closing"
             items.append(item)
+
+    if len(items) < 3:
+        # ----- Split-column fallback: pages 1..N have names, later pages have numbers -----
+        name_pages: List[int] = []
+        data_pages: List[int] = []
+        for pi, pt in enumerate(page_texts):
+            has_mat = bool(re.search(r"Material_?name", pt, re.I))
+            has_oq = bool(re.search(r"Opening_?bal_?qty", pt, re.I))
+            if has_mat and not has_oq:
+                name_pages.append(pi)
+            elif has_oq and not has_mat:
+                data_pages.append(pi)
+        if name_pages and data_pages:
+            logger.info(
+                "STOCK_ZL_SPLIT_PAGE name_pages=%s data_pages=%s file=%s",
+                name_pages, data_pages, filename,
+            )
+            # Collect product names from name pages (repeating: customer, code, name, mrp)
+            _hdr_pats = [
+                r"Customer_?name", r"Material_?code", r"Material_?name", r"\bMrp\b",
+            ]
+            split_names: List[str] = []
+            for pi in name_pages:
+                lines = [l.strip() for l in page_texts[pi].splitlines() if l.strip()]
+                # Find last header line (each header token is on its own line)
+                start = 0
+                for li, l in enumerate(lines):
+                    if any(re.search(p, l, re.I) for p in _hdr_pats):
+                        start = li + 1
+                hdr_str = " ".join(lines[:start])
+                has_cust = bool(re.search(r"Customer_?name", hdr_str, re.I))
+                has_code = bool(re.search(r"Material_?code", hdr_str, re.I))
+                has_mrp = bool(re.search(r"\bMrp\b", hdr_str, re.I))
+                stride = sum([has_cust, has_code, 1, has_mrp])
+                name_offset = (1 if has_cust else 0) + (1 if has_code else 0)
+                block_lines = lines[start:]
+                for bi in range(0, len(block_lines), stride):
+                    if bi + name_offset < len(block_lines):
+                        nm = _clean_name(block_lines[bi + name_offset])
+                        if nm and len(nm) >= 3:
+                            split_names.append(nm)
+            # Collect numeric data from data pages (rate oq, pq, cq, year, month)
+            _dhdr_pats = [
+                r"Secondaryrate|Secondary_?rate", r"Opening_?bal_?qty",
+                r"Primary_?qty", r"Closing_?bal_?qty", r"\bYear\b", r"\bMonth\b",
+            ]
+            split_data: List[Dict[str, float]] = []
+            for pi in data_pages:
+                lines = [l.strip() for l in page_texts[pi].splitlines() if l.strip()]
+                # Find last header line
+                start = 0
+                for li, l in enumerate(lines):
+                    if any(re.search(p, l, re.I) for p in _dhdr_pats):
+                        start = li + 1
+                hdr_str = " ".join(lines[:start])
+                has_yr = bool(re.search(r"\bYear\b", hdr_str, re.I))
+                has_mo = bool(re.search(r"\bMonth\b", hdr_str, re.I))
+                # Data: "rate oq", "pq", "cq" [, "year", "month"] — each on its own line
+                stride = 3 + (1 if has_yr else 0) + (1 if has_mo else 0)
+                data_lines = lines[start:]
+                for bi in range(0, len(data_lines), stride):
+                    if bi + 2 >= len(data_lines):
+                        break
+                    first = data_lines[bi]
+                    parts = first.split()
+                    oq = _to_float(parts[1].replace(",", "")) if len(parts) >= 2 else 0.0
+                    pq = _to_float(data_lines[bi + 1].replace(",", ""))
+                    cq = _to_float(data_lines[bi + 2].replace(",", ""))
+                    rate = _to_float(parts[0].replace(",", "")) if parts else 0.0
+                    split_data.append({"rate": rate, "oq": oq, "pq": pq, "cq": cq})
+            n = min(len(split_names), len(split_data))
+            if n >= 3:
+                logger.info(
+                    "STOCK_ZL_SPLIT_PAGE merged names=%d data=%d used=%d file=%s",
+                    len(split_names), len(split_data), n, filename,
+                )
+                items = []
+                for idx in range(n):
+                    nm = split_names[idx]
+                    d = split_data[idx]
+                    item = empty_line_item()
+                    item["product_name"] = nm
+                    item["opening_qty"] = d["oq"]
+                    item["receipts_qty"] = d["pq"]
+                    item["closing_qty"] = d["cq"]
+                    item["sales_qty"] = None
+                    item["sales_value"] = None
+                    item["closing_value"] = None
+                    item["extra"]["secondary_rate"] = d["rate"]
+                    item["extra"]["unit_rate"] = d["rate"]
+                    item["extra"]["layout"] = "zl_opening_primary_closing"
+                    items.append(item)
 
     if len(items) < 3:
         return None
@@ -68678,6 +69360,27 @@ def _parse_pdf(file_bytes: bytes, filename: str) -> Dict[str, Any]:
         if short_opstk and short_opstk.get("line_items"):
             short_opstk["totals"]["extra"]["statement_count"] = 1
             return short_opstk
+
+        # ARKAY MEDICOS split-page STOCK AND SALES STATEMENT:
+        # Pages 1..N: PCode/Name/Packing/OPSTK/OPV; Pages N+1..2N: PURC/SALE/STOCK.
+        arkay_pdf = _parse_arkay_split_page_pdf(doc, filename)
+        if arkay_pdf and arkay_pdf.get("line_items"):
+            arkay_pdf["totals"]["extra"]["statement_count"] = 1
+            return arkay_pdf
+
+        # Multi-company NEELKANTH split-page: ITEM/PACK/OPENING/.../CLOSING on
+        # pages 1..N, SALE_VALUE/CLOSING_VALUE/ITEMCODE on pages N+1..2N.
+        neelkanth_pdf = _parse_neelkanth_split_page_pdf(doc, filename)
+        if neelkanth_pdf and neelkanth_pdf.get("line_items"):
+            neelkanth_pdf["totals"]["extra"]["statement_count"] = 1
+            return neelkanth_pdf
+
+        # SALE+CLOSING only text PDF (MAN ENTERPRISES style STOCK & SALES ANALYSIS).
+        # Must run before ZL/Gemini fallback which invents OPENING/RECEIPT columns.
+        sale_closing_pdf = _parse_sale_closing_only_text_pdf(doc, filename)
+        if sale_closing_pdf and sale_closing_pdf.get("line_items"):
+            sale_closing_pdf["totals"]["extra"]["statement_count"] = 1
+            return sale_closing_pdf
 
         # ZL Opening_bal_qty / Primary_qty / Closing_bal_qty PDF text dump.
         # First header line is the stockist (e.g. VERMA MEDICAL STORE).

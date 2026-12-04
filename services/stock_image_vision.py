@@ -48,8 +48,8 @@ Read the headers that are actually printed.
 Example mapping when those headers are visible:
 - OPSTK / Opening / Op. -> opening_qty
 - PURCH / Purchase / Pur -> purchase_qty / receipts_qty
-- SALE / Sale -> sales_qty
-- SALE VAL -> sales_value
+- SALE / Sale / ISSUE -> sales_qty
+- SALE VAL / ISSUE VALUE -> sales_value
 - Total -> extra.total_stock (NOT closing_qty)
 - Stock in Tran / Transit / Tran Qty / Tran Value -> extra.transit / ignore
   (NEVER total_stock, NEVER closing_qty, NEVER sales_qty)
