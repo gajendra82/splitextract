@@ -1132,6 +1132,56 @@ class TrailingSalesClosingMoneyTests(unittest.TestCase):
         self.assertEqual(out["fields"]["pack"], "60`S")
         self.assertFalse(any(e["code"] == "CELL_COLLISION" for e in out["errors"]))
 
+    def test_pack_band_joins_split_count_and_unit(self):
+        """'1' + 'JAR' in the packing band is one pack, not a qty fragment."""
+        columns = [
+            {
+                "col_index": 0,
+                "header_text": "Particular",
+                "canonical": "product_name",
+                "confidence": 0.9,
+                "is_value": False,
+                "reason": "test",
+                "x_center": 0.07,
+            },
+            {
+                "col_index": 1,
+                "header_text": "Packing",
+                "canonical": "pack",
+                "confidence": 0.9,
+                "is_value": False,
+                "reason": "test",
+                "x_center": 0.28,
+            },
+            {
+                "col_index": 2,
+                "header_text": "Op.Qnt.",
+                "canonical": "opening_qty",
+                "confidence": 0.9,
+                "is_value": False,
+                "reason": "test",
+                "x_center": 0.40,
+            },
+        ]
+        tokens = [
+            {"x": 0.05, "text": "KOFLET LOZENGE"},
+            {"x": 0.255, "text": "1"},
+            {"x": 0.276, "text": "JAR"},
+        ]
+        out = assign_cells(tokens, columns)
+        self.assertEqual(out["fields"]["pack"], "1 JAR")
+        self.assertIsNone(out["fields"].get("opening_qty"))
+        ml = assign_cells(
+            [
+                {"x": 0.05, "text": "TALEKT SYRUP"},
+                {"x": 0.25, "text": "120"},
+                {"x": 0.276, "text": "ML"},
+            ],
+            columns,
+        )
+        self.assertEqual(ml["fields"]["pack"], "120 ML")
+        self.assertIsNone(ml["fields"].get("opening_qty"))
+
 
 class OpeingStockLmsSalesQtyLayoutTests(unittest.TestCase):
     """Opeing Stock | … | L.M.S. | Purc. Retrun | SALES QTY | SALES Free | Closing.

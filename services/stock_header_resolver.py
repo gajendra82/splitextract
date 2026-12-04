@@ -3947,7 +3947,55 @@ def _finalize_qty_bucket(
         return
     # Pack column often gets "60'S" twice (name pack + pack col) or
     # "100"+"100G". Prefer the unit-bearing / rightmost token over None.
+    # "1"+"JAR" and "100"+"ML" are one printed pack split into two words.
     if canon == "pack":
+        _pack_unit_words = {
+            "jar",
+            "ml",
+            "gm",
+            "gms",
+            "g",
+            "mg",
+            "kg",
+            "gr",
+            "grm",
+            "tab",
+            "tabs",
+            "cap",
+            "caps",
+            "syp",
+            "syr",
+            "syrup",
+            "oint",
+            "btl",
+            "bottle",
+            "tin",
+            "tube",
+            "vial",
+            "strip",
+            "box",
+        }
+
+        def _bare_pack_num(token: str) -> bool:
+            return bool(re.fullmatch(r"\d+(?:\.\d+)?", str(token).strip()))
+
+        def _pack_unit_word(token: str) -> bool:
+            return str(token).strip().lower().rstrip(".") in _pack_unit_words
+
+        if (
+            any(_bare_pack_num(t) for t in texts)
+            and any(_pack_unit_word(t) for t in texts)
+            and all(_bare_pack_num(t) or _pack_unit_word(t) for t in texts)
+        ):
+            fields[canon] = " ".join(
+                str(t).strip() for t in texts if str(t).strip()
+            )
+            logger.info(
+                "STOCK_HEADER_PACK_JOIN_UNIT col=%s pack=%r",
+                col_index,
+                fields[canon],
+            )
+            return
         unitish = [
             t
             for t in texts
