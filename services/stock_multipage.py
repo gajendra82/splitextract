@@ -1789,34 +1789,6 @@ def _pick_printed_page_totals(pages: Sequence[Dict[str, Any]]) -> Dict[str, Any]
         "extra": extra_bits,
         "extraction_method": method,
     }
-def _apply_printed_header_footer(totals: Dict[str, Any], page_results: Sequence[Dict[str, Any]]) -> None:
-    """Keep the printed stock Totals line. Do not sum rows and do not use a later table."""
-    if not isinstance(totals, dict):
-        return
-    sales = None
-    closing = None
-    for pr in page_results:
-        extra = ((pr.get("totals") or {}).get("extra") or {})
-        footer = extra.get("header_anchored_footer") if isinstance(extra, dict) else None
-        if not isinstance(footer, dict):
-            continue
-        if footer.get("sales_value") not in (None, ""):
-            sales = footer.get("sales_value")
-        if footer.get("closing_value") not in (None, ""):
-            closing = footer.get("closing_value")
-    if sales is None and closing is None:
-        return
-    if sales is not None:
-        totals["sales_value"] = sales
-    if closing is not None:
-        totals["closing_value"] = closing
-    extra_out = totals.setdefault("extra", {})
-    if isinstance(extra_out, dict):
-        extra_out["total_row_source"] = "header_anchored_op_wsale_footer"
-        extra_out["header_anchored_footer"] = {
-            "sales_value": sales,
-            "closing_value": closing,
-        }
 
 
 def build_statement_from_page_group(
@@ -2593,9 +2565,18 @@ def parse_camera_multipage_stock_pdf(
     doc = fitz.open(stream=file_bytes, filetype="pdf")
     try:
         if not pdf_is_image_only_multipage(doc):
+            logger.info(
+                "STOCK_MULTIPAGE file=%s status=skip reason=text_pdf_not_image_only",
+                filename,
+            )
             return None
         page_count = int(doc.page_count or 0)
         if page_count < 2 or page_count > max_pages:
+            logger.info(
+                "STOCK_MULTIPAGE file=%s status=skip reason=page_count=%s",
+                filename,
+                page_count,
+            )
             return None
 
         if parse_image_fn is None:
@@ -2799,21 +2780,8 @@ def parse_camera_multipage_stock_pdf(
                     else (
                         "vision_table" if any_vision_final else "camera_multipage_pdf"
                     )
-        any_anchored = any(
-            bool(((pr.get("totals") or {}).get("extra") or {}).get("header_anchored_op_wsale"))
-            for pr in page_results
-        )
-        shared_extra = {
-            "extraction_method": (
-                "header_anchored_op_wsale_tesseract"
-                if any_anchored
-                else (
-                    "geometry_cell_ocr"
-                    if any_geo_final
-                    else ("vision_table" if any_vision_final else "camera_multipage_pdf")
                 )
             ),
-            **({"layout": "medivision_op_wsale"} if any_anchored else {}),
             "extraction_engine": "camera_multipage_pdf",
             "multi_page": True,
             "page_count": page_count,
@@ -2874,7 +2842,6 @@ def parse_camera_multipage_stock_pdf(
                     },
                 },
             }
-            _apply_printed_header_footer(merged_multi["totals"], page_results)
             logger.info(
                 "STOCK_MULTIPAGE done file=%s pages=%s statement_groups=%s ms=%s",
                 filename,
@@ -2919,7 +2886,6 @@ def parse_camera_multipage_stock_pdf(
                 "extra": merged_extra,
             },
         }
-        _apply_printed_header_footer(merged["totals"], page_results)
         logger.info(
             "STOCK_MULTIPAGE done file=%s pages=%s items_in=%s items_out=%s "
             "geometry_pages=%s vision_pages=%s gemini_calls=%s ms=%s",
