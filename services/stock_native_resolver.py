@@ -4952,8 +4952,7 @@ def _items_from_resolved_word_columns(
             r"\bDSTK\b|days\s+stock\s+on|\bCIN\s*No\b|\bPAN\s*No\b|\bGSTIN\b|"
             r"UAM/UDYAM|UDYAM-|\bARKAY\s+MEDICOS\b|"
             r"^manufacturer\s*(?:name\s*)?:|"
-            r"^report\s*date\b|^page\s+\d+\s+of\s+\d+\b",
-            r"^himalaya\b|company\s*total|value\s*->|qnt\s*->|"
+            r"^report\s*date\b|^page\s+\d+\s+of\s+\d+\b|"
             r"document\s*footer|footer\s*text",
             name,
             re.I,
