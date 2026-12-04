@@ -1490,6 +1490,27 @@ def _pack_mexp_apply_printed_total_values(
     qty_close = abs(_to_float(totals.get("closing_qty")))
     if max(abs(v) for v in vals) < max(1000.0, qty_close * 20.0):
         return
+    # FIX 9h — If TOTAL row satisfies stock identity (OQ+RQ-SQ ≈ CQ), it's
+    # a multi-company qty total, not money. Never remap to sales_value.
+    _tot_oq, _tot_rq, _tot_sq, _tot_cq = vals[0], vals[1], vals[2], vals[3]
+    _expected_cq = _tot_oq + _tot_rq - _tot_sq
+    if _tot_cq > 0 and abs(_expected_cq - _tot_cq) <= max(1.0, abs(_tot_cq) * 0.02):
+        totals["opening_qty"] = _tot_oq
+        totals["receipts_qty"] = _tot_rq
+        totals["sales_qty"] = _tot_sq
+        totals["closing_qty"] = _tot_cq
+        extra["opening_qty"] = _tot_oq
+        extra["receipts_qty"] = _tot_rq
+        extra["sales_qty"] = _tot_sq
+        extra["closing_qty"] = _tot_cq
+        extra["total_row_source"] = "printed_total"
+        extra["qty_only"] = True
+        extra["no_sales_value"] = True
+        logger.info(
+            "PACK_MEXP_PRINTED_TOTAL_QTY_IDENTITY opening=%s receipt=%s issue=%s closing=%s",
+            _tot_oq, _tot_rq, _tot_sq, _tot_cq,
+        )
+        return
     extra["opening_value"] = vals[0]
     extra["receipts_value"] = vals[1]
     extra["purchase_value"] = vals[1]
@@ -6462,17 +6483,14 @@ def _extract_ssa_oric_qty_only_vision(
             **printed,
         }
         reject = _footer_qty_totals_implausible(parsed_footer, line_sums)
-        # Value-scale TOTAL under ORIC headers (e.g. ISSUE 57153 vs ~700 line
-        # qty) → sales_value + line_sales_value_sum. Keep-printed only applies
-        # when the footer is real qty that mismatches line sums.
-        if reject and _oric_footer_looks_value_scale(parsed_footer, line_sums):
-            _apply_oric_value_scale_footer_totals(
-                result,
-                parsed_footer,
-                line_sums,
-                reject_reason=reject,
-            )
-        elif _oric_qty_keep_printed_totals_on_mismatch_enabled():
+        # FIX 9 — This is the ssa_oric_qty_only_vision path: document
+        # headers are Opening/Receipt/Issue/Closing (qty only, no value
+        # columns). Never remap footer qty to sales_value even when the
+        # footer >> line-sum ratio would trigger _oric_footer_looks_value_scale
+        # (happens when vision reads fewer rows than the document has).
+        # Always use _stamp_oric_qty_printed_totals_with_mismatch which
+        # keeps the printed footer qty and sets sales_value=None.
+        if reject:
             extra["qty_only"] = True
             _stamp_oric_qty_printed_totals_with_mismatch(
                 result,
@@ -6482,18 +6500,12 @@ def _extract_ssa_oric_qty_only_vision(
             )
         else:
             extra["qty_only"] = True
-            result["totals"]["opening_qty"] = sum_open
-            result["totals"]["receipts_qty"] = sum_rec
-            result["totals"]["sales_qty"] = sum_sales
-            result["totals"]["closing_qty"] = sum_close
+            for key in ("opening_qty", "receipts_qty", "sales_qty", "closing_qty"):
+                if key in printed and printed[key] is not None:
+                    result["totals"][key] = printed[key]
             result["totals"]["sales_value"] = None
             result["totals"]["closing_value"] = None
-            extra["sales_qty"] = sum_sales
-            extra["opening_qty"] = sum_open
-            extra["receipts_qty"] = sum_rec
-            extra["closing_qty"] = sum_close
-            extra["sales_qty_source"] = "line_sum"
-            extra["total_row_source"] = "line_sum_fallback"
+            extra["total_row_source"] = "footer_total"
             extra["line_item_qty_sums"] = dict(line_sums)
     else:
         extra["qty_only"] = True
@@ -8055,6 +8067,28 @@ def _parse_swil_tax_pack_dump_near_pdf(
     result["totals"]["extra"]["statement_count"] = 1
     result["totals"]["sales_value"] = None
     result["totals"]["closing_value"] = None
+    # FIX 9b — populate qty totals from line items (qty-only format).
+    # FIX 9i — Look for GRAND TOTAL / TOTAL row in full text first (covers
+    # multi-company PDFs where parser reads only one company's items).
+    _gt_match = re.search(
+        r"(?:GRAND\s+)?TOTAL\s+([\d,]+)\s+([\d,]+)\s+([\d,]+)\s+([\d,]+)\s+([\d,]+)",
+        blob,
+    )
+    if _gt_match:
+        _gt_nums = [float(g.replace(",", "")) for g in _gt_match.groups()]
+        result["totals"]["opening_qty"] = _gt_nums[0]
+        result["totals"]["receipts_qty"] = _gt_nums[1]
+        # _gt_nums[2] is Total Stock (Op+Rec), skip it
+        result["totals"]["sales_qty"] = _gt_nums[3]
+        result["totals"]["closing_qty"] = _gt_nums[4]
+        result["totals"]["extra"]["total_row_source"] = "grand_total_row"
+    else:
+        result["totals"]["opening_qty"] = round(sum(_to_float(i.get("opening_qty")) for i in items), 2)
+        result["totals"]["receipts_qty"] = round(sum(_to_float(i.get("receipts_qty")) for i in items), 2)
+        result["totals"]["sales_qty"] = round(sum(_to_float(i.get("sales_qty")) for i in items), 2)
+        result["totals"]["closing_qty"] = round(sum(_to_float(i.get("closing_qty")) for i in items), 2)
+        result["totals"]["extra"]["total_row_source"] = "line_item_sum"
+    result["totals"]["extra"]["qty_only"] = True
     has_dump = any(
         isinstance((i or {}).get("extra"), dict) and "dump_qty" in i["extra"]
         for i in items
@@ -10508,15 +10542,9 @@ def _apply_total_row_to_result(result: Dict[str, Any], text: str) -> Dict[str, A
         }
     )
     if reject_reason and oric_qty_fmt and qty_only_result:
-        # Value-scale TOTAL under ORIC headers (ISSUE 57153 vs ~700 line qty)
-        # → sales_value + line_sales_value_sum. Keep-printed only for real qty.
-        if _oric_footer_looks_value_scale(parsed, line_sums):
-            return _apply_oric_value_scale_footer_totals(
-                result,
-                parsed,
-                line_sums,
-                reject_reason=reject_reason,
-            )
+        # FIX 9c — qty-only documents: never remap footer qty to sales_value.
+        # The value-scale heuristic fires when vision reads fewer rows,
+        # making line-sum << footer, but the footer IS qty, not money.
         if _oric_qty_keep_printed_totals_on_mismatch_enabled():
             return _stamp_oric_qty_printed_totals_with_mismatch(
                 result,
@@ -10556,6 +10584,7 @@ def _apply_total_row_to_result(result: Dict[str, Any], text: str) -> Dict[str, A
         reject_reason
         and _fmt == "opbal_receipt_total_issue_closing"
         and _footer_is_clearly_money()
+        and not qty_only_result  # FIX 9d — never remap qty-only footer
     ):
         return _apply_oric_value_scale_footer_totals(
             result, parsed, line_sums, reject_reason=reject_reason
@@ -10628,7 +10657,7 @@ def _apply_total_row_to_result(result: Dict[str, Any], text: str) -> Dict[str, A
         )
         return result
 
-    if reject_reason:
+    if reject_reason and not qty_only_result:
         # Value-scale / implausible footer: line qty sums + money remap.
         return _apply_oric_value_scale_footer_totals(
             result,
@@ -27722,7 +27751,14 @@ def _extract_marg_closing_mexp_photo(
             float(printed_total["closing_qty"]),
         ]
         qty_close = abs(float(line_sums.get("closing_qty") or 0.0))
-        if max(abs(v) for v in vals) >= max(1000.0, qty_close * 20.0):
+        # FIX 9h — If TOTAL row satisfies stock identity (OQ+RQ-SQ ≈ CQ),
+        # it's a multi-company qty total, not money.
+        _exp_cq = vals[0] + vals[1] - vals[2]
+        _is_qty_identity = (
+            vals[3] > 0
+            and abs(_exp_cq - vals[3]) <= max(1.0, abs(vals[3]) * 0.02)
+        )
+        if max(abs(v) for v in vals) >= max(1000.0, qty_close * 20.0) and not _is_qty_identity:
             extra["opening_value"] = vals[0]
             extra["receipts_value"] = vals[1]
             extra["purchase_value"] = vals[1]
@@ -27749,6 +27785,25 @@ def _extract_marg_closing_mexp_photo(
                 vals[1],
                 vals[2],
                 vals[3],
+            )
+        elif _is_qty_identity:
+            result["totals"]["opening_qty"] = vals[0]
+            result["totals"]["receipts_qty"] = vals[1]
+            result["totals"]["sales_qty"] = vals[2]
+            result["totals"]["closing_qty"] = vals[3]
+            extra["opening_qty"] = vals[0]
+            extra["receipts_qty"] = vals[1]
+            extra["sales_qty"] = vals[2]
+            extra["closing_qty"] = vals[3]
+            result["totals"]["sales_value"] = None
+            result["totals"]["closing_value"] = None
+            extra["total_row_source"] = "printed_total"
+            extra["qty_only"] = True
+            extra["no_sales_value"] = True
+            logger.info(
+                "MARG_MEXP_PRINTED_TOTAL_QTY_IDENTITY opening=%s receipt=%s "
+                "issue=%s closing=%s",
+                vals[0], vals[1], vals[2], vals[3],
             )
         else:
             # Small TOTAL matches qty scale — keep as qty footer, no money.
@@ -31467,6 +31522,19 @@ def _recover_value_scale_total_row_vision(
     ) not in (None, ""):
         return result
     if extra.get("has_printed_sales_value") or extra.get("total_value_row_source"):
+        return result
+    # FIX 9g — Qty-only parsers: the GRAND TOTAL row is also qty (summed
+    # across all companies), not money. Never use Gemini to remap it as value.
+    _method_vs = str(extra.get("extraction_method") or "")
+    if _method_vs in {
+        "opbal_issue_closing_parser",
+        "swilerp_page_split_vision",
+        "swilerp_opbal_ocr_pages",
+        "swil_stacked_opbal_expiry_near",
+        "marg_closing_mexp_photo",
+        "pack_opening_receipt_issue_mexp",
+        "swil_tax_pack_dump_near",
+    } or _method_vs.startswith("ssa_oric_qty_only"):
         return result
     if os.getenv("STOCK_VALUE_SCALE_TOTAL_VISION", "true").strip().lower() not in {
         "1",
