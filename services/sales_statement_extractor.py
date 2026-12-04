@@ -14304,7 +14304,7 @@ def _log_sales_reader(filename: str, ext: str, result: Dict[str, Any]) -> None:
 
 
 # Bump when extract output semantics change so local file-hash cache stays safe.
-_EXTRACTION_RESULT_CACHE_VERSION = "ss-extract-v3"
+_EXTRACTION_RESULT_CACHE_VERSION = "ss-extract-v5"
 
 
 def _extraction_result_cache_active() -> bool:
@@ -14683,7 +14683,45 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
             "opbal_issue_closing_photo",
         }
     )
-    if vision_footer_mismatch and not _opbal_keep_printed:
+    # Never discard a 100%-reconciled money table when only an unread 0.0 footer
+    # qty cell (receipts/sales=0) differed from balanced line sums while money
+    # totals and opening/closing quantities match.
+    _keep_reconciled_vt_money = False
+    if vision_table_final and vision_footer_mismatch:
+        _sv_info = _tex.get("stock_validation") if isinstance(_tex.get("stock_validation"), dict) else {}
+        _ptv_info = _tex.get("printed_total_validation") if isinstance(_tex.get("printed_total_validation"), dict) else {}
+        _mis_fields = list(_tex.get("footer_line_qty_mismatch_fields") or [])
+        _line_n = len(result.get("line_items") or [])
+        _fail_n = int(_tex.get("stock_reconciliation_fail_count") or 0)
+        _valid_r = float(_tex.get("valid_ratio") or 0.0)
+        _sv_top = (result.get("totals") or {}).get("sales_value")
+        _only_unread_zero = bool(_mis_fields) and all(
+            (
+                mf == "receipts_qty"
+                and abs(float(_sv_info.get("extracted_purchase") or 0.0)) < 0.001
+            )
+            or (
+                mf == "sales_qty"
+                and abs(float(_sv_info.get("extracted_sales_qty") or 0.0)) < 0.001
+            )
+            for mf in _mis_fields
+        )
+        if (
+            _fail_n == 0
+            and _line_n >= 5
+            and _valid_r >= 0.99
+            and _sv_top not in (None, "")
+            and _ptv_info.get("ok") is True
+            and _only_unread_zero
+        ):
+            _keep_reconciled_vt_money = True
+            logger.info(
+                "VISION_FOOTER_MISMATCH_KEEP_RECONCILED_MONEY file=%s mismatch_fields=%s sales_value=%s",
+                name,
+                _mis_fields,
+                _sv_top,
+            )
+    if vision_footer_mismatch and not _opbal_keep_printed and not _keep_reconciled_vt_money:
         decided = False
         if isinstance(_tex, dict):
             _tex["stock_image_vision_decided"] = False
@@ -14694,7 +14732,7 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
         )
     if not decided and (
         not vision_table_final
-        or (vision_footer_mismatch and not _opbal_keep_printed)
+        or (vision_footer_mismatch and not _opbal_keep_printed and not _keep_reconciled_vt_money)
     ):
         result = maybe_apply_gemini_fallback(result, file_bytes, name, ext)
 
@@ -36726,6 +36764,16 @@ def _repair_vt_packing_shift(result: Dict[str, Any]) -> bool:
                      if assign.get(k) is not None)
         return (err, -filled)
 
+    col_to_canon: Dict[int, str] = {}
+    for c in col_map:
+        if not isinstance(c, dict):
+            continue
+        try:
+            ci_map = int(c.get("col_index"))
+        except (TypeError, ValueError):
+            continue
+        col_to_canon[ci_map] = str(c.get("canonical") or "")
+
     repaired_any = False
     for item in items:
         if not isinstance(item, dict):
@@ -36736,8 +36784,22 @@ def _repair_vt_packing_shift(result: Dict[str, Any]) -> bool:
         raw = extra.get("vision_raw_cells")
         if not isinstance(raw, list) or len(raw) < 3:
             continue
+        old_op = _to_float(item.get("opening_qty"))
+        old_rec = _to_float(item.get("receipts_qty"))
+        old_sal = _to_float(item.get("sales_qty"))
+        old_cls = _to_float(item.get("closing_qty"))
+        old_err = abs((old_op + old_rec - old_sal) - old_cls)
+        old_filled = sum(1 for v in (item.get("opening_qty"), item.get("receipts_qty"),
+                                      item.get("sales_qty"), item.get("closing_qty"))
+                         if v is not None)
+        # Never corrupt rows that already satisfy stock identity with printed qtys.
+        if old_filled >= 3 and old_err <= 0.51:
+            continue
         pack_count = 0
         for ci in range(1, min(5, len(raw))):
+            # A column explicitly mapped to pack/packing is expected to hold pack.
+            if col_to_canon.get(ci) in ("pack", "packing"):
+                break
             if _vt_cell_is_packing(raw[ci]):
                 pack_count += 1
             else:
@@ -36748,14 +36810,6 @@ def _repair_vt_packing_shift(result: Dict[str, Any]) -> bool:
         n_stripped_data = len(stripped) - 1
         if n_stripped_data < 1:
             continue
-        old_op = _to_float(item.get("opening_qty"))
-        old_rec = _to_float(item.get("receipts_qty"))
-        old_sal = _to_float(item.get("sales_qty"))
-        old_cls = _to_float(item.get("closing_qty"))
-        old_err = abs((old_op + old_rec - old_sal) - old_cls)
-        old_filled = sum(1 for v in (item.get("opening_qty"), item.get("receipts_qty"),
-                                      item.get("sales_qty"), item.get("closing_qty"))
-                         if v is not None)
         old_score = (old_err, -old_filled)
         compacted = [stripped[0]] + [c for c in stripped[1:] if c is not None and c != ""]
         best_assign = None
@@ -36776,7 +36830,7 @@ def _repair_vt_packing_shift(result: Dict[str, Any]) -> bool:
                     best_score = score
                     best_assign = candidate
                     best_shift = shift
-        if best_assign is None or best_score > old_score:
+        if best_assign is None or best_score >= old_score:
             continue
         for canon, val in best_assign.items():
             if canon == "product_name":
@@ -40626,6 +40680,9 @@ def _enrich_stock_statement_header_from_ocr(
     if re.search(r"Stock\s+and\s+Sales\s+Detail\s+Report", blob, re.I):
         if not str(result.get("report_title") or "").strip():
             result["report_title"] = "Stock and Sales Detail Report"
+    if re.search(r"Group\s+Wise\s+Sales", blob, re.I):
+        if not str(result.get("report_title") or "").strip():
+            result["report_title"] = "Group Wise Sales"
 
     company = None
     m_co = re.search(r"Company\s*:\s*([^\n]+)", blob, re.I)
