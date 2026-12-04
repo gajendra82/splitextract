@@ -2585,9 +2585,7 @@ def apply_stock_reconciliation(
                     "swilerp_retrn_sales_stock",
                 }
             )
-            if not _opbal_printed_footer and not bool(
-                extra_t.get("cumulative_continuation_footer")
-            ):
+            if not _opbal_printed_footer:
                 extra_t["vision_footer_mismatch"] = True
                 extra_t["stock_image_vision_decided"] = False
             logger.info(
