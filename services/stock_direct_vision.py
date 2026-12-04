@@ -5229,6 +5229,29 @@ def extract_ssa_analysis_mexp_scanned_pdf(
     if not images:
         return None
 
+    # Guard M.EXP qty-only path against foreign layouts (including 90°/270°
+    # rotated OP|OPV|RECIEP|PV|ISSUE|SV|SVC|C/BAL|C/VAL dot-matrix scans).
+    try:
+        _, _foreign_probe = _ocr_op_opv_reciep_rotation_probe(images[0])
+        if _foreign_probe and (
+            _has_op_opv_reciep_issue_cbal_headers(_foreign_probe)
+            or (
+                re.search(
+                    r"\b(?:OPV|RECIEP|C\s*/\s*BAL|C\s*/\s*VAL|SVC|PURCV|SALEV|STOCKV|BVal|SVal|SaleRet|ClosStock|Cr\.?\s*Note)\b",
+                    _foreign_probe,
+                    re.I,
+                )
+                and not re.search(r"\bM\.?\s*EXP\b", _foreign_probe, re.I)
+            )
+        ):
+            logger.info(
+                "STOCK_SSA_ANALYSIS_MEXP_SCANNED file=%s status=skip reason=foreign_layout",
+                filename,
+            )
+            return None
+    except Exception:
+        pass
+
     try:
         from services.sales_statement_extractor import (
             _extract_marg_closing_mexp_photo,
@@ -7286,6 +7309,630 @@ def extract_opening_receive_issue_closing_scanned_pdf(
         seed.get("company_name"),
     )
     return seed
+
+
+def _op_opv_reciep_enabled() -> bool:
+    """STOCK_OP_OPV_RECIEP_VISION — oriented ITEM|OP|OPV|RECIEP|ISSUE|SV|SVC|C/BAL|C/VAL."""
+    return os.getenv("STOCK_OP_OPV_RECIEP_VISION", "true").strip().lower() not in {
+        "0",
+        "false",
+        "no",
+        "off",
+    }
+
+
+def _has_op_opv_reciep_issue_cbal_headers(text: str) -> bool:
+    """True for 10-col ITEM|OP|OPV|RECIEP|PV|ISSUE|SV|SVC|C/BAL|C/VAL headers."""
+    blob = re.sub(r"\s+", " ", text or "").strip()
+    if not blob:
+        return False
+    # Never steal OPSTK|OPV|PURC|PURCV|STOCK|STOCKV grids or M.EXP / ORIC layouts.
+    if re.search(r"\b(?:OPSTK|PURCV|SALEV|STOCKV)\b", blob, re.I):
+        return False
+    if re.search(r"\bM\.?\s*EXP\b|\bPRODUCT\s+DESC\b", blob, re.I):
+        return False
+    has_opv = bool(re.search(r"\b(?:OPV|OPY)\b", blob, re.I))
+    has_reciep = bool(re.search(r"\b(?:RECIEP|REC[EI]{2}P)\b", blob, re.I))
+    has_svc = bool(re.search(r"\bSVC\b", blob, re.I))
+    has_cbal = bool(re.search(r"\b(?:C\s*/\s*BAL|Ey?BAL)\b", blob, re.I))
+    has_cval = bool(re.search(r"\b(?:C\s*/\s*VAL|C/?VAL|cyvyal)\b", blob, re.I))
+    has_issue = bool(re.search(r"\b(?:ISSUE|TSSUE|BISSUE)\b", blob, re.I))
+    hits = sum(
+        bool(x) for x in (has_opv, has_reciep, has_svc, has_cbal, has_cval, has_issue)
+    )
+    if has_opv and has_reciep and (has_issue or has_svc or has_cbal or has_cval):
+        return True
+    if has_cbal and has_cval and (has_opv or has_reciep or has_svc or has_issue):
+        return True
+    return hits >= 3 and (has_reciep or has_cbal or has_svc)
+
+
+def _score_op_opv_reciep_ocr(text: str) -> int:
+    """Score orientation readability for OP|OPV|RECIEP|ISSUE|SV|SVC|C/BAL|C/VAL."""
+    blob = text or ""
+    if not blob.strip():
+        return 0
+    score = 0
+    if _has_op_opv_reciep_issue_cbal_headers(blob):
+        score += 6
+    for pat in (
+        r"\b(?:OPV|OPY)\b",
+        r"\b(?:RECIEP|REC[EI]{2}P)\b",
+        r"\b(?:ISSUE|TSSUE|BISSUE)\b",
+        r"\bSVC\b",
+        r"\b(?:C\s*/\s*BAL|Ey?BAL)\b",
+        r"\b(?:C\s*/\s*VAL|C/?VAL|cyvyal)\b",
+        r"\bCr\.?\s*Note\b",
+        r"\bTOTAL\b",
+    ):
+        if re.search(pat, blob, re.I):
+            score += 2
+    if re.search(
+        r"BONNISAN|BRESOL|CYSTONE|EVECARE|HIORA|LIV-?52|LUKOL|MENTAT|SEPTILIN|HIMALAYA",
+        blob,
+        re.I,
+    ):
+        score += 1
+    return score
+
+
+def _ocr_op_opv_reciep_rotation_probe(image_bytes: bytes) -> Tuple[int, str]:
+    """Find upright CCW rotation in {0, 90, 270, 180} and return (best_rot, ocr_text)."""
+    if not image_bytes:
+        return (0, "")
+    try:
+        from PIL import Image, ImageOps
+        from services.sales_statement_extractor import _a2z_tesseract
+        from services.stock_ocr_policy import stock_ocr_context
+    except Exception:
+        return (0, "")
+    try:
+        with Image.open(io.BytesIO(image_bytes)) as raw:
+            base = ImageOps.exif_transpose(raw).convert("RGB")
+        tess = _a2z_tesseract()
+    except Exception:
+        return (0, "")
+    digest = hashlib.sha256(image_bytes).hexdigest()[:10]
+    best_rot = 0
+    best_score = -1
+    best_text = ""
+    fallback_texts: List[str] = []
+    for rot in (0, 90, 270, 180):
+        img = base.rotate(rot, expand=True) if rot else base
+        if img.size[0] < 80 or img.size[1] < 80:
+            continue
+        probe = img.copy()
+        if max(img.size) > 3200:
+            probe.thumbnail((3200, 3200))
+        elif 1000 <= max(img.size) < 2600:
+            scale = 2950.0 / float(max(img.size))
+            probe = probe.resize(
+                (int(probe.size[0] * scale), int(probe.size[1] * scale)),
+                Image.Resampling.LANCZOS,
+            )
+        try:
+            with stock_ocr_context(
+                region=f"op_opv_reciep_orient_{digest}_r{rot}", page="1"
+            ):
+                text = tess.image_to_string(probe, config="--psm 6") or ""
+        except Exception:
+            text = ""
+        if text.strip():
+            fallback_texts.append(text)
+        score = _score_op_opv_reciep_ocr(text)
+        if score > best_score:
+            best_score = score
+            best_rot = rot
+            best_text = text
+        if _has_op_opv_reciep_issue_cbal_headers(text) and score >= 12:
+            break
+    if not best_text and fallback_texts:
+        best_text = "\n".join(fallback_texts)
+    return (best_rot, best_text)
+
+
+def _rotate_image_bytes_upright(image_bytes: bytes, rot: int) -> bytes:
+    """Apply PIL CCW rotation (0/90/180/270) + EXIF transpose, returning PNG bytes."""
+    if not image_bytes:
+        return image_bytes
+    try:
+        from PIL import Image, ImageOps
+
+        with Image.open(io.BytesIO(image_bytes)) as raw:
+            img = ImageOps.exif_transpose(raw).convert("RGB")
+            if rot:
+                img = img.rotate(rot, expand=True)
+            buf = io.BytesIO()
+            img.save(buf, format="PNG", optimize=True)
+            return buf.getvalue() or image_bytes
+    except Exception:
+        return image_bytes
+
+
+OP_OPV_RECIEP_ISSUE_VISION_PROMPT = """
+You are reading an upright dot-matrix Stock & Sales Statement image visually from pixels.
+
+Header metadata:
+- stockist_name: distributor/medical store name at top (e.g. "R.K. MEDICAL STORES")
+- stockist_address: address/DL line below store name (if printed)
+- company_name: manufacturer/company name (e.g. "HIMALAYA WELLNESS", strip trailing colons "::")
+- period_from, period_to: YYYY-MM-DD from the period banner (e.g. "From 27/8/2026 Upto 28/9/2026" -> period_from="2026-08-27", period_to="2026-09-28"; carefully distinguish 8 vs 6).
+
+The table has 10 columns left-to-right:
+  ITEM   -> product_name (keep full product name + pack suffix; keep rows with all-zero values too)
+  OP     -> opening_qty (qty number)
+  OPV    -> opening_value (rupee amount; strip trailing dot e.g. "17397." -> 17397.0)
+  RECIEP -> receipts_qty (qty number)
+  PV     -> receipts_value (rupee amount; strip trailing dot e.g. "41487." -> 41487.0; NEVER turn trailing dot into an extra digit)
+  ISSUE  -> sales_qty (qty number; NEVER concatenate SV into ISSUE)
+  SV     -> sales_value (rupee amount in column 7 immediately right of ISSUE)
+  SVC    -> svc_value (cost value in column 8 right of SV; NEVER put SVC in sales_value)
+  C/BAL  -> closing_qty (qty number; ignore any pen/diagonal tick "/" or "," between C/BAL and C/VAL, e.g. "27/3920.6" is closing_qty=27, closing_value=3920.6)
+  C/VAL  -> closing_value (rupee amount in last column; NEVER concatenate into C/BAL and NEVER shift up/down between rows)
+
+Track EVERY row horizontally from left to right all the way from OP to C/VAL.
+Do NOT stop early on all-zero rows and do NOT shift C/BAL or C/VAL from adjacent rows.
+
+Dot-matrix font warning (slashed zero):
+- This printer prints the digit zero with a diagonal slash ("Ø"), which can resemble "6". Read slashed zeros carefully as 0 (not 6) — e.g. "5Ø" is 50 (not 56), "3Ø" is 30 (not 36), and "15Ø1" in TOTAL C/BAL is 1501 (not 1561).
+- Double-check each row's quantities with OP + RECIEP - ISSUE ≈ C/BAL so RECIEP and ISSUE do not misread a 0 as 6.
+
+Totals & footer:
+- Read the printed TOTAL row above/at the bottom into "totals":
+  opening_qty, opening_value, receipts_qty, receipts_value, sales_qty, sales_value, svc_value, closing_qty, closing_value.
+- Ignore any "Cr Note" / credit note adjustment line below TOTAL (do NOT add Cr Note to line_items and do NOT replace TOTAL sales_value with the Cr Note amount).
+
+Return ONLY valid JSON (no markdown, no prose):
+{
+  "stockist_name": string|null,
+  "stockist_address": string|null,
+  "company_name": string|null,
+  "period_from": "YYYY-MM-DD"|null,
+  "period_to": "YYYY-MM-DD"|null,
+  "report_title": "Stock & Sales Statement",
+  "line_items": [
+    {
+      "product_name": string,
+      "opening_qty": number|null,
+      "opening_value": number|null,
+      "receipts_qty": number|null,
+      "receipts_value": number|null,
+      "sales_qty": number|null,
+      "sales_value": number|null,
+      "svc_value": number|null,
+      "closing_qty": number|null,
+      "closing_value": number|null
+    }
+  ],
+  "totals": {
+    "opening_qty": number|null,
+    "opening_value": number|null,
+    "receipts_qty": number|null,
+    "receipts_value": number|null,
+    "sales_qty": number|null,
+    "sales_value": number|null,
+    "svc_value": number|null,
+    "closing_qty": number|null,
+    "closing_value": number|null
+  }
+}
+"""
+
+
+def _coerce_op_opv_num(val: Any) -> Optional[float]:
+    if val in (None, ""):
+        return None
+    if isinstance(val, (int, float)):
+        return float(val)
+    text = str(val).strip().rstrip(".")
+    if not text:
+        return None
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def _resolve_slashed_zero_total(
+    printed_total: Optional[float], line_sum: float
+) -> Optional[float]:
+    """Fix dot-matrix slashed zero ('Ø' read as '6' or '8') when 1-digit fix matches line_sum."""
+    if printed_total is None or printed_total <= 0 or line_sum <= 0:
+        return printed_total
+    if abs(printed_total - line_sum) <= 0.01:
+        return printed_total
+    if abs(printed_total - round(printed_total)) > 0.01 or abs(line_sum - round(line_sum)) > 0.01:
+        return printed_total
+    p_str = str(int(round(printed_total)))
+    s_str = str(int(round(line_sum)))
+    if len(p_str) != len(s_str):
+        return printed_total
+    diffs = [i for i, (a, b) in enumerate(zip(p_str, s_str)) if a != b]
+    if len(diffs) == 1:
+        idx = diffs[0]
+        if p_str[idx] in {"6", "8", "9"} and s_str[idx] == "0":
+            return float(int(round(line_sum)))
+    return printed_total
+
+
+def _build_op_opv_reciep_result(
+    parsed: Dict[str, Any],
+    *,
+    filename: str,
+    source_format: str,
+    probe_text: str = "",
+    gemini_calls: int = 1,
+    vision_bytes_len: int = 0,
+    file_bytes_len: int = 0,
+    rotation_deg: int = 0,
+) -> Optional[Dict[str, Any]]:
+    from services.sales_statement_extractor import (
+        _apply_parsed_sales_json,
+        _main_stock_enrich_spreadsheet_meta,
+        _normalize_date,
+        empty_result,
+    )
+
+    if not isinstance(parsed, dict):
+        return None
+    raw_items = parsed.get("line_items") or []
+    cleaned_raw_items: List[Dict[str, Any]] = []
+    for raw in raw_items:
+        if not isinstance(raw, dict):
+            continue
+        pname = str(raw.get("product_name") or "").strip()
+        if not pname or re.match(
+            r"^\s*(?:GRAND\s*)?TOTALS?\b|^\s*CR\.?\s*NOTE\b|^\s*ITEM\s*$",
+            pname,
+            re.I,
+        ):
+            continue
+        if not _stock_vision_product_name_ok(pname):
+            continue
+        item_copy = dict(raw)
+        svc_val = _coerce_op_opv_num(raw.get("svc_value"))
+        extra_in = dict(raw.get("extra") or {}) if isinstance(raw.get("extra"), dict) else {}
+        if svc_val is not None:
+            extra_in["svc_value"] = svc_val
+        extra_in["layout"] = "op_opv_reciep_issue_cbal"
+        extra_in["psr_column_layout"] = "op_opv_reciep_issue_cbal"
+        fs = dict(extra_in.get("field_source") or {})
+        for k_item, k_fs in (
+            ("opening_qty", "opening_qty"),
+            ("opening_value", "opening_value"),
+            ("receipts_qty", "purchase_qty"),
+            ("receipts_value", "purchase_value"),
+            ("sales_qty", "sales_qty"),
+            ("sales_value", "sales_value"),
+            ("closing_qty", "closing_qty"),
+            ("closing_value", "closing_value"),
+        ):
+            coerced = _coerce_op_opv_num(raw.get(k_item))
+            if coerced is not None:
+                item_copy[k_item] = coerced
+                fs[k_fs] = "printed"
+            else:
+                fs.setdefault(k_fs, "missing")
+        extra_in["field_source"] = fs
+        item_copy["extra"] = extra_in
+        cleaned_raw_items.append(item_copy)
+
+    if len(cleaned_raw_items) < 3:
+        return None
+
+    parsed_copy = dict(parsed)
+    parsed_copy["line_items"] = cleaned_raw_items
+    result = empty_result(filename, source_format)
+    result = _apply_parsed_sales_json(result, parsed_copy)
+    if not result.get("line_items"):
+        return None
+
+    # Clean trailing colons from company_name ("HIMALAYA WELLNESS::").
+    if result.get("company_name"):
+        result["company_name"] = re.sub(r"[:\s]+$", "", str(result["company_name"])).strip() or None
+    if probe_text:
+        if not result.get("stockist_name") or not result.get("company_name"):
+            _main_stock_enrich_spreadsheet_meta(result, probe_text)
+        if not result.get("period_from") or not result.get("period_to"):
+            m_per = re.search(
+                r"\bFrom\s+(\d{1,2}[./-]\d{1,2}[./-]\d{2,4})\s+(?:Upto|To)\s+(\d{1,2}[./-]\d{1,2}[./-]\d{2,4})",
+                probe_text,
+                re.I,
+            )
+            if m_per:
+                pf = _normalize_date(m_per.group(1))
+                pt = _normalize_date(m_per.group(2))
+                if pf and not result.get("period_from"):
+                    result["period_from"] = pf
+                if pt and not result.get("period_to"):
+                    result["period_to"] = pt
+
+    items = [it for it in (result.get("line_items") or []) if isinstance(it, dict)]
+    sum_oq = sum(float(it.get("opening_qty") or 0.0) for it in items)
+    sum_ov = round(sum(float(it.get("opening_value") or 0.0) for it in items), 2)
+    sum_rq = sum(float(it.get("receipts_qty") or 0.0) for it in items)
+    sum_rv = round(sum(float(it.get("receipts_value") or 0.0) for it in items), 2)
+    sum_sq = sum(float(it.get("sales_qty") or 0.0) for it in items)
+    sum_sv = round(sum(float(it.get("sales_value") or 0.0) for it in items), 2)
+    sum_cq = sum(float(it.get("closing_qty") or 0.0) for it in items)
+    sum_cv = round(sum(float(it.get("closing_value") or 0.0) for it in items), 2)
+
+    raw_tot = parsed.get("totals") if isinstance(parsed.get("totals"), dict) else {}
+    t_oq = _coerce_op_opv_num(raw_tot.get("opening_qty"))
+    t_ov = _coerce_op_opv_num(raw_tot.get("opening_value"))
+    t_rq = _coerce_op_opv_num(raw_tot.get("receipts_qty"))
+    t_rv = _coerce_op_opv_num(raw_tot.get("receipts_value"))
+    t_sq = _coerce_op_opv_num(raw_tot.get("sales_qty"))
+    t_sv = _coerce_op_opv_num(raw_tot.get("sales_value"))
+    t_svc = _coerce_op_opv_num(raw_tot.get("svc_value"))
+    t_cq = _coerce_op_opv_num(raw_tot.get("closing_qty"))
+    t_cv = _coerce_op_opv_num(raw_tot.get("closing_value"))
+
+    t_oq = _resolve_slashed_zero_total(t_oq, sum_oq)
+    t_rq = _resolve_slashed_zero_total(t_rq, sum_rq)
+    t_sq = _resolve_slashed_zero_total(t_sq, sum_sq)
+    t_cq = _resolve_slashed_zero_total(t_cq, sum_cq)
+
+    # Guard against Cr Note line (e.g. 7428.6) masquerading as printed TOTAL sales_value.
+    if t_sv is not None and sum_sv > 10000.0 and t_sv < sum_sv * 0.25:
+        t_sv = None
+
+    has_printed_total = any(
+        x is not None and x > 0 for x in (t_oq, t_ov, t_sq, t_sv, t_cq, t_cv)
+    )
+    final_oq = t_oq if t_oq is not None else sum_oq
+    final_ov = t_ov if t_ov is not None else sum_ov
+    final_rq = t_rq if t_rq is not None else sum_rq
+    final_rv = t_rv if t_rv is not None else sum_rv
+    final_sq = t_sq if t_sq is not None else sum_sq
+    final_sv = t_sv if t_sv is not None else sum_sv
+    final_cq = t_cq if t_cq is not None else sum_cq
+    final_cv = t_cv if t_cv is not None else sum_cv
+
+    totals = result.setdefault("totals", {})
+    extra = totals.setdefault("extra", {})
+    totals["opening_qty"] = final_oq
+    totals["opening_value"] = final_ov
+    totals["receipts_qty"] = final_rq
+    totals["receipts_value"] = final_rv
+    totals["purchase_qty"] = final_rq
+    totals["purchase_value"] = final_rv
+    totals["sales_qty"] = final_sq
+    totals["sales_value"] = final_sv
+    totals["closing_qty"] = final_cq
+    totals["closing_value"] = final_cv
+
+    extra["opening_qty"] = final_oq
+    extra["opening_value"] = final_ov
+    extra["receipts_qty"] = final_rq
+    extra["receipts_value"] = final_rv
+    extra["purchase_qty"] = final_rq
+    extra["purchase_value"] = final_rv
+    extra["sales_qty"] = final_sq
+    extra["closing_qty"] = final_cq
+    if t_svc is not None:
+        extra["svc_value"] = t_svc
+    extra["statement_count"] = 1
+    extra["rotation_applied_deg"] = rotation_deg
+    extra["byte_length"] = vision_bytes_len or file_bytes_len
+    if has_printed_total:
+        extra["total_row_source"] = "printed_footer"
+        extra["total_value_row_source"] = "printed_footer"
+        extra["sales_value_source"] = "printed_footer"
+        extra["closing_value_source"] = "printed_footer"
+        extra["has_printed_sales_value"] = True
+        extra["do_not_recalculate_totals"] = True
+        extra["printed_values_authoritative"] = True
+        extra["printed_totals"] = {
+            "opening_qty": final_oq,
+            "opening_value": final_ov,
+            "receipts_qty": final_rq,
+            "receipts_value": final_rv,
+            "purchase_value": final_rv,
+            "sales_qty": final_sq,
+            "sales_value": final_sv,
+            "svc_value": t_svc,
+            "closing_qty": final_cq,
+            "closing_value": final_cv,
+        }
+
+    lock_stock_vision_result(
+        result,
+        early_vision_reason="op_opv_reciep_issue_vision",
+        stock_direct_vision_route="op_opv_reciep_issue_cbal",
+        extraction_method="op_opv_reciep_issue_vision",
+        layout="op_opv_reciep_issue_cbal",
+        psr_column_layout="op_opv_reciep_issue_cbal",
+        stock_identity_kind="opening_receipts_sales_closing",
+        gemini_calls=gemini_calls,
+        numeric_source="gemini_vision",
+    )
+    return result
+
+
+def extract_op_opv_reciep_issue_direct_vision(
+    file_bytes: bytes,
+    filename: str,
+    ext: str = ".png",
+    *,
+    reason: str = "op_opv_reciep_headers",
+    probe_text: str = "",
+    rotation_deg: Optional[int] = None,
+) -> Optional[Dict[str, Any]]:
+    """Direct Gemini Vision extraction on upright ITEM|OP|OPV|RECIEP|PV|ISSUE|SV|SVC|C/BAL|C/VAL."""
+    if not _op_opv_reciep_enabled() or not file_bytes:
+        return None
+    from services.sales_extraction_runtime import (
+        sales_generate_content_via_vertex as generate_content_via_vertex,
+    )
+    from services.sales_statement_extractor import (
+        _extract_json_object,
+        _gemini_response_text,
+    )
+
+    if rotation_deg is None or not probe_text:
+        det_rot, det_text = _ocr_op_opv_reciep_rotation_probe(file_bytes)
+        if rotation_deg is None:
+            rotation_deg = det_rot
+        if not probe_text:
+            probe_text = det_text
+    if not _has_op_opv_reciep_issue_cbal_headers(probe_text):
+        return None
+
+    vision_bytes = _rotate_image_bytes_upright(file_bytes, rotation_deg or 0)
+    # Dense 40-50 row dot-matrix scans with slashes & trailing dots need flash accuracy.
+    model = os.getenv("VISION_MODEL", "gemini-2.5-flash").strip()
+    started = time.time()
+    _log(
+        "STOCK_DIRECT_VISION_START",
+        filename=filename,
+        mime="image/png",
+        byte_size=len(vision_bytes),
+        route="op_opv_reciep_issue_cbal",
+        reason=reason,
+        gemini_model=model,
+        rotation_deg=rotation_deg,
+        gemini_input="image_original",
+        numeric_source="gemini_vision",
+    )
+    payload = {
+        "contents": [
+            {
+                "role": "user",
+                "parts": [
+                    {"text": OP_OPV_RECIEP_ISSUE_VISION_PROMPT},
+                    {
+                        "inline_data": {
+                            "mime_type": "image/png",
+                            "data": base64.b64encode(vision_bytes).decode("ascii"),
+                        }
+                    },
+                ],
+            }
+        ],
+        "generationConfig": {"temperature": 0.0, "maxOutputTokens": 65535},
+    }
+    try:
+        response = generate_content_via_vertex(
+            model=model,
+            payload=payload,
+            timeout=120,
+            label="stock_direct_vision",
+        )
+        parsed = _extract_json_object(_gemini_response_text(response))
+    except Exception as exc:
+        _log(
+            "STOCK_DIRECT_VISION_END",
+            filename=filename,
+            route="op_opv_reciep_issue_cbal",
+            reason=reason,
+            status="error",
+            error_type=type(exc).__name__,
+            elapsed_ms=int((time.time() - started) * 1000),
+        )
+        return None
+    if not parsed or not parsed.get("line_items"):
+        _log(
+            "STOCK_DIRECT_VISION_END",
+            filename=filename,
+            route="op_opv_reciep_issue_cbal",
+            reason=reason,
+            status="empty",
+            elapsed_ms=int((time.time() - started) * 1000),
+        )
+        return None
+    source_format = (ext or ".png").lstrip(".") or "png"
+    result = _build_op_opv_reciep_result(
+        parsed,
+        filename=filename,
+        source_format=source_format,
+        probe_text=probe_text,
+        gemini_calls=1,
+        vision_bytes_len=len(vision_bytes),
+        file_bytes_len=len(file_bytes),
+        rotation_deg=rotation_deg or 0,
+    )
+    if result is not None:
+        _log(
+            "STOCK_DIRECT_VISION_END",
+            filename=filename,
+            route="op_opv_reciep_issue_cbal",
+            reason=reason,
+            status="ok",
+            row_count=len(result.get("line_items") or []),
+            elapsed_ms=int((time.time() - started) * 1000),
+        )
+    return result
+
+
+def extract_op_opv_reciep_issue_scanned_pdf(
+    file_bytes: bytes,
+    filename: str,
+) -> Optional[Dict[str, Any]]:
+    """Image-only PDF: ITEM|OP|OPV|RECIEP|PV|ISSUE|SV|SVC|C/BAL|C/VAL (rotated/upright)."""
+    if not _op_opv_reciep_enabled() or not file_bytes:
+        return None
+    images = _render_pdf_page_pngs(file_bytes, max_pages=2, zoom=3.5)
+    if not images:
+        try:
+            from services.gemini_extraction_fallback import _pdf_images
+
+            images = _pdf_images(file_bytes, max_pages=2) or []
+        except Exception:
+            images = []
+    if not images:
+        return None
+    rot0, probe0 = _ocr_op_opv_reciep_rotation_probe(images[0])
+    if not _has_op_opv_reciep_issue_cbal_headers(probe0):
+        logger.info(
+            "STOCK_OP_OPV_RECIEP_SCANNED_PDF file=%s status=skip reason=headers",
+            filename,
+        )
+        return None
+
+    page0 = extract_op_opv_reciep_issue_direct_vision(
+        images[0],
+        filename,
+        ".pdf",
+        reason="scanned_pdf_op_opv_reciep",
+        probe_text=probe0,
+        rotation_deg=rot0,
+    )
+    if page0 is None or not page0.get("line_items"):
+        return None
+
+    # Handle optional 2nd page if multi-page statement uses same rotation/layout.
+    if len(images) >= 2:
+        rot1, probe1 = _ocr_op_opv_reciep_rotation_probe(images[1])
+        use_rot1 = rot1 if _has_op_opv_reciep_issue_cbal_headers(probe1) else rot0
+        page1 = extract_op_opv_reciep_issue_direct_vision(
+            images[1],
+            f"{filename}#page2",
+            ".pdf",
+            reason="scanned_pdf_op_opv_reciep_page2",
+            probe_text=probe1 or probe0,
+            rotation_deg=use_rot1,
+        )
+        if page1 and page1.get("line_items"):
+            page0["line_items"].extend(page1["line_items"])
+            p1_tot = page1.get("totals") or {}
+            p1_ext = p1_tot.get("extra") or {}
+            if p1_ext.get("printed_values_authoritative"):
+                page0["totals"] = p1_tot
+            extra0 = page0.setdefault("totals", {}).setdefault("extra", {})
+            extra0["gemini_calls"] = int(extra0.get("gemini_calls") or 1) + 1
+
+    extra0 = page0.setdefault("totals", {}).setdefault("extra", {})
+    extra0["op_opv_reciep_scanned_pdf"] = True
+    logger.info(
+        "STOCK_OP_OPV_RECIEP_SCANNED_PDF file=%s status=hit rows=%s rot=%s sales_qty=%s sales_value=%s",
+        filename,
+        len(page0.get("line_items") or []),
+        rot0,
+        (page0.get("totals") or {}).get("sales_qty"),
+        (page0.get("totals") or {}).get("sales_value"),
+    )
+    return page0
 
 
 def _stock_sales_detail_scan_per_page_enabled() -> bool:

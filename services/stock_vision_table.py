@@ -1447,18 +1447,41 @@ def _infer_qty_value_canons_from_rows(
     if len(num_idxs) < 6:
         return None
 
-    # Leading unit Rate before 4 Qty/Value pairs (Rate | OpQ/V | PurQ/V | SaleQ/V | ClQ/V).
+    # Leading Rate column (e.g. 84.15, 108.06…) before OpQty|OpVal|PurQty|…
+    # Do not start _QTY_VALUE_LAYOUT_FIELDS on Rate — peel Rate so the 4 pairs align.
+    qty_val_idxs = list(num_idxs)
+    _lead_roles = (
+        [_layout_numeric_role(rows, int(i)) for i in qty_val_idxs[:8]]
+        if len(qty_val_idxs) >= 9
+        else []
+    )
+    _shifted_roles = (
+        [_layout_numeric_role(rows, int(i)) for i in qty_val_idxs[1:9]]
+        if len(qty_val_idxs) >= 9
+        else []
+    )
     if (
-        len(num_idxs) >= 9
-        and not _num_idxs_look_qty_value_paired(rows, num_idxs[:8])
-        and _col_looks_unit_rate(rows, num_idxs[0])
-        and _num_idxs_look_qty_value_paired(rows, num_idxs[1:9])
+        len(qty_val_idxs) >= 9
+        and _col_looks_unit_rate(rows, qty_val_idxs[0])
+        and not _num_idxs_look_qty_value_paired(rows, qty_val_idxs[:8])
+        and (
+            _num_idxs_look_qty_value_paired(rows, qty_val_idxs[1:9])
+            or (
+                _shifted_roles == ["q", "v", "q", "v", "q", "v", "q", "v"]
+                and _lead_roles != ["q", "v", "q", "v", "q", "v", "q", "v"]
+            )
+        )
     ):
-        canons[num_idxs[0]] = "rate"
-        num_idxs = num_idxs[1:]
+        canons[qty_val_idxs[0]] = "rate"
+        qty_val_idxs = qty_val_idxs[1:]
+        logger.info(
+            "VISION_TABLE cell_layout_peel_rate_before_pairs rate_col=%s pairs=%s",
+            num_idxs[0],
+            qty_val_idxs[:8],
+        )
 
     # Assign up to 8 qty/value fields; optional 9th dump stays ignore.
-    for fi, col_i in enumerate(num_idxs[:8]):
+    for fi, col_i in enumerate(qty_val_idxs[:8]):
         canons[col_i] = _QTY_VALUE_LAYOUT_FIELDS[fi]
 
     # Require opening + at least one of purchase/sales/closing.
@@ -17923,13 +17946,13 @@ def map_vision_table(
     seen_keys: Dict[str, int] = {}
     rows_per_table: List[int] = []
 
-    intra_carry: Optional[Dict[str, Any]] = None
+    effective_carry = carry_header
     for t_idx, t in enumerate(expanded):
         # Carry when this table lacks headers OR headers look like a data row
-        # (continuation crop) — _map_single_table decides whether to prefer carry.
+        # (continuation crop or detached bottom TOTAL row) — _map_single_table
+        # decides whether to prefer carry.
         raw_headers = t.get("header_rows") or []
         looks_data = False
-        cc = 0
         if raw_headers:
             try:
                 cc = int(t.get("column_count") or 0)
@@ -17938,23 +17961,8 @@ def map_vision_table(
             looks_data = _vision_header_cells_look_like_data(
                 _flatten_header_cells(raw_headers, cc)
             )
-        else:
-            try:
-                cc = int(t.get("column_count") or 0)
-            except (TypeError, ValueError):
-                cc = 0
-        active_carry = carry_header
-        if (
-            active_carry is None
-            and t_idx > 0
-            and intra_carry is not None
-            and (not raw_headers or looks_data)
-            and int(intra_carry.get("column_count") or 0) == cc
-            and len(t.get("rows") or []) <= 2
-        ):
-            active_carry = intra_carry
         carry = (
-            active_carry
+            effective_carry
             if (not raw_headers or looks_data)
             else None
         )
@@ -17970,22 +17978,26 @@ def map_vision_table(
             column_map = list(mapped.get("column_map") or [])
         elif mapped.get("column_map") and not column_map:
             column_map = list(mapped.get("column_map") or [])
-        mapped_cols = list(mapped.get("column_map") or [])
-        if (
-            intra_carry is None
-            and len(mapped_cols) >= 4
-            and any(
-                isinstance(c, dict)
-                and str(c.get("canonical") or "") in {"opening_qty", "sales_qty", "closing_qty"}
-                for c in mapped_cols
-            )
-        ):
-            intra_carry = {
-                "column_count": len(mapped_cols),
-                "columns": mapped_cols,
-                "header_cells": _flatten_header_cells(raw_headers, len(mapped_cols)) if raw_headers else [],
-                "untrusted_carry": False,
-            }
+        if effective_carry is None and mapped.get("column_map"):
+            _mapped_cols = list(mapped.get("column_map") or [])
+            try:
+                _max_ci = max(
+                    int(c.get("col_index") or 0)
+                    for c in _mapped_cols
+                    if isinstance(c, dict)
+                )
+            except ValueError:
+                _max_ci = -1
+            try:
+                _t_cc = int(t.get("column_count") or 0)
+            except (TypeError, ValueError):
+                _t_cc = 0
+            _carry_width = max(_t_cc, _max_ci + 1, len(_mapped_cols))
+            if _carry_width > 0:
+                effective_carry = {
+                    "column_count": _carry_width,
+                    "columns": _mapped_cols,
+                }
 
         table_items = list(mapped.get("line_items") or [])
         rows_per_table.append(len(table_items))
@@ -20518,54 +20530,6 @@ def _stamp_vision_result(
         result.get("totals", {}).get("sales_value") not in (None, "")
         and result.get("totals", {}).get("sales_qty") not in (None, "")
     ))
-    # Continuation page cumulative grand total (e.g. page_2/last-page footer
-    # exceeding visible line sums while both lines and footer balance cleanly):
-    # keep visible_line_vs_footer annotation, do not trigger fallback veto.
-    if (
-        footer_mismatch
-        and isinstance(validation, dict)
-        and float(extra.get("valid_ratio") or 0.0) >= 0.99
-        and len(line_items or []) >= 3
-        and not extra.get("marg_dual_footer_remap")
-    ):
-        try:
-            _pr = validation.get("printed_total") or {}
-            _ln = validation.get("line_sums") or {}
-            _p_op = float(_pr.get("opening_qty") or 0.0)
-            _p_rc = float(_pr.get("receipts_qty") or 0.0)
-            _p_sl = float(_pr.get("sales_qty") or 0.0)
-            _p_cl = float(_pr.get("closing_qty") or 0.0)
-            _l_op = float(_ln.get("opening_qty") or 0.0)
-            _l_rc = float(_ln.get("receipts_qty") or 0.0)
-            _l_sl = float(_ln.get("sales_qty") or 0.0)
-            _l_cl = float(_ln.get("closing_qty") or 0.0)
-            _p_sv = float(_pr.get("sales_value") or 0.0)
-            _l_sv = float(_ln.get("sales_value") or 0.0)
-            _p_cv = float(_pr.get("closing_value") or 0.0)
-            _l_cv = float(_ln.get("closing_value") or 0.0)
-            if (
-                _p_op > _l_op + 0.51
-                and _p_cl > _l_cl + 0.51
-                and _p_rc >= _l_rc - 0.51
-                and _p_sl >= _l_sl - 0.51
-                and _p_sv > 0.5
-                and _p_sv >= _l_sv - 0.51
-                and _p_cv > 0.5
-                and _p_cv >= _l_cv - 0.51
-                and abs((_p_op + _p_rc - _p_sl) - _p_cl) <= 0.51
-            ):
-                footer_mismatch = False
-                extra["cumulative_continuation_footer"] = True
-                logger.info(
-                    "VISION_TABLE CUMULATIVE_CONTINUATION_FOOTER kept "
-                    "printed_sales=%s/%s line_sales=%s/%s",
-                    _p_sl,
-                    _p_sv,
-                    _l_sl,
-                    _l_sv,
-                )
-        except (TypeError, ValueError):
-            pass
     # Also mismatch when Sale Return / Total Received parked in sale/closing.
     try:
         sq = result.get("totals", {}).get("sales_qty")
@@ -20601,7 +20565,19 @@ def _stamp_vision_result(
             footer_mismatch = True
     except (TypeError, ValueError):
         pass
-    if footer_mismatch:
+    cumulative_partial = _footer_is_valid_cumulative_continuation(result)
+    if cumulative_partial:
+        extra["footer_cumulative_partial_page"] = True
+        extra.pop("vision_footer_mismatch", None)
+        extra["stock_image_vision_decided"] = True
+        logger.info(
+            "VISION_TABLE CUMULATIVE_PARTIAL_FOOTER_KEPT sales_qty=%s sales_value=%s closing_qty=%s closing_value=%s",
+            result.get("totals", {}).get("sales_qty"),
+            result.get("totals", {}).get("sales_value"),
+            result.get("totals", {}).get("closing_qty"),
+            result.get("totals", {}).get("closing_value"),
+        )
+    elif footer_mismatch:
         extra["vision_footer_mismatch"] = True
         # Allow post-pipeline recovery / Gemini when footers disagree.
         extra["stock_image_vision_decided"] = False
@@ -20617,6 +20593,85 @@ def _stamp_vision_result(
         extra["stock_image_vision_decided"] = True
     extra["final_selected_extraction"] = "vision_table"
     return result
+
+
+def _footer_is_valid_cumulative_continuation(result: Dict[str, Any]) -> bool:
+    """True when visible lines all reconcile on a headerless continuation page
+    and the printed cumulative footer passes its own identity (>= all line sums).
+    """
+    if not isinstance(result, dict):
+        return False
+    totals = result.get("totals") if isinstance(result.get("totals"), dict) else {}
+    extra = totals.get("extra") if isinstance(totals.get("extra"), dict) else {}
+    items = result.get("line_items") or []
+    if len(items) < 3:
+        return False
+    ptv = extra.get("printed_total_validation")
+    if not isinstance(ptv, dict) or not ptv.get("compared") or ptv.get("ok") is not False:
+        return False
+
+    def _f(val: Any) -> Optional[float]:
+        try:
+            return float(val) if val not in (None, "") else None
+        except (TypeError, ValueError):
+            return None
+
+    # Every visible product row with printed/present qtys must balance.
+    checked = 0
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        oq = _f(it.get("opening_qty")) or 0.0
+        rq = _f(it.get("receipts_qty")) or 0.0
+        sq = _f(it.get("sales_qty")) or 0.0
+        cq = _f(it.get("closing_qty"))
+        if cq is None:
+            cv_it = _f(it.get("closing_value")) or 0.0
+            if (
+                abs(oq) <= 0.01
+                and abs(rq) <= 0.01
+                and abs(sq) <= 0.01
+                and abs(cv_it) <= 0.01
+            ):
+                cq = 0.0
+            else:
+                return False
+        checked += 1
+        if abs((oq + rq - sq) - cq) > 0.51:
+            return False
+    if checked < 3:
+        return False
+
+    line_sums = ptv.get("line_sums") if isinstance(ptv.get("line_sums"), dict) else {}
+    printed = ptv.get("printed_total") if isinstance(ptv.get("printed_total"), dict) else {}
+    fo = _f(printed.get("opening_qty"))
+    fr = _f(printed.get("receipts_qty"))
+    fs = _f(printed.get("sales_qty"))
+    fc = _f(printed.get("closing_qty"))
+    if None in (fo, fr, fs, fc):
+        return False
+    # Printed footer must itself balance: opening + receipts - sales == closing.
+    if abs((fo + fr - fs) - fc) > 0.51:
+        return False
+    lo = _f(line_sums.get("opening_qty")) or 0.0
+    lr = _f(line_sums.get("receipts_qty")) or 0.0
+    ls = _f(line_sums.get("sales_qty")) or 0.0
+    lc = _f(line_sums.get("closing_qty")) or 0.0
+    if fo + 0.51 < lo or fr + 0.51 < lr or fs + 0.51 < ls or fc + 0.51 < lc:
+        return False
+    # Strictly cumulative on opening/sales/closing vs visible rows.
+    if not (fo > lo + 0.51 and (fs > ls + 0.51 or fc > lc + 0.51)):
+        return False
+    for vk in ("opening_value", "receipts_value", "sales_value", "closing_value"):
+        fv = _f(printed.get(vk))
+        lv = _f(line_sums.get(vk)) or 0.0
+        if fv is not None and fv + 0.51 < lv:
+            return False
+    sv = _f(totals.get("sales_value"))
+    cv = _f(totals.get("closing_value"))
+    if sv is None or sv <= 1.0 or cv is None or cv <= 1.0:
+        return False
+    return True
 
 
 def _pages_for_flagged(
@@ -21869,7 +21924,7 @@ def run_vision_table_path(
         _ftr_qty_mismatch = bool(
             _post_ftr_ex.get("vision_footer_mismatch")
             or _post_sv.get("footer_vs_line_mismatch")
-        )
+        ) and not bool(_post_ftr_ex.get("footer_cumulative_partial_page"))
         _post_totals_list = list(_post_ftr_ex.get("vision_table_total_rows") or all_totals or [])
         if (
             _vision_footer_total_pass_enabled()

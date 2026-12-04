@@ -2991,6 +2991,16 @@ def _blocks_ssa_oric_for_sale_and_stock_analysis_grid(text: str) -> bool:
         )
 
 
+_SSA_ORIC_MONEY_DECIMAL_RE = re.compile(r"\d+[.,]\d{2}(?!\d)")
+
+
+def _ssa_oric_text_has_money_decimals(text: str, *, threshold: int = 6) -> bool:
+    """True when OCR already shows paired money decimals (not a qty-only sheet)."""
+    if not text:
+        return False
+    return len(_SSA_ORIC_MONEY_DECIMAL_RE.findall(text)) >= threshold
+
+
 def _ssa_oric_qty_only_blocked_by_value_headers(text: str) -> bool:
     """True when OPENING/RECEIVE/ISSUE/CLOSING print paired VALUE columns.
 
@@ -3086,7 +3096,7 @@ def _is_ssa_oric_qty_only_text_fuzzy(text: str) -> bool:
     if re.search(r"QTY\.?\s+VALUE|VALUE\s+QTY", text, re.I):
         return False
     # Qty+value SSA keeps many money decimals even when VALUE OCR drops.
-    if len(re.findall(r"\d+[.,]\d{2}", text)) >= 6:
+    if _ssa_oric_text_has_money_decimals(text):
         return False
     # Detail Report Op.Qty/Op.Val must not claim this qty-only reader.
     try:
@@ -6627,6 +6637,12 @@ def _extract_ssa_oric_qty_only_photo(
         return None
     hint = (ocr_hint or "").strip()
     source_fmt = (ext or ".jpg").lstrip(".") or "jpg"
+    if hint and _ssa_oric_text_has_money_decimals(hint):
+        logger.info(
+            "SSA_ORIC_QTY_ONLY file=%s status=skip reason=money_heavy_hint",
+            filename,
+        )
+        return None
     if hint and _blocks_ssa_oric_for_sale_and_stock_analysis_grid(hint):
         logger.info(
             "SSA_ORIC_QTY_ONLY file=%s status=skip "
@@ -6656,7 +6672,16 @@ def _extract_ssa_oric_qty_only_photo(
     chrome_fuzzy = False
     if _ssa_oric_ocr_multi_enabled():
         try:
-            for label, variant_text in _ssa_oric_ocr_variant_texts(file_bytes):
+            raw_variants = list(_ssa_oric_ocr_variant_texts(file_bytes))
+            for label, variant_text in raw_variants:
+                if _ssa_oric_text_has_money_decimals(variant_text):
+                    logger.info(
+                        "SSA_ORIC_QTY_ONLY file=%s status=skip reason=money_heavy_variant pass=%s",
+                        filename,
+                        label,
+                    )
+                    return None
+            for label, variant_text in raw_variants:
                 # Capture TOTAL before chrome filter — gray OCR often keeps
                 # 141290/17988/57153/111013 even when product chrome fails.
                 if not footer_text and _parse_statement_total_row(variant_text):
@@ -6708,6 +6733,12 @@ def _extract_ssa_oric_qty_only_photo(
                 type(exc).__name__,
             )
             text = ""
+        if text and _ssa_oric_text_has_money_decimals(text):
+            logger.info(
+                "SSA_ORIC_QTY_ONLY file=%s status=skip reason=money_heavy_ocr",
+                filename,
+            )
+            return None
         if text and _blocks_ssa_oric_for_sale_and_stock_analysis_grid(text):
             logger.info(
                 "SSA_ORIC_QTY_ONLY file=%s status=skip "
@@ -11755,6 +11786,10 @@ def _sanitize_compute_totals(result: Dict[str, Any]) -> Dict[str, Any]:
         "xls_company_total",
         "xls_firm_total",
     }
+    preserve_printed_footer_qty = (
+        _total_row_src == "printed_footer"
+        and bool(totals.get("extra", {}).get("do_not_recalculate_totals"))
+    )
     if has_footer_qty:
         if totals.get("sales_qty") is not None:
             totals["extra"]["sales_qty"] = totals.get("sales_qty")
@@ -11770,12 +11805,13 @@ def _sanitize_compute_totals(result: Dict[str, Any]) -> Dict[str, Any]:
         or preserve_main_stock_printed_qty
         or preserve_saleable_footer_qty
         or preserve_xls_footer_qty
+        or preserve_printed_footer_qty
     ):
-        if preserve_xls_footer_qty and totals.get("sales_qty") is not None:
+        if (preserve_xls_footer_qty or preserve_printed_footer_qty) and totals.get("sales_qty") is not None:
             totals["extra"]["sales_qty"] = totals.get("sales_qty")
         elif totals["extra"].get("sales_qty") is None:
             totals["extra"]["sales_qty"] = sum_sales_qty
-        if preserve_xls_footer_qty and totals.get("closing_qty") is not None:
+        if (preserve_xls_footer_qty or preserve_printed_footer_qty) and totals.get("closing_qty") is not None:
             totals["extra"]["closing_qty"] = totals.get("closing_qty")
         elif totals["extra"].get("closing_qty") is None:
             totals["extra"]["closing_qty"] = sum_closing_qty
@@ -14406,7 +14442,7 @@ def _log_sales_reader(filename: str, ext: str, result: Dict[str, Any]) -> None:
 
 
 # Bump when extract output semantics change so local file-hash cache stays safe.
-_EXTRACTION_RESULT_CACHE_VERSION = "ss-extract-v5"
+_EXTRACTION_RESULT_CACHE_VERSION = "ss-extract-v11"
 
 
 def _extraction_result_cache_active() -> bool:
@@ -14813,8 +14849,10 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
             and _line_n >= 5
             and _valid_r >= 0.99
             and _sv_top not in (None, "")
-            and _ptv_info.get("ok") is True
-            and _only_unread_zero
+            and (
+                bool(_tex.get("footer_cumulative_partial_page"))
+                or (_ptv_info.get("ok") is True and _only_unread_zero)
+            )
         ):
             _keep_reconciled_vt_money = True
             logger.info(
@@ -20596,6 +20634,35 @@ def _product_packg_sales_closing_ord_weak_signal(text: str) -> bool:
     )
 
 
+def _ssa_band_header_ocr_text(
+    file_bytes: bytes,
+    *,
+    top_end_frac: float = 0.45,
+    bottom_start_frac: Optional[float] = None,
+) -> str:
+    """OCR top (and optional footer) band with 2x upscale only on narrow images."""
+    from PIL import Image, ImageEnhance, ImageOps
+
+    image = ImageOps.exif_transpose(Image.open(io.BytesIO(file_bytes))).convert("RGB")
+    if image.width < 1600:
+        wide = image.resize(
+            (image.width * 2, image.height * 2), Image.Resampling.LANCZOS
+        )
+    else:
+        wide = image
+    wide = ImageEnhance.Contrast(wide).enhance(1.35)
+    crops = [wide.crop((0, 0, wide.width, int(wide.height * top_end_frac)))]
+    if bottom_start_frac is not None:
+        crops.append(
+            wide.crop((0, int(wide.height * bottom_start_frac), wide.width, wide.height))
+        )
+    tess = _a2z_tesseract()
+    parts: List[str] = []
+    for crop in crops:
+        parts.append(tess.image_to_string(crop, config="--psm 6") or "")
+    return "\n".join(parts)
+
+
 def _try_product_packg_sales_closing_ord(
     file_bytes: bytes,
     filename: str,
@@ -20617,22 +20684,7 @@ def _try_product_packg_sales_closing_ord(
             return None
         # Header-band OCR when full-page peek is unreadable (monitor photos).
         try:
-            from PIL import Image, ImageEnhance, ImageOps
-
-            image = ImageOps.exif_transpose(
-                Image.open(io.BytesIO(file_bytes))
-            ).convert("RGB")
-            wide = image.resize(
-                (image.width * 2, image.height * 2), Image.Resampling.LANCZOS
-            )
-            wide = ImageEnhance.Contrast(wide).enhance(1.35)
-            header = wide.crop((0, 0, wide.width, int(wide.height * 0.45)))
-            try:
-                import pytesseract
-
-                hint = pytesseract.image_to_string(header, config="--psm 6") or ""
-            except Exception:
-                hint = _a2z_tesseract().image_to_string(header, config="--psm 6") or ""
+            hint = _ssa_band_header_ocr_text(file_bytes, top_end_frac=0.45)
         except Exception as exc:
             logger.info(
                 "PRODUCT_PACKG_SALES_CLOSING_ORD header_ocr skipped err=%s",
@@ -22022,35 +22074,10 @@ def _try_mfr_wise_stock_sales(
         if not allow_header_ocr and not weak:
             return None
         try:
-            from PIL import Image, ImageEnhance, ImageOps
-
-            image = ImageOps.exif_transpose(
-                Image.open(io.BytesIO(file_bytes))
-            ).convert("RGB")
-            wide = image.resize(
-                (image.width * 2, image.height * 2), Image.Resampling.LANCZOS
+            band_hint = _ssa_band_header_ocr_text(
+                file_bytes, top_end_frac=0.42, bottom_start_frac=0.70
             )
-            wide = ImageEnhance.Contrast(wide).enhance(1.35)
-            # Include footer band: Open/Closing Stock Value labels live at bottom.
-            header = wide.crop((0, 0, wide.width, int(wide.height * 0.42)))
-            footer = wide.crop(
-                (0, int(wide.height * 0.70), wide.width, wide.height)
-            )
-            try:
-                import pytesseract
-
-                hint = (
-                    (pytesseract.image_to_string(header, config="--psm 6") or "")
-                    + "\n"
-                    + (pytesseract.image_to_string(footer, config="--psm 6") or "")
-                )
-            except Exception:
-                hint = (
-                    (_a2z_tesseract().image_to_string(header, config="--psm 6") or "")
-                    + "\n"
-                    + (_a2z_tesseract().image_to_string(footer, config="--psm 6") or "")
-                )
-            hint = (seed + "\n" + hint).strip()
+            hint = (seed + "\n" + band_hint).strip()
         except Exception as exc:
             logger.info(
                 "MFR_WISE_STOCK_SALES header_ocr skipped err=%s",
@@ -28206,11 +28233,11 @@ def _extract_marg_closing_mexp_photo(
     preview = _ocr_marg_closing_mexp_preview(file_bytes)
     if not skip_ocr_gate and not _is_marg_closing_mexp_photo_text(preview):
         return None
-    if skip_ocr_gate and (preview or "").strip():
-        # Soft-reject foreign chrome when OCR returned something.
-        if re.search(
+    if skip_ocr_gate:
+        if (preview or "").strip() and re.search(
             r"\bBVal\b|\bSVal\b|\bOp\.?\s*Stk\b|\bSaleRet\b|\bClosStock\b|"
-            r"\bWSale\b|\bPurc\s*val\b",
+            r"\bWSale\b|\bPurc\s*val\b|\bOPV\b|\bRECIEP\b|\bC\s*/\s*BAL\b|"
+            r"\bC\s*/\s*VAL\b|\bSVC\b|\bPURCV\b|\bSALEV\b|\bSTOCKV\b|\bCr\.?\s*Note\b",
             preview,
             re.I,
         ):
@@ -28222,11 +28249,37 @@ def _extract_marg_closing_mexp_photo(
             return None
         if not _is_marg_closing_mexp_photo_text(preview) and not re.search(
             r"STOCK\s*&\s*SALES\s*ANALYSIS|OPENING|ISSUE|CLOSING|M\.?\s*EXP",
-            preview,
+            preview or "",
             re.I,
         ):
-            # Weak/garbled OCR — still try Vision.
-            pass
+            # Rotated scans produce empty/garbled 0-degree preview — check
+            # rotated OCR before allowing M.EXP qty-only Vision.
+            try:
+                from services.stock_direct_vision import (
+                    _has_op_opv_reciep_issue_cbal_headers,
+                    _ocr_op_opv_reciep_rotation_probe,
+                )
+
+                _, _rot_probe = _ocr_op_opv_reciep_rotation_probe(file_bytes)
+                if _rot_probe and (
+                    _has_op_opv_reciep_issue_cbal_headers(_rot_probe)
+                    or (
+                        re.search(
+                            r"\b(?:OPV|RECIEP|C\s*/\s*BAL|C\s*/\s*VAL|SVC|PURCV|SALEV|STOCKV|BVal|SVal|SaleRet|ClosStock|Cr\.?\s*Note)\b",
+                            _rot_probe,
+                            re.I,
+                        )
+                        and not re.search(r"\bM\.?\s*EXP\b", _rot_probe, re.I)
+                    )
+                ):
+                    logger.info(
+                        "MARG_CLOSING_MEXP_PHOTO file=%s status=skip "
+                        "reason=foreign_chrome_rotated skip_ocr_gate=1",
+                        filename,
+                    )
+                    return None
+            except Exception:
+                pass
 
     model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
     band_cap = max(1, min(2, int(max_bands or 1)))
@@ -68979,6 +69032,42 @@ def _parse_pdf(file_bytes: bytes, filename: str) -> Dict[str, Any]:
         if stock_stmt_orcv_early and stock_stmt_orcv_early.get("line_items"):
             return stock_stmt_orcv_early
 
+        # Oriented ITEM|OP|OPV|RECIEP|PV|ISSUE|SV|SVC|C/BAL|C/VAL scanned PDFs —
+        # auto-rotate upright and extract all 10 columns + printed TOTAL directly.
+        try:
+            from services.stock_vision_table import is_scanned_pdf_bytes
+            from services.stock_direct_vision import (
+                extract_op_opv_reciep_issue_scanned_pdf,
+                is_stock_vision_locked,
+            )
+
+            if is_scanned_pdf_bytes(file_bytes, doc):
+                opv_scan = extract_op_opv_reciep_issue_scanned_pdf(
+                    file_bytes, filename
+                )
+                if (
+                    opv_scan
+                    and opv_scan.get("line_items")
+                    and is_stock_vision_locked(opv_scan)
+                ):
+                    opv_scan.setdefault("totals", {}).setdefault(
+                        "extra", {}
+                    )["statement_count"] = 1
+                    logger.info(
+                        "STOCK_OP_OPV_RECIEP_SCANNED_PDF file=%s "
+                        "status=early_hit rows=%s",
+                        filename,
+                        len(opv_scan["line_items"]),
+                    )
+                    return opv_scan
+        except Exception as opv_exc:
+            logger.info(
+                "STOCK_OP_OPV_RECIEP_SCANNED_PDF file=%s "
+                "status=skip error=%s",
+                filename,
+                type(opv_exc).__name__,
+            )
+
         # STOCK & SALES ANALYSIS OPENING|RECEIPT|ISSUE|CLOSING|M.EXP scanned
         # photos — before PharmAssist empty-OCR probe (wrong Op/Pur/Sale schema).
         try:
@@ -77807,6 +77896,17 @@ def _apply_ssa_qty_value_fields(
     for item, raw in zip(result.get("line_items") or [], raw_items):
         if not isinstance(item, dict) or not isinstance(raw, dict):
             continue
+        pack_txt = str(item.get("packing") or "").strip()
+        prod_txt = str(item.get("product_name") or "").strip()
+        if pack_txt and len(prod_txt) > len(pack_txt) + 3:
+            trimmed = re.sub(
+                r"(?:\s+|(?<=[A-Za-z]))" + re.escape(pack_txt) + r"\s*$",
+                "",
+                prod_txt,
+                flags=re.I,
+            ).strip()
+            if len(trimmed) >= 4 and trimmed != prod_txt:
+                item["product_name"] = trimmed
         extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
         item["extra"] = extra
         for key in ("opening_value", "receipts_value", "dump_qty"):
@@ -77835,6 +77935,7 @@ def _apply_ssa_qty_value_fields(
             "opening_value",
             "receipts_qty",
             "receipts_value",
+            "purchase_value",
             "sales_qty",
             "closing_qty",
         ):
@@ -77842,6 +77943,16 @@ def _apply_ssa_qty_value_fields(
                 extra_t[key] = _to_float(raw_extra.get(key))
             elif extra_t.get(key) is None and raw_totals.get(key) is not None:
                 extra_t[key] = _to_float(raw_totals.get(key))
+        if (
+            extra_t.get("purchase_value") is None
+            and extra_t.get("receipts_value") is not None
+        ):
+            extra_t["purchase_value"] = extra_t["receipts_value"]
+        if (
+            extra_t.get("receipts_value") is None
+            and extra_t.get("purchase_value") is not None
+        ):
+            extra_t["receipts_value"] = extra_t["purchase_value"]
         extra_t["extraction_method"] = "ssa_qty_value_vision"
         extra_t["layout"] = "ssa_opening_receipt_issue_value"
     # OPENING|RECEIVE|ISSUE|CLOSING: undo CLOSING→ISSUE copies via printed rates.
@@ -77985,6 +78096,17 @@ def _extract_rate_qty_value_vision(
     for item, raw in zip(result.get("line_items") or [], raw_items):
         if not isinstance(item, dict) or not isinstance(raw, dict):
             continue
+        pack_txt = str(item.get("packing") or "").strip()
+        prod_txt = str(item.get("product_name") or "").strip()
+        if pack_txt and len(prod_txt) > len(pack_txt) + 3:
+            trimmed = re.sub(
+                r"(?:\s+|(?<=[A-Za-z]))" + re.escape(pack_txt) + r"\s*$",
+                "",
+                prod_txt,
+                flags=re.I,
+            ).strip()
+            if len(trimmed) >= 4 and trimmed != prod_txt:
+                item["product_name"] = trimmed
         extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
         item["extra"] = extra
         rate = raw.get("unit_rate")
@@ -78338,6 +78460,10 @@ def _peek_suggests_ssa_qty_value(text: str) -> bool:
         )
         return False
     if re.search(r"STOCK\s*&\s*SALES\s+ANALYSIS", text, re.I):
+        return True
+    if re.search(
+        r"STOCK\s*[&§]\s*SALES\s+ANALY[A-Z0-9]{1,5}", text, re.I
+    ) and _ssa_oric_text_has_money_decimals(text, threshold=4):
         return True
     if re.search(r"MARG\s*ERP", text, re.I) and re.search(r"\bSheet\s*\d", text, re.I):
         return True
@@ -79328,6 +79454,23 @@ def _extract_ssa_opening_receipt_issue_dump_image(
         )
         return geom
 
+    # Narrow phone scans (e.g. 900x1600 dot-matrix printouts) drop fine glyphs
+    # like 9/5 or B/R on flash-lite unless upscaled 2x with contrast boost.
+    try:
+        from services.stock_vision_table import (
+            _image_dimensions,
+            _upscale_phone_wide_qty_grid_image,
+        )
+
+        _vw, _vh = _image_dimensions(vision_bytes)
+        if 0 < _vw < 1200 and _vh >= 1200:
+            _up = _upscale_phone_wide_qty_grid_image(vision_bytes)
+            if _up and _up is not vision_bytes:
+                vision_bytes = _up
+                ext_for_mime = ".jpg" if vision_bytes[:2] == b"\xff\xd8" else ".png"
+    except Exception:
+        pass
+
     from services.sales_extraction_runtime import sales_generate_content_via_vertex as generate_content_via_vertex
 
     prompt = _SSA_QTY_VALUE_VISION_PROMPT + """
@@ -79358,6 +79501,8 @@ closing_qty inside totals.extra (when printed). Never invent totals when absent.
 When a DUMP QTY column is printed, always include extra.dump_qty on every row
 (0 when dash/zero). DUMP QTY often repeats CLOSING QTY — still copy ISSUE,
 CLOSING, and DUMP from their own columns; never swap them.
+After DUMP QTY, any trailing SCRAP column (often negative like -3 or -10) or
+month bands SEP/AUG stay ignored / never replace extra.dump_qty or closing_qty.
 Keep each product on its own row. Do not move one product's CLOSING onto the
 next product. Negative OPENING is allowed when printed (e.g. -3 / -610.98).
 After DUMP QTY, month bands SEP/AUG (or other calendar months) are last-month
@@ -80270,6 +80415,10 @@ def _ssa_dump_phone_photo_candidate(file_bytes: bytes, peek: str) -> bool:
         )
         return False
     if re.search(r"STOCK\s*&\s*SALES\s*ANALYSIS", peek or "", re.I):
+        return True
+    if re.search(
+        r"STOCK\s*[&§]\s*SALES\s*ANALY[A-Z0-9]{1,5}", peek or "", re.I
+    ) and _ssa_oric_text_has_money_decimals(peek or "", threshold=4):
         return True
     if _is_ssa_opening_receipt_issue_dump_text_fuzzy(peek or ""):
         return True
@@ -100589,11 +100738,15 @@ def _maybe_early_vision_for_image(
     # Qty-only OPENING|RECEIPT|ISSUE|CLOSING ANALYSIS photos: OCR + ORIC parser
     # before qty/value Vision (that reader invents VALUE cols and shifts RECEIPT).
     oric_hint = "\n".join(t for t in (sample or "", header_hint or "") if t)
-    if _blocks_ssa_oric_for_sale_and_stock_analysis_grid(oric_hint):
+    _oric_money_heavy_early = _ssa_oric_text_has_money_decimals(oric_hint)
+    if _blocks_ssa_oric_for_sale_and_stock_analysis_grid(oric_hint) or _oric_money_heavy_early:
         logger.info(
             "[SalesStatement] file=%s SSA ORIC qty-only early skipped "
-            "reason=sale_and_stock_analysis_grid",
+            "reason=%s",
             filename,
+            "money_heavy_decimals"
+            if _oric_money_heavy_early
+            else "sale_and_stock_analysis_grid",
         )
     elif (
         _is_ssa_oric_qty_only_text(oric_hint)
@@ -100634,7 +100787,10 @@ def _maybe_early_vision_for_image(
     # misses the STOCK & SALES ANALYSIS header entirely. When partial cues hint
     # at an OPENING/RECEIPT/ISSUE/CLOSING layout (e.g. "ISSUE" + "CLOSING" in
     # the noisy text), skip OCR and go straight to the ORIC Vision extractor.
-    if not _blocks_ssa_oric_for_sale_and_stock_analysis_grid(oric_hint):
+    if (
+        not _blocks_ssa_oric_for_sale_and_stock_analysis_grid(oric_hint)
+        and not _oric_money_heavy_early
+    ):
         _partial_oric = oric_hint or sample or ""
         _has_issue_closing = (
             re.search(r"\bISSUE\b", _partial_oric, re.I)
@@ -104581,9 +104737,11 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
         _peek_main_stock_oric_early = _peek_is_main_stock_oric_statement(
             _op_stk_peek or ""
         )
+        _peek_money_heavy_oric = _ssa_oric_text_has_money_decimals(_op_stk_peek or "")
         _peek_blocks_oric = (
             _peek_is_sale_stock_grid
             or _peek_main_stock_oric_early
+            or _peek_money_heavy_oric
             or _ssa_oric_qty_only_blocked_by_value_headers(_op_stk_peek or "")
             or bool(
                 re.search(
@@ -104595,6 +104753,7 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
         )
         if _peek_blocks_oric and (
             _peek_main_stock_oric_early
+            or _peek_money_heavy_oric
             or _ssa_oric_qty_only_blocked_by_value_headers(_op_stk_peek or "")
         ):
             logger.info(
@@ -104603,7 +104762,11 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
                 (
                     "main_stock_oric_statement"
                     if _peek_main_stock_oric_early
-                    else "paired_value_headers"
+                    else (
+                        "money_heavy_decimals"
+                        if _peek_money_heavy_oric
+                        else "paired_value_headers"
+                    )
                 ),
             )
         _oric_try = (
@@ -106914,9 +107077,28 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
     try:
         from services.stock_direct_vision import (
             _has_pharmassist_stock_sale_headers,
+            extract_op_opv_reciep_issue_direct_vision,
             extract_pharmassist_direct_vision,
             is_stock_vision_locked,
         )
+
+        opv_img = extract_op_opv_reciep_issue_direct_vision(
+            file_bytes,
+            filename,
+            ext,
+            reason="op_opv_reciep_before_pack_image",
+        )
+        if (
+            opv_img
+            and opv_img.get("line_items")
+            and is_stock_vision_locked(opv_img)
+        ):
+            logger.info(
+                "STOCK_OP_OPV_RECIEP_IMAGE file=%s rows=%s reason=before_pack",
+                filename,
+                len(opv_img.get("line_items") or []),
+            )
+            return opv_img
 
         if _has_pharmassist_stock_sale_headers(header_hint):
             pharm_img = extract_pharmassist_direct_vision(
