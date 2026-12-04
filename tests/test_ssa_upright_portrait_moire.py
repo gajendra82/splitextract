@@ -603,6 +603,37 @@ class TestSsaUprightPortraitMoire(unittest.TestCase):
         self.assertEqual(bon["closing_qty"], 46)
         self.assertEqual(bon["extra"]["dump_qty"], 46)
 
+    def test_extraction_cache_check_never_imports_tests_or_blocks_vertex(self):
+        import os
+        import subprocess
+        import sys
+        from pathlib import Path
+
+        env = dict(os.environ)
+        env["ENABLE_EXTRACTION_CACHE"] = "true"
+        env.pop("STOCK_TEST_ALLOW_LIVE_GEMINI", None)
+        code = (
+            "import sys, services.sales_statement_extractor as sse, "
+            "services.vertex_gemini_client as vgc; "
+            "active = sse._extraction_result_cache_active(); "
+            "assert active is True, active; "
+            "assert 'tests' not in sys.modules, list(k for k in sys.modules if k.startswith('tests')); "
+            "assert not getattr(vgc.generate_content_via_vertex, '_stock_gemini_offline_guard', False)"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-c", code],
+            cwd=str(Path(__file__).resolve().parent.parent),
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(
+            proc.returncode,
+            0,
+            msg=f"stdout={proc.stdout!r} stderr={proc.stderr!r}",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import re
+import sys
 import threading
 import time
 from datetime import date, datetime, timedelta
@@ -14328,9 +14329,15 @@ def _extraction_result_cache_active() -> bool:
     }:
         return True
     try:
-        from tests.gemini_offline import gemini_offline_guard_installed
-
-        if gemini_offline_guard_installed():
+        # Never import tests.* from production code: importing tests/__init__.py
+        # auto-installs GEMINI_TEST_GUARD and blocks live Vertex calls.
+        _offline_mod = sys.modules.get("tests.gemini_offline")
+        _guard_fn = (
+            getattr(_offline_mod, "gemini_offline_guard_installed", None)
+            if _offline_mod is not None
+            else None
+        )
+        if callable(_guard_fn) and _guard_fn():
             return False
     except Exception:
         pass
@@ -40825,12 +40832,13 @@ def _enrich_stock_statement_header_from_ocr(
     if not str(result.get("company_name") or "").strip():
         m_hz = re.search(
             r"\b(HIMALAYA\s+ZANDRA(?:\s+DIV(?:ISION|\.)?)?|"
-            r"HIMALAYA\s*\([^)]{2,40}\))(?:\s*\[[^\]]+\])?",
+            r"HIMALAYA\s*\([^)]{2,40}\))(?:\s*\[[^\]]+\])?|"
+            r"\b(HIMALAYA\s*\[\d{2,8}\])",
             blob,
             re.I,
         )
         if m_hz:
-            result["company_name"] = _clean_name(m_hz.group(1))
+            result["company_name"] = _clean_name(m_hz.group(1) or m_hz.group(2))
     if not str(result.get("company_name") or "").strip():
         for item in result.get("line_items") or []:
             if not isinstance(item, dict):
@@ -77167,6 +77175,12 @@ def _peek_suggests_ssa_qty_value(text: str) -> bool:
             "action=skip_ssa_qty_value_claim"
         )
         return False
+    if _text_looks_like_op_amt_pur_amt_sale_closing_chrome(text):
+        logger.info(
+            "SSA_PEEK_EXCLUDE_OP_AMT_PUR_AMT_SALE_CLOSING "
+            "action=skip_ssa_qty_value_claim"
+        )
+        return False
     # Stock and Sales Detail Report is Op.Qty/Op.Val — never SSA ANALYSIS/DUMP.
     try:
         from services.stock_direct_vision import (
@@ -79085,6 +79099,12 @@ def _ssa_dump_phone_photo_candidate(file_bytes: bytes, peek: str) -> bool:
     still hold OPENING/RECEIPT/ISSUE/CLOSING × QTY/VALUE. Does not claim Medica
     OPSTK / OPBAL sheets, or Op.Stk|Rcpts|LMS1|SL.VALUE stock grids.
     """
+    if _text_looks_like_op_amt_pur_amt_sale_closing_chrome(peek or ""):
+        logger.info(
+            "SSA_PHONE_EXCLUDE_OP_AMT_PUR_AMT reason=oric_amt_cols "
+            "action=skip_ssa_phone_claim"
+        )
+        return False
     if re.search(r"\bOPSTK\b|\bOPBAL\b|\bPURCH\b|\bSALE\s*VAL\b", peek or "", re.I):
         return False
     # Profitmaker O.Stk|Purc|Tot|Sale|Qoh|Value|Age — never SSA dump.
@@ -79380,6 +79400,40 @@ def _text_looks_like_op_pur_sale_sval_c_stk_chrome(text: str) -> bool:
         return True
     # Title chrome when column OCR is weak.
     if re.search(r"stock\s+and\s+sales?\s+report", text, re.I) and has_sval:
+        return True
+    return False
+
+
+def _text_looks_like_op_amt_pur_amt_sale_closing_chrome(text: str) -> bool:
+    """True for Profitmaker OP QTY/AMT | PUR QTY/AMT | SALE QTY/AMT | CLOSING QTY/AMT.
+
+    These 10-column Company [Detail] tables belong on VISION_TABLE, never the
+    sideways SSA OPENING/RECEIPT/ISSUE dump reader (which rotates portrait photos
+    and invents/mis-slots rows).
+    """
+    blob = (text or "").strip()
+    if not blob:
+        return False
+    if re.search(r"STOCK\s*&\s*SALES\s+ANALYSIS|\bDUMP\b|ITEM\s+DESCRIPTION", blob, re.I):
+        return False
+    amt_hits = sum(
+        1
+        for pat in (
+            r"\bOP\.?\s*AMT\b",
+            r"\bPUR(?:CH|C)?\.?\s*AMT\b",
+            r"\bSAL(?:E|ES)?\.?\s*AMT\b",
+            r"\bCLOS(?:ING)?\.?\s*AMT\b",
+        )
+        if re.search(pat, blob, re.I)
+    )
+    if amt_hits >= 2:
+        return True
+    if amt_hits >= 1 and re.search(
+        r"Company\s*\[?\s*Detail|CLOS(?:ING)?\s*(?:QTY|GTY)|"
+        r"PUR(?:CH|C)?\.?\s*(?:QTY|GTY)|SAL(?:E|ES)?\.?\s*(?:QTY|GTY)",
+        blob,
+        re.I,
+    ):
         return True
     return False
 
@@ -80052,6 +80106,8 @@ def _ssa_dump_portrait_noise_candidate(file_bytes: bytes, peek: str) -> bool:
     if not _ssa_dump_portrait_noise_enabled() or not file_bytes:
         return False
     blob = peek or ""
+    if _text_looks_like_op_amt_pur_amt_sale_closing_chrome(blob):
+        return False
     if _ssa_dump_text_is_group_wise(blob):
         return False
     # Profitmaker Qoh/Value/Age — not sideways SSA (O.Stk ≠ Op.Stk token).

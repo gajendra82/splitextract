@@ -9186,6 +9186,26 @@ def result_looks_like_opbal_qty_only(result: Dict[str, Any]) -> bool:
             qty_rows += 1
     if qty_rows < 3:
         return False
+    col_map = extra.get("column_map") or []
+    money_cols = {
+        str(c.get("canonical") or "")
+        for c in col_map
+        if isinstance(c, dict)
+        and str(c.get("canonical") or "")
+        in {
+            "opening_value",
+            "purchase_value",
+            "receipts_value",
+            "sales_value",
+            "closing_value",
+        }
+    }
+    if len(money_cols) >= 2 and money_rows >= 1:
+        return False
+    # Sparse Qty+Value sheets (e.g. 4 active rows + 38 zero-stock rows) have real
+    # rupee amounts on active rows — measure money density against qty_rows too.
+    if money_rows >= 2 and money_rows >= max(2, int(0.5 * qty_rows)):
+        return False
     if money_rows > max(1, int(0.2 * len(items))):
         return False
     return balanced >= max(3, int(0.5 * len(items)))
