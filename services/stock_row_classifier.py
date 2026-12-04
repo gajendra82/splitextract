@@ -1090,6 +1090,25 @@ def classify_row(
                     "opening_absent_zero_identity"
                 ]
                 return RowStatus.VALID, info
+        # ISSUE>0 with printed CLOSING 0 and open unread/0 — source-sheet
+        # imbalance, not a missing column. Soft-flag only.
+        if (
+            abs(float(purchase)) <= 0.001
+            and abs(float(sales)) > 0.001
+            and abs(float(closing)) <= 0.001
+        ):
+            info["reason"] = "printed_source_closing_identity_imbalance"
+            info["assumed_opening"] = 0.0
+            info["expected_closing"] = expected_open0
+            info["diff"] = (
+                round(abs(float(expected_open0) - float(closing)), 4)
+                if expected_open0 is not None
+                else None
+            )
+            info["checks"] = list(info.get("checks") or []) + [
+                "printed_source_closing_identity_imbalance"
+            ]
+            return RowStatus.MINOR_DISCREPANCY, info
         info["reason"] = "missing_required_field"
         return RowStatus.MISSING_VALUE, info
 
@@ -1202,9 +1221,31 @@ def classify_row(
         # absorb a real ISSUE 4 with closing 0). That is sheet identity noise,
         # not OCR misread — keep candidates for audit, do not OCR-suspect.
         info["candidates"] = ocr_candidates
-        info["unexplained"] = True
-        info["reason"] = "printed_identity_mismatch_not_ocr"
-        return RowStatus.COLUMN_ASSIGNMENT_SUSPECTED, info
+        info["reason"] = "printed_source_closing_identity_imbalance"
+        info["checks"] = list(info.get("checks") or []) + [
+            "printed_source_closing_identity_imbalance"
+        ]
+        # Not a column shift: OPENING/RECEIVE/ISSUE/CLOSING cells are printed
+        # as-is (ISSUE>0 with CLOSING 0). Soft flag only.
+        return RowStatus.MINOR_DISCREPANCY, info
+
+    # Same source-sheet case with no OCR digit candidates (open=0, sale>0,
+    # printed closing=0). Still not COLUMN_ASSIGNMENT_SUSPECTED.
+    if (
+        opening is not None
+        and purchase is not None
+        and sales is not None
+        and abs(float(opening)) <= 0.001
+        and abs(float(purchase)) <= 0.001
+        and abs(float(sales)) > 0.001
+        and abs(float(closing)) <= 0.001
+    ):
+        info["reason"] = "printed_source_closing_identity_imbalance"
+        info["checks"] = list(info.get("checks") or []) + [
+            "printed_source_closing_identity_imbalance"
+        ]
+        info["candidates"] = []
+        return RowStatus.MINOR_DISCREPANCY, info
 
     info["unexplained"] = True
     info["candidates"] = []

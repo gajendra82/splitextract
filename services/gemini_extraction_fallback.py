@@ -1132,6 +1132,23 @@ def maybe_apply_gemini_fallback(
         _stamp(result, quality, "not_called")
         return True
 
+    # Native PDF word geometry already reconciled product rows — do not spend
+    # Gemini on soft footer/source flags when the row classifier is solid.
+    _shadow = extra.get("shadow_row_classification")
+    _shadow_ratio = 0.0
+    if isinstance(_shadow, dict):
+        try:
+            _shadow_ratio = float(_shadow.get("valid_ratio") or 0.0)
+        except (TypeError, ValueError):
+            _shadow_ratio = 0.0
+    if _allowlist_skip(
+        "pdf_words_native_valid_rows",
+        str(extra.get("extraction_method") or "").startswith("pdf_words")
+        and len(result.get("line_items") or []) >= 3
+        and _shadow_ratio >= 0.9,
+    ):
+        return result
+
     # Tally Stock Category Summary / Opening|Inwards|Outwards|Closing Qty+Value.
     # Native pdf_group_qty_value already read the chrome — do not replace.
     if _allowlist_skip(

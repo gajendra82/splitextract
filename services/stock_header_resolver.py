@@ -334,6 +334,8 @@ ALIASES: Dict[str, List[str]] = {
         "opening",
         "opstk",
         "op stk",
+        # Period Stock and Sale Report: Op S (two printed words).
+        "op s",
         # Op-St. / Op-St (qty beside its amount). "op" alone is dropped when
         # the extra token is "st", which is not in the short-alias keep set.
         "op st",
@@ -938,9 +940,9 @@ def normalize_header(text: Any) -> str:
     # SALE+FREE is combined period sales — preserve '+' as the word "plus"
     # so it does not collapse into the free-out alias "sale free".
     s = s.replace("+", " plus ")
-    # Grid/OCR chrome often prefixes headers (|, —, ~, §, *).
-    s = re.sub(r"^[\s\|§~•·\-–—_/=*]+", "", s)
-    s = re.sub(r"[\s\|§~•·\-–—_/=*]+$", "", s)
+    # Grid/OCR chrome often prefixes headers (|, —, ~, §, *, <==OPENING==> bands).
+    s = re.sub(r"^[\s\|§~•·\-–—_/=*<>]+", "", s)
+    s = re.sub(r"[\s\|§~•·\-–—_/=*<>]+$", "", s)
     s = re.sub(r"[._/\-–—]+", " ", s)
     s = re.sub(r"\s+", " ", s).strip()
     return s
@@ -950,19 +952,64 @@ def _tokens(norm: str) -> List[str]:
     return [t for t in re.split(r"\s+", norm) if t]
 
 
+# Pre-normalized (group, a_norm, a_compact) — avoid re-normalizing 682 aliases
+# on every _pick_group / header-unglue call (pathological on text-rich PDFs).
+_NORMALIZED_ALIASES_CACHE: Optional[List[Tuple[str, str, str]]] = None
+_ALIAS_HITS_FAST_LOGGED = False
+
+
+def _alias_hits_fast_enabled() -> bool:
+    """STOCK_HEADER_ALIAS_HITS_FAST — skip per-call regex compile in _alias_hits.
+
+    Default ON. Kill switch STOCK_HEADER_ALIAS_HITS_FAST=false restores the
+    legacy re.search path. Matching semantics are unchanged for normalised
+    headers (space-padded whole-alias containment == ^|\\s alias \\s|$).
+    """
+    return os.getenv("STOCK_HEADER_ALIAS_HITS_FAST", "true").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+
+
+def _normalized_aliases() -> List[Tuple[str, str, str]]:
+    """Cached (group, normalised_alias, compact_alias) for non-value_marker groups."""
+    global _NORMALIZED_ALIASES_CACHE
+    if _NORMALIZED_ALIASES_CACHE is None:
+        out: List[Tuple[str, str, str]] = []
+        for group, aliases in ALIASES.items():
+            if group == "value_marker":
+                continue
+            for alias in aliases:
+                a_norm = normalize_header(alias)
+                if not a_norm:
+                    continue
+                a_compact = re.sub(r"\s+", "", a_norm)
+                out.append((group, a_norm, a_compact))
+        _NORMALIZED_ALIASES_CACHE = out
+        logger.info(
+            "STOCK_HEADER_ALIAS_HITS_CACHE built entries=%s",
+            len(out),
+        )
+    return _NORMALIZED_ALIASES_CACHE
+
+
 def _alias_hits(norm: str) -> List[Tuple[str, str, float]]:
     """Return (group, matched_alias, confidence) sorted by alias length desc."""
+    global _ALIAS_HITS_FAST_LOGGED
     hits: List[Tuple[str, str, float]] = []
     tokens = set(_tokens(norm))
     compact = re.sub(r"\s+", "", norm)
-    for group, aliases in ALIASES.items():
-        if group == "value_marker":
-            continue
-        if group == "non_stock_qty" and not _ignore_non_qty_headers_enabled():
-            continue
-        for alias in aliases:
-            a_norm = normalize_header(alias)
-            if not a_norm:
+    ignore_non_qty = not _ignore_non_qty_headers_enabled()
+
+    if _alias_hits_fast_enabled():
+        if not _ALIAS_HITS_FAST_LOGGED:
+            _ALIAS_HITS_FAST_LOGGED = True
+            logger.info("STOCK_HEADER_ALIAS_HITS_FAST enabled=true")
+        padded = f" {norm} "
+        for group, a_norm, a_compact in _normalized_aliases():
+            if group == "non_stock_qty" and ignore_non_qty:
                 continue
             conf = 0.95
             if len(a_norm) <= 3 or a_norm in _SHORT_TOKEN_ALIASES:
@@ -977,20 +1024,50 @@ def _alias_hits(norm: str) -> List[Tuple[str, str, float]]:
                     continue
                 conf = 0.85
             else:
-                a_compact = re.sub(r"\s+", "", a_norm)
                 if a_norm == norm or a_compact == compact:
                     conf = 1.0
                 elif a_norm in tokens:
                     conf = 0.9
-                elif re.search(
-                    rf"(?:^|\s){re.escape(a_norm)}(?:\s|$)", norm
-                ):
+                # Equivalent to re.search(r'(?:^|\s)alias(?:\s|$)', norm)
+                # on already-normalised headers (no leading/trailing spaces).
+                elif f" {a_norm} " in padded:
                     conf = 0.9
                 elif a_compact and a_compact in compact and len(a_compact) >= 4:
                     conf = 0.75
                 else:
                     continue
             hits.append((group, a_norm, conf))
+    else:
+        for group, aliases in ALIASES.items():
+            if group == "value_marker":
+                continue
+            if group == "non_stock_qty" and ignore_non_qty:
+                continue
+            for alias in aliases:
+                a_norm = normalize_header(alias)
+                if not a_norm:
+                    continue
+                conf = 0.95
+                if len(a_norm) <= 3 or a_norm in _SHORT_TOKEN_ALIASES:
+                    # Whole-token only for short aliases.
+                    if a_norm not in tokens and a_norm != norm:
+                        continue
+                    conf = 0.85
+                else:
+                    a_compact = re.sub(r"\s+", "", a_norm)
+                    if a_norm == norm or a_compact == compact:
+                        conf = 1.0
+                    elif a_norm in tokens:
+                        conf = 0.9
+                    elif re.search(
+                        rf"(?:^|\s){re.escape(a_norm)}(?:\s|$)", norm
+                    ):
+                        conf = 0.9
+                    elif a_compact and a_compact in compact and len(a_compact) >= 4:
+                        conf = 0.75
+                    else:
+                        continue
+                hits.append((group, a_norm, conf))
     hits.sort(key=lambda h: (-len(h[1]), -h[2]))
     return hits
 
@@ -1090,6 +1167,10 @@ _DIRECT_VALUE_FIELDS = {
     "stkval": "closing_value",
     "stk value": "closing_value",
     "stk. value": "closing_value",
+    # Truncated Stk.Valu / Stk.Value printed headers (Period Report).
+    "stk valu": "closing_value",
+    "stk.valu": "closing_value",
+    "stkvalue": "closing_value",
     "stock value": "closing_value",
     "stock-value": "closing_value",
     # QohValue — closing money beside Qoh qty (Profitmaker / Daxinsoft).
@@ -1459,6 +1540,8 @@ def _pick_group(norm: str) -> Tuple[Optional[str], float, str]:
                 "quantity",
                 "stk",
                 "stock",
+                "st",  # Op St
+                "s",  # Op S (Period Stock and Sale Report)
                 "bal",
                 "expiry",
                 "exp",
@@ -3862,6 +3945,26 @@ def _finalize_qty_bucket(
     if canon == "product_name":
         fields[canon] = " ".join(t for t in texts if t).strip() or None
         return
+    # Pack column often gets "60'S" twice (name pack + pack col) or
+    # "100"+"100G". Prefer the unit-bearing / rightmost token over None.
+    if canon == "pack":
+        unitish = [
+            t
+            for t in texts
+            if re.search(
+                r"(?i)\d|ml|mg|gm|g\b|kg|tab|cap|syp|oint|'|`|s\b",
+                str(t or ""),
+            )
+        ]
+        chosen = (unitish or texts)[-1]
+        fields[canon] = str(chosen).strip() or None
+        logger.info(
+            "STOCK_HEADER_PACK_COLLISION_KEEP col=%s keep=%r dropped=%s",
+            col_index,
+            fields[canon],
+            [t for t in texts if t != chosen],
+        )
+        return
     # Right-aligned Cl.Stock: a short Sal.Amt can sit in the left of this
     # band. Keep the rightmost printed number; do not blank the column.
     # Opening/Purchase/Sales: PTR rate bleed + real qty collide — keep the
@@ -4226,6 +4329,9 @@ def _assign_cells_by_column_bands(
                 right_c = str(right_b.get("canonical") or "")
                 pair = {left_c, right_c}
                 if pair == {"product_name", "opening_qty"} or pair == {
+                    "product_code",
+                    "opening_qty",
+                } or pair == {
                     "product_name",
                     "pack",
                 }:
@@ -4239,7 +4345,7 @@ def _assign_cells_by_column_bands(
                     )
                     if pack_band is not None:
                         target = pack_band
-                    elif left_c == "product_name":
+                    elif left_c in {"product_name", "product_code"}:
                         target = left_b
                     else:
                         target = right_b
@@ -4253,6 +4359,32 @@ def _assign_cells_by_column_bands(
                         target.get("canonical"),
                     )
                     continue
+
+            # Right-aligned OPENING|PRIMARY|SALE|CLOSING digits often sit on the
+            # midpoint dead zone. Prefer the nearer qty centre — never wipe both.
+            left_c = str(left_b.get("canonical") or "")
+            right_c = str(right_b.get("canonical") or "")
+            if (
+                parse_number(raw) is not None
+                and left_c.endswith("_qty")
+                and right_c.endswith("_qty")
+            ):
+                target = (
+                    left_b
+                    if abs(tx - float(left_b["x_center"]))
+                    <= abs(tx - float(right_b["x_center"]))
+                    else right_b
+                )
+                bucket[int(target["col_index"])].append(raw)
+                assigned += 1
+                logger.info(
+                    "STOCK_HEADER_DEAD_ZONE_NEARER_QTY token=%r "
+                    "col_index=%s canonical=%s",
+                    raw,
+                    target.get("col_index"),
+                    target.get("canonical"),
+                )
+                continue
 
             errors.append(
                 {
@@ -5357,6 +5489,127 @@ def resolve_columns(
     return {"columns": columns, "errors": errors}
 
 
+def _trailing_sales_closing_money_enabled() -> bool:
+    return os.getenv(
+        "STOCK_HEADER_TRAILING_SALES_CLOSING_MONEY", "true"
+    ).strip().lower() in {"1", "true", "yes", "on"}
+
+
+_MONEY_TEXT = re.compile(
+    r"^-?\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?$|^-?\d+\.\d{1,2}$"
+)
+
+
+def _fill_trailing_sales_closing_money(
+    row_tokens: Sequence[Dict[str, Any]],
+    columns: Sequence[Dict[str, Any]],
+    fields: Dict[str, Optional[str]],
+) -> None:
+    """Fill / correct sales_value/closing_value from money right of closing qty.
+
+    Tight Sal Val / Stk.Valu / Order bands can swap amounts or push Stk.Valu
+    into order_qty. When both value columns exist, assign trailing money
+    left-to-right onto those fields from printed tokens only.
+    """
+    if not _trailing_sales_closing_money_enabled() or not isinstance(fields, dict):
+        return
+    if "sales_value" not in fields or "closing_value" not in fields:
+        return
+
+    closing_qty_x = None
+    for col in columns:
+        if not isinstance(col, dict) or col.get("x_center") is None:
+            continue
+        if str(col.get("canonical") or "") == "closing_qty":
+            closing_qty_x = float(col["x_center"])
+            break
+    if closing_qty_x is None:
+        return
+
+    money: List[Tuple[float, str]] = []
+    for tok in row_tokens:
+        if not isinstance(tok, dict) or tok.get("x") is None:
+            continue
+        text = str(tok.get("text") or "").strip()
+        if not _MONEY_TEXT.match(text):
+            continue
+        x = float(tok["x"])
+        if x <= closing_qty_x + 0.001:
+            continue
+        money.append((x, text))
+    money.sort(key=lambda item: item[0])
+    if not money:
+        return
+
+    if len(money) == 2:
+        sales_t, closing_t = money[0][1], money[1][1]
+        if (
+            fields.get("sales_value") != sales_t
+            or fields.get("closing_value") != closing_t
+        ):
+            logger.info(
+                "STOCK_HEADER_TRAILING_SALES_CLOSING_MONEY pair sales=%s closing=%s "
+                "was_sales=%s was_closing=%s",
+                sales_t,
+                closing_t,
+                fields.get("sales_value"),
+                fields.get("closing_value"),
+            )
+        fields["sales_value"] = sales_t
+        fields["closing_value"] = closing_t
+        order_raw = fields.get("order_qty")
+        if isinstance(order_raw, str) and order_raw.strip() in {sales_t, closing_t}:
+            fields["order_qty"] = None
+        return
+
+    need_sales = fields.get("sales_value") in (None, "")
+    need_closing = fields.get("closing_value") in (None, "")
+    if not need_sales and not need_closing:
+        order_raw = fields.get("order_qty")
+        if isinstance(order_raw, str) and _MONEY_TEXT.match(order_raw.strip()):
+            if order_raw.strip() in {
+                str(fields.get("sales_value") or "").strip(),
+                str(fields.get("closing_value") or "").strip(),
+            }:
+                fields["order_qty"] = None
+        return
+
+    order_raw = fields.get("order_qty")
+    if (
+        need_closing
+        and isinstance(order_raw, str)
+        and _MONEY_TEXT.match(order_raw.strip())
+    ):
+        fields["closing_value"] = order_raw.strip()
+        fields["order_qty"] = None
+        need_closing = False
+        logger.info(
+            "STOCK_HEADER_TRAILING_SALES_CLOSING_MONEY reclaim_order=%s",
+            order_raw.strip(),
+        )
+
+    slots: List[str] = []
+    if need_sales:
+        slots.append("sales_value")
+    if need_closing:
+        slots.append("closing_value")
+    if not slots:
+        return
+
+    claimed = {
+        str(fields.get("sales_value") or "").strip(),
+        str(fields.get("closing_value") or "").strip(),
+    }
+    unused = [text for _x, text in money if text not in claimed]
+    for canon, text in zip(slots, unused):
+        fields[canon] = text
+        logger.info(
+            "STOCK_HEADER_TRAILING_SALES_CLOSING_MONEY %s=%s",
+            canon,
+            text,
+        )
+
+
 def assign_cells(
     row_tokens: List[Dict[str, Any]],
     columns: List[Dict[str, Any]],
@@ -5510,13 +5763,17 @@ def assign_cells(
     # Midpoint bands (default ON). Kill switch STOCK_HEADER_COLUMN_BANDS=false
     # restores nearest-centre assign for rollback without code revert.
     if _column_bands_enabled():
-        return _assign_cells_by_column_bands(
+        result = _assign_cells_by_column_bands(
             row_tokens,
             centers,
             pitch,
             fields,
             peel_serial=_row_has_serial_header(columns),
         )
+        _fill_trailing_sales_closing_money(
+            row_tokens, columns, result.get("fields") or fields
+        )
+        return result
 
     # Legacy nearest-centre assign (flag off).
     # Map col_index -> list of assigned token texts (detect collisions).
