@@ -41,3 +41,5 @@ debug_uploads/
 _doc_wa0011_inspect/
 _ganpati_inspect/
 
+
+.extraction_cache/
