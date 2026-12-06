@@ -3498,14 +3498,23 @@ def _crop_header_plus_footer_band(
                 work_im, header_frac, flagged_hint
             )
             ratio = min(0.92, max(0.55, float(bottom_top_ratio)))
+            y1 = h
             if row_ys:
                 last_y = max(row_ys)
                 if 0.0 < last_y < 1.0:
-                    ratio = min(ratio, max(0.55, last_y - 0.03))
+                    ratio = max(0.0, min(ratio, last_y - 0.04))
+                    if last_y < 0.65:
+                        y1 = min(
+                            h,
+                            max(
+                                int(h * min(1.0, last_y + 0.28)),
+                                int(h * ratio) + int(h * 0.25),
+                            ),
+                        )
             y0 = int(h * ratio)
-            if y0 >= h - 40:
+            if y0 >= y1 - 40:
                 return _crop_image_bottom_band(img, top_ratio=bottom_top_ratio)
-            footer_band = work_im.crop((0, y0, w, h))
+            footer_band = work_im.crop((0, y0, w, y1))
             stacked_h = header_band.height + footer_band.height
             stacked = Image.new(work_im.mode, (w, stacked_h))
             stacked.paste(header_band, (0, 0))
@@ -3518,6 +3527,191 @@ def _crop_header_plus_footer_band(
             return buf.getvalue() or _crop_image_bottom_band(img, top_ratio=bottom_top_ratio)
     except Exception:
         return _crop_image_bottom_band(img, top_ratio=bottom_top_ratio)
+
+
+def _extract_4pair_qty_from_footer_ocr_text(
+    ocr_text: str,
+    *,
+    ov: float,
+    rv: float,
+    sv: float,
+    cv: float,
+    cur_id_err: float,
+    cur_fr: float,
+    cur_fs: float,
+) -> Optional[Tuple[float, float, float, float]]:
+    """Match an OCR footer line carrying 4 printed money amounts and peel adjacent qtys."""
+    for raw_line in str(ocr_text or "").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        toks: List[float] = []
+        for m in re.finditer(r"-?\d[\d,]*(?:[.,]\d+)?", line):
+            s = m.group(0)
+            if "." not in s and re.search(r",\d{2}$", s):
+                s = s[:-3].replace(",", "") + "." + s[-2:]
+            else:
+                s = s.replace(",", "")
+            try:
+                toks.append(float(s))
+            except ValueError:
+                continue
+        if len(toks) < 7:
+            continue
+
+        def _matches_money(idx: int, target: float) -> bool:
+            if idx < 0 or idx >= len(toks):
+                return False
+            tol = max(0.05, 0.0005 * abs(target))
+            return abs(toks[idx] - target) <= tol
+
+        for i_o in range(1, len(toks) - 5):
+            if not _matches_money(i_o, ov):
+                continue
+            q_o = toks[i_o - 1]
+            if q_o < 0:
+                continue
+            # Standard 4-pair layout: (q_o, ov), (q_r, rv), (q_s, sv), (q_c, cv)
+            i_r = i_o + 2
+            if _matches_money(i_r, rv):
+                q_r = toks[i_r - 1]
+            elif rv <= 0.005 and _matches_money(i_o + 1, rv):
+                i_r = i_o + 1
+                q_r = 0.0
+            else:
+                continue
+            i_s = i_r + 2
+            if _matches_money(i_s, sv):
+                q_s = toks[i_s - 1]
+            elif sv <= 0.005 and _matches_money(i_r + 1, sv):
+                i_s = i_r + 1
+                q_s = 0.0
+            else:
+                continue
+            i_c = i_s + 2
+            if _matches_money(i_c, cv):
+                q_c = toks[i_c - 1]
+            elif cv <= 0.005 and _matches_money(i_s + 1, cv):
+                i_c = i_s + 1
+                q_c = 0.0
+            else:
+                continue
+            if q_r < 0 or q_s < 0 or q_c < 0:
+                continue
+            # Reject money-scale tokens masquerading as qtys when identity fails.
+            if abs((q_o + q_r - q_s) - q_c) > 0.51:
+                continue
+            improves = (
+                cur_id_err > 0.51
+                or (rv > 1.0 and cur_fr <= 0.001 < q_r)
+                or (sv > 1.0 and cur_fs <= 0.001 < q_s)
+            )
+            if improves:
+                return float(q_o), float(q_r), float(q_s), float(q_c)
+    return None
+
+
+def _repair_vision_footer_qty_from_ocr(
+    img: bytes,
+    items: Optional[Sequence[Dict[str, Any]]],
+    tot_row: Dict[str, Any],
+) -> Optional[Dict[str, Any]]:
+    """Use free 2x cropped footer OCR to recover a shifted/dropped qty on TOTAL rows."""
+    if not img or not isinstance(tot_row, dict):
+        return None
+
+    def _f(v: Any) -> float:
+        try:
+            return float(v) if v not in (None, "") else 0.0
+        except (TypeError, ValueError):
+            return 0.0
+
+    ex = tot_row.get("extra") if isinstance(tot_row.get("extra"), dict) else {}
+    ov = _f(tot_row.get("opening_value") if tot_row.get("opening_value") not in (None, "") else ex.get("opening_value"))
+    rv = _f(
+        tot_row.get("receipts_value")
+        if tot_row.get("receipts_value") not in (None, "")
+        else (ex.get("receipts_value") if ex.get("receipts_value") not in (None, "") else ex.get("purchase_value"))
+    )
+    sv = _f(tot_row.get("sales_value") if tot_row.get("sales_value") not in (None, "") else ex.get("sales_value"))
+    cv = _f(tot_row.get("closing_value") if tot_row.get("closing_value") not in (None, "") else ex.get("closing_value"))
+    if not (ov > 1.0 and sv > 1.0 and cv > 1.0 and rv >= 0.0):
+        return None
+
+    fo = _f(tot_row.get("opening_qty"))
+    fr = _f(tot_row.get("receipts_qty"))
+    fs = _f(tot_row.get("sales_qty"))
+    fc = _f(tot_row.get("closing_qty"))
+    cur_id_err = abs((fo + fr - fs) - fc)
+    needs_repair = (
+        cur_id_err > 0.51
+        or (rv > 1.0 and fr <= 0.001)
+        or (sv > 1.0 and fs <= 0.001)
+    )
+    if not needs_repair:
+        return None
+
+    try:
+        import io
+        from PIL import Image, ImageOps
+        import pytesseract
+
+        with Image.open(io.BytesIO(img)) as im:
+            work_im = ImageOps.exif_transpose(im)
+            w, h = work_im.size
+            if w < 100 or h < 100:
+                return None
+            row_ys = [
+                float((it.get("extra") or {}).get("y_center"))
+                for it in (items or [])
+                if isinstance(it, dict)
+                and isinstance(it.get("extra"), dict)
+                and (it.get("extra") or {}).get("y_center") is not None
+            ]
+            if row_ys:
+                last_y = max(row_ys)
+                y0 = max(0, int(h * max(0.0, last_y - 0.04)))
+                y1 = min(h, int(h * min(1.0, last_y + 0.30))) if last_y < 0.72 else h
+            else:
+                y0, y1 = int(h * 0.55), h
+            if y1 - y0 < 30:
+                return None
+            crop = ImageOps.autocontrast(work_im.crop((0, y0, w, y1)).convert("L"))
+            proc_im = crop.resize(
+                (crop.width * 2, crop.height * 2),
+                Image.Resampling.LANCZOS,
+            )
+            ocr_text = pytesseract.image_to_string(proc_im, config="--psm 6") or ""
+    except Exception:
+        return None
+
+    matched = _extract_4pair_qty_from_footer_ocr_text(
+        ocr_text,
+        ov=ov,
+        rv=rv,
+        sv=sv,
+        cv=cv,
+        cur_id_err=cur_id_err,
+        cur_fr=fr,
+        cur_fs=fs,
+    )
+    if not matched:
+        return None
+    q_o, q_r, q_s, q_c = matched
+    repaired = dict(tot_row)
+    repaired["opening_qty"] = q_o
+    repaired["receipts_qty"] = q_r
+    repaired["sales_qty"] = q_s
+    repaired["closing_qty"] = q_c
+    rep_ex = dict(ex)
+    repaired["extra"] = rep_ex
+    if isinstance(rep_ex, dict):
+        rep_ex["opening_qty"] = q_o
+        rep_ex["receipts_qty"] = q_r
+        rep_ex["purchase_qty"] = q_r
+        rep_ex["sales_qty"] = q_s
+        rep_ex["closing_qty"] = q_c
+    return repaired
 
 
 def build_footer_total_prompt(header_hint: str = "") -> str:
@@ -22086,10 +22280,10 @@ def run_vision_table_path(
                     )
                     result["totals"] = _restamped["totals"]
 
-        # Focused header+footer reread when a printed TOTAL row already carries
-        # values (so footer_total_pass above skipped) yet its qty cells (0 vs 425
-        # or free_out-shifted sales) break closing identity or disagree with
-        # balanced line sums.
+        # Focused local OCR repair on 4-pair qty|value TOTAL rows before burning a
+        # second Gemini call: fixes single dropped/shifted qty cells (e.g.
+        # receipts_qty=0/sales_qty=595 when printed is 595 / 92523.15 | 940 / 169607.55)
+        # directly against the 4 printed rupee amounts on the same TOTAL line.
         _post_ftr_ex = (
             ((result.get("totals") or {}).get("extra") or {})
             if isinstance(result.get("totals"), dict)
@@ -22105,6 +22299,71 @@ def run_vision_table_path(
             or _post_sv.get("footer_vs_line_mismatch")
         ) and not bool(_post_ftr_ex.get("footer_cumulative_partial_page"))
         _post_totals_list = list(_post_ftr_ex.get("vision_table_total_rows") or all_totals or [])
+        if (
+            _ftr_qty_mismatch
+            and _post_totals_list
+            and kind == "image"
+            and original_image_for_reread
+            and all_items
+            and int(_post_ftr_ex.get("stock_reconciliation_fail_count") or 0) == 0
+        ):
+            repaired_tot = _repair_vision_footer_qty_from_ocr(
+                original_image_for_reread,
+                all_items,
+                _post_totals_list[-1],
+            )
+            if isinstance(repaired_tot, dict):
+                new_totals = list(_post_totals_list[:-1]) + [repaired_tot]
+                all_totals = new_totals
+                _restamped = _stamp_vision_result(
+                    filename=filename,
+                    ext=ext,
+                    line_items=result.get("line_items") or [],
+                    column_map=column_map,
+                    classified=classify_result(result),
+                    errors=errors,
+                    gemini_calls=calls,
+                    gemini_budget=gemini_budget,
+                    stockist_name=result.get("stockist_name"),
+                    stockist_address=result.get("stockist_address"),
+                    company_name=result.get("company_name"),
+                    statement_period=statement_period,
+                    totals_rows=new_totals,
+                )
+                result["totals"] = _restamped["totals"]
+                result["totals"]["extra"]["vision_footer_ocr_repair"] = True
+                result = apply_stock_reconciliation(
+                    result,
+                    request_id=request_id,
+                    page=1,
+                    recovery_attempt=1,
+                )
+                _post_ftr_ex = (result.get("totals") or {}).get("extra") or {}
+                _post_sv = (
+                    _post_ftr_ex.get("stock_validation")
+                    if isinstance(_post_ftr_ex.get("stock_validation"), dict)
+                    else {}
+                )
+                _ftr_qty_mismatch = bool(
+                    _post_ftr_ex.get("vision_footer_mismatch")
+                    or _post_sv.get("footer_vs_line_mismatch")
+                ) and not bool(_post_ftr_ex.get("footer_cumulative_partial_page"))
+                _post_totals_list = list(
+                    _post_ftr_ex.get("vision_table_total_rows") or all_totals or []
+                )
+                logger.info(
+                    "VISION_TABLE FOOTER_OCR_REPAIR opening=%s receipts=%s sales=%s closing=%s cumulative=%s",
+                    repaired_tot.get("opening_qty"),
+                    repaired_tot.get("receipts_qty"),
+                    repaired_tot.get("sales_qty"),
+                    repaired_tot.get("closing_qty"),
+                    bool(_post_ftr_ex.get("footer_cumulative_partial_page")),
+                )
+
+        # Focused header+footer reread when a printed TOTAL row already carries
+        # values (so footer_total_pass above skipped) yet its qty cells (0 vs 425
+        # or free_out-shifted sales) break closing identity or disagree with
+        # balanced line sums.
         if (
             _vision_footer_total_pass_enabled()
             and _ftr_qty_mismatch

@@ -2586,7 +2586,9 @@ def apply_stock_reconciliation(
                     "op_opv_reciep_issue_vision",
                 }
             )
-            if not _opbal_printed_footer:
+            if not _opbal_printed_footer and not bool(
+                extra_t.get("footer_cumulative_partial_page")
+            ):
                 extra_t["vision_footer_mismatch"] = True
                 extra_t["stock_image_vision_decided"] = False
             logger.info(

@@ -150,6 +150,85 @@ class Page1RateOricContinuationTests(unittest.TestCase):
         self.assertEqual(stamped["totals"]["sales_qty"], 940.0)
         self.assertEqual(stamped["totals"]["closing_qty"], 1373.0)
 
+    def test_extract_4pair_footer_ocr_recovers_dropped_receipts_and_sales(self):
+        from services.stock_vision_table import _extract_4pair_qty_from_footer_ocr_text
+
+        ocr = (
+            "SEPTILIN TAB 60 Nos 173.58 73 12671.34 - 0.00 11 2153.80 62 10761.96 62 3/29\n"
+            "TOTAL 804 96532.02 225 20880.25 358 43832.43 671 78555.09 0\n"
+            "TOTAL 1718 256967.53 595 92523.15 940 169607.55 1373 199133.43 )\n"
+        )
+        matched = _extract_4pair_qty_from_footer_ocr_text(
+            ocr,
+            ov=256967.53,
+            rv=92523.15,
+            sv=169607.55,
+            cv=199133.43,
+            cur_id_err=250.0,
+            cur_fr=0.0,
+            cur_fs=595.0,
+        )
+        self.assertEqual(matched, (1718.0, 595.0, 940.0, 1373.0))
+
+        # Rejects OCR line whose quantities violate opening + receipts - sales == closing.
+        bad_ocr = "TOTAL 1718 256967.53 500 92523.15 940 169607.55 1373 199133.43\n"
+        self.assertIsNone(
+            _extract_4pair_qty_from_footer_ocr_text(
+                bad_ocr,
+                ov=256967.53,
+                rv=92523.15,
+                sv=169607.55,
+                cv=199133.43,
+                cur_id_err=250.0,
+                cur_fr=0.0,
+                cur_fs=595.0,
+            )
+        )
+
+    def test_short_page_crop_and_reconciliation_keep_cumulative_partial(self):
+        import io
+        from PIL import Image, ImageDraw
+        from services.stock_reconciliation import apply_stock_reconciliation
+        from services.stock_row_classifier import classify_result
+        from services.stock_vision_table import (
+            _crop_header_plus_footer_band,
+            _stamp_vision_result,
+        )
+
+        # Render header/body/footer inside top 40% of a blank white photo.
+        im = Image.new("RGB", (1354, 906), "white")
+        draw = ImageDraw.Draw(im)
+        draw.rectangle([50, 260, 1200, 340], fill=(20, 20, 20))
+        buf = io.BytesIO()
+        im.save(buf, format="JPEG")
+        cropped = _crop_header_plus_footer_band(
+            buf.getvalue(),
+            [{"extra": {"y_center": 0.22}}],
+        )
+        with Image.open(io.BytesIO(cropped)) as out_im:
+            self.assertGreater(out_im.width, 0)
+            # Must retain dark pixels from the y=260..340 TOTAL band (would be white if cropped at 0.55*906=498).
+            extrema = out_im.convert("L").getextrema()
+            self.assertLess(extrema[0], 100)
+
+        mapped = map_vision_table(_page1_like_tables(), request_id="page1-recon")
+        stamped = _stamp_vision_result(
+            filename="page_1.jpg",
+            ext=".jpg",
+            line_items=mapped["line_items"],
+            column_map=mapped["column_map"],
+            classified=classify_result({"line_items": mapped["line_items"]}),
+            errors=mapped["errors"],
+            gemini_calls=1,
+            gemini_budget=2,
+            totals_rows=mapped["totals_rows"],
+        )
+        after = apply_stock_reconciliation(stamped, request_id="page1-recon")
+        ex = after["totals"]["extra"]
+        self.assertTrue(ex.get("footer_cumulative_partial_page"))
+        self.assertTrue(ex.get("stock_image_vision_decided"))
+        self.assertFalse(ex.get("vision_footer_mismatch"))
+
 
 if __name__ == "__main__":
     unittest.main()
