@@ -8552,6 +8552,22 @@ def fix_smartpharma360_qty_rate_from_ocr(
                 or abs(new_rate - cur_rate) / max(new_rate, 0.01) > 0.005
             )
         )
+        # A consistent Qty×Rate≈Amount row keeps its rate when the matched
+        # column OCR does not itself balance (garbled name, amount parked as
+        # rate). A balanced OCR row may still replace Amount-as-Rate.
+        ocr_rate_balances = bool(
+            ocr_amt and ocr_amt > 0 and _near(cur_qty * new_rate, ocr_amt)
+        )
+        if (
+            rate_changed
+            and cur_qty > 0
+            and cur_rate > 0
+            and cur_total > 0
+            and _near(cur_qty * cur_rate, cur_total)
+            and not ocr_rate_balances
+        ):
+            new_rate = cur_rate
+            rate_changed = False
         if qty_changed:
             item["quantity"] = str(int(new_qty) if abs(new_qty - int(new_qty)) < 0.01 else new_qty)
         if rate_changed:
@@ -29058,12 +29074,25 @@ def fix_mrp_as_unit_price(item, vendor: str = "", ocr_text: str = ""):
                 f"'{str(item.get('product_description', ''))[:40]}' "
                 f"(name/qty/rate restored from rotated table OCR)")
             return item
+        # SmartPharma360 table fixer owns Qty|Free|Rate, including discounted
+        # rows whose Amount is not Qty×Rate. ALARIC still needs the repair
+        # below when unit_price is an MRP with paise and Amount/Qty is a
+        # whole-rupee selling rate (printed Qty stays).
         if ocr_suggests_smartpharma360_qty_rate(ocr_text, vendor):
-            logger.info(
-                f"⏭️ Skipping fix_mrp_as_unit_price for SmartPharma360 row "
-                f"'{str(item.get('product_description', ''))[:40]}' "
-                f"(Qty/Rate restored from Qty|Free|Rate columns)")
-            return item
+            _implied = (total / qty) if qty else 0.0
+            _mrp_as_whole_rate = (
+                _ocr_suggests_alaric_enterprises_smartpharma360(ocr_text, vendor)
+                and qty >= 1
+                and _implied > 0
+                and abs(_implied - round(_implied)) <= 0.01
+                and abs(unit_price - round(unit_price)) > 0.01
+            )
+            if not _mrp_as_whole_rate:
+                logger.info(
+                    f"⏭️ Skipping fix_mrp_as_unit_price for SmartPharma360 row "
+                    f"'{str(item.get('product_description', ''))[:40]}' "
+                    f"(Qty/Rate restored from Qty|Free|Rate columns)")
+                return item
         if ocr_suggests_eskay_medicals_marg_table(ocr_text, vendor):
             logger.info(
                 f"⏭️ Skipping fix_mrp_as_unit_price for ESKAY MEDICALS row "
