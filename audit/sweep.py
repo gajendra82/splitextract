@@ -64,6 +64,31 @@ def gap_by_statement(gap_explorer_url: str) -> Dict[int, dict]:
     return out
 
 
+def team_gaps(gap_explorer_url: str) -> Dict[str, dict]:
+    """Primary is booked at TEAM level (rows with s<0), so the real gap is per team.
+
+    Key = the run's team label, e.g. "AMROHA (ZL-8196)".
+    """
+    r = requests.get(f"{gap_explorer_url}/cube.js", params={"v": str(int(time.time()))}, timeout=180)
+    r.raise_for_status()
+    text = r.text
+    cube = json.loads(text[text.index("{"): text.rindex("}") + 1])
+    teams, f = cube["teams"], cube["f"]
+    acc: Dict[int, list] = {}
+    for i in range(len(f["t"])):
+        a = acc.setdefault(f["t"][i], [0.0, 0.0])
+        a[0] += f["pv"][i] or 0
+        a[1] += f["sv"][i] or 0
+    out: Dict[str, dict] = {}
+    for ti, (prim, sec) in acc.items():
+        if ti is None or ti < 0 or ti >= len(teams):
+            continue
+        t = teams[ti]
+        out[f"{t[2]} ({t[0]}-{t[1]})"] = {"team_primary": round(prim, 2), "team_secondary": round(sec, 2),
+                                          "team_gap": round(prim - sec, 2), "zm": t[4]}
+    return out
+
+
 def auto_verdict(site_json: dict, month_key: str) -> dict:
     san = checks.sanity(site_json, month_key)
     flags = sorted({i["kind"] for i in san["issues"] if i["kind"] in HARD_FLAGS})

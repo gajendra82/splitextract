@@ -17114,6 +17114,118 @@ def _parse_sale_closing_pack_lines(
     return result
 
 
+_SALE_CLOSING_NUM_RE = re.compile(r"^-?\d+(?:\.\d+)?$")
+
+
+def _parse_sale_closing_only_text_pdf(
+    text: str, filename: str
+) -> Optional[Dict[str, Any]]:
+    """Text-layer Marg STOCK & SALES ANALYSIS: <==SALE==> <==CLOSING==> QTY/VALUE.
+
+    Some prints add trailing month columns after CLOSING VALUE
+    (``QTY. VALUE QTY. VALUE SEP N/EXP``). The four SALE/CLOSING numbers sit
+    immediately before those trailing columns; counting the printed trailing
+    labels keeps SEP/N.EXP out of closing. Reads printed tokens only.
+    """
+    if not _is_sale_closing_only_header(text):
+        return None
+    lines = [ln.replace("\xa0", " ") for ln in str(text).splitlines()]
+    trailing: Optional[int] = None
+    for ln in lines:
+        toks = ln.split()
+        if len(toks) >= 6 and toks[0].upper() == "ITEM" and "QTY." in [t.upper() for t in toks]:
+            upper = [t.upper() for t in toks]
+            # last QTY./VALUE pair ends the CLOSING group
+            last_val = max(i for i, t in enumerate(upper) if t in {"VALUE", "VAL."})
+            trailing = len(toks) - 1 - last_val
+            break
+    if trailing is None or trailing > 4:
+        return None
+    need = 4 + trailing
+    result = empty_result(filename, "pdf")
+    result["report_title"] = "STOCK & SALES ANALYSIS"
+    extra = result["totals"]["extra"]
+    items: List[Dict[str, Any]] = []
+    for ln in lines:
+        stripped = ln.strip()
+        if not stripped or set(stripped) <= {"-", "="}:
+            continue
+        m_period = re.search(
+            r"STOCK\s*&\s*SALES\s*ANALYSIS.*?(\d{1,2}[./-]\d{1,2}[./-]\d{2,4})\s*-\s*"
+            r"(\d{1,2}[./-]\d{1,2}[./-]\d{2,4})",
+            stripped,
+            re.I,
+        )
+        if m_period:
+            result["period_from"] = _normalize_date(m_period.group(1))
+            result["period_to"] = _normalize_date(m_period.group(2))
+            continue
+        toks = stripped.split()
+        tail: List[str] = []
+        i = len(toks)
+        while i > 0 and _SALE_CLOSING_NUM_RE.match(toks[i - 1]):
+            tail.insert(0, toks[i - 1])
+            i -= 1
+        head_txt = " ".join(toks[:i]).strip()
+        if (
+            re.match(r"^(?:GRAND\s+)?TOTAL\b", head_txt, re.I)
+            and 4 <= len(tail) < need
+        ):
+            # TOTAL prints the SALE/CLOSING money only (no trailing columns).
+            sq, sv, cq, cv = (_to_float(t) for t in tail[:4])
+            extra["sales_qty"] = sq
+            extra["closing_qty"] = cq
+            result["totals"]["sales_value"] = sv
+            result["totals"]["closing_value"] = cv
+            extra["total_row_source"] = "sale_closing_only_text_total"
+            continue
+        if len(tail) < need:
+            if not result.get("stockist_name") and not re.search(
+                r"\d{3,}|STOCK\s*&|ITEM\s+DESC|Continued|Page\s+No|<\s*=", stripped, re.I
+            ):
+                result["stockist_name"] = _clean_name(stripped)
+            continue
+        # Extra leading numbers belong to the name/pack (e.g. "TAB 60").
+        if len(tail) > need:
+            i += len(tail) - need
+            tail = tail[-need:]
+        sq, sv, cq, cv = (_to_float(t) for t in tail[:4])
+        name = " ".join(toks[:i]).strip()
+        if re.match(r"^(?:GRAND\s+)?TOTAL\b", name, re.I) or not name:
+            if re.match(r"^(?:GRAND\s+)?TOTAL\b", name, re.I):
+                extra["sales_qty"] = sq
+                extra["closing_qty"] = cq
+                result["totals"]["sales_value"] = sv
+                result["totals"]["closing_value"] = cv
+                extra["total_row_source"] = "sale_closing_only_text_total"
+            continue
+        if _is_non_product_line_name(name):
+            continue
+        prod, pack = _ssa_ori_split_pack(name)
+        item = empty_line_item()
+        item["product_name"] = prod or name
+        item["packing"] = pack
+        item["sales_qty"] = sq
+        item["sales_value"] = sv
+        item["closing_qty"] = cq
+        item["closing_value"] = cv
+        items.append(item)
+    if len(items) < 3:
+        return None
+    result["line_items"] = items
+    extra["extraction_method"] = "sale_closing_only_text_pdf"
+    extra["layout"] = "sale_qty_value_closing_qty_value"
+    extra["trailing_columns_after_closing"] = trailing
+    extra["rows_detected"] = len(items)
+    logger.info(
+        "SALE_CLOSING_ONLY_TEXT_PDF file=%s rows=%s trailing=%s",
+        filename,
+        len(items),
+        trailing,
+    )
+    return _stamp_sale_closing_only_result(result)
+
+
 # ---------------------------------------------------------------------------
 # Layout family: PRODUCT NAME | PACKG | SALES | CLOSING | ORD QTY DAY
 # (STOCK & SALES STATEMENT AS ON …). Qty-only sale+closing; no Opening/Receipt.
@@ -24029,6 +24141,21 @@ def _marg_analysis_collapsed_header_match(parent_line: str, child_line: str) -> 
     return bool(parent_ok and child_ok)
 
 
+def _marg_analysis_qty_identity_ok(cells: List[str]) -> bool:
+    """OPENING|PURCH|S.RET|OTH|TOTAL|SALES|P.RET|OTH|CLOSING balances exactly."""
+    if len(cells) < 9 or not all(_marg_analysis_text_is_qty_token(c) for c in cells[:9]):
+        return False
+
+    def _n(tok: str) -> float:
+        tok = str(tok).strip()
+        return 0.0 if tok in {"-", "—", "--"} else _to_float(tok.rstrip("Kk"))
+
+    op, pur, sret, oin, tot, sal, pret, oout, clo = (_n(c) for c in cells[:9])
+    return abs(op + pur + sret + oin - tot) < 0.01 and abs(
+        tot - sal - pret - oout - clo
+    ) < 0.01
+
+
 def _marg_analysis_split_name_qty(stripped: str) -> Optional[Tuple[str, List[str]]]:
     """Split a product/footer line into name + qty cells (wide or single-space)."""
     wide = [part for part in re.split(r"\s{2,}", stripped) if part]
@@ -24039,6 +24166,25 @@ def _marg_analysis_split_name_qty(stripped: str) -> Optional[Tuple[str, List[str
         ):
             qty_start += 1
         if 0 < qty_start < len(wide):
+            # A bare-number PACK cell ("60", "30", "1") looks like a qty and
+            # shifts every role one column right. Prefer the start whose
+            # TOTAL STOCK = OPENING+PURCHASES+SALE RETURN+OTHERS and
+            # CLOSING = TOTAL-SALES-P.RETURN-OTHERS identity holds.
+            if (
+                qty_start + 1 < len(wide)
+                and not _marg_analysis_qty_identity_ok(
+                    wide[qty_start : qty_start + len(_MARG_ANALYSIS_ROLES)]
+                )
+                and _marg_analysis_qty_identity_ok(
+                    wide[qty_start + 1 : qty_start + 1 + len(_MARG_ANALYSIS_ROLES)]
+                )
+            ):
+                logger.info(
+                    "MARG_ANALYSIS_NUMERIC_PACK_AS_NAME pack=%s row=%s",
+                    wide[qty_start],
+                    stripped[:60],
+                )
+                qty_start += 1
             name = "  ".join(wide[:qty_start])
             qty = wide[qty_start : qty_start + len(_MARG_ANALYSIS_ROLES)]
             if len(qty) >= 5 and name.strip():
@@ -62982,6 +63128,15 @@ def _parse_pdf(file_bytes: bytes, filename: str) -> Dict[str, Any]:
         if order_form and order_form.get("line_items"):
             order_form["totals"]["extra"]["statement_count"] = 1
             return order_form
+
+        try:
+            _sc_text = "\n".join((p.get_text("text") or "") for p in doc)
+            sale_closing = _parse_sale_closing_only_text_pdf(_sc_text, filename)
+        except Exception:
+            sale_closing = None
+        if sale_closing and sale_closing.get("line_items"):
+            sale_closing["totals"]["extra"]["statement_count"] = 1
+            return sale_closing
 
         ssa_mexp = _parse_ssa_mexp_stock_sales_doc(doc, filename)
         if ssa_mexp and ssa_mexp.get("line_items"):

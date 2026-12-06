@@ -577,7 +577,25 @@ def cmd_sweep(a):
     targets = [e for e in run.ordered() if e["status"] == "PENDING" and q in str(e.get("zm", "")).upper()]
     if a.rm:
         targets = [e for e in targets if a.rm.upper() in str(e.get("rm", "")).upper()]
-    targets.sort(key=lambda e: -abs(e.get("gap") or 0))
+    tg = {}
+    if not a.no_gap:
+        from audit.sweep import team_gaps
+        try:
+            tg = team_gaps(_gap_url())
+        except Exception as exc:
+            print(f"team gap unavailable: {exc!r}")
+    if tg:
+        # Primary is booked per team: biggest TEAM gap first, then stockist gap.
+        targets.sort(key=lambda e: (-abs((tg.get(e.get("team")) or {}).get("team_gap") or 0),
+                                    -abs(e.get("gap") or 0)))
+        if a.top_teams:
+            ranked = sorted({e.get("team") for e in targets},
+                            key=lambda t: -abs((tg.get(t) or {}).get("team_gap") or 0))[:a.top_teams]
+            for t in ranked:
+                print(f"  team {t:<40} gap={(tg.get(t) or {}).get('team_gap') or 0:>14,.0f}")
+            targets = [e for e in targets if e.get("team") in set(ranked)]
+    else:
+        targets.sort(key=lambda e: -abs(e.get("gap") or 0))
     if a.limit:
         targets = targets[:a.limit]
     zms = sorted({e["zm"] for e in targets})
@@ -894,6 +912,8 @@ def main(argv=None):
     s.add_argument("--limit", type=int, default=0)
     s.add_argument("--workers", type=int, default=2)
     s.add_argument("--no-gap", action="store_true")
+    s.add_argument("--top-teams", type=int, default=0,
+                   help="only the N teams with the largest primary-secondary gap")
     s.add_argument("--yes", action="store_true")
     s.set_defaults(fn=cmd_sweep)
 

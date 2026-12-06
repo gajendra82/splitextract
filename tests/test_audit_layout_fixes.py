@@ -252,5 +252,64 @@ class TestSsaMexpTextOverBuckets(unittest.TestCase):
         self.assertIs(out, bucket)
 
 
+class TestMargAnalysisNumericPack(unittest.TestCase):
+    def test_bare_number_pack_is_not_opening(self):
+        from services.sales_statement_extractor import _marg_analysis_split_name_qty
+
+        line = ("SPEMAN TABLETS 60              60                 63        0        0"
+                "        0       63       44        0        0       19  167.09")
+        name, qty = _marg_analysis_split_name_qty(line)
+        self.assertTrue(name.endswith("60"))
+        self.assertEqual(qty[:9], ["63", "0", "0", "0", "63", "44", "0", "0", "19"])
+
+    def test_numeric_first_cell_kept_when_identity_holds(self):
+        from services.sales_statement_extractor import _marg_analysis_split_name_qty
+
+        line = ("LIV 52 TAB                     100        0        0        0"
+                "      100       60        0        0       40       20")
+        name, qty = _marg_analysis_split_name_qty(line)
+        self.assertEqual(name, "LIV 52 TAB")
+        self.assertEqual(qty[0], "100")
+
+
+_SALE_CLOSING_SEP = """                         MANISH PHARMACEUTICALS AGENCIES
+           STOCK & SALES ANALYSIS  (HIMALAYA) 01-10-2026 - 31-10-2026
+--------------------------------------------------------------------------------
+                                                  <===SALE===>   <==CLOSING==>
+ITEM DESCRIPTION                                  QTY.   VALUE    QTY.   VALUE   SEP N/EXP
+--------------------------------------------------------------------------------
+AACTARIL SOAP                  75GM.                 0       0       0       0     0     0
+ABANA TAB.                     60'S                  0       0      22    3311     0     0
+BONNISAN DROPS                 30ML.                 3     198     117    7725     5     0
+Continued ..2
+  Total                                              3     198     139   11036
+"""
+
+
+class TestSaleClosingOnlyTrailingColumns(unittest.TestCase):
+    def test_sep_nexp_columns_are_not_closing(self):
+        from services.sales_statement_extractor import _parse_sale_closing_only_text_pdf
+
+        r = _parse_sale_closing_only_text_pdf(_SALE_CLOSING_SEP, "x.pdf")
+        items = {i["product_name"].split("  ")[0].rsplit(" ", 1)[0]: i for i in r["line_items"]}
+        self.assertEqual(set(items), {"AACTARIL SOAP", "ABANA TAB.", "BONNISAN DROPS"})
+        self.assertEqual(items["ABANA TAB."]["closing_qty"], 22.0)
+        self.assertEqual(items["ABANA TAB."]["closing_value"], 3311.0)
+        self.assertEqual(items["BONNISAN DROPS"]["sales_qty"], 3.0)
+        self.assertEqual(items["BONNISAN DROPS"]["closing_qty"], 117.0)
+        self.assertIsNone(items["ABANA TAB."]["opening_qty"])
+        self.assertEqual(r["totals"]["sales_value"], 198.0)
+
+    def test_plain_sale_closing_without_trailing(self):
+        from services.sales_statement_extractor import _parse_sale_closing_only_text_pdf
+
+        text = _SALE_CLOSING_SEP.replace("   SEP N/EXP", "").replace("     0     0\n", "\n")
+        text = text.replace("     5     0\n", "\n")
+        r = _parse_sale_closing_only_text_pdf(text, "x.pdf")
+        items = {i["product_name"].rsplit(" ", 1)[0]: i for i in r["line_items"]}
+        self.assertEqual(items["BONNISAN DROPS"]["closing_qty"], 117.0)
+        self.assertEqual(items["ABANA TAB."]["closing_value"], 3311.0)
+
+
 if __name__ == "__main__":
     unittest.main()
