@@ -60336,7 +60336,7 @@ def _parse_stock_and_sales_report_month(
         if not result.get("stockist_name"):
             result["stockist_name"] = _clean_name(s)
         elif not result.get("stockist_address"):
-            result["stockist_address"] = _clean_name(s).strip(" ,;:")
+            result["stockist_address"] = _clean_name(s)
 
     month = re.search(
         r"of\s+([A-Za-z]{3,9})\s*[-/]?\s*(\d{4})\b|"
