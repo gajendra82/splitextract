@@ -1100,13 +1100,19 @@ def apply_printed_financial_validation(result: Dict[str, Any]) -> Dict[str, Any]
         if abs((ov + pv - sv) - cv) > max(_TOL, 1.0):
             identity_break_n += 1
 
-    # STOCK REPORT Value-> footers print Op/Pur/Sale/Closing — not Total/Profit.
-    # Group Wise Issue Value sheets only print Issue Value + Cl.Stock Value.
+    # Group Wise Issue Value & SALE+CLOSING-only sheets have no Opening/Purchase
+    # value columns — only demand sales_value and closing_value on footers.
     _no_pair_money = bool(
         extra.get("no_purchase_value")
         or extra.get("no_opening_value")
-        or str(extra.get("layout") or "") == "group_wise_received_issue_value"
+        or str(extra.get("layout") or "")
+        in {
+            "group_wise_received_issue_value",
+            "sale_qty_value_closing_qty_value",
+        }
         or str(method or "") == "group_wise_received_issue_value"
+        or str(extra.get("stock_identity_kind") or "")
+        in {"sale_closing_only", "sale_closing_reorder"}
     )
     _required_printed_money = (
         ("sales_value", "closing_value")
@@ -1193,15 +1199,9 @@ def apply_printed_financial_validation(result: Dict[str, Any]) -> Dict[str, Any]
 
     # Required printed footer money — missing values fail source reconciliation.
     # Layouts without Opening/Purchase Value columns must not demand those cells.
-    no_pair_money = bool(
-        extra.get("no_purchase_value")
-        or extra.get("no_opening_value")
-        or str(extra.get("layout") or "") == "group_wise_received_issue_value"
-        or str(method or "") == "group_wise_received_issue_value"
-    )
     required_footer = (
         ("sales_value", "closing_value")
-        if no_pair_money
+        if _no_pair_money
         else ("opening_value", "purchase_value", "sales_value", "closing_value")
     )
     missing_footer: List[str] = []
@@ -2583,6 +2583,7 @@ def apply_stock_reconciliation(
                     "swilerp_opbal_ocr_pages",
                     "opbal_issue_closing_parser",
                     "swilerp_retrn_sales_stock",
+                    "op_opv_reciep_issue_vision",
                 }
             )
             if not _opbal_printed_footer:
@@ -2599,6 +2600,27 @@ def apply_stock_reconciliation(
                 closing_sum,
                 _opbal_printed_footer,
             )
+        else:
+            extra_t.pop("footer_line_qty_mismatch_fields", None)
+            extra_t.pop("footer_line_qty_explained_by_negative_stock", None)
+            if str(extra_t.get("total_mismatch_reason") or "") == "footer_vs_line_qty_mismatch":
+                extra_t.pop("total_mismatch", None)
+                extra_t.pop("TOTAL_MISMATCH", None)
+                extra_t.pop("total_mismatch_reason", None)
+            _ptv_ok = (extra_t.get("printed_total_validation") or {}).get("ok") is True
+            if _ptv_ok or extra_t.get("printed_total_validation") is None:
+                extra_t.pop("vision_footer_mismatch", None)
+            extra_t["source_reconciliation"] = {
+                "kind": "printed_footer_vs_line_sums",
+                "printed_values_authoritative": True,
+                "qty_mismatch_fields": [],
+                "qty_explained_fields": [],
+                "qty_unexplained_fields": [],
+                "mismatch_count": 0,
+                "is_valid": True,
+                "corrected_values": False,
+                "note": "Printed footer qty sums match line sums.",
+            }
         if _preserve_printed_issue:
             logger.info(
                 "STOCK_RECON_PRESERVE_PRINTED_ISSUE_QTY sales=%s closing=%s "
