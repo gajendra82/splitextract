@@ -1495,7 +1495,7 @@ def invoke_stock_gemini(payload: Dict[str, Any]) -> Any:
     """Sales Gemini slot. Does not change the rate limiter."""
     from services.sales_extraction_runtime import sales_generate_content_via_vertex
 
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     return sales_generate_content_via_vertex(
         model=model,
         payload=payload,
@@ -1535,6 +1535,51 @@ def _structured_is_untrusted(decision: Dict[str, Any]) -> bool:
     return conf < 0.5
 
 
+def _keep_qty_only_oric_on_gemini_fail(result: Dict[str, Any]) -> bool:
+    """Qty-only OPENING/RECEIPT/ISSUE/CLOSING OCR is better than a blank 422.
+
+    Gemini often returns invalid JSON on phone photos of this grid. Keep the
+    printed qty read instead of fail-closing the request.
+    """
+    if os.getenv("STOCK_KEEP_ORIC_ON_GEMINI_FAIL", "true").strip().lower() not in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }:
+        return False
+    extra = (result.get("totals") or {}).get("extra") or {}
+    method = str(extra.get("extraction_method") or "")
+    layout = str(extra.get("layout") or "")
+    if method not in {
+        "ssa_oric_qty_only_ocr",
+        "ssa_oric_column_ocr",
+        "ps_pharma_parser",
+    } and layout not in {
+        "opening_receipt_issue_closing_qty",
+        "opening_receive_issue_closing",
+    }:
+        return False
+    if not extra.get("qty_only") and method not in {
+        "ssa_oric_qty_only_ocr",
+        "ssa_oric_column_ocr",
+    }:
+        return False
+    items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+    if len(items) < 5:
+        return False
+    nonzero = 0
+    for item in items:
+        for key in ("opening_qty", "receipts_qty", "sales_qty", "closing_qty"):
+            try:
+                if abs(float(item.get(key) or 0)) > 0:
+                    nonzero += 1
+                    break
+            except (TypeError, ValueError):
+                continue
+    return nonzero >= 5
+
+
 def _fail_closed_untrusted(
     result: Dict[str, Any],
     decision: Dict[str, Any],
@@ -1547,6 +1592,22 @@ def _fail_closed_untrusted(
     or shows wrong qtys).
     """
     if not _structured_is_untrusted(decision):
+        return result
+    if _keep_qty_only_oric_on_gemini_fail(result):
+        extra = result.setdefault("totals", {}).setdefault("extra", {})
+        if isinstance(extra, dict):
+            extra["final_selected_extraction"] = "structured"
+            extra["stock_image_gemini_status"] = f"kept_oric_after_{reason}"
+            extra["quality_decision"] = decision
+            extra["stock_image_vision_decided"] = True
+            extra.pop("extraction_failed", None)
+            extra.pop("extraction_failed_reason", None)
+        logger.info(
+            "STOCK_IMAGE_KEEP_ORIC file=%s reason=%s rows=%s",
+            (result.get("source_file") or extra.get("source_file") or "-"),
+            reason,
+            len(result.get("line_items") or []),
+        )
         return result
     extra = result.setdefault("totals", {}).setdefault("extra", {})
     if not isinstance(extra, dict):
@@ -1575,6 +1636,30 @@ def apply_direct_stock_image_gemini(
     signals: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Keep one complete extract: structured OCR, or original-image Gemini."""
+    try:
+        _pre = ((result.get("totals") or {}).get("extra") or {})
+        _method = str(_pre.get("extraction_method") or "")
+        if (
+            _pre.get("stock_image_vision_decided")
+            and _pre.get("qty_only")
+            and _method
+            in {
+                "ssa_oric_qty_only_ocr",
+                "ssa_oric_column_ocr",
+                "ps_pharma_parser",
+            }
+            and len(result.get("line_items") or []) >= 5
+        ):
+            _pre["final_selected_extraction"] = "structured"
+            logger.info(
+                "STOCK_IMAGE_GEMINI file=%s status=keep_qty_only_oric method=%s rows=%s",
+                filename,
+                _method,
+                len(result.get("line_items") or []),
+            )
+            return result
+    except Exception:
+        pass
     try:
         from services.stock_direct_vision import is_stock_vision_locked
         from services.stock_row_classifier import (
@@ -1635,6 +1720,51 @@ def apply_direct_stock_image_gemini(
         peek_text = _ocr_image_to_text(file_bytes, psm=6, enhance=False) or ""
     except Exception:
         peek_text = ""
+
+    # MediVision Op/Purc/Sale/WSale before Op_Stk — SSA misfile + Cl val
+    # peek otherwise steals this chrome into Op_Stk/Rcpts column shift.
+    medivision = None
+    try:
+        from services.sales_statement_extractor import (
+            _extract_medivision_op_wsale_photo,
+            _is_medivision_op_wsale_header,
+            _medivision_op_wsale_early_enabled,
+        )
+
+        if (
+            _enabled()
+            and _medivision_op_wsale_early_enabled()
+            and _is_medivision_op_wsale_header(peek_text)
+        ):
+            medivision = _extract_medivision_op_wsale_photo(
+                file_bytes, filename, ext, force=True
+            )
+    except Exception as exc:
+        logger.info(
+            "STOCK_IMAGE_GEMINI file=%s medivision_op_wsale preferred path failed: %s",
+            filename,
+            exc,
+        )
+        medivision = None
+    if medivision and medivision.get("line_items"):
+        selected_extra = medivision.setdefault("totals", {}).setdefault("extra", {})
+        selected_extra["quality_decision"] = decision
+        selected_extra["structured_extraction"] = {
+            "extraction_method": extra.get("extraction_method"),
+            "layout": layout,
+            "schema": decision.get("schema"),
+            "row_count": decision.get("row_count"),
+            "line_items": copy.deepcopy(result.get("line_items") or []),
+        }
+        selected_extra["final_selected_extraction"] = "gemini"
+        selected_extra["stock_image_vision_decided"] = True
+        selected_extra["stock_image_gemini_status"] = "medivision_op_wsale_preferred"
+        logger.info(
+            "STOCK_IMAGE_GEMINI file=%s status=medivision_op_wsale_preferred rows=%s",
+            filename,
+            len(medivision.get("line_items") or []),
+        )
+        return medivision
 
     try:
         from services.sales_statement_extractor import (
@@ -2129,6 +2259,62 @@ def apply_direct_stock_image_gemini(
         extra["final_selected_extraction"] = "structured"
         extra["stock_image_gemini_status"] = "disabled"
         return _fail_closed_untrusted(result, decision, "gemini_disabled")
+
+    # Prefer OPENING/RECEIVE/ISSUE/CLOSING (Excel mobile / Marg grid) over the
+    # generic STOCK_IMAGE_VISION_PROMPT when weak OCR invented header rows.
+    # Layout probe only — never keyed by stockist/filename codes.
+    _oric_prefer = os.getenv(
+        "STOCK_ORIC_PREFERRED_ON_IMAGE_GEMINI", "false"
+    ).strip().lower() in {"1", "true", "yes", "on"}
+    if _oric_prefer:
+        oric = None
+        try:
+            from services.sales_statement_extractor import (
+                _extract_opening_receive_issue_closing_photo,
+                _is_excel_sheets_stock_sales_screenshot,
+                _is_opening_receive_issue_closing_stock_text,
+                _main_stock_result_is_all_zero_shell,
+            )
+
+            want_oric = _is_opening_receive_issue_closing_stock_text(
+                peek_text
+            ) or _is_excel_sheets_stock_sales_screenshot(peek_text)
+            if want_oric:
+                candidate = _extract_opening_receive_issue_closing_photo(
+                    file_bytes, filename, ext
+                )
+                if (
+                    candidate
+                    and candidate.get("line_items")
+                    and not _main_stock_result_is_all_zero_shell(candidate)
+                ):
+                    oric = candidate
+        except Exception as exc:
+            logger.info(
+                "STOCK_IMAGE_GEMINI file=%s oric preferred path failed: %s",
+                filename,
+                exc,
+            )
+            oric = None
+        if oric and oric.get("line_items"):
+            selected_extra = oric.setdefault("totals", {}).setdefault("extra", {})
+            selected_extra["quality_decision"] = decision
+            selected_extra["structured_extraction"] = {
+                "extraction_method": extra.get("extraction_method"),
+                "layout": layout,
+                "schema": decision.get("schema"),
+                "row_count": decision.get("row_count"),
+                "line_items": copy.deepcopy(result.get("line_items") or []),
+            }
+            selected_extra["final_selected_extraction"] = "gemini"
+            selected_extra["stock_image_vision_decided"] = True
+            selected_extra["stock_image_gemini_status"] = "oric_preferred"
+            logger.info(
+                "STOCK_IMAGE_GEMINI file=%s status=oric_preferred rows=%s",
+                filename,
+                len(oric.get("line_items") or []),
+            )
+            return oric
 
     # Prefer the dedicated Medica OPSTK strip reader over the generic prompt when
     # Pharma Hub / generic vision already misfiled this STOCK STATEMENT photo.

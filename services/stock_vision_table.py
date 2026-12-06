@@ -3105,7 +3105,10 @@ def build_table_prompt() -> str:
         "ISSUE VALUE|CLOSING STOCK|CLOSING VALUE: never copy CLOSING STOCK "
         "into ISSUE QUANTITY or ISSUE VALUE. A blank/dash ISSUE VALUE is "
         "null — do not fill it with the closing qty. ISSUE and CLOSING are "
-        "separate columns even when RECEIVE is 0. "
+        "separate columns even when RECEIVE is 0. Emit EVERY product row "
+        "top-to-bottom before TOTAL — including rows whose eight qty/value "
+        "cells are all 0 or dash; never skip a zero-movement SKU between two "
+        "similarly named neighbours. "
         "STOCK & SALES ANALYSIS / qty+value grids: emit TWO header rows — "
         "parent bands OPENING, RECEIPT/RECEIPTS, ISSUE/SALES, CLOSING (and "
         "DUMP if printed) on row 1, and QTY/VALUE sub-headers on row 2. "
@@ -4865,6 +4868,19 @@ def _needs_vertical_split(img: bytes) -> bool:
     # One full-frame call invents catalog SKUs and shifts Prev Sale → Opening.
     aspect = (h / float(w)) if w > 0 else 0.0
     if _image_is_clean_text_document(img) and w < h and h >= 1500:
+        # Phone-tall clean OPENING|VALUE…ISSUE sheets under ~2.8k px: one
+        # full-frame call keeps all product rows + printed TOTALS. Eager
+        # halves burn the Gemini budget and STRUCTURAL_ERROR the bottom half
+        # (losing ISSUE qty rows such as KOFLET EX and TENTEX).
+        if h < 2800 and aspect < 2.0:
+            logger.info(
+                "VISION_TABLE skip_vertical_split clean_text_single_frame "
+                "w=%s h=%s aspect=%.2f",
+                w,
+                h,
+                aspect,
+            )
+            return False
         logger.info(
             "VISION_TABLE need_vertical_split clean_text_document w=%s h=%s",
             w,
@@ -4882,7 +4898,7 @@ def _needs_vertical_split(img: bytes) -> bool:
             and h < _phone_portrait_split_min_height()
             and not stacked_multi_block
         ):
-            if _image_is_clean_text_document(img) and h >= 1600:
+            if _image_is_clean_text_document(img) and h >= 2800:
                 logger.info(
                     "VISION_TABLE need_vertical_split clean_text_document "
                     "w=%s h=%s",
@@ -8767,6 +8783,10 @@ def _headers_look_like_opening_stk_pur_free_grid(item: Dict[str, Any]) -> bool:
 
     Compact crops often drop FREE labels but keep OPENING VALUE + CLOSING VALUE
     (PUR RATE). Still treat those as this layout family.
+
+    Not Marg ORIC OPENING STOCK|VALUE|RECEIVE|ISSUE|CLOSING — that family has
+    no PUR/SALE FREE band; remapping it nulls printed zeros via the compact
+    FREE-slot densifier.
     """
     extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
     headers = extra.get("vision_column_headers") or []
@@ -8781,6 +8801,17 @@ def _headers_look_like_opening_stk_pur_free_grid(item: Dict[str, Any]) -> bool:
     )
     has_close = bool(re.search(r"closing\s*stock|closing\s*value|closing\s*qty", blob))
     has_pur_rate = bool(re.search(r"pur\s*rate|purchase\s*rate", blob))
+    # RECEIVE/ISSUE (or RECEIPT) qty|value sheets are ORIC / SSA — not FREE grids.
+    has_oric_receive_issue = bool(
+        re.search(
+            r"\breceive(?:\s+(?:qty|quantity|value))?\b|"
+            r"\breceipt(?:\s+(?:qty|quantity|value))?\b|"
+            r"\bissue(?:\s+(?:qty|quantity|value))?\b",
+            blob,
+        )
+    )
+    if has_oric_receive_issue and not has_free:
+        return False
     if has_open and has_free and has_close:
         return True
     # Compact / word-split crops: Opening Value + Closing Value without FREE text.
@@ -9957,7 +9988,13 @@ def _opening_stk_values_from_compact_cells(
         return None
     slots = [None if c is None else str(c) for c in cells]
     # Drop leading SNO / name / pack when present so the qty band is left-aligned.
-    while slots and len(slots) > 10:
+    # Also peel a leading product name on exact 10-cell crops (name + 9 slots)
+    # — otherwise opening_qty becomes None and printed zeros are wiped.
+    while slots and (len(slots) > 10 or (
+        len(slots) >= 9
+        and parse_number(slots[0]) is None
+        and str(slots[0] or "").strip() not in {"", "-", "—", "–"}
+    )):
         lead = str(slots[0] or "").strip()
         if re.fullmatch(r"\d{1,4}", lead):
             slots = slots[1:]
@@ -16733,13 +16770,22 @@ def _is_stock_and_sales_category_section_banner(item: Dict[str, Any]) -> bool:
         val = item.get(key)
         if val not in (None, "", 0, 0.0):
             return False
-    # Form / pack-class section titles.
+    # Form / pack-class section titles (CAPSULES, TABLETS) — safe without chrome.
     if re.fullmatch(
         r"(?i)\s*(?:capsules?|tablets?|creams?|gels?|syrups?|oils?|"
         r"ointments?|eye\s*drops?|drops?)\s*",
         name,
     ):
         return True
+    hdrs = extra.get("vision_column_headers") if isinstance(extra, dict) else None
+    hdr_blob = " ".join(str(h or "") for h in (hdrs or [])).lower()
+    # Therapeutic all-caps banners only on Barcode|…|Sale Value grids.
+    # When headers are absent/unknown, do not drop SKUs like HIORA K SENSI KIT.
+    if not (
+        ("barcode" in hdr_blob or "bar code" in hdr_blob)
+        and ("sale value" in hdr_blob or "sales value" in hdr_blob)
+    ):
+        return False
     # Therapeutic category banners: ANTIOXIDANTS, BONES & JOINTS, DIABETES CARE.
     if re.search(r"\d", name):
         return False
@@ -17624,17 +17670,36 @@ def _map_single_table(
                 }
     elif carry_header and isinstance(carry_header, dict):
         carried_count = int(carry_header.get("column_count") or 0)
+        carry_cols = list(carry_header.get("columns") or [])
         if carried_count != column_count:
-            errors.append("STRUCTURAL_ERROR")
-            return {
-                "line_items": [],
-                "column_map": [],
-                "errors": errors,
-                "header_used": carry_header,
-                "totals_rows": [],
-            }
-        columns = list(carry_header.get("columns") or [])
-        header_used = carry_header
+            # Eager top/bottom halves often disagree on trailing EXPIRY / empty
+            # slots. ORIC qty|value carry must still map the bottom half — a
+            # hard STRUCTURAL_ERROR here discards KOFLET-style ISSUE rows.
+            if _columns_are_oric_qty_value_grid(carry_cols) and abs(
+                carried_count - int(column_count or 0)
+            ) <= 4:
+                logger.info(
+                    "VISION_TABLE ORIC_QV_CARRY_COUNT_RELAX carried=%s batch=%s "
+                    "request_id=%s",
+                    carried_count,
+                    column_count,
+                    request_id,
+                )
+                column_count = carried_count
+                columns = carry_cols
+                header_used = carry_header
+            else:
+                errors.append("STRUCTURAL_ERROR")
+                return {
+                    "line_items": [],
+                    "column_map": [],
+                    "errors": errors,
+                    "header_used": carry_header,
+                    "totals_rows": [],
+                }
+        else:
+            columns = carry_cols
+            header_used = carry_header
     else:
         errors.append("STRUCTURAL_ERROR")
         return {
@@ -18231,15 +18296,34 @@ def map_vision_table(
             key = f"{name_key}|{pack_key}" if name_key else ""
             if key:
                 if key in seen_keys:
+                    prev = seen_keys[key]
+                    prev_item = (
+                        all_items[prev]
+                        if 0 <= prev < len(all_items)
+                        else None
+                    )
+                    # Exact same name+pack+numbers (common Vision double-emit of
+                    # a zero-movement SKU) — keep the first, drop the twin.
+                    if (
+                        isinstance(prev_item, dict)
+                        and _numeric_fingerprint(prev_item)
+                        == _numeric_fingerprint(item)
+                    ):
+                        logger.info(
+                            "VISION_TABLE DUPLICATE_PRODUCT_DROP name=%s "
+                            "keep_index=%s",
+                            str(item.get("product_name") or "")[:60],
+                            prev,
+                        )
+                        continue
                     flags = list(extra.get("flags") or [])
                     if "DUPLICATE_PRODUCT_IN_PAGE" not in flags:
                         flags.append("DUPLICATE_PRODUCT_IN_PAGE")
                     extra["flags"] = flags
                     all_errors.append("DUPLICATE_PRODUCT_IN_PAGE")
                     # Also flag the earlier occurrence.
-                    prev = seen_keys[key]
-                    if 0 <= prev < len(all_items):
-                        pextra = all_items[prev].setdefault("extra", {})
+                    if isinstance(prev_item, dict):
+                        pextra = prev_item.setdefault("extra", {})
                         pflags = list(pextra.get("flags") or [])
                         if "DUPLICATE_PRODUCT_IN_PAGE" not in pflags:
                             pflags.append("DUPLICATE_PRODUCT_IN_PAGE")
@@ -20631,13 +20715,6 @@ def _stamp_vision_result(
                 and isinstance(_ptv.get("discrepancies"), dict)
                 and _ptv.get("discrepancies")
             ):
-                extra["TOTAL_MISMATCH"] = True
-                extra["total_mismatch"] = True
-                extra["total_mismatch_reason"] = "footer_vs_visible_line_sums"
-                flags = list(extra.get("flags") or [])
-                if "TOTAL_MISMATCH" not in flags:
-                    flags.append("TOTAL_MISMATCH")
-                extra["flags"] = flags
                 _line = _ptv.get("line_sums") if isinstance(_ptv.get("line_sums"), dict) else {}
                 _printed = (
                     _ptv.get("printed_total")
@@ -20654,9 +20731,28 @@ def _stamp_vision_result(
                     for k in (_ptv.get("discrepancies") or {})
                     if str(k).endswith("_value")
                 ]
+                # Printed TOTAL already transferred onto totals.* → gap is
+                # informational (visible zeros / sparse active rows), not a hard
+                # TOTAL_MISMATCH that forces Gemini / tanks quality.
+                _printed_transferred = bool(_ptv.get("printed_totals_transferred"))
+                if _printed_transferred and not _val_mis:
+                    extra["footer_vs_visible_line_sums"] = True
+                    extra["printed_values_authoritative"] = True
+                    extra.pop("TOTAL_MISMATCH", None)
+                    extra.pop("total_mismatch", None)
+                    extra["total_mismatch_reason"] = "footer_vs_visible_line_sums_kept"
+                else:
+                    extra["TOTAL_MISMATCH"] = True
+                    extra["total_mismatch"] = True
+                    extra["total_mismatch_reason"] = "footer_vs_visible_line_sums"
+                    flags = list(extra.get("flags") or [])
+                    if "TOTAL_MISMATCH" not in flags:
+                        flags.append("TOTAL_MISMATCH")
+                    extra["flags"] = flags
                 extra["footer_qty_validation"] = {
                     "kind": "printed_footer_vs_line_qty_sums",
-                    "is_valid": not bool(_qty_mis),
+                    "is_valid": bool(_printed_transferred and not _val_mis)
+                    or not bool(_qty_mis),
                     "mismatch_fields": list(_qty_mis),
                     "printed_values_authoritative": True,
                     "row_reconciliation_independent": True,
@@ -21458,7 +21554,19 @@ def run_vision_table_path(
                 coerce_total[k] = coerce_total.get(k, 0) + int(v or 0)
             tables_found_total += int(mapped.get("tables_found") or 0)
             if any(str(e) == "STRUCTURAL_ERROR" for e in (mapped.get("errors") or [])):
-                if carry is None or not mapped.get("line_items"):
+                if not mapped.get("line_items"):
+                    # Later vertical-split half failed headers: keep earlier
+                    # halves instead of wiping KOFLET-style rows already mapped.
+                    if all_items:
+                        logger.info(
+                            "VISION_TABLE STRUCTURAL_ERROR empty_batch skipped "
+                            "kept_rows=%s gemini_calls=%s request_id=%s",
+                            len(all_items),
+                            calls,
+                            request_id,
+                        )
+                        errors.append("STRUCTURAL_ERROR")
+                        continue
                     _log("status=fallback", reason="STRUCTURAL_ERROR", gemini_calls=calls)
                     return {
                         "status": "fallback",

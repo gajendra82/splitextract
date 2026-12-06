@@ -52,7 +52,7 @@ class MonthlySsHeaderTests(unittest.TestCase):
         self.assertEqual(
             canons,
             [
-                "ignore",
+                "product_code",
                 "product_name",
                 "pack",
                 "opening_qty",
@@ -969,6 +969,53 @@ class NegativeStockMoneySanitizeTests(unittest.TestCase):
         cold = out["line_items"][0]
         self.assertAlmostEqual(cold["closing_value"], -2232.83, places=2)
         self.assertNotIn("rejected_closing_value", cold.get("extra") or {})
+
+
+class BlankMovementSkipTests(unittest.TestCase):
+    def test_blank_op_pur_sale_close_skips_identity(self):
+        item = {
+            "product_name": "BONNISPAZ DROPS",
+            "packing": "15ML",
+            "opening_qty": None,
+            "receipts_qty": None,
+            "sales_qty": None,
+            "closing_qty": None,
+            "extra": {
+                "purchase_return": 0.0,
+                "field_source": {
+                    "opening_qty": "missing",
+                    "receipts_qty": "missing",
+                    "sales_qty": "missing",
+                    "closing_qty": "missing",
+                },
+            },
+        }
+        with patch.dict("os.environ", {"STOCK_RECON_SKIP_BLANK_MOVEMENT": "true"}):
+            recon = reconcile_row(item)
+        self.assertTrue(recon["valid"])
+        self.assertTrue(recon["closing_ok"])
+        self.assertEqual(recon.get("skipped"), "blank_movement")
+
+    def test_blank_movement_skip_flag_off_still_fails(self):
+        item = {
+            "product_name": "BONNISPAZ DROPS",
+            "opening_qty": None,
+            "receipts_qty": None,
+            "sales_qty": None,
+            "closing_qty": None,
+            "extra": {
+                "field_source": {
+                    "opening_qty": "missing",
+                    "receipts_qty": "missing",
+                    "sales_qty": "missing",
+                    "closing_qty": "missing",
+                },
+            },
+        }
+        with patch.dict("os.environ", {"STOCK_RECON_SKIP_BLANK_MOVEMENT": "false"}):
+            recon = reconcile_row(item)
+        self.assertFalse(recon["valid"])
+        self.assertFalse(recon["closing_ok"])
 
 
 if __name__ == "__main__":

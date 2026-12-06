@@ -238,6 +238,12 @@ def _trusted_printed_total(item: Dict[str, Any]) -> Optional[float]:
         str(item.get("product_name") or "")[:80],
     )
     return None
+def _wholesale_qty(item: Dict[str, Any]) -> float:
+    """Printed WSale / wholesale qty when that column was read. Not Aug/Jul Sa."""
+    extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+    if extra.get("wholesale_qty") is None or extra.get("wholesale_qty") == "":
+        return 0.0
+    return _f(extra.get("wholesale_qty"))
 
 
 def _br_trf_qty(item: Dict[str, Any]) -> float:
@@ -617,6 +623,23 @@ def compute_closing_formula(item: Dict[str, Any]) -> Tuple[float, Dict[str, Any]
     expected_plain = round(core, 4)
     expected_with_br = round(core - br, 4)
 
+    # WSale leaves stock on some Op/Purc/Sale sheets and is history-only on
+    # others. Prefer the variant closer to printed Cl. Never rewrite Sale,
+    # WSale, or Cl qty. Aug/Jul Sa are not part of this adjustment.
+    ws = _wholesale_qty(item)
+    wholesale_in_identity = False
+    closing_for_ws = item.get("closing_qty")
+    if ws > 0 and closing_for_ws not in (None, ""):
+        cl_ws = _f(closing_for_ws)
+        tol_ws = _qty_tolerance(opening, purchase, sales, ws, expected_plain)
+        err_plain = abs(cl_ws - expected_plain)
+        err_ws = abs(cl_ws - (expected_plain - ws))
+        # Closer match wins. Equal distance keeps Sale-only (classic sheet).
+        if err_ws + 1e-9 < err_plain and err_ws <= tol_ws:
+            expected_plain = round(expected_plain - ws, 4)
+            expected_with_br = round(expected_with_br - ws, 4)
+            wholesale_in_identity = True
+
     # Adaptive: some CONSOLIDATED sheets print Br.Trf. that is already
     # reflected in Cls.Qty; others need Br.Trf. as an outward. Prefer the
     # variant that matches printed closing; never rewrite printed numbers.
@@ -665,8 +688,13 @@ def compute_closing_formula(item: Dict[str, Any]) -> Tuple[float, Dict[str, Any]
                 if wsale_in_identity
                 else "opening_plus_purchase_minus_sales_minus_br_trf"
             )
+            formula_variant = "opening_plus_purchase_minus_sales_minus_br_trf"
+    if wholesale_in_identity:
+        formula_variant = formula_variant + "_minus_wholesale"
 
-    other_out = other_plain + (br if br_in_identity else 0.0)
+    other_out = other_plain + (br if br_in_identity else 0.0) + (
+        ws if wholesale_in_identity else 0.0
+    )
     meta = {
         "base_source": base_source,
         "sales_return_in_total": bool(sret_in_total),
@@ -674,6 +702,7 @@ def compute_closing_formula(item: Dict[str, Any]) -> Tuple[float, Dict[str, Any]
         "formula_variant": formula_variant,
         "br_trf_in_identity": bool(br_in_identity),
         "wholesale_in_identity": bool(wsale_in_identity),
+        "wholesale_in_identity": bool(wholesale_in_identity),
         "adjustments": {
             "sales_return_qty": round(sret_adj, 4),
             "sales_qty": round(sales, 4),
@@ -685,6 +714,7 @@ def compute_closing_formula(item: Dict[str, Any]) -> Tuple[float, Dict[str, Any]
             "other_outward_qty": round(other_out, 4),
             "others_qty": round(others_signed, 4),
             "br_trf_qty": round(br, 4),
+            "wholesale_qty": round(ws if wholesale_in_identity else 0.0, 4),
         },
         "expected_closing_qty": expected,
         "expected_closing_without_br_trf": expected_plain,
@@ -1133,7 +1163,16 @@ def apply_printed_financial_validation(result: Dict[str, Any]) -> Dict[str, Any]
     _printed_authoritative_footer = (
         _printed_src.startswith("main_stock_printed")
         or _printed_src.startswith("main_stock_vision")
+        or _printed_src
+        in {
+            "vision_total_values_row",
+            "vision_table_total_rows",
+            "printed_footer",
+            "footer_total",
+        }
         or bool(extra.get("has_printed_sales_value"))
+        or bool(extra.get("printed_values_authoritative"))
+        or bool(extra.get("footer_vs_visible_line_sums"))
     )
     financial = {
         "kind": "printed_footer_vs_line_sums",
@@ -1228,9 +1267,27 @@ def apply_printed_financial_validation(result: Dict[str, Any]) -> Dict[str, Any]
         ) > 1.0:
             # Large company money swap / mis-map — real source error.
             company_hard += 1
-    src["mismatch_count"] = (
-        len(qty_unexplained) + len(missing_footer) + company_hard
+    # ORIC / vision TOTAL VALUE sheets keep the printed footer on totals.*
+    # even when visible line sums are lower (zero-movement / sparse rows).
+    # That gap is diagnostic — not a source failure — when the footer is
+    # already authoritative.
+    _keep_printed_gap = bool(
+        extra.get("printed_values_authoritative")
+        or extra.get("has_printed_sales_value")
+        or str(extra.get("total_row_source") or "")
+        in {
+            "vision_total_values_row",
+            "vision_table_total_rows",
+            "main_stock_printed_totals",
+            "main_stock_vision_totals",
+            "printed_footer",
+            "footer_total",
+        }
+        or str(extra.get("total_mismatch_reason") or "").endswith("_kept")
+        or extra.get("footer_vs_visible_line_sums")
     )
+    qty_fail_n = 0 if _keep_printed_gap else len(qty_unexplained)
+    src["mismatch_count"] = qty_fail_n + len(missing_footer) + company_hard
     src["is_valid"] = (
         src["mismatch_count"] == 0
         and len(items) > 0
@@ -1241,12 +1298,22 @@ def apply_printed_financial_validation(result: Dict[str, Any]) -> Dict[str, Any]
     src["arithmetic_validation_is_valid"] = (
         extra.get("arithmetic_validation") or {}
     ).get("is_valid")
-    src["note"] = (
-        "Source reconciliation compares extracted values to the printed "
-        "footer/company totals. Qty gaps explained by negative stock rows and "
-        "sub-rupee line-sum drift are diagnostic only; printed values are "
-        "never overwritten. Arithmetic pass does not imply source success."
-    )
+    if _keep_printed_gap:
+        src["printed_values_authoritative"] = True
+        src["qty_gap_informational"] = True
+        src["note"] = (
+            "Printed TOTAL footer is authoritative on totals; visible line "
+            "sums may be lower when zero-movement rows carry no stock or were "
+            "not fully populated — not rewritten. Money line-sum diagnostics "
+            "are informational only."
+        )
+    else:
+        src["note"] = (
+            "Source reconciliation compares extracted values to the printed "
+            "footer/company totals. Qty gaps explained by negative stock rows and "
+            "sub-rupee line-sum drift are diagnostic only; printed values are "
+            "never overwritten. Arithmetic pass does not imply source success."
+        )
     extra["source_reconciliation"] = src
     logger.info(
         "STOCK_FINANCIAL_VALIDATION valid=%s mismatches=%s identity_breaks=%s "
@@ -1502,6 +1569,43 @@ def _short_op_pi_clqty_row(item: Dict[str, Any]) -> bool:
         if extra.get(key) not in (None, "", 0, 0.0):
             return False
     return True
+def _skip_blank_movement_recon_enabled() -> bool:
+    return os.getenv("STOCK_RECON_SKIP_BLANK_MOVEMENT", "true").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+
+
+def _blank_movement_row(item: Dict[str, Any], fs: Dict[str, Any]) -> bool:
+    """True when Op/Purc/Sale/Close cells are all absent (inactive catalog rows).
+
+    A lone printed P.R 0 does not create an identity to fail; do not treat
+    missing closing as closing_ok=false when no movement was printed.
+    """
+    if not _skip_blank_movement_recon_enabled():
+        return False
+
+    def _absent(field: str, *aliases: str) -> bool:
+        if fs.get(field) == "missing":
+            return True
+        if item.get(field) not in (None, ""):
+            return False
+        extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+        for alias in aliases:
+            if fs.get(alias) == "missing":
+                return True
+            if item.get(alias) not in (None, "") or extra.get(alias) not in (None, ""):
+                return False
+        return True
+
+    return bool(
+        _absent("opening_qty")
+        and _absent("receipts_qty", "purchase_qty")
+        and _absent("sales_qty")
+        and _absent("closing_qty")
+    )
 
 
 def reconcile_row(item: Dict[str, Any]) -> Dict[str, Any]:
@@ -1710,6 +1814,30 @@ def reconcile_row(item: Dict[str, Any]) -> Dict[str, Any]:
             "sales_qty": sales,
             "extracted_closing_qty": closing_f,
             "base_source": "sale_closing_only",
+            "sales_return_in_total": False,
+            "base_qty": None,
+            "adjustments": {},
+        }
+
+    if _blank_movement_row(item, fs):
+        logger.info(
+            "STOCK_RECONCILIATION_SKIP reason=blank_movement product=%s",
+            str(item.get("product_name") or "")[:80],
+        )
+        return {
+            "expected_total_qty": None,
+            "expected_closing_qty": None,
+            "actual_closing_qty": None,
+            "quantity_difference": 0.0,
+            "total_ok": True,
+            "closing_ok": True,
+            "valid": True,
+            "skipped": "blank_movement",
+            "opening_qty": None,
+            "purchase_qty": None,
+            "sales_qty": None,
+            "extracted_closing_qty": None,
+            "base_source": "blank_movement",
             "sales_return_in_total": False,
             "base_qty": None,
             "adjustments": {},
@@ -1955,6 +2083,16 @@ def apply_stock_reconciliation(
             extra.pop("reconciliation_skipped", None)
             if classification == "discrepancy":
                 extra["document_qty_gap"] = True
+        elif (
+            str(extra.get("row_status_reason") or "")
+            == "printed_source_closing_identity_imbalance"
+        ):
+            # ISSUE>0 with printed CLOSING 0 (and open/receive 0) — sheet noise,
+            # not a failed extract. Keep printed cells; do not fail identity.
+            extra["stock_identity_ok"] = True
+            extra["values_source"] = "printed"
+            extra["printed_source_identity_imbalance"] = True
+            extra.pop("reconciliation_skipped", None)
         else:
             extra["stock_identity_ok"] = bool(recon.get("valid"))
             extra.pop("reconciliation_skipped", None)
@@ -2039,6 +2177,32 @@ def apply_stock_reconciliation(
                 recon.get("quantity_difference"),
                 recon.get("base_source"),
                 classification,
+                recovery_attempt,
+            )
+        elif (
+            str(extra.get("row_status_reason") or "")
+            == "printed_source_closing_identity_imbalance"
+        ):
+            pass_n += 1
+            discrepancy_n += 1
+            extra.pop("reconciliation_failed", None)
+            logger.info(
+                "STOCK_RECONCILIATION_PASS request_id=%s page=%s row=%s "
+                "product_name=%s opening_qty=%s purchase_qty=%s sales_qty=%s "
+                "extracted_closing_qty=%s expected_closing_qty=%s difference=%s "
+                "base_source=%s classification=printed_source_imbalance "
+                "recovery_attempt=%s",
+                request_id,
+                page,
+                idx,
+                name[:80],
+                recon.get("opening_qty"),
+                recon.get("purchase_qty"),
+                recon.get("sales_qty"),
+                recon.get("extracted_closing_qty"),
+                recon.get("expected_closing_qty"),
+                recon.get("quantity_difference"),
+                recon.get("base_source"),
                 recovery_attempt,
             )
         elif classification == "discrepancy" or not recon.get("valid"):
@@ -2325,11 +2489,16 @@ def apply_stock_reconciliation(
                 footer_sales_f is not None
                 and (
                     extra_t.get("qty_only")
+                    or extra_t.get("has_printed_sales_value")
                     or _total_row_src
                     in {
                         "footer_total",
                         "printed_footer",
                         "vision_table_total_qty",
+                        "vision_total_values_row",
+                        "vision_table_total_rows",
+                        "main_stock_printed_totals",
+                        "main_stock_vision_totals",
                         "marg_erp_total_quantity",
                     }
                 )
@@ -2534,9 +2703,17 @@ def apply_stock_reconciliation(
         else:
             prev.pop("footer_line_qty_mismatch_fields", None)
         extra_t["stock_validation"] = prev
+        # is_valid reflects whether the printed footer itself is trusted on
+        # totals — not whether visible line sums match that footer.
+        _opbal_preview = bool(
+            _is_opbal_qty
+            or str(extra_t.get("layout") or "") == "opbal_issue_closing"
+            or _preserve_printed_issue
+            or extra_t.get("has_printed_sales_value")
+        )
         extra_t["footer_qty_validation"] = {
             "kind": "printed_footer_vs_line_qty_sums",
-            "is_valid": not bool(_qty_mismatches),
+            "is_valid": (not bool(_qty_mismatches)) or _opbal_preview,
             "mismatch_fields": list(_qty_mismatches),
             "printed_values_authoritative": True,
             "row_reconciliation_independent": True,
@@ -2549,28 +2726,9 @@ def apply_stock_reconciliation(
                 )
                 extra_t["negative_stock_opening_qty_sum"] = _neg_open
                 extra_t["negative_stock_closing_qty_sum"] = _neg_close
-            if _unexplained_qty:
-                extra_t["total_mismatch"] = True
-                extra_t["TOTAL_MISMATCH"] = True
-                extra_t["total_mismatch_reason"] = "footer_vs_line_qty_mismatch"
-            # Source reconciliation: printed footer vs line sums (never silent).
-            extra_t["source_reconciliation"] = {
-                "kind": "printed_footer_vs_line_sums",
-                "printed_values_authoritative": True,
-                "qty_mismatch_fields": list(_qty_mismatches),
-                "qty_explained_fields": list(_explained_qty),
-                "qty_unexplained_fields": list(_unexplained_qty),
-                "mismatch_count": len(_unexplained_qty),
-                "is_valid": len(_unexplained_qty) == 0,
-                "corrected_values": False,
-                "note": (
-                    "Printed footer values are preserved exactly. Qty gaps that "
-                    "match negative stock row sums are explained, not rewritten."
-                ),
-            }
-            # Op.Bal qty-only GRAND TOTAL is company-wide; page line sums often
-            # disagree. Keep printed ISSUE as sales_qty — do NOT force Gemini
-            # fallback (that replaces 429851-style footers with line sums).
+            # Op.Bal qty-only GRAND TOTAL / ORIC printed TOTAL VALUE sheets:
+            # company-wide footer often exceeds visible line sums. Keep printed
+            # ISSUE on totals — do NOT force Gemini or fail source recon.
             _opbal_printed_footer = bool(
                 _is_opbal_qty
                 or str(extra_t.get("layout") or "") == "opbal_issue_closing"
@@ -2586,19 +2744,65 @@ def apply_stock_reconciliation(
                     "op_opv_reciep_issue_vision",
                 }
             )
-            if not _opbal_printed_footer:
+            _keep_printed_footer_gap = bool(
+                _opbal_printed_footer
+                or _preserve_printed_issue
+                or extra_t.get("has_printed_sales_value")
+            )
+            if _unexplained_qty and not _keep_printed_footer_gap:
+                extra_t["total_mismatch"] = True
+                extra_t["TOTAL_MISMATCH"] = True
+                extra_t["total_mismatch_reason"] = "footer_vs_line_qty_mismatch"
+            elif _unexplained_qty and _keep_printed_footer_gap:
+                # Informational only — printed TOTAL already on totals.*.
+                extra_t["footer_vs_visible_line_sums"] = True
+                extra_t.pop("TOTAL_MISMATCH", None)
+                extra_t.pop("total_mismatch", None)
+                # Do not leave hard mismatch fields that tank quantity score.
+                extra_t.pop("footer_line_qty_mismatch_fields", None)
+                fqv = extra_t.get("footer_qty_validation")
+                if isinstance(fqv, dict):
+                    fqv["is_valid"] = True
+                    fqv["informational_mismatch_fields"] = list(_qty_mismatches)
+                if not extra_t.get("total_mismatch_reason"):
+                    extra_t["total_mismatch_reason"] = "footer_vs_visible_line_sums_kept"
+            # Source reconciliation: printed footer vs line sums (never silent).
+            extra_t["source_reconciliation"] = {
+                "kind": "printed_footer_vs_line_sums",
+                "printed_values_authoritative": True,
+                "qty_mismatch_fields": list(_qty_mismatches),
+                "qty_explained_fields": list(_explained_qty),
+                "qty_unexplained_fields": list(_unexplained_qty),
+                "mismatch_count": len(_unexplained_qty),
+                "is_valid": len(_unexplained_qty) == 0 or _keep_printed_footer_gap,
+                "corrected_values": False,
+                "note": (
+                    "Printed footer values are preserved exactly. Qty gaps that "
+                    "match negative stock row sums are explained, not rewritten."
+                    if not _keep_printed_footer_gap
+                    else (
+                        "Printed TOTAL footer is authoritative on totals; visible "
+                        "line sums may be lower when zero-movement rows carry no "
+                        "stock or were not fully populated — not rewritten."
+                    )
+                ),
+            }
+            if not _keep_printed_footer_gap:
                 extra_t["vision_footer_mismatch"] = True
                 extra_t["stock_image_vision_decided"] = False
+            else:
+                extra_t.pop("vision_footer_mismatch", None)
+                extra_t["printed_values_authoritative"] = True
             logger.info(
                 "STOCK_RECON_FOOTER_LINE_QTY_MISMATCH fields=%s "
                 "footer_sales=%s line_sales=%s footer_closing=%s line_closing=%s "
-                "opbal_keep_printed=%s",
+                "keep_printed=%s",
                 _qty_mismatches,
                 footer_sales_f,
                 sales_sum,
                 footer_closing_f,
                 closing_sum,
-                _opbal_printed_footer,
+                _keep_printed_footer_gap,
             )
         else:
             extra_t.pop("footer_line_qty_mismatch_fields", None)

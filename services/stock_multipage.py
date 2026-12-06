@@ -2565,9 +2565,18 @@ def parse_camera_multipage_stock_pdf(
     doc = fitz.open(stream=file_bytes, filetype="pdf")
     try:
         if not pdf_is_image_only_multipage(doc):
+            logger.info(
+                "STOCK_MULTIPAGE file=%s status=skip reason=text_pdf_not_image_only",
+                filename,
+            )
             return None
         page_count = int(doc.page_count or 0)
         if page_count < 2 or page_count > max_pages:
+            logger.info(
+                "STOCK_MULTIPAGE file=%s status=skip reason=page_count=%s",
+                filename,
+                page_count,
+            )
             return None
 
         if parse_image_fn is None:

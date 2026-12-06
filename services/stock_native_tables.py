@@ -58,13 +58,19 @@ def _is_closing_alias(text: Any) -> bool:
 
 def _alias_hit(text: Any) -> bool:
     """True when the cell text hits any resolver alias group."""
+    key = str(text or "")
+    if key in _ALIAS_HIT_CACHE:
+        return _ALIAS_HIT_CACHE[key]
     norm = normalize_header(text)
     if not norm:
+        _ALIAS_HIT_CACHE[key] = False
         return False
     from services.stock_header_resolver import _pick_group
 
     group, conf, _reason = _pick_group(norm)
-    return group is not None and conf > 0
+    hit = group is not None and conf > 0
+    _ALIAS_HIT_CACHE[key] = hit
+    return hit
 
 
 def _cell_text(cell: Any) -> str:
@@ -806,23 +812,44 @@ def _product_and_rate_garbage_cluster_split(prev_text: str, text: str) -> bool:
     return _looks_like_rate_column_garbage(text)
 
 
+# Cleared at the start of each _extract_pdf_page_rows call. Unglue probes the
+# same short prefixes thousands of times per page; caching keeps behaviour
+# identical while avoiding repeated _pick_group scans.
+_HEADER_FRAGMENT_KIND_CACHE: Dict[str, Optional[str]] = {}
+_ALIAS_HIT_CACHE: Dict[str, bool] = {}
+
+
+def _clear_pdf_page_header_caches() -> None:
+    _HEADER_FRAGMENT_KIND_CACHE.clear()
+    _ALIAS_HIT_CACHE.clear()
+
+
 def _header_fragment_kind(text: str) -> Optional[str]:
     """'qual' for Qty/Free/Val, 'primary' for a movement/name alias, else None."""
+    key = str(text or "")
+    if key in _HEADER_FRAGMENT_KIND_CACHE:
+        return _HEADER_FRAGMENT_KIND_CACHE[key]
     norm = normalize_header(text)
     compact = re.sub(r"\s+", "", norm).rstrip(".")
     if not compact:
+        _HEADER_FRAGMENT_KIND_CACHE[key] = None
         return None
     if compact in _HEADER_QUALS:
+        _HEADER_FRAGMENT_KIND_CACHE[key] = "qual"
         return "qual"
     if not _alias_hit(text):
+        _HEADER_FRAGMENT_KIND_CACHE[key] = None
         return None
     from services.stock_header_resolver import _pick_group
 
     group, conf, _reason = _pick_group(norm)
     if conf <= 0 or group is None:
+        _HEADER_FRAGMENT_KIND_CACHE[key] = None
         return None
     if group in {"free", "value_marker"}:
+        _HEADER_FRAGMENT_KIND_CACHE[key] = "qual"
         return "qual"
+    _HEADER_FRAGMENT_KIND_CACHE[key] = "primary"
     return "primary"
 
 
@@ -901,6 +928,32 @@ _DOTTED_MOVEMENT_HEADER_RE = re.compile(
     r"(?i)^(?:Op|Opn|Open|Pur|Purc|Purch|Sl|Sale|Sales|Cl|Cls|Clos|Bal|Rcv|Rec|Recd|Rcpt|Iss|Issue)"
     r"\.?\s*(?:Qnt|Qty|Qnty|Value|Val|Amt|Free|Fr)\.?$"
 )
+# <==OPENING==><==PRIMARY==> / <===SALE===><==CLOSING==> — glued band labels.
+_DECORATED_HEADER_JOIN_RE = re.compile(r"(={2,}>)(<={2,})")
+
+
+def _split_decorated_glued_headers(text: str) -> Optional[Tuple[str, str]]:
+    """Split adjacent <=> movement bands that PDF fonts emit as one token."""
+    raw = str(text or "").strip()
+    if not raw or ("<==" not in raw and "==>" not in raw):
+        return None
+    match = _DECORATED_HEADER_JOIN_RE.search(raw)
+    if not match:
+        return None
+    left = raw[: match.end(1)]
+    right = raw[match.start(2) :]
+    if (
+        _header_fragment_kind(left) == "primary"
+        and _header_fragment_kind(right) == "primary"
+    ):
+        logger.info(
+            "STOCK_PDF_HEADER_UNGLUE_DECORATED token=%r left=%r right=%r",
+            raw,
+            left,
+            right,
+        )
+        return left, right
+    return None
 
 
 def _split_glued_header_text(text: str) -> Optional[Tuple[str, str]]:
@@ -930,6 +983,14 @@ def _split_glued_header_text(text: str) -> Optional[Tuple[str, str]]:
         logger.info(
             "STOCK_PDF_KEEP_DOTTED_MOVEMENT_HEADERS token=%r", text.strip()
         )
+        return None
+    # Prefer <=> band joins before the char walk — mid-token OPEN|IN|G splits
+    # collapse OPENING+PRIMARY into one purchase column and drop opening_qty.
+    decorated = _split_decorated_glued_headers(text)
+    if decorated:
+        return decorated
+    if "<==" in text or "==>" in text:
+        # Do not mid-mangle remaining decorated chrome.
         return None
     best: Optional[Tuple[int, str, str]] = None
     for i in range(1, len(text)):
@@ -1001,6 +1062,8 @@ def _glue_adjacent_qualifier_cells(cells: List[Dict[str, Any]]) -> None:
     Does not glue RATE/AMT/VALUE — those are their own columns.
     Does not glue FREE+OTHERS — on OPENING/PURCHASE/FREE/P.RETURN/…/FREE/OTHERS
     /CLOSING grids those are separate qty columns (OTHERS is not a FREE qualifier).
+    Does not glue OPENING+RECEIPT — CODE|ITEM|OPENING|RECEIPT|ISSUE|CLOSING
+    qty-only sheets print RECEIPT as its own movement column (not a qualifier).
     """
     from services.stock_header_resolver import _pick_group
 
@@ -1017,6 +1080,31 @@ def _glue_adjacent_qualifier_cells(cells: List[Dict[str, Any]]) -> None:
         if left_g == "free" and right_norm == "others":
             logger.info(
                 "STOCK_PDF_HEADER_KEEP_FREE_OTHERS left=%r right=%r",
+                left.get("text"),
+                right.get("text"),
+            )
+            i += 1
+            continue
+        # OPENING | RECEIPT stay two columns on ORIC qty-only sheets.
+        if left_g == "opening" and right_norm in {"receipt", "receipts", "receive", "received"}:
+            logger.info(
+                "STOCK_PDF_HEADER_KEEP_OPENING_RECEIPT left=%r right=%r",
+                left.get("text"),
+                right.get("text"),
+            )
+            i += 1
+            continue
+        # PRIMARY|SALE / OPENING|SALE stay two columns (SALE is only a
+        # qualifier for TOTAL+SALES, not for movement|SALE bands).
+        if left_g in {
+            "opening",
+            "purchase",
+            "closing",
+            "sales_return",
+            "purchase_return",
+        } and right_norm in {"sale", "sales"}:
+            logger.info(
+                "STOCK_PDF_HEADER_KEEP_MOVEMENT_SALE left=%r right=%r",
                 left.get("text"),
                 right.get("text"),
             )
@@ -1177,6 +1265,16 @@ def _sheet_total_row_kind(tokens: List[Dict[str, Any]]) -> Optional[str]:
                 moneyish,
             )
             return "value"
+        # Bare TOTAL + integer OPENING|RECEIPT|ISSUE|CLOSING digits are a
+        # printed qty footer (multi-section rollup). Keep as quantity — never
+        # drop the row, never promote those digits to sales_value.
+        if numeric >= 3:
+            logger.info(
+                "STOCK_PDF_WORDS_FOOTER_TOTALS kind=quantity bare_total "
+                "numeric=%s",
+                numeric,
+            )
+            return "quantity"
     # Nameless .xx strip under Op/Pur/Sale/Bal qty headers is printed money.
     if _is_nameless_money_footer_tokens(tokens):
         return "value"
@@ -2082,6 +2180,10 @@ def _merge_split_stock_header_cells(
     def _is_stock_frag(norm: str) -> bool:
         return norm == "stock"
 
+    def _is_stk_frag(norm: str) -> bool:
+        # Cl Stk / Op Stk — abbreviated stock (not bare "stock").
+        return norm in {"stk", "st", "s"}
+
     def _is_value_frag(norm: str) -> bool:
         return norm in {"value", "val"}
 
@@ -2090,6 +2192,12 @@ def _merge_split_stock_header_cells(
 
     def _is_name_frag(norm: str) -> bool:
         return norm == "name"
+
+    def _is_cl_frag(norm: str) -> bool:
+        return norm in {"cl", "cl.", "cls", "clos"}
+
+    def _is_sal_frag(norm: str) -> bool:
+        return norm in {"sal", "sale", "sales"}
 
     def _is_opening_balance_pair(n0: str, n1: str) -> bool:
         return n0 in {"opening", "open", "opn"} and n1 in {"balance", "bal"}
@@ -2117,6 +2225,16 @@ def _merge_split_stock_header_cells(
             if gap <= max_gap and _is_op_frag(n0) and _is_stock_frag(n1):
                 join = True
                 label = "op_stock"
+            # Period Stock and Sale Report: Op|S, Cl|Stk, Sal|Val as two words.
+            elif gap <= max_gap and _is_op_frag(n0) and n1 == "s":
+                join = True
+                label = "op_s"
+            elif gap <= max_gap and _is_cl_frag(n0) and _is_stk_frag(n1):
+                join = True
+                label = "cl_stk"
+            elif gap <= max_gap and _is_sal_frag(n0) and _is_value_frag(n1):
+                join = True
+                label = "sal_val"
             elif gap <= max_gap and _is_stock_frag(n0) and _is_value_frag(n1):
                 join = True
                 label = "stock_value"
@@ -2222,6 +2340,9 @@ _SOFTWARE_PRICE_AD_NAME = re.compile(
     r"(?ix)"
     r"\bERP\b.{0,80}(?:Rs\.?\s*\d{3,}|\bfor\s+Chemist\b)"
     r"|(?:Rs\.?\s*\d{3,}|\bfor\s+Chemist\b).{0,80}\bERP\b"
+    # "Our Software … Erp" + phone strip under OPENING|PRIMARY|SALE|CLOSING.
+    r"|\bour\s+software\b.{0,80}\berp\b"
+    r"|\bsoftware\b.{0,40}\berp\b.{0,80}\d{8,}"
 )
 
 
@@ -2929,6 +3050,7 @@ def _extract_pdf_page_rows(
     page_width: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Single-page words → optional header_cells + raw row token lists."""
+    _clear_pdf_page_header_caches()
     try:
         words = page.extract_words(keep_blank_chars=False, use_text_flow=False)
     except Exception:
@@ -3049,18 +3171,35 @@ def _extract_pdf_page_rows(
                         and g_new == "others"
                         and normalize_header(text) == "others"
                     )
+                    # SALE is a same-row qualifier only for TOTAL+SALES merges.
+                    # OPENING|PRIMARY|SALE|CLOSING qty bands must stay apart.
+                    keep_movement_sale = g_prev in {
+                        "opening",
+                        "purchase",
+                        "closing",
+                        "sales_return",
+                        "purchase_return",
+                    } and g_new == "sales"
                     if (
                         g_prev
                         and g_new
                         and g_prev != g_new
                         and (
-                            not _is_same_row_qualifier(text) or keep_free_others
+                            not _is_same_row_qualifier(text)
+                            or keep_free_others
+                            or keep_movement_sale
                         )
                         and not combined_value
                     ):
                         if keep_free_others:
                             logger.info(
                                 "STOCK_PDF_HEADER_KEEP_FREE_OTHERS left=%r right=%r",
+                                prev_text,
+                                text,
+                            )
+                        if keep_movement_sale:
+                            logger.info(
+                                "STOCK_PDF_HEADER_KEEP_MOVEMENT_SALE left=%r right=%r",
                                 prev_text,
                                 text,
                             )
@@ -3494,12 +3633,25 @@ def from_pdf_words(
     page_results: List[Dict[str, Any]] = []
     pages_resolved = 0
 
+    import time as _time
+
+    _words_t0 = _time.monotonic()
     for page_index, page in enumerate(pages):
+        _page_t0 = _time.monotonic()
         extracted = _extract_pdf_page_rows(page, page_width=page_width)
         local_header = extracted.get("header_cells") or []
         local_group_header = bool(extracted.get("group_qty_value_header"))
         header_idx = int(extracted.get("header_row_index") or -1)
         all_rows = list(extracted.get("all_rows") or [])
+        logger.info(
+            "STOCK_PDF_WORDS_PAGE_EXTRACT page=%s header_cells=%s "
+            "rows=%s header_row=%s elapsed_ms=%s",
+            page_index,
+            len(local_header),
+            len(all_rows),
+            header_idx,
+            int((_time.monotonic() - _page_t0) * 1000),
+        )
         data_start = header_idx + 1 if header_idx >= 0 else 0
         skip_rows = {
             int(i) for i in (extracted.get("skip_row_indexes") or [])
@@ -3609,6 +3761,20 @@ def from_pdf_words(
                 ),
             }
         )
+        # pdfplumber sometimes replays page-0 words onto later pages. Stop
+        # early so the caller can fall back to fitz without paying for every
+        # cloned page extract.
+        if (
+            page_index >= 1
+            and _plumber_drop_clone_pages_enabled()
+            and pdf_built_has_clone_pages({"page_results": page_results})
+        ):
+            logger.info(
+                "STOCK_PDF_WORDS_ABORT_CLONE at_page=%s pages_total=%s",
+                page_index,
+                len(pages),
+            )
+            break
 
     if _split_column_pages_enabled():
         page_results = _stitch_split_column_pages(page_results)
@@ -3622,6 +3788,14 @@ def from_pdf_words(
             if not primary_header and page.get("header_cells"):
                 primary_header = list(page.get("header_cells") or [])
 
+    logger.info(
+        "STOCK_PDF_WORDS_FROM_PDF pages=%s resolved=%s data_rows=%s "
+        "elapsed_ms=%s",
+        len(pages),
+        pages_resolved,
+        len(combined_rows),
+        int((_time.monotonic() - _words_t0) * 1000),
+    )
     return {
         "header_cells": primary_header,
         "data_rows": combined_rows,
@@ -3861,21 +4035,62 @@ def pdf_built_has_nul_digits(built: Dict[str, Any]) -> bool:
 def _plumber_drop_clone_pages_enabled() -> bool:
     """STOCK_PDF_PLUMBER_DROP_CLONE_PAGES — identical plumber pages → fitz.
 
-    Default OFF. Some text PDFs make pdfplumber replay page-1 words on a
-    nearly empty page-2, doubling every product row.
+    Default ON. Some text PDFs make pdfplumber replay page-1 words on later
+    pages, tripling extract cost and product rows. Kill switch:
+    STOCK_PDF_PLUMBER_DROP_CLONE_PAGES=false.
     """
     return os.getenv(
-        "STOCK_PDF_PLUMBER_DROP_CLONE_PAGES", "false"
+        "STOCK_PDF_PLUMBER_DROP_CLONE_PAGES", "true"
     ).strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _page_lead_row_names(
+    rows: List[List[Dict[str, Any]]], *, limit: int = 5
+) -> Tuple[str, ...]:
+    """First product-looking row blobs — used to spot plumber page clones."""
+    names: List[str] = []
+    for row in rows or []:
+        texts = [
+            str(tok.get("text") or "").strip()
+            for tok in (row or [])
+            if isinstance(tok, dict)
+        ]
+        texts = [t for t in texts if t]
+        if not texts:
+            continue
+        blob = " ".join(texts[:4])
+        if not re.search(r"[A-Za-z]{3,}", blob):
+            continue
+        if re.fullmatch(r"[\-\s]+", blob):
+            continue
+        names.append(blob[:80])
+        if len(names) >= limit:
+            break
+    return tuple(names)
+
+
 def pdf_built_has_clone_pages(built: Dict[str, Any]) -> bool:
-    """True when two pages share the same non-empty data-row text fingerprint."""
+    """True when two pages share the same non-empty data-row text fingerprint.
+
+    Also treats matching lead product-row names across pages as a clone
+    (pdfplumber often replays page-1 words on later pages with tiny diffs).
+    """
     if not _plumber_drop_clone_pages_enabled():
         return False
     seen: List[Tuple[Tuple[str, ...], ...]] = []
+    seen_leads: List[Tuple[str, ...]] = []
     for page in (built or {}).get("page_results") or []:
         rows = page.get("data_rows") or []
+        leads = _page_lead_row_names(rows)
+        if len(leads) >= 3:
+            if leads in seen_leads:
+                logger.info(
+                    "STOCK_PDF_PLUMBER_DROP_CLONE_PAGES detected clone_leads "
+                    "leads=%s",
+                    list(leads)[:3],
+                )
+                return True
+            seen_leads.append(leads)
         if not rows:
             continue
         sig = tuple(

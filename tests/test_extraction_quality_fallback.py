@@ -242,7 +242,7 @@ class FallbackDispatchTests(unittest.TestCase):
                 "app": mock.Mock(
                     call_gemini_with_quota=mock.Mock(return_value=response),
                     get_current_model_config=mock.Mock(
-                        return_value={"name": "gemini-2.5-flash-lite", "timeout": 60, "max_output_tokens": 8192}
+                        return_value={"name": "gemini-3.5-flash-lite", "timeout": 60, "max_output_tokens": 8192}
                     ),
                 )
             },
@@ -257,7 +257,7 @@ class FallbackDispatchTests(unittest.TestCase):
         )
         self.assertEqual(
             app_module.call_gemini_with_quota.call_args.kwargs["model"],
-            "gemini-2.5-flash-lite",
+            "gemini-3.5-flash-lite",
         )
         self.assertEqual(parsed, {"line_items": []})
 

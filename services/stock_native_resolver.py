@@ -776,6 +776,9 @@ def fields_to_line_item(
             continue
         if canon == "pack":
             pack = str(raw).strip() if raw not in (None, "") else None
+            # PDF fonts often emit backtick for apostrophe in 60'S / 30'S.
+            if pack:
+                pack = pack.replace("`", "'")
             # Op.Stk|…|Rate|CL.Val sheets park MRP (1401.63) under Pack — not a pack size.
             if pack and re.fullmatch(r"\d{1,3}(?:,\d{3})*\.\d{2}", pack):
                 try:
@@ -1024,7 +1027,7 @@ def _peel_product_code_enabled() -> bool:
 
 _LEADING_PRODUCT_CODE = re.compile(
     r"^(?:(?P<co>[A-Za-z][A-Za-z0-9 .&']{0,24}?)\s*-\s+)?"
-    r"(?P<code>(?:S[O0]\d{4,}|\d{4,8}|PROD\d+))\s+(?P<rest>.+)$",
+    r"(?P<code>(?:S[O0]\d{4,}|\d{4,8}|[A-Z]\d{4,}|PROD\d+))\s+(?P<rest>.+)$",
     re.I,
 )
 
@@ -4822,6 +4825,7 @@ def _items_from_resolved_word_columns(
         if name.startswith("[") or is_software_price_ad_name(name) or re.search(
             r"software by|end of report|stock qt|total amount|total quantity|"
             r"company\s*total|value\s*->|qnt\s*->|"
+            r"document\s*footer|footer\s*text|"
             r"prepared\s+by|computer\s+generated|does\s+not\s+require\s+stamp|"
             r"\bDSTK\b|days\s+stock\s+on|\bCIN\s*No\b|\bPAN\s*No\b|\bGSTIN\b|"
             r"UAM/UDYAM|UDYAM-|\bARKAY\s+MEDICOS\b|"
@@ -4830,6 +4834,23 @@ def _items_from_resolved_word_columns(
             name,
             re.I,
         ):
+            continue
+        pack_blob = str(item.get("packing") or "")
+        if re.search(r"(?i)\b(?:footer|f\s*o\s*o\s*t|t\s*e\s*x\s*t)\b", pack_blob):
+            logger.info(
+                "STOCK_PDF_WORDS_RESOLVED_COLUMNS drop_footer_pack name=%r pack=%r",
+                name[:60],
+                pack_blob[:40],
+            )
+            continue
+        if re.search(r"[a-z][A-Z]|[A-Z]{2,}[a-z]{2,}[A-Z]", name) and re.search(
+            r"(?i)o\s*v\s*a|a\s*c\s*r|f\s*o\s*o\s*t|seyn",
+            name,
+        ):
+            logger.info(
+                "STOCK_PDF_WORDS_RESOLVED_COLUMNS drop_garbled_name name=%r",
+                name[:60],
+            )
             continue
         # Bare company banner (HIMALAYA / ZEAL) — not "HIMALAYA- 60306 AACTARIL…".
         if re.match(r"^(?:himalaya|zeal)\s*-?\s*$", name, re.I):
@@ -6133,10 +6154,16 @@ def force_total_value_into_line_sales_sum(result: Dict[str, Any]) -> Dict[str, A
         extra["sales_value_source"] = "line_sales_value_sum"
         extra["total_value_row_source"] = "line_sales_value_sum_mid_footer_rejected"
 
+    # Capture before we stamp has_printed_sales_value below.
+    already_printed_footer = bool(extra.get("has_printed_sales_value")) or (
+        "printed" in str(extra.get("total_row_source") or "").lower()
+        or str(extra.get("total_row_source") or "").startswith("main_stock")
+    )
     totals["sales_value"] = float(sv)
     extra["has_printed_sales_value"] = True
-    # Preserve true product-row money sum when lines already carry sales_value;
-    # never hide footer-vs-line gaps by overwriting with the TOTAL bar.
+    # Preserve product-row money sum for gap detection, but when a printed
+    # TOTAL VALUE footer is already on totals, line_sales_value_sum must keep
+    # that footer money — partial line sums must not replace it.
     items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
     if _line_has_nonzero_money(items, "sales_value"):
         try:
@@ -6147,6 +6174,12 @@ def force_total_value_into_line_sales_sum(result: Dict[str, Any]) -> Dict[str, A
             product_sv = None
         if product_sv is not None:
             extra["product_line_sales_value_sum"] = product_sv
+        if already_printed_footer and (
+            product_sv is None or abs(float(sv) - float(product_sv)) > 0.51
+        ):
+            extra["line_sales_value_sum"] = float(sv)
+            extra["line_sales_value_sum_source"] = "total_value_footer"
+        elif product_sv is not None:
             extra["line_sales_value_sum"] = product_sv
             extra["line_sales_value_sum_source"] = "product_line_items"
         else:
@@ -9512,7 +9545,10 @@ def _universal_sales_qty_value_fallback_enabled() -> bool:
 def _pdf_last_pages_footer_ocr_text(
     file_bytes: Optional[bytes], *, max_pages: int = 2
 ) -> str:
-    """OCR bottom bands of the last PDF pages (scanned chrome / TOTAL rows)."""
+    """OCR bottom bands of the last PDF pages (scanned chrome / TOTAL rows).
+
+    Prefer embedded text when present so text-rich PDFs do not pay Tesseract.
+    """
     if not file_bytes or not bytes(file_bytes[:5]).startswith(b"%PDF"):
         return ""
     try:
@@ -9525,6 +9561,23 @@ def _pdf_last_pages_footer_ocr_text(
             doc.close()
             return ""
         start = max(0, n - max(1, int(max_pages or 1)))
+        embedded_parts: List[str] = []
+        embedded_chars = 0
+        for i in range(start, n):
+            et = doc[i].get_text("text") or ""
+            embedded_parts.append(et)
+            embedded_chars += len(re.sub(r"\s+", "", et))
+        # Digitally generated trailing pages already carry TOTAL / money text.
+        if embedded_chars >= 40:
+            text = "\n".join(embedded_parts)
+            doc.close()
+            logger.info(
+                "STOCK_UNIVERSAL_SALES_QTY_VALUE_FALLBACK "
+                "source=pdf_embedded_footer chars=%s pages=%s skip_ocr=1",
+                embedded_chars,
+                n - start,
+            )
+            return text
         parts: List[str] = []
         for i in range(start, n):
             pix = doc[i].get_pixmap(matrix=fitz.Matrix(2.0, 2.0), alpha=False)
@@ -9549,44 +9602,74 @@ def _pdf_last_pages_footer_ocr_text(
         return ""
 
 
-def _usq_header_sales_qty_index(header_parts: List[str]) -> Optional[int]:
-    """Index of Issue/Sales qty among qty header cells (incl. Total Qty)."""
-    qty_n = 0
-    sales_idx: Optional[int] = None
+def _usq_expand_decorated_header_parts(header_parts: List[str]) -> List[str]:
+    """Peel <==OPENING==><==PRIMARY==> into two header cells for index math."""
+    join_re = re.compile(r"(={2,}>)(<={2,})")
+    out: List[str] = []
     for raw in header_parts or []:
         text = str(raw or "").replace("\n", " ").strip()
         if not text:
             continue
+        pieces = [text]
+        if "<==" in text or "==>" in text:
+            pieces = []
+            rest = text
+            while True:
+                match = join_re.search(rest)
+                if not match:
+                    if rest:
+                        pieces.append(rest)
+                    break
+                pieces.append(rest[: match.end(1)])
+                rest = rest[match.start(2) :]
+        out.extend(pieces)
+    return out
+
+
+def _usq_header_sales_qty_index(header_parts: List[str]) -> Optional[int]:
+    """Index of Issue/Sales qty among qty header cells (incl. Total Qty)."""
+    qty_n = 0
+    sales_idx: Optional[int] = None
+    for raw in _usq_expand_decorated_header_parts(header_parts or []):
+        text = str(raw or "").replace("\n", " ").strip()
+        if not text:
+            continue
+        # <===SALE===> / <==CLOSING==> band chrome → plain tokens for matching.
+        plain = re.sub(r"[<>]+", " ", text)
+        plain = re.sub(r"={2,}", " ", plain)
+        plain = re.sub(r"\s+", " ", plain).strip()
         if re.search(
             r"(?i)\b(?:product|item|name|packing|pack|code|hsn|mrp|rate)\b",
-            text,
-        ) and not re.search(r"(?i)\b(?:qty|quantity|issue|sale|sales)\b", text):
+            plain,
+        ) and not re.search(r"(?i)\b(?:qty|quantity|issue|sale|sales)\b", plain):
             continue
         # Footer word "Totals" is not a column; bare "Total" is Total Qty.
-        if re.fullmatch(r"(?i)totals?", text):
+        if re.fullmatch(r"(?i)totals?", plain):
             continue
         is_qty = bool(
             re.search(
-                r"(?i)\b(?:opening|op\.?\s*bal|receipt|purchase|total|"
+                r"(?i)\b(?:opening|op\.?\s*bal|receipt|purchase|primary|total|"
                 r"issue|sale|sales|closing|near|dump|expiry|"
                 r"qty|quantity|qnt)\b",
-                text,
+                plain,
             )
         )
         if not is_qty:
             continue
-        if re.search(r"(?i)\bissue\b", text):
+        if re.search(r"(?i)\bissue\b", plain):
             sales_idx = qty_n
         elif sales_idx is None and (
             re.search(
                 r"(?i)\b(?:sales?\s*(?:qty|quantity|qnt)|sale\s*qty)\b",
-                text,
+                plain,
             )
-            or re.fullmatch(r"(?i)(?:sales?|sale)", text)
+            or re.fullmatch(r"(?i)(?:sales?|sale)", plain)
         ):
             sales_idx = qty_n
         qty_n += 1
-    if sales_idx is not None and sales_idx >= 0:
+    # Title chrome ("STOCK & SALES ANALYSIS") has one sales-ish word — ignore.
+    # Real OPENING|PRIMARY|SALE|CLOSING (or Issue) bands carry ≥2 qty headers.
+    if sales_idx is not None and sales_idx >= 0 and qty_n >= 2:
         return sales_idx
     return None
 
@@ -9624,6 +9707,8 @@ def extract_sales_qty_total_from_text(text: str) -> Dict[str, Any]:
         parts = re.split(r"[\t|]+|\s{2,}", ln)
         if len(parts) < 3:
             parts = ln.split()
+        # Expand <==OPENING==><==PRIMARY==> so SALE/CLOSING indices stay true.
+        parts = _usq_expand_decorated_header_parts(parts)
         idx = _usq_header_sales_qty_index(parts)
         if idx is not None:
             sale_idx = idx
@@ -9632,7 +9717,7 @@ def extract_sales_qty_total_from_text(text: str) -> Dict[str, Any]:
             p
             for p in parts
             if re.search(
-                r"(?i)\b(?:opening|op\.?\s*bal|receipt|purchase|total|"
+                r"(?i)\b(?:opening|op\.?\s*bal|receipt|purchase|primary|total|"
                 r"issue|sale|sales|closing|near|dump|expiry|qty)\b",
                 str(p or ""),
             )
@@ -11180,6 +11265,33 @@ def parse_pdf_free_column_statement(
             and "PRODUCT" not in lines[1].upper()
         ):
             result["stockist_address"] = lines[1]
+        if not result.get("company_name"):
+            _headerish = re.compile(
+                r"(?i)\b(?:item\s+name|product\s+name|op\s*qty|pur\s*qty|sale\s*qty|"
+                r"bal\s*qty|total\s*qty|opening|closing|packing|pack\b)\b"
+            )
+            for ln in lines[:12]:
+                mfr = re.match(
+                    r"^(HIMALAYA(?:\s*\([^)]+\))?)\s*(?:\[\d+\])?\s*$",
+                    ln,
+                    re.I,
+                )
+                if mfr:
+                    result["company_name"] = mfr.group(1).strip()
+                    break
+            if not result.get("company_name"):
+                for ln in lines[:12]:
+                    for_mfr = re.search(
+                        r"(?i)(?:^|\bfor\s+)(HIMALAYA(?:\s+[A-Z][A-Za-z0-9.-]*)?)\b",
+                        ln,
+                    )
+                    if for_mfr and not _headerish.search(ln):
+                        result["company_name"] = for_mfr.group(1).strip()
+                        logger.info(
+                            "STOCK_PDF_WORDS_COMPANY_FOR name=%r",
+                            result["company_name"],
+                        )
+                        break
     _apply_pdf_words_letterhead_meta(result, peek)
     _apply_opening_received_issued_header_summary(result, peek)
     # STOCK STATEMENT : HIMALAYA ZEAL — company is the titled division.

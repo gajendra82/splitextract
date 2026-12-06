@@ -43,3 +43,15 @@ _ganpati_inspect/
 
 
 .extraction_cache/
+.extraction_cache/
+_audit_*/
+_audit_*
+_tmp_*
+_sas_*
+_mahalaxmi_*/
+_vardhman_*/
+_jt_debug/
+_wps_spike/
+_ocr_r*.png
+_gt_r*.png
+tmp_ocr_header.py

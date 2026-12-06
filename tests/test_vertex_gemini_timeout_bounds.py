@@ -44,7 +44,7 @@ class TestVertexGeminiTimeoutBounds(unittest.TestCase):
                 with self.assertRaises(TimeoutError):
                     # Look up via module after uninstall (not a stale import binding).
                     vgc.generate_content_via_vertex(
-                        "gemini-2.5-flash-lite",
+                        "gemini-3.5-flash-lite",
                         payload,
                         timeout=1,
                     )

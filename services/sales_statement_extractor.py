@@ -1227,9 +1227,56 @@ def _stock_pdf_skip_text_rich_render_enabled() -> bool:
     }
 
 
+def _stock_pdf_native_words_early_enabled() -> bool:
+    """Try pdf_words_free_columns before scanned/OCR/vision probes on text PDFs.
+
+    Default ON. Kill switch: STOCK_PDF_NATIVE_WORDS_EARLY=false.
+    """
+    return os.getenv("STOCK_PDF_NATIVE_WORDS_EARLY", "true").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+
+
+def _pdf_native_words_early_candidate(text: str) -> bool:
+    """True when embedded text looks like a word-geometry stock grid.
+
+    Layout-header gate only (not stockist-specific). Used to try native
+    words before Tesseract / vision probes on digitally generated PDFs.
+    """
+    if not text:
+        return False
+    if len(re.sub(r"\s+", "", text)) < 80:
+        return False
+    # Period Stock and Sale Report: Op S / Purc / LMS / sal.q / Cl Stk.
+    if re.search(r"Stock\s+and\s+Sale\s+Report", text, re.I) and re.search(
+        r"(?i)\b(?:Op\s*S\b|Purc|sal\.?q|Cl\s*Stk|LMS|Stk\.?\s*Val)",
+        text,
+    ):
+        return True
+    if re.search(r"Purchase\s+Free", text, re.I) and re.search(
+        r"Sales\s+Free", text, re.I
+    ):
+        return True
+    try:
+        if _text_has_lms_opstock_rcpts_headers(text):
+            return True
+    except Exception:
+        pass
+    return False
+
+
 def _pdf_text_rich_page_still_needs_render(embedded: str) -> bool:
     """Layouts that still want a page image even when embedded text is usable."""
     text = embedded or ""
+    # Period Report grids are owned by native words — do not force pixmap OCR
+    # just because "Cl Stk" also matches the broader Zandra text gate.
+    if re.search(r"Stock\s+and\s+Sale\s+Report", text, re.I) and re.search(
+        r"(?i)\b(?:Op\s*S\b|Purc|sal\.?q|LMS)\b", text
+    ):
+        return False
     if _looks_like_zandra_stock_sale_text(text):
         return True
     if re.search(r"G?roup\s*Wise\s*Sales", text, re.I):
@@ -4134,7 +4181,16 @@ def _ssa_oric_clean_product_fields(item: Dict[str, Any]) -> None:
 
     Preserve printed suffixes / brackets (e.g. PILEX KIT (COMBO)). Bare trailing
     pack digits after TAB/CAP become packing (LIV.52 TAB + 100 → 100 TAB).
+    Leading catalogue codes (00016 / A00558) move into product_code.
     """
+    # CODE|ITEM|OPENING|RECEIPT|ISSUE|CLOSING: peel printed code first so pack
+    # peel sees the real product name (not the code token).
+    try:
+        from services.stock_native_resolver import _peel_leading_product_code
+
+        _peel_leading_product_code(item)
+    except Exception:
+        pass
     name = str(item.get("product_name") or "").strip()
     packing = str(item.get("packing") or "").strip()
     if packing:
@@ -11249,6 +11305,7 @@ def _apply_total_row_to_result(result: Dict[str, Any], text: str) -> Dict[str, A
     }
     qty_only_result = bool(
         totals["extra"].get("qty_only")
+        or totals["extra"].get("product_rows_qty_only")
         or str(totals["extra"].get("layout") or "")
         == "opening_receipt_issue_closing_qty"
         or str(totals["extra"].get("extraction_method") or "")
@@ -11260,15 +11317,26 @@ def _apply_total_row_to_result(result: Dict[str, Any], text: str) -> Dict[str, A
         }
     )
     if reject_reason and oric_qty_fmt and qty_only_result:
-        # FIX 9c — qty-only documents: never remap footer qty to sales_value.
-        # The value-scale heuristic fires when vision reads fewer rows,
-        # making line-sum << footer, but the footer IS qty, not money.
+        # FIX 9c / ORIC qty-only: printed TOTAL under OPENING|RECEIPT|ISSUE|
+        # CLOSING is still a qty footer even when digits dwarf line sums
+        # (multi-section / pack-unit rollup, or vision reading fewer rows).
+        # Keep printed qty + TOTAL_MISMATCH; never invent sales_value /
+        # closing_value from those digits.
         if _oric_qty_keep_printed_totals_on_mismatch_enabled():
             return _stamp_oric_qty_printed_totals_with_mismatch(
                 result,
                 parsed,
                 line_sums,
                 mismatch_reason=reject_reason,
+            )
+        # Value-scale TOTAL under ORIC headers (ISSUE 57153 vs ~700 line qty)
+        # → sales_value only when keep-printed is killed.
+        if _oric_footer_looks_value_scale(parsed, line_sums):
+            return _apply_oric_value_scale_footer_totals(
+                result,
+                parsed,
+                line_sums,
+                reject_reason=reject_reason,
             )
 
     # Op.Bal / Near Expiry / Swil Retrn TOTAL rows are printed qty. Prefer the
@@ -38847,6 +38915,55 @@ def _free_cols_opening_missing(result: Optional[Dict[str, Any]]) -> bool:
     return False
 
 
+def _result_is_qty_only_no_value_column(result: Optional[Dict[str, Any]]) -> bool:
+    """True when the parse already marks a qty-only sheet (no printed Value col)."""
+    if not result or not isinstance(result, dict):
+        return False
+    extra = (result.get("totals") or {}).get("extra") or {}
+    if not isinstance(extra, dict):
+        return False
+    if extra.get("qty_only") or extra.get("product_rows_qty_only"):
+        return True
+    if extra.get("no_sales_value") and not extra.get("has_printed_sales_value"):
+        return True
+    method = str(extra.get("extraction_method") or "")
+    if method in {
+        "ps_pharma_parser",
+        "ssa_oric_qty_only_vision",
+        "ssa_oric_qty_only_ocr",
+        "ssa_oric_geometry",
+    }:
+        return True
+    layout = str(extra.get("layout") or "")
+    return layout in {
+        "opening_receipt_issue_closing_qty",
+        "opening_receipt_issue_closing",
+    }
+
+
+def _gemini_remap_preserves_coverage(
+    original: Optional[Dict[str, Any]],
+    remapped: Optional[Dict[str, Any]],
+) -> bool:
+    """Reject Gemini remap that collapses a healthy multi-row parse.
+
+    Page-0-only remap often returns a handful of non-zero rows and drops the
+    rest of a multi-page CODE|ITEM|OPENING|RECEIPT|ISSUE|CLOSING sheet.
+    """
+    if not remapped or not remapped.get("line_items"):
+        return False
+    orig_n = len((original or {}).get("line_items") or [])
+    new_n = len(remapped.get("line_items") or [])
+    if orig_n >= 8 and new_n < max(4, int(orig_n * 0.5)):
+        logger.info(
+            "GEMINI_COLUMN_REMAP_REJECT_COVERAGE original=%s remapped=%s",
+            orig_n,
+            new_n,
+        )
+        return False
+    return True
+
+
 def _free_cols_needs_remap(result: Optional[Dict[str, Any]]) -> Optional[str]:
     """Check if free-column extraction has quality issues needing Gemini remap.
 
@@ -38881,6 +38998,7 @@ def _free_cols_needs_remap(result: Optional[Dict[str, Any]]) -> Optional[str]:
 
     total = len(active_items)
     threshold = 0.15  # <15% present means column is mostly missing
+    qty_only = _result_is_qty_only_no_value_column(result)
 
     extra_t = (result.get("totals") or {}).get("extra")
     is_sale_closing_only = bool(
@@ -38904,16 +39022,20 @@ def _free_cols_needs_remap(result: Optional[Dict[str, Any]]) -> Optional[str]:
     )
 
     # --- Check 1: any qty/value column mostly missing ---
-    check_fields = [
+    field_checks = [
         ("sales_qty", "sales"),
         ("closing_qty", "closing"),
-        # Opening|In|Out|Balance|Unit|Rate|Value: bare Value orphaned as
-        # ignore leaves closing_value empty while qty identity still passes.
-        ("closing_value", "closing_value"),
     ]
     if not is_sale_closing_only:
-        check_fields.insert(0, ("opening_qty", "opening"))
-    for field, label in check_fields:
+        field_checks.insert(0, ("opening_qty", "opening"))
+    # Qty-only OPENING|RECEIPT|ISSUE|CLOSING sheets never print Value — missing
+    # closing_value must not trigger Gemini remap (it collapses multi-page rows).
+    # Opening|In|Out|Balance|Unit|Rate|Value: bare Value orphaned as ignore
+    # leaves closing_value empty while qty identity still passes — check it
+    # when a value column is expected.
+    if not qty_only:
+        field_checks.append(("closing_value", "closing_value"))
+    for field, label in field_checks:
         present = sum(1 for it in active_items if _to_float(it.get(field)) > 0.01)
         ratio = present / total
         if ratio < threshold:
@@ -69348,6 +69470,26 @@ def _parse_pdf(file_bytes: bytes, filename: str) -> Dict[str, Any]:
             (page.get_text("text") or "") for page in doc
         )
         _col_seq_pdf = _is_column_sequential_text_layer(marg_analysis_text)
+        _pdf_embedded_chars0 = len(re.sub(r"\s+", "", marg_analysis_text or ""))
+        _pdf_type = (
+            "column_sequential"
+            if _col_seq_pdf
+            else (
+                "text_rich"
+                if _pdf_embedded_chars0 >= 80
+                else ("sparse_text" if _pdf_embedded_chars0 > 0 else "image_or_empty")
+            )
+        )
+        logger.info(
+            "STOCK_PDF_EXTRACT_START file=%s pages=%s embedded_chars=%s "
+            "pdf_type=%s native_words_early=%s",
+            filename,
+            len(doc),
+            _pdf_embedded_chars0,
+            _pdf_type,
+            _stock_pdf_native_words_early_enabled()
+            and _pdf_native_words_early_candidate(marg_analysis_text),
+        )
         marg_analysis = _parse_marg_sale_purchase_analysis_text(
             marg_analysis_text, filename, "pdf"
         )
@@ -69443,6 +69585,67 @@ def _parse_pdf(file_bytes: bytes, filename: str) -> Dict[str, Any]:
                     "STOCK_GROUP_WISE_PAGES swil path skipped file=%s err=%s",
                     filename,
                     exc,
+                )
+
+        # Text-rich PDFs with printable stock-grid chrome: try native word
+        # columns BEFORE scanned/OCR/vision probes so Tesseract is not spent
+        # on sparse trailing pages (Document Footer) or failed SyntaxError
+        # fallthrough. Named parsers above already returned on hit.
+        _pdf_embedded_chars = len(re.sub(r"\s+", "", marg_analysis_text or ""))
+        if (
+            _stock_pdf_native_words_early_enabled()
+            and not _col_seq_pdf
+            and _pdf_embedded_chars >= 80
+            and os.getenv("STOCK_PDF_WORDS_FREE_COLUMNS", "true")
+            .strip()
+            .lower()
+            in {"1", "true", "yes", "on"}
+            and _pdf_native_words_early_candidate(marg_analysis_text)
+        ):
+            _nw_t0 = time.monotonic()
+            try:
+                from services.stock_native_resolver import (
+                    parse_pdf_free_column_statement,
+                )
+
+                logger.info(
+                    "STOCK_PDF_NATIVE_WORDS_EARLY file=%s status=try "
+                    "embedded_chars=%s",
+                    filename,
+                    _pdf_embedded_chars,
+                )
+                free_cols_early = parse_pdf_free_column_statement(
+                    file_bytes, filename
+                )
+                if free_cols_early and free_cols_early.get("line_items"):
+                    free_cols_early.setdefault("totals", {}).setdefault(
+                        "extra", {}
+                    )["statement_count"] = 1
+                    logger.info(
+                        "STOCK_PDF_NATIVE_WORDS_EARLY file=%s status=hit "
+                        "rows=%s elapsed_ms=%s method=%s",
+                        filename,
+                        len(free_cols_early.get("line_items") or []),
+                        int((time.monotonic() - _nw_t0) * 1000),
+                        (
+                            (free_cols_early.get("totals") or {}).get("extra")
+                            or {}
+                        ).get("extraction_method"),
+                    )
+                    return free_cols_early
+                logger.info(
+                    "STOCK_PDF_NATIVE_WORDS_EARLY file=%s status=miss "
+                    "elapsed_ms=%s reason=no_line_items",
+                    filename,
+                    int((time.monotonic() - _nw_t0) * 1000),
+                )
+            except Exception as nw_exc:
+                logger.info(
+                    "STOCK_PDF_NATIVE_WORDS_EARLY file=%s status=skip "
+                    "error=%s elapsed_ms=%s",
+                    filename,
+                    type(nw_exc).__name__,
+                    int((time.monotonic() - _nw_t0) * 1000),
                 )
 
         # Image-only Stock Statement (OPENING/RECEIPT/SALES/CLOSING): OCR path.
@@ -69807,9 +70010,8 @@ def _parse_pdf(file_bytes: bytes, filename: str) -> Dict[str, Any]:
                 vision_table_active_for,
             )
 
-            if vision_table_active_for("scanned_pdf") and is_scanned_pdf_bytes(
-                file_bytes, doc
-            ):
+            _vt_scanned = is_scanned_pdf_bytes(file_bytes, doc)
+            if vision_table_active_for("scanned_pdf") and _vt_scanned:
                 request_id = "-"
                 try:
                     from services.sales_extraction_runtime import resolve_request_id
@@ -69817,6 +70019,10 @@ def _parse_pdf(file_bytes: bytes, filename: str) -> Dict[str, Any]:
                     request_id = resolve_request_id()
                 except Exception:
                     request_id = "-"
+                logger.info(
+                    "VISION_TABLE file=%s status=try input=scanned_pdf",
+                    filename,
+                )
                 outcome = run_vision_table_path(
                     file_bytes,
                     "scanned_pdf",
@@ -69889,6 +70095,11 @@ def _parse_pdf(file_bytes: bytes, filename: str) -> Dict[str, Any]:
                     "continuing_existing_pdf_path",
                     request_id,
                     outcome.get("reason"),
+                )
+            elif not _vt_scanned:
+                logger.info(
+                    "VISION_TABLE file=%s status=skip reason=text_pdf_not_scanned",
+                    filename,
                 )
         except Exception as exc:
             logger.info(
@@ -70615,6 +70826,9 @@ def _parse_pdf(file_bytes: bytes, filename: str) -> Dict[str, Any]:
                                 remapped
                                 and remapped.get("line_items")
                                 and not _free_cols_needs_remap(remapped)
+                                and _gemini_remap_preserves_coverage(
+                                    free_cols, remapped
+                                )
                             ):
                                 logger.info(
                                     "GEMINI_COLUMN_REMAP_ACCEPTED file=%s "
@@ -70662,6 +70876,9 @@ def _parse_pdf(file_bytes: bytes, filename: str) -> Dict[str, Any]:
                         ev_remapped
                         and ev_remapped.get("line_items")
                         and not _free_cols_needs_remap(ev_remapped)
+                        and _gemini_remap_preserves_coverage(
+                            early_vision, ev_remapped
+                        )
                     ):
                         for key in (
                             "stockist_name", "stockist_address",
@@ -70679,6 +70896,11 @@ def _parse_pdf(file_bytes: bytes, filename: str) -> Dict[str, Any]:
 
         page_infos: List[Dict[str, Any]] = []
         _skip_text_rich_render = _stock_pdf_skip_text_rich_render_enabled()
+        # Document-level text richness: sparse trailing pages (footer-only)
+        # must not trigger 300 DPI Tesseract when earlier pages already have
+        # usable embedded text.
+        _doc_embedded_chars = len(re.sub(r"\s+", "", marg_analysis_text or ""))
+        _doc_text_rich = (not _col_seq_pdf) and _doc_embedded_chars >= 200
         for page_index, page in enumerate(doc):
             from services.sales_extraction_runtime import check_sales_deadline
 
@@ -70690,14 +70912,40 @@ def _parse_pdf(file_bytes: bytes, filename: str) -> Dict[str, Any]:
             needs_full_ocr = bool(
                 _col_seq_pdf
                 or _is_column_sequential_text_layer(embedded)
-                or embedded_chars < 40
+                or (embedded_chars < 40 and not _doc_text_rich)
             )
             if needs_full_ocr:
                 # Image-only / column-sequential text layers: OCR the page
                 # image instead of using the garbled embedded text.
                 # Do not pre-render at `zoom` — `_ocr_pdf_page_text` renders once.
                 render_zoom = max(zoom, 300.0 / 72.0)
+                logger.info(
+                    "STOCK_PDF_PAGE_OCR file=%s page=%s reason=%s "
+                    "embedded_chars=%s doc_embedded_chars=%s zoom=%s",
+                    filename,
+                    page_index + 1,
+                    (
+                        "column_sequential"
+                        if _col_seq_pdf
+                        else "sparse_page_image_only_doc"
+                    ),
+                    embedded_chars,
+                    _doc_embedded_chars,
+                    render_zoom,
+                )
                 text, image_bytes = _ocr_pdf_page_text(page, zoom=render_zoom)
+            elif embedded_chars < 40 and _doc_text_rich:
+                text = embedded
+                image_bytes = b""
+                logger.info(
+                    "STOCK_PDF_SKIP_PAGE_OCR file=%s page=%s "
+                    "reason=sparse_trailing_in_text_rich_doc "
+                    "embedded_chars=%s doc_embedded_chars=%s",
+                    filename,
+                    page_index + 1,
+                    embedded_chars,
+                    _doc_embedded_chars,
+                )
             elif (
                 _skip_text_rich_render
                 and not _pdf_text_rich_page_still_needs_render(embedded)
@@ -70715,6 +70963,13 @@ def _parse_pdf(file_bytes: bytes, filename: str) -> Dict[str, Any]:
             else:
                 pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False)
                 image_bytes = pix.tobytes("png")
+                logger.info(
+                    "STOCK_PDF_PAGE_RENDER file=%s page=%s reason=layout_needs_image "
+                    "embedded_chars=%s",
+                    filename,
+                    page_index + 1,
+                    embedded_chars,
+                )
                 text = _merge_footer_total_into_text(embedded, image_bytes)
 
             stockist = _detect_stockist_from_page_text(text)
@@ -70762,6 +71017,7 @@ def _parse_pdf(file_bytes: bytes, filename: str) -> Dict[str, Any]:
                     remapped
                     and remapped.get("line_items")
                     and not _free_cols_needs_remap(remapped)
+                    and _gemini_remap_preserves_coverage(stmt, remapped)
                 ):
                     logger.info(
                         "GEMINI_COLUMN_REMAP_ACCEPTED_OCR file=%s "
@@ -94410,6 +94666,46 @@ def _main_stock_finalize_oric_grid_totals(
         )
 
 
+def _main_stock_ocr_totals_money_digit_flip(
+    result: Dict[str, Any], ocr_vals: Sequence[float]
+) -> bool:
+    """True when OCR TOTALS matches Vision qty but disagrees on money digits."""
+    if not isinstance(result, dict) or len(ocr_vals) < 8:
+        return False
+    totals = result.get("totals") if isinstance(result.get("totals"), dict) else {}
+    extra = totals.get("extra") if isinstance(totals.get("extra"), dict) else {}
+    try:
+        vo = float(totals.get("opening_qty") or 0.0)
+        vr = float(totals.get("receipts_qty") or 0.0)
+        vs = float(totals.get("sales_qty") or 0.0)
+        vc = float(totals.get("closing_qty") or 0.0)
+        v_ov = float(extra.get("opening_value") or 0.0)
+        v_rv = float(
+            extra.get("receipts_value")
+            if extra.get("receipts_value") not in (None, "")
+            else (extra.get("purchase_value") or 0.0)
+        )
+        v_sv = float(totals.get("sales_value") or 0.0)
+        v_cv = float(totals.get("closing_value") or 0.0)
+        oq, ov, rq, rv, iq, iv, cq, cv = [float(x) for x in ocr_vals[:8]]
+    except (TypeError, ValueError):
+        return False
+    qty_match = (
+        abs(vo - oq) <= 0.51
+        and abs(vr - rq) <= 0.51
+        and abs(vs - iq) <= 0.51
+        and abs(vc - cq) <= 0.51
+    )
+    if not qty_match:
+        return False
+    return (
+        abs(v_ov - ov) > 0.51
+        or abs(v_rv - rv) > 0.51
+        or abs(v_sv - iv) > 0.51
+        or abs(v_cv - cv) > 0.51
+    )
+
+
 def _main_stock_apply_printed_totals_footer(
     result: Dict[str, Any], file_bytes: bytes
 ) -> None:
@@ -94447,6 +94743,17 @@ def _main_stock_apply_printed_totals_footer(
         logger.info(
             "MAIN_STOCK_PRINTED_TOTALS status=no_match footer_len=%s",
             len(footer),
+        )
+        return
+    # Vision TOTALS already matched qty; OCR often flips one money digit
+    # (61888.31 → 61548.31). Keep the Vision money when qty agrees.
+    if src_now == "main_stock_vision_totals" and _main_stock_ocr_totals_money_digit_flip(
+        result, vals
+    ):
+        logger.info(
+            "MAIN_STOCK_PRINTED_TOTALS keep=vision_totals reason=ocr_money_digit_flip "
+            "ocr_opening_value=%s",
+            vals[1] if len(vals) > 1 else None,
         )
         return
     _main_stock_apply_totals_values(result, vals, source="main_stock_printed_totals")
@@ -101925,11 +102232,61 @@ def _header_driven_oric_money_parked_in_qty(result: Optional[Dict[str, Any]]) ->
     return parked >= max(4, int(0.55 * moved))
 
 
+def _header_driven_money_row_count(result: Optional[Dict[str, Any]]) -> int:
+    """How many product rows carry any printed OPENING/…/CLOSING VALUE money."""
+    if not isinstance(result, dict):
+        return 0
+    hits = 0
+    for item in result.get("line_items") or []:
+        if not isinstance(item, dict):
+            continue
+        ex = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+        found = False
+        for key in ("opening_value", "closing_value", "sales_value"):
+            try:
+                if abs(float(item.get(key) or 0)) > 0.01:
+                    found = True
+                    break
+            except (TypeError, ValueError):
+                pass
+        if not found:
+            for key in ("purchase_value", "receipts_value", "opening_value"):
+                try:
+                    if abs(float((ex or {}).get(key) or 0)) > 0.01:
+                        found = True
+                        break
+                except (TypeError, ValueError):
+                    pass
+        if found:
+            hits += 1
+    return hits
+
+
+def _header_driven_nonzero_stock_rows(result: Optional[Dict[str, Any]]) -> int:
+    """Product rows with any non-zero opening/receipts/sales/closing qty."""
+    if not isinstance(result, dict):
+        return 0
+    hits = 0
+    for item in result.get("line_items") or []:
+        if not isinstance(item, dict):
+            continue
+        if any(
+            _to_float(item.get(key)) > 0
+            for key in ("opening_qty", "receipts_qty", "sales_qty", "closing_qty")
+        ):
+            hits += 1
+    return hits
+
+
 def _header_driven_lacks_qty_value_money(result: Optional[Dict[str, Any]]) -> bool:
     """True when header-driven kept qty columns but dropped OPENING/…/CLOSING VALUE.
 
     STOCK & SALES ANALYSIS qty|value sheets must not stay on this path — it
     zeroes every money field. Qty-only ORIC sheets (no VALUE band) stay put.
+
+    Claiming VALUE roles is not enough: OPENING STOCK|VALUE photos often keep
+    the roles and still leave almost every money cell empty (a few sparse hits
+    from column bleed do not count as a successful VALUE read).
     """
     if not isinstance(result, dict):
         return False
@@ -101944,32 +102301,14 @@ def _header_driven_lacks_qty_value_money(result: Optional[Dict[str, Any]]) -> bo
         "sales_value",
         "closing_value",
     }
-    if roles & money_roles:
-        return False
     items = [item for item in (result.get("line_items") or []) if isinstance(item, dict)]
     if len(items) < 8:
         return False
-    money_hits = 0
-    for item in items:
-        ex = item.get("extra") if isinstance(item.get("extra"), dict) else {}
-        for key in ("opening_value", "closing_value", "sales_value"):
-            try:
-                if abs(float(item.get(key) or 0)) > 0.01:
-                    money_hits += 1
-                    break
-            except (TypeError, ValueError):
-                pass
-        if money_hits:
-            break
-        for key in ("purchase_value", "receipts_value", "opening_value"):
-            try:
-                if abs(float((ex or {}).get(key) or 0)) > 0.01:
-                    money_hits += 1
-                    break
-            except (TypeError, ValueError):
-                pass
-        if money_hits:
-            break
+    money_hits = _header_driven_money_row_count(result)
+    if roles & money_roles:
+        # VALUE headers present but money almost absent → failed capture.
+        return money_hits < max(3, int(0.15 * len(items)))
+    # No VALUE roles: qty-only ORIC stays; SSA qty|value with missed roles defers.
     return money_hits == 0
 
 
@@ -107209,6 +107548,41 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
                     hub = _try_pharma_hub_photo(seed_from=driven)
                     if hub and hub.get("line_items"):
                         return hub
+                # OPENING STOCK|VALUE … ISSUE|CLOSING photos: header-driven often
+                # keeps product names and zeroes almost every qty/value cell.
+                # Prefer Marg ORIC before locking the blank shell (and before
+                # early_vision short-circuits the later ORIC probe).
+                try:
+                    oric_blank = _extract_opening_receive_issue_closing_photo(
+                        file_bytes, filename, ext
+                    )
+                except Exception as exc:
+                    logger.warning(
+                        "ORIC after header-driven qty-blank skipped: %s", exc
+                    )
+                    oric_blank = None
+                if (
+                    oric_blank
+                    and oric_blank.get("line_items")
+                    and not _main_stock_result_is_all_zero_shell(oric_blank)
+                    and not _main_stock_ocr_looks_misaligned(oric_blank)
+                    and (
+                        _main_stock_result_has_printed_opening_value(oric_blank)
+                        or _header_driven_nonzero_stock_rows(oric_blank)
+                        >= max(
+                            5,
+                            2 * _header_driven_nonzero_stock_rows(driven),
+                        )
+                    )
+                ):
+                    logger.info(
+                        "[SalesStatement] file=%s decision=HEADER_DRIVEN_DEFER_ORIC "
+                        "reason=qty_blank rows=%s nonzero=%s",
+                        filename,
+                        len(oric_blank.get("line_items") or []),
+                        _header_driven_nonzero_stock_rows(oric_blank),
+                    )
+                    return oric_blank
             driven_roles = set(
                 ((driven.get("totals") or {}).get("extra") or {}).get("column_roles")
                 or []
@@ -107264,7 +107638,38 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
                         len(ssa_dump.get("line_items") or []),
                     )
                     return ssa_dump
-                # Dump unavailable / weak: do not lock qty-only header-driven.
+                # VALUE roles claimed but money sparse: try Marg ORIC before drop.
+                try:
+                    oric_noval = _extract_opening_receive_issue_closing_photo(
+                        file_bytes, filename, ext
+                    )
+                except Exception as exc:
+                    logger.warning(
+                        "ORIC after header-driven no-value skipped: %s", exc
+                    )
+                    oric_noval = None
+                if (
+                    oric_noval
+                    and oric_noval.get("line_items")
+                    and not _main_stock_result_is_all_zero_shell(oric_noval)
+                    and not _main_stock_ocr_looks_misaligned(oric_noval)
+                    and (
+                        _main_stock_result_has_printed_opening_value(oric_noval)
+                        or _header_driven_nonzero_stock_rows(oric_noval)
+                        >= max(
+                            5,
+                            2 * _header_driven_nonzero_stock_rows(driven),
+                        )
+                    )
+                ):
+                    logger.info(
+                        "[SalesStatement] file=%s decision=HEADER_DRIVEN_DEFER_ORIC "
+                        "reason=no_value rows=%s",
+                        filename,
+                        len(oric_noval.get("line_items") or []),
+                    )
+                    return oric_noval
+                # Dump/ORIC unavailable / weak: do not lock qty-only header-driven.
                 logger.info(
                     "[SalesStatement] file=%s decision=HEADER_DRIVEN_SKIP_NO_VALUE "
                     "rows=%s",

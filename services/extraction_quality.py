@@ -52,13 +52,14 @@ _NOISE_NAME = re.compile(
 
 # Metadata / banner lines that OCR often promotes to product_name.
 _HEADER_AS_PRODUCT = re.compile(
-    r"(?i)^\s*(?:"
+    r"(?i)^\s*[\"'“”]?\s*(?:"
     r"STOCK\s*REPORT|STOCK\s*&\s*SALES|SALES\s*&\s*STOCK|COMPANY\s+WISE|"
     r"COMPANY\s*NAME\s*:|AT/?PO\s*-|GST\s*:|GSTIN\s*:|"
     r"ITEM\s+DESCRIPTION|PRODUCT\s*NAME|SNO\s+ITEM|"
     r"Page\s*No\.?|CONT\s+ON\s+NEXT|END\s+OF\s+REPORT|"
     r"TOTAL\s*VAL|FREE\s+VALUE|RETURNED\s+VALUE|"
-    r"Phone\s*[+:]|E-?Mail\s*:"
+    r"Phone\s*[+:]|E-?Mail\s*:|"
+    r"Licen[cs]e\s*No\.?|D\.?\s*L\.?\s*No\.?|Food\s*Lic|Mfg\.?\s*Lic"
     r")",
 )
 
@@ -171,8 +172,12 @@ def _header_as_product_count(items: List[Dict[str, Any]]) -> int:
         if _HEADER_AS_PRODUCT.search(name):
             count += 1
             continue
-        # Address/GST lines OCR promotes to products (Nilakantha).
-        if re.search(r"GST\s*:|GSTIN|AT/?PO\s*-", name, re.I):
+        # Address/GST/licence lines OCR promotes to products (Nilakantha).
+        if re.search(
+            r"GST\s*:|GSTIN|AT/?PO\s*-|Licen[cs]e\s*No|D\.?\s*L\.?\s*No",
+            name,
+            re.I,
+        ):
             count += 1
     return count
 
@@ -592,8 +597,15 @@ def _score_quantity_extraction(
         score = int(round(0.7 * numeric_pct + 0.3 * min(100.0, movement_pct * 1.2)))
     footer_mismatch_fields: List[str] = []
     tex = totals_extra if isinstance(totals_extra, dict) else {}
+    _printed_kept = bool(
+        tex.get("printed_values_authoritative")
+        or tex.get("footer_vs_visible_line_sums")
+        or str(tex.get("total_mismatch_reason") or "").endswith("_kept")
+    )
     raw_fields = tex.get("footer_line_qty_mismatch_fields")
-    if isinstance(raw_fields, list) and raw_fields:
+    if _printed_kept:
+        footer_mismatch_fields = []
+    elif isinstance(raw_fields, list) and raw_fields:
         footer_mismatch_fields = [str(x) for x in raw_fields]
     elif tex.get("total_mismatch") or tex.get("TOTAL_MISMATCH"):
         fqv = tex.get("footer_qty_validation")
@@ -1117,11 +1129,26 @@ def evaluate_extraction_quality(
         hard_fail = True
 
     # Aggregate footer≠line qty is independent of product-row identity fails.
+    # When the printed TOTAL is already authoritative on totals.*, the gap vs
+    # visible line sums is diagnostic only (zero-movement / sparse sheets).
     _footer_qty_mismatch = False
+    _printed_footer_kept = False
     if isinstance(extra, dict):
         _fqv = extra.get("footer_qty_validation")
+        _printed_footer_kept = bool(
+            extra.get("printed_values_authoritative")
+            or extra.get("footer_vs_visible_line_sums")
+            or str(extra.get("total_mismatch_reason") or "").endswith("_kept")
+            or (
+                isinstance(_fqv, dict)
+                and _fqv.get("printed_values_authoritative")
+                and _fqv.get("is_valid") is True
+            )
+        )
         _mm_fields = extra.get("footer_line_qty_mismatch_fields")
-        if isinstance(_mm_fields, list) and _mm_fields:
+        if _printed_footer_kept:
+            _footer_qty_mismatch = False
+        elif isinstance(_mm_fields, list) and _mm_fields:
             _footer_qty_mismatch = True
         elif isinstance(_fqv, dict) and _fqv.get("is_valid") is False:
             _footer_qty_mismatch = True
@@ -1308,6 +1335,11 @@ def evaluate_extraction_quality(
             score -= 30
         if "missing_footer_financials" in reasons:
             score -= max(0, 25 - int((financial_dim.get("score") or 0) // 4))
+        # Printed TOTAL qty ≠ line sums: never claim a perfect score.
+        if "footer_vs_line_qty_mismatch" in reasons:
+            score = min(score, 85)
+        if "source_reconciliation_failed" in reasons:
+            score = min(score, 85)
         score = max(0, min(100, score))
 
     # Phase 4a: failed soffice convert → never KEEP_PARSER at score 100.
