@@ -110,5 +110,147 @@ class TestGridTerminators(unittest.TestCase):
         self.assertEqual([i["product_name"] for i in items], ["GASEX SYP ELACHI"])
 
 
+# Marg STOCK & SALES ANALYSIS: two-row header (audit #25923, #27335).
+_MARG_TWO_ROW = [
+    ["NAVEEN MEDICAL STORE", "", "", "", "", "", "", "", "", "", ""],
+    ["STOCK & SALES ANALYSIS  (HIMALAYA (HI)) 01-10-2026 - 31-10-2026"] + [""] * 10,
+    ["ITEM DESCRIPTION", "OPENING", "", " SALE", "REPL./", "TOTAL", "", "PURCHASE", "REPL./", "CLOSING", ""],
+    ["", "STOCK", "PURCHASES", "RETURN", "OTHERS", "STOCK", "SALES", "RETURN", "OTHERS", "STOCK", "RATE M.EXP"],
+    ["HIMALAYA (HI)", "", "", "", "", "", "", "", "", "", ""],
+    ["BONNISAN DROP                30ML", 78.0, 0.0, 0.0, 0.0, 78.0, 10.0, 0.0, 0.0, 68.0, "66.02 12/27"],
+    ["LIV.52 SYRUP 100ML", 0.0, 2240.0, 0.0, 0.0, 2240.0, 1403.0, 0.0, 0.0, 837.0, "100.00  2/28"],
+    [" Quantity", 78.0, 2240.0, 0.0, 0.0, 2318.0, 1413.0, 0.0, 0.0, 905.0, ""],
+    [" Value in Rs.", 5150.0, 224000.0, 0.0, 0.0, 229150.0, 140960.0, 0.0, 0.0, 88189.0, ""],
+    ["UP Govt Pharmacy Website Order! Call 9918124319", "", "", "", "", "", "", "", "", "", ""],
+]
+
+
+class TestMargTwoRowStockSalesAnalysis(unittest.TestCase):
+    def _parse(self):
+        from services.sales_statement_extractor import (
+            _find_marg_erp_xls_header,
+            _parse_marg_erp_xls,
+        )
+
+        info = _find_marg_erp_xls_header(_MARG_TWO_ROW)
+        self.assertIsNotNone(info)
+        return info, _parse_marg_erp_xls(_MARG_TWO_ROW, "x.xls", ".xls", info)
+
+    def test_sales_column_is_sales_not_sale_return(self):
+        (hdr, roles, _v), r = self._parse()
+        self.assertEqual(hdr, 3)
+        self.assertEqual(roles["sales_qty"], 6)
+        self.assertEqual(roles["sale_return_qty"], 3)
+        items = {i["product_name"]: i for i in r["line_items"]}
+        self.assertEqual(items["LIV.52 SYRUP 100ML"]["sales_qty"], 1403.0)
+        self.assertEqual(items["LIV.52 SYRUP 100ML"]["receipts_qty"], 2240.0)
+        self.assertEqual(items["BONNISAN DROP 30ML"]["sales_qty"], 10.0)
+        self.assertEqual(items["BONNISAN DROP 30ML"]["extra"]["rate"], 66.02)
+
+    def test_quantity_and_value_footers_are_totals(self):
+        _info, r = self._parse()
+        names = [i["product_name"] for i in r["line_items"]]
+        self.assertEqual(names, ["BONNISAN DROP 30ML", "LIV.52 SYRUP 100ML"])
+        self.assertEqual(r["totals"]["sales_qty"], 1413.0)
+        self.assertEqual(r["totals"]["sales_value"], 140960.0)
+        self.assertEqual(r["totals"]["closing_value"], 88189.0)
+
+    def test_single_row_header_unchanged(self):
+        from services.sales_statement_extractor import _find_marg_erp_xls_header
+
+        rows = [
+            ["ITEM DESCRIPTION", "OPENING", "PURCHASE", "SALE", "CLOSING", "RATE"],
+            ["LIV 52 TAB", 10, 5, 3, 12, 100.0],
+        ]
+        hdr, roles, _v = _find_marg_erp_xls_header(rows)
+        self.assertEqual(hdr, 0)
+        self.assertEqual(roles["sales_qty"], 3)
+
+
+class TestFooterAdAndRegister(unittest.TestCase):
+    def test_website_price_ad_is_software_ad(self):
+        from services.stock_native_tables import is_software_price_ad_name
+
+        self.assertTrue(is_software_price_ad_name(
+            "UP Govt Pharmacy Website Order! Get Your OWM Website @4,999 with Auto Sync "
+            "+ FREE Pass Ki Dukaan App. Call 9415439263,05324012254"))
+        self.assertTrue(is_software_price_ad_name(
+            "Go Digital with MARG ERP | Billing, Stock, GST | Call 9837000298"))
+        for sku in ("LIV 52 DS SYRUP 200ML", "SEPTILIN TAB 60'S", "HIMALAYA FACE WASH @99"):
+            self.assertFalse(is_software_price_ad_name(sku), sku)
+
+    def test_marg_xls_purchase_register_ends_grid(self):
+        from services.sales_statement_extractor import (
+            _find_marg_erp_xls_header,
+            _parse_marg_erp_xls,
+        )
+
+        rows = [
+            ["MANISH MEDICAL AGENCIES", "", "", "", "", "", "", "", ""],
+            ["PRODUCT DESCRIPTION", "OPENING STOCK", "OPENING VALUE", "RECEIVE QUANTITY",
+             "RECEIVE VALUE", "ISSUE QUANTITY", "ISSUE VALUE", "CLOSING STOCK", "CLOSING VALUE"],
+            ["LIV 52 TAB", 10.0, 1000.0, 5.0, 500.0, 3.0, 300.0, 12.0, 1200.0],
+            ["TOTAL", 10.0, 1000.0, 5.0, 500.0, 3.0, 300.0, 12.0, 1200.0],
+            ["PURCHASE DETAIL", "", "", "", "", "", "", "", ""],
+            ["SUPPLIER NAME", "INVOICE NO.", "DATE", "RECEIVE", "", "", "", "", ""],
+            ["HIMALAYA WELLNESS COM LUCKNOW", "5166123946", "15-10-2026", "15-10-2026", 44908.0, "", "", "", ""],
+            ["TOTAL", "", "", "", 44908.0, "", "", "", ""],
+        ]
+        info = _find_marg_erp_xls_header(rows)
+        r = _parse_marg_erp_xls(rows, "x.xls", ".xls", info)
+        self.assertEqual([i["product_name"] for i in r["line_items"]], ["LIV 52 TAB"])
+        self.assertEqual(r["totals"]["sales_value"], 300.0)
+
+
+_SSA_MEXP_TEXT = """M/S DEV DRUG AGENCY
+STOCK & SALES ANALYSIS  (HIMALAYA HERBAL(OTX)) 01/10/2026 - 31/10/2026
+ITEM DESCRIPTION        OPENING        RECEIPT        ISSUE        CLOSING       DUMP
+                     QTY.  VALUE    QTY.  VALUE    QTY.  VALUE    QTY.  VALUE  QTY. M.EXP
+ASHVAGANDHA TAB   60S   45  7942.95   60  10590.60   80  14120.80   25  4412.75   - 12/19
+BRAHMI TAB       60*S   40  7060.40    -      0.00    4    706.04   36  6354.36  36  4/21
+TOTAL                   85 15003.35   60  10590.60   84  14826.84   61 10767.11   0
+"""
+
+
+class _FakePage:
+    def get_text(self, kind="text"):
+        return _SSA_MEXP_TEXT
+
+
+class TestSsaMexpTextOverBuckets(unittest.TestCase):
+    def test_text_parser_wins_when_buckets_drop_rows(self):
+        from services.sales_statement_extractor import (
+            _ssa_mexp_prefer_text_when_buckets_miss,
+            empty_line_item,
+            empty_result,
+        )
+
+        bucket = empty_result("x.pdf", "pdf")
+        one = empty_line_item()
+        one.update(product_name="BRAHMI TAB", sales_qty=4.0)
+        bucket["line_items"] = [one]
+        bucket["totals"]["extra"]["sales_qty"] = 84.0
+        out = _ssa_mexp_prefer_text_when_buckets_miss([_FakePage()], "x.pdf", bucket)
+        self.assertEqual(len(out["line_items"]), 2)
+        self.assertEqual(sum(i["sales_qty"] for i in out["line_items"]), 84.0)
+        self.assertEqual(out["totals"]["extra"]["ssa_mexp_route"], "text_over_buckets")
+
+    def test_bucket_result_kept_when_it_reconciles(self):
+        from services.sales_statement_extractor import (
+            _ssa_mexp_prefer_text_when_buckets_miss,
+            empty_line_item,
+            empty_result,
+        )
+
+        bucket = empty_result("x.pdf", "pdf")
+        a, b = empty_line_item(), empty_line_item()
+        a.update(product_name="A", sales_qty=80.0)
+        b.update(product_name="B", sales_qty=4.0)
+        bucket["line_items"] = [a, b]
+        bucket["totals"]["extra"]["sales_qty"] = 84.0
+        out = _ssa_mexp_prefer_text_when_buckets_miss([_FakePage()], "x.pdf", bucket)
+        self.assertIs(out, bucket)
+
+
 if __name__ == "__main__":
     unittest.main()
