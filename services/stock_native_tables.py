@@ -2343,6 +2343,10 @@ _SOFTWARE_PRICE_AD_NAME = re.compile(
     # "Our Software … Erp" + phone strip under OPENING|PRIMARY|SALE|CLOSING.
     r"|\bour\s+software\b.{0,80}\berp\b"
     r"|\bsoftware\b.{0,40}\berp\b.{0,80}\d{8,}"
+    # "UP Govt Pharmacy Website Order! Get Your OWM Website @4,999 ..." — the
+    # @price must never become qty 4999.
+    r"|\bwebsite\b.{0,80}@\s*(?:Rs\.?\s*)?\d[\d,]{2,}"
+    r"|\bgo\s+digital\s+with\s+marg\b"
 )
 
 

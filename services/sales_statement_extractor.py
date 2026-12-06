@@ -23968,6 +23968,39 @@ def _find_marg_erp_xls_header(
         if not any("CLOSING" in lab for lab in labels):
             continue
 
+        # Marg STOCK & SALES ANALYSIS prints a two-row header
+        # (OPENING/STOCK, SALE/RETURN, TOTAL|-/STOCK|SALES, PURCHASE/RETURN,
+        # CLOSING/STOCK, -/RATE M.EXP). Reading only the top row maps SALE
+        # RETURN to sales_qty and drops SALES. Merge the child row when the
+        # cell under OPENING is exactly STOCK and the child row holds no numbers.
+        header_end = ri
+        if ri + 1 < len(rows):
+            child = [_norm_xls_header_label(c) for c in rows[ri + 1]]
+            open_ci = next(
+                (ci for ci, lab in enumerate(labels) if lab == "OPENING"), None
+            )
+            if (
+                open_ci is not None
+                and open_ci < len(child)
+                and child[open_ci] == "STOCK"
+                and not (child[0] if child else "")
+                and not any(re.search(r"\d", lab) and not lab.startswith("RATE") for lab in child)
+            ):
+                width = max(len(labels), len(child))
+                labels = [
+                    " ".join(
+                        p
+                        for p in (
+                            labels[i] if i < len(labels) else "",
+                            child[i] if i < len(child) else "",
+                        )
+                        if p
+                    )
+                    for i in range(width)
+                ]
+                header_end = ri + 1
+                logger.info("MARG_ERP_XLS_TWO_ROW_HEADER labels=%s", labels)
+
         roles: Dict[str, int] = {}
         replace_seen = 0
         for ci, lab in enumerate(labels):
@@ -23983,8 +24016,24 @@ def _find_marg_erp_xls_header(
                 roles.setdefault("opening_qty", ci)
             elif lab == "OPENING VALUE":
                 roles["opening_value"] = ci
-            elif lab in {"PURCHASE QUANTITY", "PURCHASE QTY", "PURCHASE", "PRIMARY"}:
+            elif lab in {
+                "PURCHASE QUANTITY",
+                "PURCHASE QTY",
+                "PURCHASE",
+                "PURCHASES",
+                "PRIMARY",
+            }:
                 roles["purchase_qty"] = ci
+            elif header_end != ri and lab == "PURCHASE RETURN":
+                roles["pr_qty"] = ci
+            elif header_end != ri and lab.startswith("REPL"):
+                replace_seen += 1
+                if replace_seen == 1:
+                    roles["replace_in_qty"] = ci
+                else:
+                    roles["replace_out_qty"] = ci
+            elif header_end != ri and lab.startswith("RATE"):
+                roles["rate"] = ci
             elif "SALE RETURN" in lab:
                 roles["sale_return_qty"] = ci
             elif lab in {"TOTAL RECEIVE", "TOTAL RECEIVED"}:
@@ -24050,7 +24099,7 @@ def _find_marg_erp_xls_header(
             variant = "receive_issue_value"
         else:
             variant = "generic"
-        return ri, roles, variant
+        return header_end, roles, variant
     return None
 
 
@@ -24166,7 +24215,26 @@ def _parse_marg_erp_xls(
         if not product_name:
             continue
 
-        if re.search(r"^TOTAL(?:\s+(QUANTITY|VALUE|QTY))?\b", product_name, re.I):
+        # PURCHASE DETAIL / SUPPLIER NAME register under the grid: invoice
+        # numbers are not stock, and its own TOTAL row must not replace the
+        # statement totals. The stock grid has ended.
+        if re.match(r"^(?:PURCHASE\s+DETAILS?|SUPPLIER\s+NAME)\b", product_name, re.I):
+            logger.info("MARG_ERP_XLS_PURCHASE_REGISTER_END name=%s", product_name[:40])
+            break
+
+        # A CODE column can split "Total | Quantity" / "Value in | Rs." across
+        # the code and name cells; test the joined label for footer rows.
+        name_ci = roles.get("product_name") or 0
+        footer_label = " ".join(
+            str(c).strip() for c in row[: name_ci + 1] if c is not None and str(c).strip()
+        )
+        if re.search(
+            r"^TOTAL(?:\s+(QUANTITY|VALUE|QTY))?\b|^(?:QUANTITY|VALUE\s+IN\s+RS\.?)$",
+            product_name,
+            re.I,
+        ) or re.search(r"^(?:TOTAL\s+QUANTITY|VALUE\s+IN\s+RS\.?)$", footer_label, re.I):
+            if re.search(r"VALUE\s+IN\s+RS", footer_label, re.I):
+                product_name = "VALUE IN RS."
             nums_by_role = {
                 role: _to_float(_row_cell_at(row, idx))
                 for role, idx in roles.items()
@@ -24316,6 +24384,19 @@ def _parse_marg_erp_xls(
         ):
             continue
 
+        # Company group banner "HIMALAYA (HI)" and software ad footers carry
+        # no figures at all — they are not products.
+        if not any(
+            _to_nullable_float(_row_cell_at(row, idx)) not in (None,)
+            and str(_row_cell_at(row, idx)).strip() != ""
+            for role, idx in roles.items()
+            if role not in ("product_name", "rate")
+        ) and (
+            re.search(r"^HIMALAYA\s*\([A-Z0-9]{1,4}\)$", product_name, re.I)
+            or re.search(r"\bWEBSITE\b|\bCALL\s*:?\s*\d{10}", product_name, re.I)
+        ):
+            continue
+
         item = empty_line_item()
         item["product_name"] = _clean_name(product_name)
 
@@ -24332,7 +24413,15 @@ def _parse_marg_erp_xls(
             sales_qty = _to_float(_row_cell_at(row, roles.get("sales_qty")))
             pr_qty = _to_float(_row_cell_at(row, roles.get("pr_qty")))
             replace_out = _to_float(_row_cell_at(row, roles.get("replace_out_qty")))
-            rate = _to_nullable_float(_row_cell_at(row, roles.get("rate")))
+            rate_raw = _row_cell_at(row, roles.get("rate"))
+            # "RATE M.EXP" prints rate and expiry in one cell: "66.02 12/27".
+            m_rate_exp = re.match(
+                r"^\s*(\d+(?:\.\d+)?)\s+\d{1,2}/\d{2,4}\s*$", str(rate_raw or "")
+            )
+            if m_rate_exp:
+                rate = float(m_rate_exp.group(1))
+            else:
+                rate = _to_nullable_float(rate_raw)
 
             # Receipts = inbound stock beyond opening (purchase + sale return + replace-in)
             if total_receive or opening:
@@ -53064,6 +53153,51 @@ def _parse_ssa_mexp_stock_sales_doc(doc, filename: str) -> Optional[Dict[str, An
     return result
 
 
+def _ssa_mexp_sales_sum_matches_total(result: Optional[Dict[str, Any]]) -> bool:
+    """Line sales_qty sum equals the printed TOTAL issue qty (within 0.5)."""
+    if not result or not result.get("line_items"):
+        return False
+    printed = (result.get("totals") or {}).get("extra", {}).get("sales_qty")
+    if printed is None:
+        return False
+    try:
+        line_sum = sum(float(i.get("sales_qty") or 0) for i in result["line_items"])
+        return abs(line_sum - float(printed)) <= 0.5
+    except (TypeError, ValueError):
+        return False
+
+
+def _ssa_mexp_prefer_text_when_buckets_miss(
+    doc, filename: str, doc_result: Dict[str, Any]
+) -> Dict[str, Any]:
+    """The word-position parser uses fixed x buckets tuned for one page scale.
+
+    A smaller/larger page prints the same columns elsewhere, so rows fall out
+    of the buckets (e.g. 7 of 49 rows kept). When the bucket result does not
+    reconcile with the printed TOTAL but the line-based text parser does, use
+    the text parser. Never invents numbers: both read printed tokens.
+    """
+    if _ssa_mexp_sales_sum_matches_total(doc_result):
+        return doc_result
+    try:
+        text = "\n".join((page.get_text("text") or "") for page in doc)
+        text_result = _parse_ssa_mexp_stock_sales(text, filename, "pdf")
+    except Exception:
+        return doc_result
+    if not _ssa_mexp_sales_sum_matches_total(text_result):
+        return doc_result
+    if len(text_result.get("line_items") or []) < len(doc_result.get("line_items") or []):
+        return doc_result
+    logger.info(
+        "SSA_MEXP_TEXT_OVER_BUCKETS file=%s bucket_rows=%s text_rows=%s",
+        filename,
+        len(doc_result.get("line_items") or []),
+        len(text_result.get("line_items") or []),
+    )
+    text_result["totals"]["extra"]["ssa_mexp_route"] = "text_over_buckets"
+    return text_result
+
+
 _VED_STOCK_BUCKETS = (
     ("name", 0.0, 150.0),
     ("pack", 150.0, 205.0),
@@ -70691,6 +70825,7 @@ def _parse_pdf(file_bytes: bytes, filename: str) -> Dict[str, Any]:
 
         ssa_mexp = _parse_ssa_mexp_stock_sales_doc(doc, filename)
         if ssa_mexp and ssa_mexp.get("line_items"):
+            ssa_mexp = _ssa_mexp_prefer_text_when_buckets_miss(doc, filename, ssa_mexp)
             ssa_mexp["totals"]["extra"]["statement_count"] = 1
             return ssa_mexp
 
