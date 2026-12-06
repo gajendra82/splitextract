@@ -5719,6 +5719,27 @@ def apply_universal_stock_footer_financials(
     if str(extra.get("sales_value_source") or "") == "line_item_sum":
         sales_is_line_sum_placeholder = True
 
+    # Detect column-shift: initial parser assigned lms_value to sales_value.
+    # The universal footer (lms_nearexp_money_footer) distinguishes lms from sales;
+    # trust it when the current totals.sales_value matches footer.lms_value.
+    sales_is_lms_confused = False
+    try:
+        footer_lms = (
+            float(footer["lms_value"])
+            if footer.get("lms_value") is not None
+            else None
+        )
+    except (TypeError, ValueError):
+        footer_lms = None
+    if (
+        cur_sales is not None
+        and footer_lms is not None
+        and footer_sales is not None
+        and abs(cur_sales - footer_lms) < 1.0
+        and abs(footer_sales - footer_lms) > 1.0
+    ):
+        sales_is_lms_confused = True
+
     def _zero_placeholder(cur: Any, printed: Any) -> bool:
         # A 0.0 left by a qty-only grid is not printed money when the footer
         # prints a real (non-zero) amount.
@@ -5737,6 +5758,7 @@ def apply_universal_stock_footer_financials(
         or sales_is_qty_sum
         or _zero_placeholder(totals.get("sales_value"), footer.get("sales_value"))
         or sales_is_line_sum_placeholder
+        or sales_is_lms_confused
     ):
         totals["sales_value"] = float(footer["sales_value"])
         extra["sales_value_source"] = str(
@@ -5748,9 +5770,28 @@ def apply_universal_stock_footer_financials(
         extra["has_printed_sales_value"] = True
         if _missing(extra.get("sales_value")):
             extra["sales_value"] = float(footer["sales_value"])
+    # When sales was lms-confused, closing is also shifted (holds footer's
+    # sales_value instead of closing_value).
+    closing_is_lms_shifted = False
+    if sales_is_lms_confused and footer.get("closing_value") is not None:
+        try:
+            cur_closing = (
+                float(totals["closing_value"])
+                if not _missing(totals.get("closing_value"))
+                else None
+            )
+        except (TypeError, ValueError):
+            cur_closing = None
+        if (
+            cur_closing is not None
+            and footer_sales is not None
+            and abs(cur_closing - footer_sales) < 1.0
+        ):
+            closing_is_lms_shifted = True
     if footer.get("closing_value") is not None and (
         _missing(totals.get("closing_value"))
         or _zero_placeholder(totals.get("closing_value"), footer.get("closing_value"))
+        or closing_is_lms_shifted
     ):
         totals["closing_value"] = float(footer["closing_value"])
         extra["closing_value_source"] = str(

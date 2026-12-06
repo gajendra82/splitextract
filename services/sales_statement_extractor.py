@@ -53363,6 +53363,11 @@ def _parse_purc_sale_cl_statement(doc, filename: str) -> Optional[Dict[str, Any]
     if not items:
         return None
     result["line_items"] = items
+    # Aggregate line item quantities into totals.
+    result["totals"]["opening_qty"] = sum(float(it.get("opening_qty") or 0) for it in items)
+    result["totals"]["receipts_qty"] = sum(float(it.get("receipts_qty") or 0) for it in items)
+    result["totals"]["sales_qty"] = sum(float(it.get("sales_qty") or 0) for it in items)
+    result["totals"]["closing_qty"] = sum(float(it.get("closing_qty") or 0) for it in items)
     result["totals"]["extra"]["extraction_method"] = "purc_sale_cl_layout"
     result["totals"]["extra"]["layout"] = "purc_sale_cl"
     if any(
