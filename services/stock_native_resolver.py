@@ -1233,6 +1233,7 @@ def build_line_items_from_tokens(
             if isinstance(extra, dict) and not extra.get("company_name"):
                 extra["company_name"] = co
 
+    in_purchase_register = False
     for tokens in token_rows:
         blob = " ".join(
             str(t.get("text") or "").strip()
@@ -1243,11 +1244,25 @@ def build_line_items_from_tokens(
             logger.info("STOCK_SOFTWARE_AD_SKIP blob=%s", blob[:80])
             continue
         # A purchase register (SUPPLIER NAME | INVOICE NO. | DATE | AMOUNT) printed
-        # under the stock grid ends the grid; its ledger lines are not products.
-        # Same section marker the text parsers already honour.
+        # under the stock grid: skip its ledger lines (not products). Resume at
+        # the next company/division banner or repeated stock header so a later
+        # company's grid is still parsed. Same marker the text parsers honour.
         if re.match(r"^\s*(?:PURCHASE\s+DETAIL|SUPPLIER\s+NAME)\b", blob, re.I):
-            logger.info("STOCK_PDF_WORDS_PURCHASE_REGISTER_STOP blob=%s", blob[:80])
-            break
+            logger.info("STOCK_PDF_WORDS_PURCHASE_REGISTER_SKIP blob=%s", blob[:80])
+            in_purchase_register = True
+            continue
+        if in_purchase_register:
+            resume = bool(
+                re.search(r"\b(?:OPENING|CLOSING|ISSUE|RECEIPT)\b", blob, re.I)
+                and len(re.findall(r"\d", blob)) == 0
+            ) or bool(
+                re.match(r"^\s*(?:THE\s+)?HIMALAYA\b", blob, re.I)
+                and not re.search(r"\d", blob)
+            )
+            if not resume:
+                continue
+            in_purchase_register = False
+            logger.info("STOCK_PDF_WORDS_PURCHASE_REGISTER_RESUME blob=%s", blob[:80])
         # Bare money footer ("VALUE 208115.10", "AMOUNT 1,23,456.00") - a statement
         # total label, never a SKU.
         if re.match(r"^\s*(?:VALUE|AMOUNT|AMT)\s*[:=]?\s*-?[\d,]+(?:\.\d+)?\s*$", blob, re.I):

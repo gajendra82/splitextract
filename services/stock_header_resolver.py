@@ -3631,6 +3631,15 @@ def _peel_unlabeled_trailing_tokens(
     far = [(t, x) for t, x in right_tokens if x > limit]
     if not near or not far:
         return
+    # Guard: for qty columns the kept (near) token must itself be a whole qty or
+    # a printed dash. A decimal amount bled in from the previous column (Sal.Amt
+    # 520.50) next to a right-aligned closing qty must stay with the existing
+    # rightmost-whole rule in _finalize_qty_bucket, so do nothing then.
+    canon = str(right_band.get("canonical") or "")
+    if canon.endswith("_qty"):
+        whole = re.compile(r"-+|-?\d[\d,]*")
+        if not any(whole.fullmatch(str(t or "").strip()) for t, _x in near):
+            return
     idx = int(right_band["col_index"])
     keep = list(bucket.get(idx) or [])
     for text, x in far:
