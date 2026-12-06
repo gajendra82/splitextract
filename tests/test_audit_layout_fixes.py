@@ -311,5 +311,70 @@ class TestSaleClosingOnlyTrailingColumns(unittest.TestCase):
         self.assertEqual(items["ABANA TAB."]["closing_value"], 3311.0)
 
 
+_PIPE_SSA = """                                JAI DISTRIBUTORS
+   STOCK & SALES ANALYSIS  (HIMALAYA WELLNESS COMPANY) 01-10-2026 - 31-10-2026
+--------------------------------------------------------------------------------
+ITEM DISCRIPTION           | PACK |OPENING|RECEIPT| ISSUE  |CLOSING|
+--------------------------------------------------------------------------------
+HIMALAYA WELLNESS COMPANY
+|ABANA TAB 1X100                   |1X100 |   40.00 |    0.00  |  32.00 |4945.7 |    8.00 |  1248.24 |
+|ASHVAGANDHA TAB 1X60              |1X60  |   64.00 |  120.00  |  57.00 |9229.0 |  130.00 | 19097.38 |
+|SPEMAN TAB 1X60                   |1X60  |    2.00 |    0.00  |   0.00 |  0.00 |    2.00 |   316.58 |
+                GROSS TOTAL :           |1162350.1 |162845.15|3368.960 |503004 |  6316.00| 847785.15|
+"""
+
+
+class TestPipeStockSalesAnalysis(unittest.TestCase):
+    def test_closing_value_is_not_sales_qty(self):
+        from services.sales_statement_extractor import _parse_pipe_stock_sales_analysis_text
+
+        r = _parse_pipe_stock_sales_analysis_text(_PIPE_SSA, "x.pdf")
+        items = {i["product_name"]: i for i in r["line_items"]}
+        self.assertEqual(len(items), 3)
+        sp = items["SPEMAN TAB 1X60"]
+        self.assertEqual((sp["sales_qty"], sp["closing_qty"], sp["closing_value"]), (0.0, 2.0, 316.58))
+        ash = items["ASHVAGANDHA TAB 1X60"]
+        self.assertEqual((ash["receipts_qty"], ash["sales_qty"], ash["sales_value"]), (120.0, 57.0, 9229.0))
+        self.assertNotIn("GROSS", " ".join(items))
+
+
+class TestStockStatementProductWise(unittest.TestCase):
+    """Blank zero cells placed by right edge; wrapped names keep their cells."""
+
+    def _doc(self):
+        import fitz
+        doc = fitz.open()
+        pg = doc.new_page(width=600, height=400)
+        put = lambda x, y, t: pg.insert_text((x, y), t, fontsize=8)
+        right = lambda xr, y, t: put(xr - fitz.get_text_length(t, fontsize=8), y, t)
+        put(200, 30, "STOCK STATEMENT PRODUCT WISE")
+        for x, t in ((30, "PRODUCT"), (200, "OPENING"), (260, "QTY"), (320, "QTY"), (380, "CLOSING"), (460, "VALUE")):
+            put(x, 60, t)
+        # name, y, {right_edge: number}
+        put(30, 80, "ALPHA TAB")
+        right(255, 80, "10.00"); right(315, 80, "5.00"); right(375, 80, "3.00")
+        right(455, 80, "12.00"); right(540, 80, "120.00")
+        put(30, 95, "BETA SYP")  # only closing printed, opening/in/out blank
+        right(455, 95, "4.00"); right(540, 95, "80.00")
+        put(30, 110, "GAMMA SYP (GINGER LEMON")  # wrapped: numbers between lines
+        right(255, 115, "-15.00"); right(455, 115, "-15.00"); right(540, 115, "-1436.10")
+        put(30, 120, "FLAV)")
+        return doc
+
+    def test_cells_and_wrap(self):
+        from services.sales_statement_extractor import _parse_stock_statement_product_wise_doc
+        res = _parse_stock_statement_product_wise_doc(self._doc(), "x.pdf")
+        items = {i["product_name"]: i for i in res["line_items"]}
+        a = items["ALPHA TAB"]
+        self.assertEqual((a["opening_qty"], a["receipts_qty"], a["sales_qty"], a["closing_qty"], a["closing_value"]),
+                         (10.0, 5.0, 3.0, 12.0, 120.0))
+        self.assertIsNone(a["sales_value"])
+        b = items["BETA SYP"]
+        self.assertEqual((b["opening_qty"], b["sales_qty"], b["closing_qty"]), (0.0, 0.0, 4.0))
+        g = items["GAMMA SYP (GINGER LEMON FLAV)"]
+        self.assertEqual((g["opening_qty"], g["closing_qty"], g["closing_value"]), (-15.0, -15.0, -1436.1))
+        self.assertEqual(len(items), 3)
+
+
 if __name__ == "__main__":
     unittest.main()
