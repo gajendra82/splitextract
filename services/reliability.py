@@ -959,9 +959,17 @@ def run_tesseract_call(
 
     try:
         if OCR_TESSERACT_CALL_TIMEOUT_ENABLED:
-            with ThreadPoolExecutor(max_workers=1, thread_name_prefix="tess-timeout") as pool:
-                fut = pool.submit(fn)
+            # Avoid ThreadPoolExecutor context-manager shutdown(wait=True), which
+            # re-blocks after future.result times out on a wedged Tesseract.
+            pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="tess-timeout")
+            fut = pool.submit(fn)
+            try:
                 result = fut.result(timeout=timeout)
+            except FuturesTimeoutError:
+                pool.shutdown(wait=False, cancel_futures=True)
+                raise
+            else:
+                pool.shutdown(wait=False, cancel_futures=True)
         else:
             result = fn()
 
@@ -988,13 +996,16 @@ def run_tesseract_call(
             "TESSERACT TIMEOUT label=%s page=%s duration=%ss after=%ss call=%s",
             label, page_num, duration, timeout, call_num,
         )
-        terminate_tesseract_children(context=f"tesseract_timeout:{label}")
-        log_pod_ocr_routing(
-            strategy="tesseract",
-            result="timeout",
-            fallback="gemini",
-            reason=f"label={label}",
-        )
+        try:
+            terminate_tesseract_children(context=f"tesseract_timeout:{label}")
+            log_pod_ocr_routing(
+                strategy="tesseract",
+                result="timeout",
+                fallback="gemini",
+                reason=f"label={label}",
+            )
+        except Exception:
+            pass
         raise TimeoutError(f"Tesseract call timed out after {timeout}s") from exc
     except Exception as exc:
         duration = round(time.monotonic() - started, 2)

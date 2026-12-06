@@ -1,0 +1,58 @@
+=== note_identity ===
+.setdefault("field_source", {})
+    for field, value in values.items():
+        if field in _SALEABLE_TOP_LEVEL_FIELDS:
+            item[field] = value
+        else:
+            extra[field] = value
+        fs[field] = sources[field]
+        if sources[field] == "uncertain":
+            logger.info(
+                "SALEABLE_QTY_VALUE_PAIR uncertain field=%s product=%s cell=%r",
+                field,
+                name[:40],
+                cells[list(fields).index(field)],
+            )
+    _saleable_note_identity(item)
+    return item
+
+
+def _saleable_store_pair_totals(
+    extra: Dict[str, Any], raw: str, fields: Optional[Sequence[str]]
+) -> bool:
+    if not fields:
+        return False
+=== pack prefer ===
+Prefer the Packing column when present; only peel size from the name
+    # when that column is absent.
+    if pack_col:
+        pack = pack_col
+    else:
+        name, pack = _saleable_split_packing(name)
+    item = empty_line_item()
+    item["product_name"] = name
+    item["packing"] = pack
+    extra = item.setdefault("extra", {})
+    fs = extra.s
+=== matched pack count 1 ===
+pack = _clean_name(matched.get("pack") or "") or None
+        if not pack:
+            name, pack = _saleable_split_packing(name)
+        item = empty_line_item()
+        item["product_name"] = name
+        item["packing"] = pack
+        item["opening_qty"] = _saleable_qty(matche
+=== pair_fields ===
+r.info(
+            "SALEABLE_AMT_PAIR_LAYOUT file=%s status=detected",
+            filename,
+        )
+
+    result = empty_result(filename, source_format)
+    result["report_title"] = "Saleable Stock Report"
+    items: List[Dict[str, Any]] = []
+    pair_fields = _saleable_pair_column_map(text)
+
+    for ln in text.splitlines():
+        raw = ln.strip()
+        if not 
