@@ -3071,6 +3071,11 @@ def _money_footer_from_text_before_near_expiry(text: str) -> Dict[str, Optional[
         r"Closing\s*Amt|Closing\s*\n\s*Amt", text, re.I
     ):
         return out
+    if not (
+        re.search(r"(?i)near\s+expir(?:y)?\s+detail", text)
+        or _is_stacked_lms_nearexp_layout(text)
+    ):
+        return out
     head = re.split(r"(?i)near\s+expir(?:y)?\s+detail", text, maxsplit=1)[0]
     from services.stock_header_resolver import parse_number
 
@@ -4236,7 +4241,7 @@ def _count_moved_items(items: Optional[List[Dict[str, Any]]]) -> int:
 
 _TRAILING_PACK_RE = re.compile(
     r"(?i)^(?P<name>.+?)\s+(?P<pack>"
-    r"\d+(?:\.\d+)?\s*(?:['’`]\s*)?S\.?"
+    r"\d+(?:\.\d+)?\s*(?:['’`;]\s*)?S\.?"
     r"|\d+(?:\.\d+)?\s*(?:ML|MG|GM|GRM|GR|KG|G|M|TAB|TABS|CAP|CAPS|TABLET)s?\.?"
     r"|\d+\s*[xX]\s*\d+"
     r"|UNITS?"
@@ -4245,7 +4250,7 @@ _TRAILING_PACK_RE = re.compile(
 # Glued / parenthetical packs when Packing cell is empty:
 # "…SPRAY100 ML", "…OR6S", "…CHO(10S" / "…(200ML)".
 _GLUED_OR_PAREN_PACK_UNIT = (
-    r"\d+(?:\.\d+)?\s*(?:['’`]\s*)?S|"
+    r"\d+(?:\.\d+)?\s*(?:['’`;]\s*)?S|"
     r"\d+(?:\.\d+)?\s*(?:ML|MG|GM|GRM|GR|KG|G|M)"
 )
 _GLUED_OR_PAREN_PACK_RE = re.compile(
@@ -4258,26 +4263,26 @@ _GLUED_OR_PAREN_PACK_RE = re.compile(
 # the same size (often truncated: 100M / 30'S).
 _DUP_PACK_IN_NAME_RE = re.compile(
     r"(?i)^(?P<head>.+?)(?:[,\s]+)(?P<num>\d+(?:\.\d+)?)\s*"
-    r"(?P<unit>['’`]?S|ML|MG|GM|GRM|GR|KG|G|M)\.?$"
+    r"(?P<unit>['’`;]?S|ML|MG|GM|GRM|GR|KG|G|M)\.?$"
 )
 # "BONNISAN LIQ(200ML)" when Packing already holds 200M.
 _PAREN_PACK_IN_NAME_RE = re.compile(
     r"(?i)^(?P<head>.+?)\(\s*(?P<num>\d+(?:\.\d+)?)\s*"
-    r"(?P<unit>['’`]?S|ML|MG|GM|GRM|KG|G|M)\s*\)$"
+    r"(?P<unit>['’`;]?S|ML|MG|GM|GRM|KG|G|M)\s*\)$"
 )
 # "GEL60ML" / "SYP-100ML" / "PASTE-50G" glued onto the last word.
 _GLUED_PACK_SUFFIX_RE = re.compile(
-    r"(?i)^(?P<head>.*?)(?P<num>\d+(?:\.\d+)?)(?P<unit>['’`]?S|ML|MG|GM|GRM|GR|KG|G|M)$"
+    r"(?i)^(?P<head>.*?)(?P<num>\d+(?:\.\d+)?)(?P<unit>['’`;]?S|ML|MG|GM|GRM|GR|KG|G|M)$"
 )
 
 
 def _normalize_pack_unit(unit: Any) -> str:
-    return re.sub(r"['’`´]", "", str(unit or "").strip()).upper()
+    return re.sub(r"['’`´;]", "", str(unit or "").strip()).upper()
 
 
 def _pack_num_unit(pack: Any) -> Optional[Tuple[str, str]]:
     raw = re.sub(r"\s+", "", str(pack or "").strip())
-    raw = re.sub(r"['’`´]", "", raw)
+    raw = re.sub(r"['’`´;]", "", raw)
     raw = raw.rstrip(".,;:")
     match = re.fullmatch(
         r"(?i)(\d+(?:\.\d+)?)(ML|MG|GM|GRM|KG|G|M|S)", raw
@@ -5812,7 +5817,8 @@ def apply_universal_stock_footer_financials(
         _mirror_line_value_sums_from_totals(result)
         return result
     if (
-        str(extra0.get("extraction_method") or "") == "swil_opbal_lastpurc_pdf"
+        str(extra0.get("extraction_method") or "")
+        in {"swil_opbal_lastpurc_pdf", "swil_tax_pack_dump_near"}
         and extra0.get("has_printed_sales_value")
         and str(extra0.get("total_value_row_source") or "") == "footer_total_as_value"
     ):
@@ -10692,7 +10698,7 @@ def _apply_op_qty_pur_sale_bal_meta(result: Dict[str, Any], peek: str) -> bool:
 _LETTERHEAD_TITLE_RE = re.compile(
     r"(?i)stock\s+and\s+sales|stock\s+and\s+sale\s+report|stock\s*&\s*sales|"
     r"sale\s+and\s+stock|stock\s+statement|stock\s+report|page\s*no\b|for\s+the\s+period|"
-    r"report\s*date\b"
+    r"report\s*date\b|\bstatement\s+from\b"
 )
 _LETTERHEAD_TABLE_RE = re.compile(
     r"(?i)^(?:sl\.?\s*no|sno|product(?:\s+name)?|item(?:\s+name)?|"
@@ -10794,6 +10800,30 @@ def _apply_pdf_words_letterhead_meta(result: Dict[str, Any], peek: str) -> bool:
                 )
                 changed = True
                 company = company_from_report
+                break
+    if not company:
+        # "ZANDRA - Statement from 01/10/2026 to 31/10/2026" — company + title banner.
+        for ln in header_lines:
+            m_st = re.match(
+                r"(?i)^\s*([A-Za-z0-9 &.,'()\-]{2,50}?)\s*[-–—]\s*"
+                r"((?:(?:Stock|Sale|Sales)\s*(?:&|and)?\s*)?(?:Statement|Report|Analysis))\b"
+                r"(?:\s+from\s+\d{1,2}[./-]\d{1,2}[./-]\d{2,4}\s+to\s+\d{1,2}[./-]\d{1,2}[./-]\d{2,4})?",
+                ln,
+            )
+            if not m_st:
+                continue
+            picked = re.sub(r"\s+", " ", m_st.group(1)).strip(" -–—")
+            if picked and (not stockist or picked.upper() != stockist.upper()):
+                result["company_name"] = picked
+                if not str(result.get("report_title") or "").strip():
+                    result["report_title"] = f"{picked} - {' '.join(m_st.group(2).split())}"
+                logger.info(
+                    "STOCK_PDF_WORDS_LETTERHEAD_META statement_banner company=%r title=%r",
+                    result["company_name"],
+                    result.get("report_title"),
+                )
+                changed = True
+                company = picked
                 break
     if not company:
         # "For HIMALAYA" / "For HIMALAYA ZEAL" under STOCK REPORT.
@@ -11486,6 +11516,33 @@ def parse_pdf_free_column_statement(
         else "pdf_words_free_columns"
     )
     extra["statement_count"] = 1
+    if not extra.get("qty_only"):
+        _items = result.get("line_items") or []
+        if _items:
+            _has_opv = any(
+                isinstance(it, dict) and it.get("opening_value") is not None
+                for it in _items
+            )
+            _has_pv = any(
+                isinstance(it, dict)
+                and (
+                    it.get("purchase_value") is not None
+                    or it.get("receipts_value") is not None
+                )
+                for it in _items
+            )
+            _has_sv = any(
+                isinstance(it, dict) and it.get("sales_value") is not None
+                for it in _items
+            )
+            _has_cv = any(
+                isinstance(it, dict) and it.get("closing_value") is not None
+                for it in _items
+            )
+            if (_has_sv or _has_cv) and not _has_opv:
+                extra["no_opening_value"] = True
+            if (_has_sv or _has_cv) and not _has_pv:
+                extra["no_purchase_value"] = True
     if parsed.get("qty_only"):
         extra["qty_only"] = True
         # Qty-only movement grids have no per-line money columns — keep null,

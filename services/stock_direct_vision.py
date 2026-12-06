@@ -2531,7 +2531,15 @@ def lock_stock_vision_result(result: Dict[str, Any], **meta: Any) -> Dict[str, A
             bump_gemini_calls(result, calls - get_gemini_calls(result))
         if veto_active_for("image"):
             decision = veto_decision(result, "image")
-            if decision.get("veto"):
+            _method_name = str(
+                meta.get("extraction_method") or extra.get("extraction_method") or ""
+            )
+            _skip_footer_veto = bool(
+                _method_name == "op_opv_reciep_issue_vision"
+                and extra.get("printed_values_authoritative")
+                and float(decision.get("valid_ratio") or 1.0) >= 0.85
+            )
+            if decision.get("veto") and not _skip_footer_veto:
                 extra["gemini_calls"] = get_gemini_calls(result) or calls
                 extra["final_selected_extraction"] = "gemini"
                 extra["extraction_method"] = (
@@ -7425,6 +7433,14 @@ def _ocr_op_opv_reciep_rotation_probe(image_bytes: bytes) -> Tuple[int, str]:
             best_rot = rot
             best_text = text
         if _has_op_opv_reciep_issue_cbal_headers(text) and score >= 12:
+            break
+        # Upright image with crisp decimal prices and zero OPV/RECIEP hints does
+        # not need 90/270/180 rotation OCR retries.
+        if (
+            rot == 0
+            and not re.search(r"\b(?:OPV|OPY|RECIEP|C\s*/\s*BAL|C\s*/\s*VAL|SVC)\b", text, re.I)
+            and len(re.findall(r"\b\d+\.\d{2}\b", text)) >= 4
+        ):
             break
     if not best_text and fallback_texts:
         best_text = "\n".join(fallback_texts)

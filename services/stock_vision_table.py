@@ -3011,9 +3011,14 @@ def build_table_prompt() -> str:
         "(not the red Company: line). If only a letterhead is printed and there "
         "is no \"Company :\" line, put that letterhead in stockist_name and "
         "leave company_name null — never put the letterhead into company_name.\n"
-        "- stockist_address: Branch Name: line, or the city in parentheses on the "
-        "letterhead (e.g. NOIDA from ARKAY … (NOIDA)), when printed; else null.\n"
-        "- company_name: the printed \"Company :\" / division line when present.\n"
+        "- stockist_address: Branch Name: line, the street/locality/city/PIN "
+        "address lines printed directly below stockist_name on the letterhead "
+        "(never the report title, dates, phone, GSTIN, or table headers), or "
+        "the city in parentheses on the letterhead (e.g. NOIDA from ARKAY … "
+        "(NOIDA)), when printed; else null.\n"
+        "- company_name: the printed \"Company :\" / division / manufacturer "
+        "banner line above the table (e.g. \"The Himalaya Drug Company\") when "
+        "present — never put the letterhead stockist into company_name.\n"
         "- statement_period if printed.\n"
         "Rules: copy every number exactly as printed, including decimals and "
         "commas. An empty cell is null, never 0 — do not invent 0 for an unread "
@@ -5007,6 +5012,33 @@ def render_pdf_pages(file_bytes: bytes, *, zoom: float = 2.5) -> List[bytes]:
     return images
 
 
+def _resolve_vision_model_config() -> Tuple[Dict[str, Any], Any]:
+    """Return active model config + optional app quota caller without requiring FastAPI."""
+    try:
+        from app import call_gemini_with_quota, get_current_model_config
+
+        cfg = get_current_model_config()
+        if isinstance(cfg, dict) and cfg.get("name"):
+            return cfg, call_gemini_with_quota
+    except Exception:
+        pass
+    return (
+        {
+            "name": (
+                os.getenv("VISION_MODEL")
+                or os.getenv("GEMINI_MODEL")
+                or "gemini-2.5-flash-lite"
+            ).strip()
+            or "gemini-2.5-flash-lite",
+            "timeout": int(os.getenv("GEMINI_TIMEOUT_SECONDS", "60") or 60),
+            "max_output_tokens": int(
+                os.getenv("GEMINI_MAX_OUTPUT_TOKENS", "8192") or 8192
+            ),
+        },
+        None,
+    )
+
+
 def extract_stock_table_vision(
     images: List[bytes],
     ctx: Optional[Dict[str, Any]] = None,
@@ -5025,9 +5057,7 @@ def extract_stock_table_vision(
     batch = list(images[:limit])
     prompt = str(ctx.get("prompt") or build_table_prompt())
 
-    from app import call_gemini_with_quota, get_current_model_config
-
-    model_config = get_current_model_config()
+    model_config, call_gemini_with_quota = _resolve_vision_model_config()
     override_model = str(ctx.get("model") or "").strip()
     use_model = override_model or model_config["name"]
     max_tokens = _vision_max_output_tokens()
@@ -5097,6 +5127,8 @@ def extract_stock_table_vision(
             "error_type=%s",
             type(exc).__name__,
         )
+        if call_gemini_with_quota is None:
+            raise
         response = call_gemini_with_quota(
             model=use_model,
             payload=payload,
@@ -6565,6 +6597,8 @@ def _column_indices_for_canonicals(
 def _restore_issue_fields_from_header(
     item: Dict[str, Any],
     columns: Sequence[Dict[str, Any]],
+    *,
+    allow_value_gap_synth: bool = True,
 ) -> bool:
     """Put ISSUE qty/value back from physical cells when CLOSING was copied.
 
@@ -6791,7 +6825,7 @@ def _restore_issue_fields_from_header(
                         restored_qty,
                     )
             # 3) ISSUE qty+value both unread (0); recover from ov−cv over rate.
-            if restored_qty is None and sales_blank:
+            if restored_qty is None and sales_blank and allow_value_gap_synth:
                 restored_qty = _rate_implied_sales(require_sales_value=False)
                 if restored_qty is not None and abs(restored_qty) > 0.001:
                     logger.info(
@@ -6819,7 +6853,7 @@ def _restore_issue_fields_from_header(
     # ISSUE VALUE often unread (0) even after qty is correct. Recover the
     # printed money gap opening_value + receipts_value − closing_value when
     # unit rates match and the gap equals rate × sales_qty.
-    if _sales_value_from_money_gap_enabled() and closing is not None:
+    if allow_value_gap_synth and _sales_value_from_money_gap_enabled() and closing is not None:
         sales_n = 0.0 if sales is None else float(sales)
         # Re-read after possible qty restore above.
         if item.get("sales_qty") not in (None, ""):
@@ -6900,13 +6934,49 @@ def _sales_value_from_money_gap_enabled() -> bool:
     }
 
 
+def _sheet_has_sales_markup_over_cost(
+    line_items: Optional[Sequence[Dict[str, Any]]],
+) -> bool:
+    """True when >=2 rows bill Sales at a >=3% markup above Opening/Closing cost."""
+    markup_hits = 0
+    for item in line_items or []:
+        if not isinstance(item, dict):
+            continue
+        extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+        try:
+            sq = float(item.get("sales_qty") or 0.0)
+            sv = float(item.get("sales_value") or 0.0)
+            oq = float(item.get("opening_qty") or 0.0)
+            ov = float(item.get("opening_value") if item.get("opening_value") is not None else (extra.get("opening_value") or 0.0))
+            cq = float(item.get("closing_qty") or 0.0)
+            cv = float(item.get("closing_value") or 0.0)
+        except (TypeError, ValueError):
+            continue
+        if sq <= 0.0 or sv <= 0.01:
+            continue
+        sale_rate = sv / sq
+        cost_rate = (ov / oq) if (oq > 0.0 and ov > 0.01) else ((cv / cq) if (cq > 0.0 and cv > 0.01) else 0.0)
+        if cost_rate > 0.01 and sale_rate > cost_rate * 1.03:
+            markup_hits += 1
+            if markup_hits >= 2:
+                return True
+    return False
+
+
 def _apply_issue_from_header_pass(
     line_items: Optional[Sequence[Dict[str, Any]]],
     columns: Sequence[Dict[str, Any]],
+    *,
+    allow_value_gap_synth: bool = True,
 ) -> int:
+    synth_ok = bool(allow_value_gap_synth) and not _sheet_has_sales_markup_over_cost(
+        line_items
+    )
     fixed = 0
     for item in line_items or []:
-        if isinstance(item, dict) and _restore_issue_fields_from_header(item, columns):
+        if isinstance(item, dict) and _restore_issue_fields_from_header(
+            item, columns, allow_value_gap_synth=synth_ok
+        ):
             fixed += 1
     if fixed:
         logger.info("VISION_TABLE ISSUE_FROM_HEADER_PASS fixed=%s", fixed)
@@ -14387,6 +14457,204 @@ def _remap_total_values_money_parked_in_qty(printed: Dict[str, Any]) -> None:
         )
 
 
+_WRAPPED_SCI_FLOAT_RE = re.compile(r"^-?\d+[.,]\d{5,}(?:[eE][+-]?\d+)?$")
+
+
+def _repair_wrapped_sci_notation_zero(
+    item: Dict[str, Any],
+    columns: Sequence[Dict[str, Any]],
+) -> bool:
+    """Zero a wrapped scientific-notation float (e.g. '2.78532752\\n417959E-12').
+
+    Billing software occasionally exports SQL subtraction noise under
+    Amount when the paired qty is 0, and Vision reads only the first wrapped
+    line ("2.78532752"). When qty == 0 (printed) and the raw cell has 5+
+    fractional digits with 0 < value < 10, normalize the residue to 0.0.
+    """
+    if not isinstance(item, dict) or not columns:
+        return False
+    extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+    fs = extra.get("field_source") if isinstance(extra.get("field_source"), dict) else {}
+    phys = extra.get("physical_cells") if isinstance(extra.get("physical_cells"), dict) else {}
+    raw_cells = extra.get("vision_raw_cells") if isinstance(extra.get("vision_raw_cells"), list) else []
+    canon_raw: Dict[str, str] = {}
+    for col in columns:
+        if not isinstance(col, dict):
+            continue
+        canon = str(col.get("canonical") or "")
+        if not canon or canon == "ignore":
+            continue
+        idx = col.get("col_index")
+        if idx is None:
+            continue
+        raw = phys.get(str(idx))
+        if raw in (None, "") and isinstance(idx, int) and 0 <= idx < len(raw_cells):
+            raw = raw_cells[idx]
+        if raw not in (None, ""):
+            canon_raw[canon] = str(raw).strip()
+
+    changed = False
+    for qty_key, item_val_key, extra_val_key, canon_val in (
+        ("opening_qty", "opening_value", "opening_value", "opening_value"),
+        ("receipts_qty", None, "purchase_value", "purchase_value"),
+        ("sales_qty", "sales_value", "sales_value", "sales_value"),
+        ("closing_qty", "closing_value", "closing_value", "closing_value"),
+    ):
+        qty_fs_key = "purchase_qty" if qty_key == "receipts_qty" else qty_key
+        if fs.get(qty_fs_key) != "printed" and fs.get(qty_key) != "printed":
+            continue
+        try:
+            qv = float(item.get(qty_key)) if item.get(qty_key) not in (None, "") else None
+        except (TypeError, ValueError):
+            qv = None
+        if qv is None or abs(qv) >= 1e-9:
+            continue
+        cur_raw = item.get(item_val_key) if item_val_key else extra.get(extra_val_key)
+        if cur_raw in (None, "") and extra_val_key:
+            cur_raw = extra.get(extra_val_key)
+        try:
+            vv = float(cur_raw) if cur_raw not in (None, "") else None
+        except (TypeError, ValueError):
+            vv = None
+        if vv is None or vv <= 0.0 or vv >= 10.0:
+            continue
+        cell_text = canon_raw.get(canon_val, "")
+        if not _WRAPPED_SCI_FLOAT_RE.fullmatch(cell_text):
+            continue
+        if item_val_key:
+            item[item_val_key] = 0.0
+        if extra_val_key and extra:
+            extra[extra_val_key] = 0.0
+        if canon_val == "purchase_value" and isinstance(extra, dict) and "receipts_value" in extra:
+            extra["receipts_value"] = 0.0
+        flags = list(extra.get("flags") or [])
+        if "WRAPPED_SCI_ZERO_REPAIRED" not in flags:
+            flags.append("WRAPPED_SCI_ZERO_REPAIRED")
+        extra["flags"] = flags
+        changed = True
+        logger.info(
+            "VISION_TABLE WRAPPED_SCI_ZERO_REPAIR product=%s field=%s raw=%r -> 0.0",
+            str(item.get("product_name") or "")[:40],
+            canon_val,
+            cell_text,
+        )
+    return changed
+
+
+def _row_total_metric(row: Dict[str, Any], key: str) -> Optional[float]:
+    extra = row.get("extra") if isinstance(row.get("extra"), dict) else {}
+    raw = row.get(key)
+    if raw in (None, ""):
+        if key in {"opening_value", "purchase_value", "receipts_value", "sales_value", "closing_value"}:
+            raw = extra.get(key)
+        if raw in (None, "") and key == "receipts_value":
+            raw = row.get("purchase_value")
+            if raw in (None, ""):
+                raw = extra.get("purchase_value")
+        elif raw in (None, "") and key == "purchase_value":
+            raw = row.get("receipts_value")
+            if raw in (None, ""):
+                raw = extra.get("receipts_value")
+        elif raw in (None, "") and key == "receipts_qty":
+            raw = row.get("purchase_qty")
+            if raw in (None, ""):
+                raw = extra.get("purchase_qty") or extra.get("receipts_qty")
+    if raw in (None, ""):
+        return None
+    try:
+        return float(raw)
+    except (TypeError, ValueError):
+        return None
+
+
+def _reconcile_grand_total_from_printed_subtotals(
+    totals_rows: List[Dict[str, Any]],
+    line_items: Sequence[Dict[str, Any]],
+) -> List[str]:
+    """Repair a single misread Grand Total money cell when printed subtotals + lines agree.
+
+    Applies ONLY when >=3 Total rows exist (at least 2 section subtotals + final
+    Grand Total), all available qty totals on Grand equal the sum of the section
+    subtotals, >=2 other value columns already agree with the subtotal sum, and
+    the visible line items sum to that subtotal sum (within <=1.5 rupees) while
+    the printed Grand Total cell drifted.
+    """
+    named = [
+        t
+        for t in (totals_rows or [])
+        if isinstance(t, dict)
+        and (
+            re.search(r"TOTAL", str(t.get("product_name") or ""), re.I)
+            or bool(t.get("is_total_row"))
+            or _looks_like_blank_name_group_wise_total(t)
+        )
+    ]
+    if len(named) < 3 or not line_items:
+        return []
+    subtotals = named[:-1]
+    grand = named[-1]
+    if re.search(r"(?i)subtotal|sub\s*total", str(grand.get("product_name") or "")):
+        return []
+    qty_compared = 0
+    for qk in ("opening_qty", "receipts_qty", "sales_qty", "closing_qty"):
+        gq = _row_total_metric(grand, qk)
+        sub_qs = [_row_total_metric(s, qk) for s in subtotals]
+        if gq is None or any(v is None for v in sub_qs):
+            continue
+        sub_q_sum = sum(v for v in sub_qs if v is not None)
+        if abs(sub_q_sum - gq) > 0.51:
+            return []
+        qty_compared += 1
+    if qty_compared < 3:
+        return []
+
+    val_specs = (
+        ("opening_value", ("opening_value",)),
+        ("receipts_value", ("receipts_value", "purchase_value")),
+        ("sales_value", ("sales_value",)),
+        ("closing_value", ("closing_value",)),
+    )
+    agree_count = 0
+    candidates: List[Tuple[str, Tuple[str, ...], float, float, float]] = []
+    for canonical_k, target_keys in val_specs:
+        gv = _row_total_metric(grand, canonical_k)
+        sub_vs = [_row_total_metric(s, canonical_k) for s in subtotals]
+        if gv is None or any(v is None for v in sub_vs):
+            continue
+        sub_v_sum = round(sum(v for v in sub_vs if v is not None), 2)
+        if abs(sub_v_sum - gv) <= 1.5:
+            agree_count += 1
+            continue
+        line_vs = [_row_total_metric(it, canonical_k) for it in line_items if isinstance(it, dict)]
+        if not any(v is not None for v in line_vs):
+            continue
+        line_sum = round(sum(v or 0.0 for v in line_vs), 2)
+        if abs(line_sum - sub_v_sum) <= 1.5 and abs(line_sum - gv) > 1.5:
+            candidates.append((canonical_k, target_keys, gv, sub_v_sum, line_sum))
+
+    if agree_count < 2 or not candidates:
+        return []
+    repaired: List[str] = []
+    grand_extra = grand.setdefault("extra", {})
+    for canonical_k, target_keys, old_v, sub_sum, line_sum in candidates:
+        for tk in target_keys:
+            if tk in grand or tk in {"opening_value", "sales_value", "closing_value"}:
+                grand[tk] = sub_sum
+            if isinstance(grand_extra, dict):
+                grand_extra[tk] = sub_sum
+        repaired.append(canonical_k)
+        logger.info(
+            "VISION_TABLE GRAND_TOTAL_SUBTOTAL_REPAIR field=%s grand=%s -> subtotal_sum=%s line_sum=%s",
+            canonical_k,
+            old_v,
+            sub_sum,
+            line_sum,
+        )
+    if repaired and isinstance(grand_extra, dict):
+        grand_extra["grand_total_subtotal_repaired"] = list(repaired)
+    return repaired
+
+
 def _promote_printed_total_row_money(
     totals: Dict[str, Any],
     totals_rows: Sequence[Dict[str, Any]],
@@ -14709,7 +14977,16 @@ def _promote_printed_total_row_money(
         )
     except (TypeError, ValueError):
         sales_cand = None
+    repaired_fields = set(
+        (printed.get("extra") or {}).get("grand_total_subtotal_repaired") or []
+        if isinstance(printed.get("extra"), dict)
+        else []
+    )
     for key, val in raw_money.items():
+        if key in repaired_fields or (
+            key == "purchase_value" and "receipts_value" in repaired_fields
+        ):
+            continue
         if key == "closing_value" and key in candidates:
             try:
                 mapped = float(candidates[key])
@@ -15021,6 +15298,8 @@ def _compare_line_sums_to_printed_total(
         t
         for t in usable
         if re.search(r"TOTAL", str(t.get("product_name") or ""), re.I)
+        or bool(t.get("is_total_row"))
+        or _looks_like_blank_name_group_wise_total(t)
     ]
     grand = [
         t
@@ -17700,11 +17979,13 @@ def _map_single_table(
             or _is_vision_total_row_name(item.get("product_name"))
             or _looks_like_blank_name_group_wise_total(item, columns)
         ):
-            if _looks_like_blank_name_group_wise_total(item, columns) and not str(
-                item.get("product_name") or ""
-            ).strip():
-                item["product_name"] = "TOTAL"
+            if row.get("is_total_row") or _looks_like_blank_name_group_wise_total(
+                item, columns
+            ):
                 item["is_total_row"] = True
+                if not str(item.get("product_name") or "").strip():
+                    item["product_name"] = "TOTAL"
+            if _looks_like_blank_name_group_wise_total(item, columns):
                 logger.info(
                     "VISION_TABLE BLANK_NAME_GROUP_WISE_TOTAL "
                     "opening=%s receipts=%s sales=%s closing=%s",
@@ -17724,6 +18005,7 @@ def _map_single_table(
                     leading_banner_items.append(item)
                 continue
             seen_product_row = True
+            _repair_wrapped_sci_notation_zero(item, columns)
             _maybe_repair_shifted_qty_row(item, printed_fields=printed_fields)
             _repair_rate_parked_in_opening_qty(item)
             _repair_rate_taken_as_opening_qty(item)
@@ -17816,7 +18098,11 @@ def _map_single_table(
             _repair_rate_truncated_zero_row(item)
             _restore_closing_qty_from_header(item, columns)
             # ISSUE qty/value: undo CLOSING→ISSUE copies using printed header cells.
-            _restore_issue_fields_from_header(item, columns)
+            # Defer value-gap synthesis until after focused recon recovery so
+            # unread Sales+SVal pairs (0 / 0.00) still trigger pixel reread.
+            _restore_issue_fields_from_header(
+                item, columns, allow_value_gap_synth=False
+            )
             # Re-try after qty repairs so rate×sales uses the final sales_qty.
             _fill_sales_value_from_rate_times_qty(
                 item, columns=columns, printed_fields=printed_fields
@@ -18080,7 +18366,9 @@ def map_vision_table(
     _apply_item_pack_free_sale_in_free_pass(all_items, column_map or [])
     _apply_unread_zero_closing_pass(all_items)
     _apply_closing_qty_from_header_pass(all_items, column_map or [])
-    _apply_issue_from_header_pass(all_items, column_map or [])
+    _apply_issue_from_header_pass(
+        all_items, column_map or [], allow_value_gap_synth=False
+    )
 
     return {
         "line_items": all_items,
@@ -20161,9 +20449,8 @@ def _peel_pack_from_line_items(items: Optional[Sequence[Dict[str, Any]]]) -> Non
 def _apply_recovery_model_override(vision_ctx: Dict[str, Any]) -> None:
     """Escalate targeted reread/recovery calls from lite models to Flash."""
     try:
-        from app import get_current_model_config
-
-        cur_name = str(get_current_model_config().get("name") or "")
+        model_config, _ = _resolve_vision_model_config()
+        cur_name = str(model_config.get("name") or "")
         if "lite" in cur_name.lower():
             esc_model = os.getenv(
                 "STOCK_VISION_RECOVERY_MODEL", "gemini-2.5-flash"
@@ -20204,13 +20491,14 @@ def _stamp_vision_result(
     if stockist_address:
         result["stockist_address"] = stockist_address
     if company_name:
-        result["company_name"] = company_name
+        _cn = re.sub(r"\s*\{[^}]*$", "", str(company_name).strip()).strip()
+        result["company_name"] = _cn or company_name
     _correct_letterhead_stockist(result)
     period = str(statement_period or "").strip()
     if period:
         # Accept only a clear printed report range — never a guessed single date.
         m = re.search(
-            r"(\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{4}-\d{2}-\d{2})\s*(?:to|-|–|—)\s*"
+            r"(\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{4}-\d{2}-\d{2})\s*(?:to\s*:?|-|–|—)\s*"
             r"(\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{4}-\d{2}-\d{2})",
             period,
             re.I,
@@ -20373,6 +20661,21 @@ def _stamp_vision_result(
                     "VISION_TABLE SSA_PURCHASE_FOOTER_REMAP_SKIP err=%s",
                     type(exc).__name__,
                 )
+            _subtotal_fixes = _reconcile_grand_total_from_printed_subtotals(
+                kept_totals, products
+            )
+            if not _subtotal_fixes and kept_totals:
+                _last_ex = (
+                    kept_totals[-1].get("extra")
+                    if isinstance(kept_totals[-1], dict)
+                    else None
+                )
+                if isinstance(_last_ex, dict) and _last_ex.get(
+                    "grand_total_subtotal_repaired"
+                ):
+                    _subtotal_fixes = list(_last_ex["grand_total_subtotal_repaired"])
+            if _subtotal_fixes:
+                extra["grand_total_subtotal_repaired"] = _subtotal_fixes
             extra["vision_table_total_rows"] = kept_totals
             # Promote printed TOTAL-row money when top-level totals are still null.
             # Never invent — only copy values already mapped from the TOTAL row.
@@ -21332,8 +21635,40 @@ def run_vision_table_path(
         _apply_item_pack_free_opening_in_purchase_pass(all_items, column_map or [])
         _apply_item_pack_free_sale_in_free_pass(all_items, column_map or [])
         _apply_unread_zero_closing_pass(all_items)
+        def _restamp_totals_after_reread() -> None:
+            nonlocal result
+            if not all_totals:
+                return
+            _restamped_rr = _stamp_vision_result(
+                filename=filename,
+                ext=ext,
+                line_items=result.get("line_items") or [],
+                column_map=column_map,
+                classified=classify_result(result),
+                errors=errors,
+                gemini_calls=calls,
+                gemini_budget=gemini_budget,
+                stockist_name=result.get("stockist_name"),
+                stockist_address=result.get("stockist_address"),
+                company_name=result.get("company_name"),
+                statement_period=statement_period,
+                totals_rows=all_totals,
+            )
+            if result.get("period_from") and not _restamped_rr.get("period_from"):
+                _restamped_rr["period_from"] = result.get("period_from")
+            if result.get("period_to") and not _restamped_rr.get("period_to"):
+                _restamped_rr["period_to"] = result.get("period_to")
+            if result.get("report_title") and not _restamped_rr.get("report_title"):
+                _restamped_rr["report_title"] = result.get("report_title")
+            result["totals"] = _restamped_rr["totals"]
+            result = apply_stock_reconciliation(
+                result, request_id=request_id, page=1, recovery_attempt=1
+            )
+
         _apply_closing_qty_from_header_pass(all_items, column_map or [])
-        _apply_issue_from_header_pass(all_items, column_map or [])
+        _apply_issue_from_header_pass(
+            all_items, column_map or [], allow_value_gap_synth=False
+        )
         # Re-apply Pack|Rate neighbor fixes after ISSUE_FROM_HEADER so Sale
         # Value cells are not revived into sales_value after Cl Value move.
         for i, item in enumerate(all_items):
@@ -21794,6 +22129,7 @@ def run_vision_table_path(
                             "ssa_contamination_cleared_rows"
                         ] = n_cleared
                         all_items = result.get("line_items") or all_items
+                _restamp_totals_after_reread()
 
         # Optional secondary Vision (identity reread) only if budget remains.
         decision = veto_decision(result, kind)
@@ -21874,6 +22210,7 @@ def run_vision_table_path(
                     result = apply_stock_reconciliation(
                         result, request_id=request_id, page=1, recovery_attempt=1
                     )
+                    _restamp_totals_after_reread()
         elif decision.get("veto") and calls >= gemini_budget:
             result["totals"]["extra"]["reread_skipped"] = "budget"
         elif deferred_vertical_split and calls >= gemini_budget:

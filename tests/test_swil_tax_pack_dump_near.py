@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+import fitz
 from pathlib import Path
 from unittest import mock
 
@@ -221,6 +222,128 @@ class TestSwilTaxPackDumpNear(unittest.TestCase):
         self.assertFalse(
             any("SwilERP" in (i.get("product_name") or "") for i in items)
         )
+
+    def test_synthetic_apex_multipage_money_footer_and_integer_names(self):
+        doc = fitz.open()
+
+        def _draw_hdr(page: fitz.Page, pg_no: int, *, first: bool) -> None:
+            y = 40.0
+            if first:
+                page.insert_text((254.0, y), "APEX AGENCIES", fontsize=10, fontname="helv")
+                y += 12.0
+                page.insert_text((273.0, y), "DHENKIKOTE,", fontsize=9, fontname="helv")
+                y += 14.0
+            page.insert_text((67.6, y), f"Page No.{pg_no}", fontsize=8, fontname="helv")
+            page.insert_text(
+                (188.0, y),
+                "Sales & Stock Statement(From 01/10/2026 Upto 31/10/2026)",
+                fontsize=8,
+                fontname="helv",
+            )
+            page.insert_text((501.3, y), "Nov 1,2026", fontsize=8, fontname="helv")
+            y += 22.0
+            page.insert_text((67.6, y), "HIMALAYA WELLNESS CO (ZANDRA)", fontsize=10, fontname="helv")
+            y += 24.0
+            for x, t in (
+                (67.6, "PRODUCT NAME"),
+                (160.0, "Shelf"),
+                (216.7, "Tax"),
+                (248.5, "PACKING"),
+                (296.4, "Op.Bal."),
+                (328.5, "Receipt"),
+                (366.8, "Total"),
+                (398.9, "Issue"),
+                (423.4, "Closing"),
+                (463.3, "Dump"),
+                (502.4, "Near"),
+                (533.0, "MSR"),
+            ):
+                page.insert_text((x, y), t, fontsize=7.5, fontname="helv")
+            y += 8.5
+            for x, t in (
+                (160.0, "ID"),
+                (216.7, "Rate"),
+                (305.7, "Qty."),
+                (337.4, "Qty."),
+                (369.2, "Qty."),
+                (400.9, "Qty."),
+                (422.6, "Balance"),
+                (464.7, "Stock"),
+                (497.2, "Expiry"),
+                (533.2, "Price"),
+            ):
+                page.insert_text((x, y), t, fontsize=7.5, fontname="helv")
+
+        right_x1 = [318.1, 349.8, 381.6, 413.3, 445.1, 480.6, 516.0, 547.8]
+
+        def _draw_row(page: fitz.Page, y: float, name: str, tax: str, pack: str, nums: tuple[str, ...]) -> None:
+            page.insert_text((67.6, y), name, fontsize=7.5, fontname="helv")
+            if tax:
+                tw = fitz.get_text_length(tax, fontname="helv", fontsize=7.5)
+                page.insert_text((232.5 - tw, y), tax, fontsize=7.5, fontname="helv")
+            if pack:
+                page.insert_text((248.5, y), pack, fontsize=7.5, fontname="helv")
+            for idx, val in enumerate(nums):
+                if not val:
+                    continue
+                tw = fitz.get_text_length(val, fontname="helv", fontsize=7.5)
+                page.insert_text((right_x1[idx] - tw, y), val, fontsize=7.5, fontname="helv")
+
+        p1 = doc.new_page(width=595, height=842)
+        _draw_hdr(p1, 1, first=True)
+        p1_rows = [
+            ("ARJUNA TABLETS 60S", "5.00", "60TAB", ("59", "60", "119", "67", "52", "9", "9", "0.00")),
+            ("BONNISAN LIQUID 200ML", "5.00", "200 ML", ("249", "1400", "1649", "1434", "215", "171", "0", "0.00")),
+            ("EVECARE FORTE LIQUID 200", "5.00", "200ML", ("14", "0", "14", "2", "12", "12", "0", "0.00")),
+            ("HIORA-K MOUTH WASH 150", "18.00", "150 ML", ("27", "0", "27", "2", "25", "0", "0", "0.00")),
+            ("LIV 52 DS SYRUP (S.F.) 10", "5.00", "100ML", ("70", "0", "70", "0", "70", "70", "0", "0.00")),
+        ]
+        for i, (nm, tx, pk, nums) in enumerate(p1_rows):
+            _draw_row(p1, 138.0 + i * 10.0, nm, tx, pk, nums)
+
+        p2 = doc.new_page(width=595, height=842)
+        _draw_hdr(p2, 2, first=False)
+        _draw_row(p2, 120.0, "V-GEL 30GM", "5.00", "30 GM", ("18", "0", "18", "0", "18", "18", "0", "0.00"))
+        _draw_row(p2, 140.0, "TOTAL", "", "", ("279166", "184373", "463539", "262673", "237541", "185717", "10603"))
+        _draw_row(p2, 165.0, "GRAND TOTAL", "", "", ("279166", "184373", "463539", "262673", "237541", "185717", "10603"))
+        p2.insert_text((67.6, 178.0), "Powered By SwilERP for Retail, Distribution & Chain Stores", fontsize=8, fontname="helv")
+
+        res = extract_sales_statement(doc.tobytes(), "apex_synthetic.pdf")
+        self.assertEqual(res.get("stockist_name"), "APEX AGENCIES")
+        self.assertEqual(res.get("stockist_address"), "DHENKIKOTE")
+        self.assertEqual(res.get("company_name"), "HIMALAYA WELLNESS CO (ZANDRA)")
+        self.assertEqual(res.get("period_from"), "2026-10-01")
+        self.assertEqual(res.get("period_to"), "2026-10-31")
+
+        items = res.get("line_items") or []
+        self.assertEqual(len(items), 6)
+        by_name = {i["product_name"]: i for i in items}
+        self.assertIn("EVECARE FORTE LIQUID 200", by_name)
+        self.assertIn("HIORA-K MOUTH WASH 150", by_name)
+        self.assertIn("LIV 52 DS SYRUP (S.F.) 10", by_name)
+        self.assertEqual(by_name["HIORA-K MOUTH WASH 150"]["packing"], "150ML")
+        self.assertIsNone(by_name["ARJUNA TABLETS 60S"]["sales_value"])
+        self.assertIsNone(by_name["ARJUNA TABLETS 60S"]["closing_value"])
+
+        tot = res.get("totals") or {}
+        ex = tot.get("extra") or {}
+        self.assertEqual(ex.get("extraction_method"), "swil_tax_pack_dump_near")
+        self.assertEqual(tot.get("opening_qty"), 437.0)
+        self.assertEqual(tot.get("receipts_qty"), 1460.0)
+        self.assertEqual(tot.get("sales_qty"), 1505.0)
+        self.assertEqual(tot.get("closing_qty"), 392.0)
+        self.assertEqual(tot.get("sales_value"), 262673.0)
+        self.assertEqual(tot.get("closing_value"), 237541.0)
+        self.assertEqual(ex.get("opening_value"), 279166.0)
+        self.assertEqual(ex.get("purchase_value"), 184373.0)
+        self.assertEqual(ex.get("total_stock_value"), 463539.0)
+        self.assertEqual(ex.get("dump_stock_value"), 185717.0)
+        self.assertEqual(ex.get("near_expiry_value"), 10603.0)
+        self.assertEqual(ex.get("total_value_row_source"), "footer_total_as_value")
+        self.assertEqual(ex.get("gemini_fallback"), "not_called")
+        self.assertTrue((ex.get("financial_validation") or {}).get("is_valid"))
+        self.assertTrue((ex.get("source_reconciliation") or {}).get("is_valid"))
+        self.assertTrue((ex.get("stock_validation") or {}).get("is_valid"))
 
 
 if __name__ == "__main__":
