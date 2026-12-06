@@ -307,6 +307,10 @@ def _is_qualifier_text(text: Any) -> bool:
 _HEADER_LEXICON = frozenset(
     {
         "product",
+        "item",
+        "name",
+        "particular",
+        "particulars",
         "pack",
         "packing",
         "opening",
@@ -619,6 +623,7 @@ def _looks_like_unit_pack(text: str) -> bool:
     from services.stock_header_resolver import _unit_pack_token
 
     token = str(text or "").replace("`", "'").replace("’", "'").replace("´", "'")
+    token = re.sub(r"(?<=\d);(?=[sS]\b)", "'", token)
     return _unit_pack_token(token)
 
 
@@ -821,7 +826,26 @@ def _header_fragment_kind(text: str) -> Optional[str]:
     return "primary"
 
 
-def _exact_header_alias(text: str) -> bool:
+def _build_all_alias_norm_compact() -> Tuple[Tuple[str, str], ...]:
+    pairs: List[Tuple[str, str]] = []
+    seen: set = set()
+    for aliases in ALIASES.values():
+        for alias in aliases:
+            a_norm = normalize_header(alias)
+            if not a_norm:
+                continue
+            a_compact = re.sub(r"\s+", "", a_norm)
+            key = (a_norm, a_compact)
+            if key not in seen:
+                seen.add(key)
+                pairs.append(key)
+    return tuple(pairs)
+
+
+_ALL_ALIAS_NORM_COMPACT = _build_all_alias_norm_compact()
+
+
+def _exact_header_alias(text: Any) -> bool:
     """True when the whole token is already one printed header alias."""
     if _header_fragment_kind(text) != "primary":
         return False
@@ -831,13 +855,9 @@ def _exact_header_alias(text: str) -> bool:
 
     if _direct_value_field(norm):
         return True
-    for aliases in ALIASES.values():
-        for alias in aliases:
-            a_norm = normalize_header(alias)
-            if not a_norm:
-                continue
-            if a_norm == norm or re.sub(r"\s+", "", a_norm) == compact:
-                return True
+    for a_norm, a_compact in _ALL_ALIAS_NORM_COMPACT:
+        if a_norm == norm or a_compact == compact:
+            return True
     return False
 
 
@@ -854,14 +874,9 @@ def _prefix_of_longer_exact_alias(text: str) -> bool:
     # Tiny stems ("op", "in") are real aliases or too ambiguous to protect.
     if len(compact) < 4:
         return False
-    for aliases in ALIASES.values():
-        for alias in aliases:
-            a_norm = normalize_header(alias)
-            if not a_norm:
-                continue
-            a_compact = re.sub(r"\s+", "", a_norm)
-            if len(a_compact) > len(compact) and a_compact.startswith(compact):
-                return True
+    for _a_norm, a_compact in _ALL_ALIAS_NORM_COMPACT:
+        if len(a_compact) > len(compact) and a_compact.startswith(compact):
+            return True
     return False
 
 
@@ -881,10 +896,10 @@ def _keep_delimited_movement_headers_enabled() -> bool:
 _DELIMITED_MOVEMENT_HEADER_RE = re.compile(
     r"(?i)^[A-Za-z]{2,10}[-_](?:QNTY|QNT|QTY|AMT|VAL|VALUE|Q)$"
 )
-# Op.Value / Pur.Qnt. / Sl.Value — already one printed header; never Op|.Value.
+# Op.Value / Pur.Qnt. / Sl.Value / Rec.Qty / Rec.Free / Issue Free — single header.
 _DOTTED_MOVEMENT_HEADER_RE = re.compile(
-    r"(?i)^(?:Op|Opn|Open|Pur|Purc|Purch|Sl|Sale|Sales|Cl|Cls|Clos|Bal|Rcv|Iss)"
-    r"\.?\s*(?:Qnt|Qty|Qnty|Value|Val|Amt)\.?$"
+    r"(?i)^(?:Op|Opn|Open|Pur|Purc|Purch|Sl|Sale|Sales|Cl|Cls|Clos|Bal|Rcv|Rec|Recd|Rcpt|Iss|Issue)"
+    r"\.?\s*(?:Qnt|Qty|Qnty|Value|Val|Amt|Free|Fr)\.?$"
 )
 
 
@@ -1463,7 +1478,7 @@ def _split_pack_fragment(text: Any) -> bool:
         re.I,
     ):
         return True
-    return bool(re.fullmatch(r"\d+\s*`?S\b", raw, re.I))
+    return bool(re.fullmatch(r"\d+\s*['’`;]?S\b", raw, re.I))
 
 
 def _join_token_texts(tokens: Sequence[Dict[str, Any]]) -> str:
@@ -2514,7 +2529,7 @@ def _row_is_qty_value_children(cells: List[Dict[str, Any]]) -> bool:
     Trailing DUMP/SCRAP labels sit on the child row of OPENING/RECEIPT/ISSUE
     grids and are not movement groups. A glued "QTY. SCRAP" cell still counts.
     """
-    if not cells or len(cells) < 6:
+    if not cells or len(cells) < 4:
         return False
     qty_value = 0
     for cell in cells:
@@ -2718,7 +2733,7 @@ def _pair_group_labels_with_children(
             entry["subheader_text"] = None
         entry["_group_qty_value"] = True
         paired.append(entry)
-    if len(paired) < 6:
+    if len(paired) < 4:
         return None
     for index, cell in enumerate(paired):
         cell["col_index"] = index
@@ -3312,6 +3327,137 @@ def _extract_pdf_page_rows(
     }
 
 
+_UNLABELLED_TRAIL_NUM_RE = re.compile(
+    r"^-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$"
+)
+
+
+def _append_unlabelled_closing_value_header(
+    header_cells: Sequence[Dict[str, Any]],
+    candidate_rows: Sequence[Sequence[Dict[str, Any]]],
+    *,
+    page: Any,
+    page_width: Optional[float],
+) -> List[Dict[str, Any]]:
+    """Infer an unlabelled trailing Closing Value column right of Sales Amount.
+
+    Some ERP PDFs (e.g. Himalaya/Zandra stock statements) draw the table grid
+    and values for Closing Value immediately right of Sales Amount while leaving
+    its column header box blank. When Sales Amount already receives its own
+    values and a single tightly aligned numeric column appears strictly to its
+    right across the body rows, append a synthetic Closing Value header cell so
+    both Sales Amount and Closing Value map cleanly.
+    """
+    hdrs = [dict(h) for h in header_cells if isinstance(h, dict)]
+    if len(hdrs) < 5 or len(candidate_rows) < 4:
+        return hdrs
+    last_hdr = hdrs[-1]
+    try:
+        last_x0 = float(last_hdr.get("x0"))
+        last_x1 = float(last_hdr.get("x1"))
+        last_xc = float(last_hdr.get("x_center"))
+    except (TypeError, ValueError):
+        return hdrs
+    if last_x1 <= last_x0:
+        return hdrs
+
+    ready = resolver_ready(hdrs)
+    cols = ready.get("columns") or []
+    if len(cols) != len(hdrs):
+        return hdrs
+    canons = {str(c.get("canonical") or "") for c in cols}
+    last_canon = str((cols[-1] or {}).get("canonical") or "")
+    if (
+        "closing_qty" not in canons
+        or "sales_value" not in canons
+        or "closing_value" in canons
+        or last_canon != "sales_value"
+    ):
+        return hdrs
+
+    pw = float(page_width or getattr(page, "width", 0.0) or 0.0)
+    if pw <= 0.0 and last_xc > 0.0:
+        pw = ((last_x0 + last_x1) * 0.5) / last_xc
+    if pw <= 0.0:
+        return hdrs
+
+    body_rows = [
+        [t for t in row if isinstance(t, dict)]
+        for row in candidate_rows
+        if len(row) >= 4
+    ]
+    if len(body_rows) < 4:
+        return hdrs
+
+    left_hits = 0
+    right_tokens: List[Dict[str, Any]] = []
+    non_num_right = 0
+    for row in body_rows:
+        has_left = False
+        row_right: List[Dict[str, Any]] = []
+        for tok in row:
+            txt = str(tok.get("text") or "").strip()
+            try:
+                tx0 = float(tok.get("x0"))
+                tx1 = float(tok.get("x1"))
+            except (TypeError, ValueError):
+                continue
+            is_num = bool(_UNLABELLED_TRAIL_NUM_RE.fullmatch(txt))
+            if is_num and tx0 <= last_x1 + 12.0 and tx1 >= last_x0 - 12.0:
+                has_left = True
+            elif tx0 > last_x1 + 15.0:
+                if is_num:
+                    row_right.append(tok)
+                elif txt:
+                    non_num_right += 1
+        if has_left:
+            left_hits += 1
+        if len(row_right) == 1:
+            right_tokens.append(row_right[0])
+        elif len(row_right) > 1:
+            return hdrs
+
+    min_rows = max(4, int(len(body_rows) * 0.5))
+    if (
+        left_hits < min_rows
+        or len(right_tokens) < min_rows
+        or non_num_right > max(1, int(len(right_tokens) * 0.1))
+    ):
+        return hdrs
+
+    x0s = [float(t["x0"]) for t in right_tokens]
+    x1s = [float(t["x1"]) for t in right_tokens]
+    xs = [float(t.get("x", ((float(t["x0"]) + float(t["x1"])) * 0.5) / pw)) for t in right_tokens]
+    if (
+        (max(x1s) - min(x1s) > 15.0)
+        and (max(x0s) - min(x0s) > 15.0)
+        and (max(xs) - min(xs) > 0.04)
+    ):
+        return hdrs
+
+    hdr_x0 = min(x0s)
+    hdr_x1 = max(x1s)
+    hdr_xc = ((hdr_x0 + hdr_x1) * 0.5) / pw
+    hdrs.append(
+        {
+            "text": "Closing Value",
+            "col_index": len(hdrs),
+            "x_center": hdr_xc,
+            "subheader_text": None,
+            "x0": hdr_x0,
+            "x1": hdr_x1,
+        }
+    )
+    logger.info(
+        "STOCK_PDF_INFER_TRAILING_CLOSING_VALUE x0=%.1f x1=%.1f x_center=%.3f rows=%d",
+        hdr_x0,
+        hdr_x1,
+        hdr_xc,
+        len(right_tokens),
+    )
+    return hdrs
+
+
 def from_pdf_words(
     page_or_pdf: Any,
     *,
@@ -3376,6 +3522,14 @@ def from_pdf_words(
             logger.info(
                 "STOCK_PDF_WORDS_SKIP_LEGEND_HEADER page=%s",
                 page_index,
+            )
+
+        if local_header:
+            local_header = _append_unlabelled_closing_value_header(
+                local_header,
+                candidate_rows,
+                page=page,
+                page_width=page_width,
             )
 
         if local_header:

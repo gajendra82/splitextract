@@ -396,6 +396,12 @@ ALIASES: Dict[str, List[str]] = {
         "purchase total",
         "recd",
         "rec",
+        "rec qty",
+        "rec.qty",
+        "recd qty",
+        "rec'd qty",
+        "receipt qty",
+        "rcpt qty",
         "rcpt",
         "rcpts",  # OP.STK | RCPTS | SALES grids
         "recpt",
@@ -755,6 +761,10 @@ ALIASES: Dict[str, List[str]] = {
         # (not free_in/free_out). Keep longer "pur free" / "sale free" below.
         "receipt free",
         "rec free",
+        "rec.free",
+        "issue free",
+        "iss free",
+        "iss.free",
         "free replace",
         "free repl",
         "free receipt",
@@ -931,6 +941,15 @@ _VALUE_MARKERS = frozenset(ALIASES["value_marker"])
 _RATE_ALIASES = frozenset(ALIASES["rate"])
 
 
+_NORM_HDR_LEAD_RE = re.compile(r"^[<\s\|§~•·\-–—_/=*]+")
+_NORM_HDR_TRAIL_RE = re.compile(r"[>\s\|§~•·\-–—_/=*]+$")
+_NORM_HDR_SEP_RE = re.compile(r"[._/\-–—]+")
+_WS_RE = re.compile(r"\s+")
+_ALNUM_ONLY_RE = re.compile(r"[^a-z0-9]+")
+_AMT_QF_RE = re.compile(r"amt\(\s*q\s*(?:\+|plus)?\s*f\s*\)")
+_AMT_QF_COMPACT_RE = re.compile(r"amt\(?q(?:\+|plus)?f\)?")
+
+
 def normalize_header(text: Any) -> str:
     """Lowercase; replace . _ / - with space; keep + as 'plus'; strip chrome."""
     s = str(text or "").lower()
@@ -938,16 +957,39 @@ def normalize_header(text: Any) -> str:
     # SALE+FREE is combined period sales — preserve '+' as the word "plus"
     # so it does not collapse into the free-out alias "sale free".
     s = s.replace("+", " plus ")
-    # Grid/OCR chrome often prefixes headers (|, —, ~, §, *).
-    s = re.sub(r"^[\s\|§~•·\-–—_/=*]+", "", s)
-    s = re.sub(r"[\s\|§~•·\-–—_/=*]+$", "", s)
-    s = re.sub(r"[._/\-–—]+", " ", s)
-    s = re.sub(r"\s+", " ", s).strip()
+    # Grid/OCR chrome often prefixes headers (|, —, ~, §, *, <...>).
+    s = _NORM_HDR_LEAD_RE.sub("", s)
+    s = _NORM_HDR_TRAIL_RE.sub("", s)
+    s = _NORM_HDR_SEP_RE.sub(" ", s)
+    s = _WS_RE.sub(" ", s).strip()
     return s
 
 
 def _tokens(norm: str) -> List[str]:
-    return [t for t in re.split(r"\s+", norm) if t]
+    return [t for t in norm.split() if t]
+
+
+def _build_precomputed_alias_rows() -> Tuple[Tuple[str, str, str, bool, Any], ...]:
+    rows: List[Tuple[str, str, str, bool, Any]] = []
+    for group, aliases in ALIASES.items():
+        if group == "value_marker":
+            continue
+        for alias in aliases:
+            a_norm = normalize_header(alias)
+            if not a_norm:
+                continue
+            a_compact = re.sub(r"\s+", "", a_norm)
+            is_short = len(a_norm) <= 3 or a_norm in _SHORT_TOKEN_ALIASES
+            word_re = (
+                None
+                if is_short
+                else re.compile(rf"(?:^|\s){re.escape(a_norm)}(?:\s|$)")
+            )
+            rows.append((group, a_norm, a_compact, is_short, word_re))
+    return tuple(rows)
+
+
+_PRECOMPUTED_ALIAS_ROWS = _build_precomputed_alias_rows()
 
 
 def _alias_hits(norm: str) -> List[Tuple[str, str, float]]:
@@ -955,59 +997,54 @@ def _alias_hits(norm: str) -> List[Tuple[str, str, float]]:
     hits: List[Tuple[str, str, float]] = []
     tokens = set(_tokens(norm))
     compact = re.sub(r"\s+", "", norm)
-    for group, aliases in ALIASES.items():
-        if group == "value_marker":
+    ignore_non_qty = _ignore_non_qty_headers_enabled()
+    for group, a_norm, a_compact, is_short, word_re in _PRECOMPUTED_ALIAS_ROWS:
+        if group == "non_stock_qty" and not ignore_non_qty:
             continue
-        if group == "non_stock_qty" and not _ignore_non_qty_headers_enabled():
-            continue
-        for alias in aliases:
-            a_norm = normalize_header(alias)
-            if not a_norm:
+        if is_short:
+            # Whole-token only for short aliases. Also allow dotted
+            # initials whose compact form equals the alias (L.M.S. → lms).
+            if (
+                a_norm not in tokens
+                and a_norm != norm
+                and not (a_compact == compact and len(a_compact) >= 3)
+            ):
                 continue
-            conf = 0.95
-            if len(a_norm) <= 3 or a_norm in _SHORT_TOKEN_ALIASES:
-                # Whole-token only for short aliases. Also allow dotted
-                # initials whose compact form equals the alias (L.M.S. → lms).
-                a_compact = re.sub(r"\s+", "", a_norm)
-                if (
-                    a_norm not in tokens
-                    and a_norm != norm
-                    and not (a_compact == compact and len(a_compact) >= 3)
-                ):
-                    continue
-                conf = 0.85
+            conf = 0.85
+        else:
+            if a_norm == norm or a_compact == compact:
+                conf = 1.0
+            elif a_norm in tokens:
+                conf = 0.9
+            elif a_norm in norm and word_re is not None and word_re.search(norm):
+                conf = 0.9
+            elif a_compact and a_compact in compact and len(a_compact) >= 4:
+                conf = 0.75
             else:
-                a_compact = re.sub(r"\s+", "", a_norm)
-                if a_norm == norm or a_compact == compact:
-                    conf = 1.0
-                elif a_norm in tokens:
-                    conf = 0.9
-                elif re.search(
-                    rf"(?:^|\s){re.escape(a_norm)}(?:\s|$)", norm
-                ):
-                    conf = 0.9
-                elif a_compact and a_compact in compact and len(a_compact) >= 4:
-                    conf = 0.75
-                else:
-                    continue
-            hits.append((group, a_norm, conf))
+                continue
+        hits.append((group, a_norm, conf))
     hits.sort(key=lambda h: (-len(h[1]), -h[2]))
     return hits
 
 
+_PRECOMPUTED_VALUE_MARKERS: Tuple[Tuple[str, str], ...] = tuple(
+    (m, _WS_RE.sub("", m))
+    for m in (normalize_header(marker) for marker in _VALUE_MARKERS)
+    if m
+)
+_PRECOMPUTED_RATE_ALIASES: Tuple[str, ...] = tuple(
+    a for a in (normalize_header(alias) for alias in _RATE_ALIASES) if a
+)
+
+
 def _has_value_marker(norm: str) -> bool:
     tokens = _tokens(norm)
-    compact = re.sub(r"\s+", "", norm)
+    compact = _WS_RE.sub("", norm)
     # Saleable Stock Report sub-header Amt(Q+F): normalize may keep parens and
     # spell "+" as "plus" → "amt(q plus f)" / compact "amt(qplusf)". Still value.
-    if (
-        re.fullmatch(r"amt\(\s*q\s*(?:\+|plus)?\s*f\s*\)", norm)
-        or re.fullmatch(r"amt\(?q(?:\+|plus)?f\)?", compact)
-    ):
+    if _AMT_QF_RE.fullmatch(norm) or _AMT_QF_COMPACT_RE.fullmatch(compact):
         return True
-    for marker in _VALUE_MARKERS:
-        m = normalize_header(marker)
-        m_compact = re.sub(r"\s+", "", m)
+    for m, m_compact in _PRECOMPUTED_VALUE_MARKERS:
         if len(m) <= 3:
             # Token match, or camelCase / glued BillAmt-style suffix.
             # Only amt/rs for endswith — bare "val" would false-hit *val words.
@@ -1028,8 +1065,7 @@ def _has_value_marker(norm: str) -> bool:
 
 def _is_rate(norm: str) -> bool:
     tokens = _tokens(norm)
-    for alias in _RATE_ALIASES:
-        a = normalize_header(alias)
+    for a in _PRECOMPUTED_RATE_ALIASES:
         if len(a) <= 3:
             if a in tokens or a == norm:
                 return True
@@ -1106,6 +1142,10 @@ _DIRECT_VALUE_FIELDS = {
     "sal. val": "sales_value",
     "sales value": "sales_value",
     "sale value": "sales_value",
+    "sales amount": "sales_value",
+    "sale amount": "sales_value",
+    "sales amt": "sales_value",
+    "sale amt": "sales_value",
     # STOCK REGISTER: SALE | AMOUNT-I | CL.STOCK | AMOUNT-II
     "amount i": "sales_value",
     "amount-i": "sales_value",
@@ -1210,14 +1250,23 @@ _DIRECT_VALUE_FIELDS = {
 }
 
 
+def _build_direct_value_compact_fields() -> Dict[str, str]:
+    out: Dict[str, str] = {}
+    for key, field in _DIRECT_VALUE_FIELDS.items():
+        ck = _ALNUM_ONLY_RE.sub("", key)
+        if ck:
+            out.setdefault(ck, field)
+    return out
+
+
+_DIRECT_VALUE_COMPACT_FIELDS = _build_direct_value_compact_fields()
+
+
 def _direct_value_field(norm: str) -> Optional[str]:
     if norm in _DIRECT_VALUE_FIELDS:
         return _DIRECT_VALUE_FIELDS[norm]
-    compact = re.sub(r"[^a-z0-9]+", "", norm)
-    for key, field in _DIRECT_VALUE_FIELDS.items():
-        if re.sub(r"[^a-z0-9]+", "", key) == compact:
-            return field
-    return None
+    compact = _ALNUM_ONLY_RE.sub("", norm)
+    return _DIRECT_VALUE_COMPACT_FIELDS.get(compact)
 
 
 def _pick_group(norm: str) -> Tuple[Optional[str], float, str]:
@@ -3511,7 +3560,7 @@ _QTY_VALUE_CANONS = frozenset(
 _UNIT_PACK_RE = re.compile(
     r"^\(?[A-Z]?\d+(?:\.\d+)?\s*"
     r"(?:\*\s*\d+(?:\.\d+)?)?\s*"
-    r"(?:TAB|TABS|ML|MG|CAP|SYP|INJ|DS|S|'S|GR|GM|GRM|G|PH|UNT)\)?$",
+    r"(?:TAB|TABS|ML|MG|CAP|SYP|INJ|DS|['’;]?S|GR|GM|GRM|G|PH|UNT)\)?$",
     re.I,
 )
 
@@ -5601,6 +5650,9 @@ _TRAILING_EXPIRY_AFTER_AMOUNT = re.compile(
 
 # Single comma + 1–2 fraction digits, no other separators → decimal comma.
 _EU_DECIMAL_COMMA = re.compile(r"^(-?\d+),(\d{1,2})$")
+# Unseparated 4+ digit prefix + 4+ decimal tail (e.g. "5505,75000") or leading
+# "0," (e.g. "0,7500"): never valid Indian/Western thousands grouping.
+_EU_DECIMAL_COMMA_LONG = re.compile(r"^(?:(-?\d{4,}),(\d{4,})|(-?0),(\d{3,}))$")
 
 # Footer chrome: "N indicates Non Moving Stock" / "E stands for Short Expiry".
 # Qty cells print as "16 N" / "16N" / "3 E" — peel the letter, keep the qty.
@@ -5733,16 +5785,54 @@ def parse_number(raw: Any, *, allow_internal_spaces: bool = False) -> Optional[f
                 eu.group(2),
             )
             text = f"{eu.group(1)}.{eu.group(2)}"
+        else:
+            eu_long = _EU_DECIMAL_COMMA_LONG.fullmatch(text)
+            if eu_long:
+                int_p = eu_long.group(1) if eu_long.group(1) is not None else eu_long.group(3)
+                frac_p = eu_long.group(2) if eu_long.group(2) is not None else eu_long.group(4)
+                logger.info(
+                    "STOCK_PARSE_EU_DECIMAL_COMMA raw=%r -> %s.%s",
+                    text[:48],
+                    int_p,
+                    frac_p,
+                )
+                text = f"{int_p}.{frac_p}"
     text = text.replace(",", "")
     # Pipe-ruled PDFs glue gutters / expiry onto amounts ("33.00|", "1884.14|05/2029|").
     if "|" in text:
         text = text.split("|", 1)[0].strip()
+    # Multiple dots where thousands commas were read as dots:
+    # "99.595.10" -> "99595.10", "1.664." -> "1664", "1.23.456.78" -> "123456.78".
+    if text.count(".") >= 2:
+        multi_dot = re.fullmatch(
+            r"(-?(?:\d{1,2}\.)*\d{1,3}(?:\.\d{3})+)\.(\d{1,2})?",
+            text,
+        )
+        if multi_dot:
+            int_part = multi_dot.group(1).replace(".", "")
+            frac_part = multi_dot.group(2)
+            rebuilt = f"{int_part}.{frac_part}" if frac_part else int_part
+            logger.info(
+                "STOCK_PARSE_MULTI_DOT_THOUSANDS raw=%r -> %s",
+                text[:48],
+                rebuilt,
+            )
+            text = rebuilt
     # Vision/OCR often truncates money as "9,877." / "3,123." — trailing dot,
     # no fraction digits. Keep the printed integer part; never invent decimals.
     if re.fullmatch(r"-?\d+\.", text):
         text = text[:-1]
     if not text:
         return None
+    sci = re.fullmatch(r"-?\d+(?:\.\d+)?[eE][+-]\d{1,3}", text)
+    if sci:
+        try:
+            value = float(text)
+        except ValueError:
+            return None
+        if abs(value) < 1e-6:
+            return 0.0
+        return -abs(value) if negative else value
     if not re.fullmatch(r"-?\d+(?:\.\d+)?", text):
         return None
     try:

@@ -510,8 +510,26 @@ def _call_gemini(
         _gemini_response_text,
     )
 
-    # Imported lazily so this module does not load the invoice pipeline at import time.
-    from app import call_gemini_with_quota, get_current_model_config
+    # Imported lazily so this module does not require FastAPI/app at import time.
+    call_gemini_with_quota = None
+    try:
+        from app import call_gemini_with_quota as _app_call_gemini, get_current_model_config
+
+        model_config = get_current_model_config()
+        call_gemini_with_quota = _app_call_gemini
+    except Exception:
+        model_config = {
+            "name": (
+                os.getenv("VISION_MODEL")
+                or os.getenv("GEMINI_MODEL")
+                or "gemini-2.5-flash-lite"
+            ).strip()
+            or "gemini-2.5-flash-lite",
+            "timeout": int(os.getenv("GEMINI_TIMEOUT_SECONDS", "60") or 60),
+            "max_output_tokens": int(
+                os.getenv("GEMINI_MAX_OUTPUT_TOKENS", "8192") or 8192
+            ),
+        }
 
     parts = [{"text": prompt or _FALLBACK_PROMPT}]
     parts.extend(
@@ -519,7 +537,6 @@ def _call_gemini(
     )
     if len(parts) < 2:
         return None
-    model_config = get_current_model_config()
     payload = {
         "contents": [{"role": "user", "parts": parts}],
         "generationConfig": {
@@ -527,12 +544,35 @@ def _call_gemini(
             "maxOutputTokens": model_config.get("max_output_tokens") or 8192,
         },
     }
-    response = call_gemini_with_quota(
-        model=model_config["name"],
-        payload=payload,
-        timeout=int(model_config.get("timeout") or 60),
-        request_type="vision",
-    )
+    response = None
+    _no_fallback_types: tuple = (TimeoutError,)
+    try:
+        from services.sales_extraction_runtime import (
+            SalesExtractionDeadlineExceeded,
+            sales_generate_content_via_vertex,
+        )
+        from services.vertex_gemini_client import GeminiProviderError
+
+        _no_fallback_types = (
+            TimeoutError,
+            GeminiProviderError,
+            SalesExtractionDeadlineExceeded,
+        )
+        response = sales_generate_content_via_vertex(
+            model=model_config["name"],
+            payload=payload,
+            timeout=int(model_config.get("timeout") or 60),
+            label="gemini_extraction_fallback",
+        )
+    except Exception as exc:
+        if isinstance(exc, _no_fallback_types) or call_gemini_with_quota is None:
+            raise
+        response = call_gemini_with_quota(
+            model=model_config["name"],
+            payload=payload,
+            timeout=int(model_config.get("timeout") or 60),
+            request_type="vision",
+        )
     if not response:
         return None
     data = response.json() if hasattr(response, "json") else {}
@@ -1022,8 +1062,18 @@ def maybe_apply_gemini_fallback(
             "swilerp_opbal_ocr_pages",
             "opbal_issue_closing_parser",
             "opbal_issue_closing_photo",
+            "op_opv_reciep_issue_vision",
         }
     )
+    if (
+        str(_extra0.get("extraction_method") or "") == "op_opv_reciep_issue_vision"
+        and (decided or bool(_extra0.get("stock_vision_locked")))
+        and float(veto_info.get("valid_ratio") or 1.0) >= 0.85
+    ):
+        _log_fallback_decision_current(
+            filename, "op_opv_reciep_issue_vision", "SKIP_FALLBACK", result=result
+        )
+        return result
     # Printed TOTAL QTY/VALUE conflicts must never skip fallback as not_needed.
     # Exception: Op.Bal qty-only company GRAND TOTAL vs page line sums — keep
     # printed ISSUE as sales_qty; do not force Gemini (line-sum replacement).
@@ -1144,6 +1194,27 @@ def maybe_apply_gemini_fallback(
             == "opening_inwards_outwards_closing"
         )
         and len(result.get("line_items") or []) >= 3,
+    ):
+        return result
+
+    # Native PDF word-coordinate free-column tables when row classifier veto
+    # did NOT trigger (>=90% valid-like rows, 0 structural errors) and totals/
+    # source reconciliation have no errors — keep exact vector coordinates.
+    _free_cols_reasons = set(quality.get("reasons") or [])
+    if _allowlist_skip(
+        "pdf_words_free_columns",
+        str(extra.get("extraction_method") or "") == "pdf_words_free_columns"
+        and len(result.get("line_items") or []) >= 3
+        and not (
+            _free_cols_reasons
+            & {
+                "footer_totals_mismatch",
+                "footer_vs_line_qty_mismatch",
+                "source_reconciliation_failed",
+                "header_as_product_rows",
+                "empty_line_items",
+            }
+        ),
     ):
         return result
 

@@ -357,6 +357,69 @@ class TestOpOpvReciepRotatedScanned(unittest.TestCase):
         self.assertEqual(res["totals"]["closing_qty"], 1501.0)
         self.assertEqual(res["totals"]["extra"]["closing_qty"], 1501.0)
 
+    def test_rotation_probe_skips_rotations_on_upright_decimal_sheet(self):
+        img = Image.new("RGB", (400, 300), color=(240, 240, 240))
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        png_bytes = buf.getvalue()
+        calls = []
+
+        class FakeTess:
+            @staticmethod
+            def image_to_string(im, config=""):
+                calls.append(im.size)
+                return (
+                    "HIORA K MOUTH WASH 150 ML 84.15 21 1767.15 25 2103.75 9 854.28 37 3113.55\n"
+                    "TOTAL 1718 256967.53 595 92523.15 940 169607.55 1373 199133.43"
+                )
+
+        with patch("services.sales_statement_extractor._a2z_tesseract", return_value=FakeTess()):
+            rot, text = _ocr_op_opv_reciep_rotation_probe(png_bytes)
+
+        self.assertEqual(rot, 0)
+        self.assertEqual(len(calls), 1)
+        self.assertFalse(_has_op_opv_reciep_issue_cbal_headers(text))
+
+    def test_extract_stock_table_vision_works_without_app_fastapi(self):
+        import sys
+        from services.stock_vision_table import extract_stock_table_vision
+
+        img = Image.new("RGB", (300, 200), color=(255, 255, 255))
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        sample_table = {
+            "tables": [
+                {
+                    "table_index": 0,
+                    "column_count": 3,
+                    "header_rows": [[{"col_index": 0, "text": "Product"}]],
+                    "rows": [{"row_index": 0, "is_total_row": False, "cells": ["A", "1", "0"]}],
+                    "proposed_mapping": [
+                        {"col_index": 0, "field": "product_name", "confidence": 0.9},
+                        {"col_index": 1, "field": "sales_qty", "confidence": 0.9},
+                        {"col_index": 2, "field": "closing_qty", "confidence": 0.9},
+                    ],
+                }
+            ]
+        }
+        fake_resp = SimpleNamespace(
+            status_code=200,
+            json=lambda: {
+                "candidates": [
+                    {"content": {"parts": [{"text": json.dumps(sample_table)}]}}
+                ]
+            },
+        )
+        with (
+            patch.dict(sys.modules, {"app": None}),
+            patch(
+                "services.sales_extraction_runtime.sales_generate_content_via_vertex",
+                return_value=fake_resp,
+            ),
+        ):
+            out = extract_stock_table_vision([buf.getvalue()], {"label": "test_no_app"})
+        self.assertIn("tables", out)
+
 
 if __name__ == "__main__":
     unittest.main()
