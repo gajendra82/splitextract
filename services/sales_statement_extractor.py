@@ -29317,6 +29317,9 @@ def _is_marg_qty_value_dump_chrome_row(raw_name: str) -> bool:
     if re.match(
         r"^(?:ITEM\s+DESCRIPTION|RATE|MARG\s+ERP|Continued|Page\s*No\.?|"
         r"Digital\s+Signature|QTY\.?|VALUE|OPENING|RECEIPT|ISSUE|CLOSING|"
+        # Footer summary block printed after TOTAL ("LAST MONTH SALE  SEPTEMBER",
+        # "QUANTITY 2427", "VALUE 325725.99") - labels, never SKUs.
+        r"LAST\s+MONTH\s+SALES?|QUANTITY|"
         r"DUMP)\b",
         text,
         re.I,

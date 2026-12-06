@@ -4287,6 +4287,56 @@ def _peel_product_bucket_serial(
     bucket[product_idx] = prod
 
 
+_UNLABELED_TRAILING_PITCH_RATIO = 0.6
+
+
+def _peel_unlabeled_trailing_tokens(
+    bucket: Dict[int, List[str]],
+    right_band: Dict[str, Any],
+    right_tokens: List[Tuple[str, float]],
+    pitch: float,
+    errors: List[Dict[str, Any]],
+) -> None:
+    """Drop far-right tokens from the open-ended last band when it got several.
+
+    "OPENING RECEIPT ISSUE CLOSING" sheets often print one more unlabeled number
+    after CLOSING (last-month sale / value in K). The last band runs to +inf, so
+    both "90" (under CLOSING) and "7" (unlabeled) landed in closing_qty and the
+    trailing number won. Only acts when the band holds 2+ tokens in this row and
+    at least one sits within 0.6 pitch of the header centre - a lone closing
+    number is never dropped. Header geometry decides; no value is invented.
+    """
+    if len(right_tokens) < 2 or str(right_band.get("canonical") or "") == "ignore":
+        return
+    limit = float(right_band["x_center"]) + _UNLABELED_TRAILING_PITCH_RATIO * float(pitch or 50.0)
+    near = [(t, x) for t, x in right_tokens if x <= limit]
+    far = [(t, x) for t, x in right_tokens if x > limit]
+    if not near or not far:
+        return
+    # Guard: for qty columns the kept (near) token must itself be a whole qty or
+    # a printed dash. A decimal amount bled in from the previous column (Sal.Amt
+    # 520.50) next to a right-aligned closing qty must stay with the existing
+    # rightmost-whole rule in _finalize_qty_bucket, so do nothing then.
+    canon = str(right_band.get("canonical") or "")
+    if canon.endswith("_qty"):
+        whole = re.compile(r"-+|-?\d[\d,]*")
+        if not any(whole.fullmatch(str(t or "").strip()) for t, _x in near):
+            return
+    idx = int(right_band["col_index"])
+    keep = list(bucket.get(idx) or [])
+    for text, x in far:
+        if text in keep:
+            keep.remove(text)
+        errors.append({"code": "UNLABELED_TRAILING_TOKEN", "message": text, "x": x})
+    bucket[idx] = keep
+    logger.info(
+        "STOCK_HEADER_PEEL_UNLABELED_TRAILING canon=%s kept=%s dropped=%s",
+        right_band.get("canonical"),
+        [t for t, _x in near],
+        [t for t, _x in far],
+    )
+
+
 def _assign_cells_by_column_bands(
     row_tokens: List[Dict[str, Any]],
     centers: Sequence[Tuple[int, float, str]],
@@ -4306,6 +4356,11 @@ def _assign_cells_by_column_bands(
     assigned = 0
     unassigned = 0
     ambiguous = 0
+    # The rightmost band is open to +inf; remember token x so an unlabeled
+    # trailing column (LMS / value-in-K printed after CLOSING) can be peeled.
+    _right_band = max(bands, key=lambda b: float(b["x_center"]))
+    rightmost_idx = int(_right_band["col_index"])
+    rightmost_xs: List[Tuple[str, float]] = []
 
     for token in row_tokens:
         if not isinstance(token, dict) or token.get("x") is None:
@@ -4344,6 +4399,8 @@ def _assign_cells_by_column_bands(
                     )
                     continue
             bucket[int(hit["col_index"])].append(raw)
+            if int(hit["col_index"]) == rightmost_idx:
+                rightmost_xs.append((raw, tx))
             assigned += 1
             continue
         if len(hits) > 1:
@@ -4489,6 +4546,9 @@ def _assign_cells_by_column_bands(
             errors.append({"code": "UNASSIGNED_TOKEN", "message": raw, "x": tx})
             unassigned += 1
 
+    _peel_unlabeled_trailing_tokens(
+        bucket, _right_band, rightmost_xs, pitch, errors
+    )
     _rehome_serial_name_tokens(bucket, bands, peel_serial=peel_serial)
 
     for b in bands:

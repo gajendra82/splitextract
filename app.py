@@ -19,12 +19,14 @@ from services.reliability import (
     OCR_PAGE_FUTURE_TIMEOUT_SECONDS,
     OCR_SEMAPHORE_LOGGING_ENABLED,
     OCR_THREADPOOL_LOGGING_ENABLED,
+    cpu_steal_blocks_heavy_tesseract,
     increment_ocr_active,
     decrement_ocr_active,
     get_enhanced_heartbeat_snapshot,
     get_ready_snapshot,
     get_resource_snapshot,
     install_structured_logging,
+    log_pod_ocr_routing,
     log_semaphore_acquire,
     log_semaphore_release,
     on_heartbeat_update,
@@ -1216,6 +1218,290 @@ def _ocr_text_has_invoice_cues(text: str) -> bool:
         text,
         re.IGNORECASE,
     ))
+
+
+# Large image-scan batches (e.g. Split_1_1_to_10 / to_29). Used only to
+# classify pdf_type=image-only for routing logs. Page count must NOT skip
+# Tesseract — Vision remains the existing fallback after OCR/text fails.
+_HEAVY_GARBLED_SCAN_MIN_PAGES = 10
+_HEAVY_GARBLED_SCAN_MAX_NATIVE_CHARS = 80
+
+
+def _is_heavy_multipage_image_scan(page, pdf_path: Optional[str] = None) -> bool:
+    """True for multipage image-only PDFs (like Split_*_to_10 / to_29).
+
+    Classification only — does not skip Tesseract or force Vision.
+    """
+    total_pages = _pdf_page_count(page, pdf_path=pdf_path)
+    if total_pages < _HEAVY_GARBLED_SCAN_MIN_PAGES:
+        return False
+    if _pdf_native_text_len(page) >= _HEAVY_GARBLED_SCAN_MAX_NATIVE_CHARS:
+        return False
+    return True
+
+
+def _pdf_page_count(page, pdf_path: Optional[str] = None) -> int:
+    total_pages = 0
+    try:
+        with request_progress_lock:
+            tp = _request_progress.get("total_pages")
+            if tp is not None:
+                total_pages = int(tp)
+    except Exception:
+        total_pages = 0
+    try:
+        parent = getattr(page, "parent", None)
+        if parent is not None:
+            total_pages = max(
+                total_pages, int(getattr(parent, "page_count", 0) or 0))
+    except Exception:
+        pass
+    return total_pages
+
+
+def _pdf_native_text_len(page) -> int:
+    try:
+        return len((page.get_text("text") or "").strip())
+    except Exception:
+        return 0
+
+
+def _pdf_routing_type(page, pdf_path: Optional[str] = None) -> str:
+    if _is_heavy_multipage_image_scan(page, pdf_path=pdf_path):
+        return "image-only"
+    if _pdf_native_text_len(page) >= _HEAVY_GARBLED_SCAN_MAX_NATIVE_CHARS:
+        return "text"
+    return "mixed"
+
+
+def _stockist_requires_tesseract_ocr(
+    pdf_path: Optional[str],
+    ocr_hint: str = "",
+) -> Optional[str]:
+    """Existing stockist OCR fallbacks that MUST run before heavy-scan skip.
+
+    Returns a short rule id when Tesseract is required; None otherwise.
+    """
+    if pdf_path and re.search(
+        r'HYD[\s\-_]*26[\s\-_]*\d+',
+        os.path.basename(str(pdf_path)),
+        re.IGNORECASE,
+    ):
+        return "hyd26_filename"
+    hint = ocr_hint or ""
+    if ocr_suggests_novacare_stockist(hint) or is_novacare_del26_invoice(
+        ocr_text=hint
+    ):
+        return "novacare_del26"
+    if ocr_suggests_bharath_medical(hint):
+        return "bharath_medical"
+    if ocr_suggests_tulsyan_pharmaceuticals(hint):
+        return "tulsyan_pharmaceuticals"
+    if ocr_suggests_ksk_speciality(hint):
+        return "ksk_speciality"
+    if ocr_suggests_sri_lakshmi_pharma(hint):
+        return "sri_lakshmi_pharma"
+    if ocr_suggests_sr_pharma_me9_credit_invoice(hint):
+        return "sr_pharma_me9"
+    return None
+
+
+def _should_skip_tesseract_for_heavy_scan(
+    page,
+    pdf_path: Optional[str] = None,
+    ocr_hint: str = "",
+) -> bool:
+    """Page count must not skip Tesseract.
+
+    Heavy image-only PDFs go through Tesseract first. Gemini Vision stays
+    the existing fallback when OCR/text cannot produce a usable result.
+    Stockist-specific Tesseract rules are applied separately and unchanged.
+    """
+    return False
+
+
+def _cpu_guard_blocks_tesseract(
+    pdf_path: Optional[str],
+    ocr_hint: str = "",
+) -> bool:
+    """CPU steal guard — never overrides stockist-specific Tesseract rules."""
+    if _stockist_requires_tesseract_ocr(pdf_path, ocr_hint):
+        return False
+    return cpu_steal_blocks_heavy_tesseract()
+
+
+_EXCEL_UNKNOWN_INVOICE_RE = re.compile(
+    r'(?i)INVOICE\s*NO\s*:\s*(UNKNOWN(?:_\d+)?)'
+)
+
+
+def _text_is_excel_unknown_invoice(text: str) -> bool:
+    """True when OCR/native text is EXCEL-sourced with UNKNOWN_* invoice sentinel."""
+    if not text:
+        return False
+    if not re.search(r'(?i)SOURCE:\s*EXCEL', text):
+        return False
+    return bool(_EXCEL_UNKNOWN_INVOICE_RE.search(text))
+
+
+def _excel_unknown_sentinel_from_text(text: str) -> Optional[str]:
+    """Return UNKNOWN / UNKNOWN_N from EXCEL ocr text, or None."""
+    if not text:
+        return None
+    match = _EXCEL_UNKNOWN_INVOICE_RE.search(text)
+    if not match:
+        return None
+    return str(match.group(1) or "").strip().upper() or None
+
+
+def _should_try_gemini_text_for_excel_unknown(
+    text: str,
+    pdf_path: Optional[str] = None,
+) -> bool:
+    """Narrow gate: EXCEL + UNKNOWN_* + usable text, never stockist forced-Tesseract."""
+    if not text or len(text.strip()) <= 100:
+        return False
+    if not _text_is_excel_unknown_invoice(text):
+        return False
+    if _stockist_requires_tesseract_ocr(pdf_path, text):
+        return False
+    return True
+
+
+def _invoice_no_from_gemini_full_data(full_data) -> Optional[str]:
+    """Best-effort invoice_no from Gemini Text/Vision full_data payload."""
+    if not isinstance(full_data, dict):
+        return None
+    try:
+        summary_inv = str(
+            (full_data.get("data") or {}).get("invoice_summary", {}).get(
+                "invoice_no", ""
+            )
+            or ""
+        ).strip()
+        if summary_inv:
+            return summary_inv
+    except Exception:
+        pass
+    top = str(full_data.get("invoice_no") or "").strip()
+    return top or None
+
+
+def _is_grounded_usable_invoice_no(invoice_no: Optional[str], source_text: str) -> bool:
+    """Accept Gemini invoice# only when grounded in source text (no invention)."""
+    if not invoice_no or not source_text:
+        return False
+    candidate = str(invoice_no).strip()
+    if not candidate:
+        return False
+    if candidate.upper().startswith("UNKNOWN"):
+        return False
+    if not re.search(r'\d', candidate):
+        return False
+    return candidate.upper() in source_text.upper()
+
+
+def _excel_unknown_gemini_text_usable(
+    full_data,
+    source_text: str,
+) -> Tuple[bool, Optional[str]]:
+    """Validate Gemini Text for EXCEL UNKNOWN path; never invent invoice#."""
+    if not isinstance(full_data, dict) or not full_data:
+        return False, None
+    if _count_extracted_line_items(full_data) < 1:
+        return False, None
+
+    gemini_inv = _invoice_no_from_gemini_full_data(full_data)
+    if _is_grounded_usable_invoice_no(gemini_inv, source_text):
+        return True, gemini_inv
+
+    sentinel = _excel_unknown_sentinel_from_text(source_text)
+    if sentinel:
+        # Keep the document's UNKNOWN_* sentinel — do not fabricate a new number.
+        return True, sentinel
+    return False, None
+
+
+def _sync_invoice_no_into_full_data(full_data, invoice_no: str) -> None:
+    """Write decided invoice_no into all full_data slots used by canonicalization.
+
+    Downstream prefers data.invoice_summary.invoice_no over page/group invoice_no.
+    When retaining UNKNOWN_*, hallucinated Gemini values must not remain there.
+    """
+    if not isinstance(full_data, dict) or not invoice_no:
+        return
+    decided = str(invoice_no).strip()
+    if not decided:
+        return
+
+    full_data["invoice_no"] = decided
+
+    data_block = full_data.get("data")
+    if not isinstance(data_block, dict):
+        data_block = {}
+        full_data["data"] = data_block
+
+    if "invoice_no" in data_block:
+        data_block["invoice_no"] = decided
+
+    summary = data_block.get("invoice_summary")
+    if not isinstance(summary, dict):
+        summary = {}
+        data_block["invoice_summary"] = summary
+    summary["invoice_no"] = decided
+
+
+def _attempt_excel_unknown_gemini_text(
+    text: str,
+    *,
+    pdf_path: Optional[str],
+    ocr_stats: Dict[str, float],
+    ocr_stats_lock: Lock,
+    ocr_method: str,
+    ocr_confidence: float,
+    page,
+    page_num: int = 0,
+) -> Tuple[Optional[dict], bool]:
+    """EXCEL+UNKNOWN+usable text → Gemini Text before Vision.
+
+    Returns (page_result_or_None, attempted).
+    attempted=True means this gate fired; caller may log Vision fallback reason.
+    """
+    if not _should_try_gemini_text_for_excel_unknown(text, pdf_path):
+        return None, False
+
+    log_pod_ocr_routing(
+        pdf_type=_pdf_routing_type(page, pdf_path=pdf_path),
+        pages=_pdf_page_count(page, pdf_path=pdf_path),
+        strategy="gemini_text",
+        reason="excel_unknown_invoice_usable_text",
+    )
+    logger.info(
+        "    💡 EXCEL UNKNOWN + usable text — trying Gemini Text before Vision"
+    )
+    full_data = extract_full_data_from_text_gemini(
+        text, ocr_stats, ocr_stats_lock
+    )
+    ok, invoice_no = _excel_unknown_gemini_text_usable(full_data, text)
+    if not ok or not full_data or not invoice_no:
+        logger.warning(
+            "    ⚠️ EXCEL UNKNOWN: Gemini Text unusable — keeping Vision fallback"
+        )
+        return None, True
+
+    # Critical: sync decided invoice_no into full_data so downstream
+    # canonicalization (summary-first) cannot prefer a Gemini hallucination.
+    _sync_invoice_no_into_full_data(full_data, invoice_no)
+
+    increment_ocr_stat(ocr_stats, ocr_stats_lock, "cost_saved", 0.002)
+    return _finalize_bluefox_page_result({
+        "invoice_no": invoice_no,
+        "full_data": full_data,
+        "extraction_method": f"{ocr_method}+gemini",
+        "ocr_text": text,
+        "ocr_method": ocr_method,
+        "ocr_confidence": ocr_confidence,
+    }, page, page_num=page_num), True
 
 
 def _ocr_text_needs_rotation_retry(text: str) -> bool:
@@ -2588,20 +2874,29 @@ def extract_net_amount_from_ocr(ocr_text: str) -> Optional[float]:
                     largest = second
         # ✅ Cross-validate: If words_amount exists and differs significantly from numeric, trust words
         if words_amount and words_amount > 100:
-            # Check if the numeric extraction seems wrong (missing digits)
-            numeric_values = [v for v in all_values if v != words_amount]
-            if numeric_values:
-                numeric_largest = max(numeric_values)
-                # If words amount is ~10x the numeric (indicating missing digit), use words
-                if words_amount > numeric_largest * 5:
-                    logger.warning(
-                        f"   ⚠️ OCR digit error detected! Numeric: {numeric_largest}, Words: {words_amount}")
-                    logger.info(
-                        f"✅ Using words-based NET AMOUNT (more reliable): {words_amount}")
-                    return (words_amount, True)  # (amount, is_from_words)
-            # Even if no digit error, words are highly reliable - return with flag
-            logger.info(f"✅ Selected NET AMOUNT from words: {words_amount}")
-            return (words_amount, True)
+            # SR. PHARMACEUTICALS prints "Six Lac ... only". words_to_number
+            # does not treat LAC as LAKH (SIX+ONE Thousand → 7279), which then
+            # overwrites Grand Total 601279. Use the numeric total for this format.
+            if ocr_suggests_sr_pharma_me9_credit_invoice(ocr_text):
+                logger.info(
+                    "⏭️ SR PHARMACEUTICALS: ignoring words total "
+                    "(Lac not parsed); using numeric Grand Total"
+                )
+            else:
+                # Check if the numeric extraction seems wrong (missing digits)
+                numeric_values = [v for v in all_values if v != words_amount]
+                if numeric_values:
+                    numeric_largest = max(numeric_values)
+                    # If words amount is ~10x the numeric (indicating missing digit), use words
+                    if words_amount > numeric_largest * 5:
+                        logger.warning(
+                            f"   ⚠️ OCR digit error detected! Numeric: {numeric_largest}, Words: {words_amount}")
+                        logger.info(
+                            f"✅ Using words-based NET AMOUNT (more reliable): {words_amount}")
+                        return (words_amount, True)  # (amount, is_from_words)
+                # Even if no digit error, words are highly reliable - return with flag
+                logger.info(f"✅ Selected NET AMOUNT from words: {words_amount}")
+                return (words_amount, True)
         logger.info(f"✅ Selected NET AMOUNT (largest): {largest}")
         return (largest, False)
 
@@ -3125,6 +3420,18 @@ def _ocr_suggests_yash_agencies(ocr_text: str = "", vendor: str = "") -> bool:
     return bool(re.search(r'YASH\s+AGENC', blob, re.IGNORECASE))
 
 
+def ocr_suggests_yashika_agencies(ocr_text: str = "", vendor: str = "") -> bool:
+    """YASHIKA AGENCIES RELYSOFT TAX INVOICE-CREDIT (SRATE table + copy)."""
+    blob = f"{vendor or ''}\n{ocr_text or ''}"
+    if not re.search(r'\bYASHIKA\s+AGENC', blob, re.IGNORECASE):
+        return False
+    return bool(
+        re.search(r'\bSRATE\b', blob, re.IGNORECASE)
+        or re.search(r'RELYSOFT|RELIABLE\s+SOFTWARE', blob, re.IGNORECASE)
+        or re.search(r'TAX\s+INVOICE[\s.\-]*CREDIT', blob, re.IGNORECASE)
+    )
+
+
 def _yash_line_items_rates_look_corrupt(items) -> bool:
     """
     YASH Tesseract+Gemini often parks AMOUNT in unit_price (rate≈total, qty still
@@ -3588,16 +3895,22 @@ def _ocr_suggests_gst_portal_goods_details(ocr_text: str) -> bool:
     # Labeled Quantity:/Unit Price: rows are handled by fix_structured_einvoice_*
     if re.search(r'Quantity:\s*\d', ocr_text, re.IGNORECASE):
         return False
-    if not re.search(r'e-Invoice\s+Details', ocr_text, re.IGNORECASE):
+    # OCR often wraps: "e-\nInvoice Details" or "e- Invoice Details"
+    if not re.search(r'e-\s*Invoice\s+Details', ocr_text, re.IGNORECASE):
         return False
     if not re.search(r'Goods\s+Details', ocr_text, re.IGNORECASE):
         return False
     # Header OCR often wraps: "Qty +" then next line "Free" / "Unit" then "Price (Rs)"
     if not re.search(r'Qty\s*\+', ocr_text, re.IGNORECASE):
         return False
+    # "Unit Price" may OCR as "Unit Unit" + later "Price (Rs)"
     if not (
         re.search(r'Unit\s*Price', ocr_text, re.IGNORECASE)
         or re.search(r'Price\s*\(Rs\)', ocr_text, re.IGNORECASE)
+        or (
+            re.search(r'\bUnit\b', ocr_text, re.IGNORECASE)
+            and re.search(r'\bTaxable\b', ocr_text, re.IGNORECASE)
+        )
     ):
         return False
     return True
@@ -3641,8 +3954,16 @@ def _parse_gst_portal_goods_details_qty_rate_rows(ocr_text: str) -> list:
                 continue
             if qty <= 0 or rate <= 0 or taxable <= 0:
                 continue
-            if abs(qty * rate - taxable) / taxable > 0.02:
-                continue
+            # Prefer Qty×UnitPrice when Taxable lost a leading digit (A005223).
+            # Keep printed Unit Price when scheme pricing makes Qty×Rate ≠ Taxable
+            # (COCO BABY OIL: 110×190.47 vs Taxable 19047.00).
+            expected = round(qty * rate, 2)
+            if abs(expected - taxable) / max(taxable, 0.01) > 0.02:
+                exp_cents = str(int(round(expected * 100)))
+                tax_cents = str(int(round(taxable * 100)))
+                if exp_cents.endswith(tax_cents) and len(exp_cents) > len(tax_cents):
+                    taxable = expected
+                # else: keep both columns as printed (scheme / trade discount)
             key = (hsn, round(qty, 2), round(rate, 2), round(taxable, 2))
             if key in seen:
                 continue
@@ -3652,6 +3973,7 @@ def _parse_gst_portal_goods_details_qty_rate_rows(ocr_text: str) -> list:
                 "hsn_code": hsn,
                 "quantity": qty,
                 "unit_price": rate,
+                "total_amount": taxable,
             })
     return rows
 
@@ -3749,7 +4071,21 @@ def fix_gst_portal_einvoice_qty_rate_swap(items, ocr_text: str) -> list:
             and abs(cur_rate - ocr_rate) / max(ocr_rate, 0.01) <= 0.02
             and name_ok
         )
-        if not swapped and not missing_qty:
+        try:
+            cur_total = float(normalize_numeric_value(
+                str(item.get("total_amount", "0"))) or 0)
+        except Exception:
+            cur_total = 0.0
+        ocr_tax = float(row.get("total_amount") or 0)
+        # COCO BABY OIL / scheme rows: Vision or MRP-fix replaced Unit Price with
+        # Taxable÷Qty (173.15) while OCR still has printed Unit Price (190.47).
+        rate_drift = (
+            name_ok
+            and ocr_rate > 0
+            and cur_rate > 0
+            and abs(cur_rate - ocr_rate) / max(ocr_rate, 0.01) > 0.02
+        )
+        if not swapped and not missing_qty and not rate_drift:
             continue
 
         used.add(best_idx)
@@ -3762,12 +4098,23 @@ def fix_gst_portal_einvoice_qty_rate_swap(items, ocr_text: str) -> list:
                 f"qty {cur_qty}->{item['quantity']}, "
                 f"rate {cur_rate}->{item['unit_price']}"
             )
-        else:
+        elif missing_qty:
             item["quantity"] = _fmt_qty(ocr_qty)
             logger.warning(
                 f"⚠️ GST portal Goods Details: restored missing qty for "
                 f"'{item.get('product_description', '')}': "
                 f"{cur_qty}->{item['quantity']} (rate unchanged {cur_rate})"
+            )
+        else:
+            item["quantity"] = _fmt_qty(ocr_qty)
+            item["unit_price"] = f"{ocr_rate:.2f}"
+            if ocr_tax > 0:
+                item["total_amount"] = f"{ocr_tax:.2f}"
+            logger.warning(
+                f"⚠️ GST portal Goods Details: restored Unit Price for "
+                f"'{item.get('product_description', '')}': "
+                f"rate {cur_rate}->{item['unit_price']} "
+                f"(qty={item['quantity']}, amt={item.get('total_amount')})"
             )
 
     return items
@@ -3834,6 +4181,634 @@ def dedupe_gst_portal_einvoice_recovered_items(items, ocr_text: str) -> list:
         kept.append(it)
 
     return kept
+
+
+def _ocr_suggests_anil_medical_deal_qnty(ocr_text: str = "", vendor: str = "") -> bool:
+    """ANIL MEDICAL STORE GST INVOICE (CREDIT): ITEM NAME | QNTY | DEAL | RATE | N.MRP.
+
+    DEAL schemes (10+2, 6+1, …) make printed QNTY × RATE ≠ AMOUNT. Shared
+    qty×rate≈amount rewrites then invent paid-qty or amount/qty rates.
+    Vision also maps DEAL into quantity/free_quantity.
+    """
+    blob = f"{ocr_text or ''}\n{vendor or ''}"
+    # Vendor is reliable; OCR often reads "ANIL. meDICcAL" / "IAL STORE".
+    vendor_hit = bool(re.search(
+        r'ANIL\s+MEDICAL\s+STORE', vendor or "", re.IGNORECASE))
+    ocr_vendor_hit = bool(re.search(
+        r'ANIL\s*\.?\s*MEDI', ocr_text or "", re.IGNORECASE))
+    if not (vendor_hit or ocr_vendor_hit):
+        return False
+    text = ocr_text or ""
+    if not re.search(r'(?:QNTY|ANTY|GNTY|ON\s*TY|DEAL)', text, re.IGNORECASE):
+        return False
+    if not re.search(r'\bDEAL\b', text, re.IGNORECASE):
+        return False
+    if not re.search(r'\bRATE\b', text, re.IGNORECASE):
+        return False
+    return True
+
+
+def _anil_norm_product(value: str) -> str:
+    s = re.sub(r'[^A-Z0-9]+', '', str(value or '').upper())
+    replacements = (
+        ('SATORVA', 'ATORVA'),
+        ('RANITORVA', 'RAMITORVA'),
+        ('YORGET', 'TORGET'),
+        ('COMBINIST', 'COMBIMIST'),
+        ('CMPAGLYN', 'EMPAGLYN'),
+        ('SAPILGDAC', 'AMLODAC'),
+        ('BISOJODY', 'BISOJOY'),
+        ('RESEIC', 'RESPIC'),
+        ('RESFULES', 'RESPULES'),
+        ('CAFS', 'CAPS'),
+        ('TARS', 'TABS'),
+        ('PARS', 'TABS'),
+        ('TABLET', 'TAB'),
+        ('TABS', 'TAB'),
+        ('CAPS', 'CAP'),
+    )
+    for a, b in replacements:
+        s = s.replace(a, b)
+    return s
+
+
+def _anil_names_match(a: str, b: str) -> bool:
+    if not a or not b:
+        return False
+
+    def _digit_prefix_conflict(shorter: str, longer: str) -> bool:
+        if not longer.startswith(shorter) or longer == shorter:
+            return False
+        rest = longer[len(shorter):]
+        return bool(rest) and rest[0].isdigit()
+
+    if a == b:
+        return True
+    if a in b or b in a:
+        if _digit_prefix_conflict(a, b) or _digit_prefix_conflict(b, a):
+            return False
+        da, db = re.findall(r'\d+', a), re.findall(r'\d+', b)
+        if da and db and not (set(da) & set(db)):
+            return False
+        return True
+    skip = {'TAB', 'CAP', 'THE', 'AND', 'PLUS', 'GOLD'}
+    ta = {t for t in re.findall(r'[A-Z]{3,}', a) if t not in skip}
+    tb = {t for t in re.findall(r'[A-Z]{3,}', b) if t not in skip}
+    if not ta or not tb:
+        return False
+    if not (ta == tb or ta.issubset(tb) or tb.issubset(ta) or (ta & tb)):
+        return False
+    da, db = re.findall(r'\d+', a), re.findall(r'\d+', b)
+    if da and db and not (set(da) & set(db)):
+        return False
+    if ta & tb == {'BISOJOY'} or ta & tb == {'ATORVA'}:
+        if not (da and db and (set(da) & set(db))):
+            return False
+    return True
+
+
+def _parse_anil_medical_qnty_rate_rows(ocr_text: str, vendor: str = "") -> list:
+    """Parse printed QNTY + RATE (+ DEAL when readable) from ANIL MEDICAL rows."""
+    if not _ocr_suggests_anil_medical_deal_qnty(ocr_text, vendor):
+        return []
+
+    text = (ocr_text or "").replace("\r", "\n")
+    # 5Q.0 / 5@.0 / 3@.0 → 50.0 / 30.0
+    text = re.sub(
+        r'(\d)[QO@](\.0\b)',
+        lambda m: m.group(1) + "0" + m.group(2),
+        text,
+    )
+
+    rows = []
+    seen = set()
+    for raw in text.split("\n"):
+        line = raw.strip()
+        if len(line) < 20 or not re.search(r'\d+\.\d', line):
+            continue
+
+        name_m = re.match(
+            r'[>\'\"“]?\s*([A-Za-z][A-Za-z0-9\-\./ ]{2,40}?)'
+            r'(?:\s+[\'\"]?\d|\s+[14][xX*]|\s+\d{1,2}(?:ML|CAP)|$)',
+            line,
+        )
+        if not name_m:
+            continue
+        name = re.sub(r'\s+', ' ', name_m.group(1)).strip(" .>")
+        if len(re.sub(r'[^A-Za-z]', '', name)) < 4:
+            continue
+
+        # Integer-like billed qty (30.0 / 30.01 / 100.0); skip lone GST 5.0.
+        qty_matches = [
+            (m.start(), float(m.group(1)))
+            for m in re.finditer(
+                r'(?<![\d.])(\d{1,5})\.0(?!\d)', line)
+        ]
+        qty_matches = [(p, q) for p, q in qty_matches if q >= 10]
+        if not qty_matches:
+            continue
+        qty_pos, qty = qty_matches[0]
+
+        after_qty = line[qty_pos:]
+        deal_paid = deal_free = None
+        deal_m = re.search(r'(\d{1,3})\s*[+tT]\s*(\d{1,3})', after_qty[:40])
+        if deal_m:
+            deal_paid, deal_free = int(deal_m.group(1)), int(deal_m.group(2))
+        else:
+            # Common OCR: 1042 → 10+2
+            fuzz = re.search(r'\b(\d{1,2})0([1-7])\b', after_qty[:40])
+            if fuzz and int(fuzz.group(1)) in {5, 6, 9, 10, 13, 30}:
+                deal_paid, deal_free = int(fuzz.group(1)), int(fuzz.group(2))
+
+        # Rate: first money after qty with 2+ decimals (>= 8); allow OCR 330.515
+        rate = None
+        for rm in re.finditer(
+                r'(?<![\d.])(\d{1,4}\.\d{2,})(?!\d)', after_qty):
+            try:
+                cand = float(rm.group(1))
+            except Exception:
+                continue
+            if cand < 8:
+                continue
+            rate = round(cand + 1e-9, 2)
+            break
+        if rate is None:
+            continue
+
+        amt = None
+        amt_matches = [
+            float(f"{m.group(1)}.{m.group(2)}")
+            for m in re.finditer(
+                r'(?<![\d.])(\d{3,5})[\.,\s«\-]+(\d{2})(?!\d)', line)
+        ]
+        for cand in reversed(amt_matches):
+            if abs(cand - rate) < 0.01:
+                continue
+            if cand < rate:
+                continue
+            amt = cand
+            break
+        if amt is None and amt_matches:
+            amt = amt_matches[-1]
+            if abs(amt - rate) < 0.01:
+                amt = None
+
+        # Prefer rows where DEAL math explains amount, or amount is absent
+        if amt and deal_paid and deal_free and deal_paid > 0:
+            expected = qty * rate * deal_paid / (deal_paid + deal_free)
+            if abs(expected - amt) / max(amt, 0.01) > 0.08:
+                derived = amt / rate * (deal_paid + deal_free) / deal_paid
+                nearest = round(derived)
+                if (
+                    nearest >= 1
+                    and abs(derived - nearest) / max(nearest, 1) <= 0.03
+                ):
+                    qty = float(nearest)
+
+        key = (
+            _anil_norm_product(name)[:24],
+            round(qty, 2),
+            round(rate, 2),
+            round(amt or 0, 2),
+        )
+        if key in seen:
+            continue
+        seen.add(key)
+        rows.append({
+            "product_description": name,
+            "quantity": qty,
+            "unit_price": rate,
+            "total_amount": amt,
+            "deal_paid": deal_paid,
+            "deal_free": deal_free,
+        })
+    return rows
+
+
+def fix_anil_medical_deal_qty_rate_from_ocr(
+        items, ocr_text: str = "", vendor: str = "") -> list:
+    """Restore QNTY/RATE for ANIL MEDICAL STORE DEAL invoices from OCR.
+
+    Keeps total_amount from Vision (usually correct). Overwrites quantity and
+    unit_price when OCR has the printed columns, including when Vision mapped
+    DEAL (10+2) into qty/free or shared MRP logic set qty=amount/rate.
+    """
+    if not items or not ocr_text:
+        return items
+    if not _ocr_suggests_anil_medical_deal_qnty(ocr_text, vendor):
+        return items
+
+    ocr_rows = _parse_anil_medical_qnty_rate_rows(ocr_text, vendor)
+    if not ocr_rows:
+        return items
+
+    def _to_float(value) -> float:
+        try:
+            return float(normalize_numeric_value(str(value or "0")) or 0)
+        except Exception:
+            return 0.0
+
+    def _fmt_qty(q: float) -> str:
+        if abs(q - round(q)) < 0.001:
+            return str(int(round(q)))
+        return f"{q:.2f}"
+
+    def _deal_frac_ok(qty: float, rate: float, amt: float,
+                     paid=None, free=None) -> bool:
+        if qty <= 0 or rate <= 0 or amt <= 0:
+            return False
+        frac = amt / (qty * rate)
+        if paid and free and paid > 0:
+            expect = paid / (paid + free)
+            if abs(frac - expect) <= 0.03:
+                return True
+        for n, m in (
+            (10, 2), (6, 1), (9, 1), (13, 7), (10, 3), (10, 1),
+            (30, 3), (10, 4), (5, 1),
+        ):
+            if abs(frac - n / (n + m)) <= 0.03:
+                return True
+        if abs(frac - 1.0) <= 0.03:
+            return True
+        if 0.90 <= frac <= 1.02:
+            return True
+        return False
+
+    used = set()
+    for item in items:
+        item_name = _anil_norm_product(item.get("product_description", ""))
+        cur_qty = _to_float(item.get("quantity"))
+        cur_rate = _to_float(item.get("unit_price"))
+        cur_amt = _to_float(item.get("total_amount"))
+        if not item_name or cur_amt <= 0:
+            continue
+
+        best_idx = None
+        best_score = -1
+        for idx, row in enumerate(ocr_rows):
+            if idx in used:
+                continue
+            row_name = _anil_norm_product(row.get("product_description"))
+            if not _anil_names_match(item_name, row_name):
+                continue
+            score = 5
+            row_amt = row.get("total_amount")
+            if row_amt and abs(float(row_amt) - cur_amt) / max(cur_amt, 1) <= 0.02:
+                score += 6
+            elif row_amt and abs(float(row_amt) - cur_amt) / max(cur_amt, 1) <= 0.05:
+                score += 3
+            ocr_qty = float(row["quantity"])
+            ocr_rate = float(row["unit_price"])
+            if _deal_frac_ok(
+                ocr_qty, ocr_rate, cur_amt,
+                row.get("deal_paid"), row.get("deal_free"),
+            ):
+                score += 4
+            if score > best_score:
+                best_score = score
+                best_idx = idx
+
+        # Name match required; prefer amount or deal-math agreement
+        if best_idx is None or best_score < 9:
+            continue
+
+        row = ocr_rows[best_idx]
+        ocr_qty = float(row["quantity"])
+        ocr_rate = float(row["unit_price"])
+        paid, free = row.get("deal_paid"), row.get("deal_free")
+
+        if not _deal_frac_ok(ocr_qty, ocr_rate, cur_amt, paid, free):
+            if paid and free and paid > 0 and ocr_rate > 0:
+                derived = cur_amt / ocr_rate * (paid + free) / paid
+                nearest = round(derived)
+                if nearest >= 1 and abs(derived - nearest) / max(nearest, 1) <= 0.03:
+                    ocr_qty = float(nearest)
+                else:
+                    continue
+            else:
+                continue
+
+        used.add(best_idx)
+        new_qty = _fmt_qty(ocr_qty)
+        new_rate = f"{ocr_rate:.2f}"
+        changed = (
+            abs(cur_qty - ocr_qty) >= 0.51
+            or abs(cur_rate - ocr_rate) / max(ocr_rate, 0.01) > 0.02
+        )
+        if not changed:
+            continue
+
+        item["quantity"] = new_qty
+        item["unit_price"] = new_rate
+        af = item.get("additional_fields")
+        if isinstance(af, dict) and free is not None:
+            try:
+                fq = float(normalize_numeric_value(
+                    str(af.get("free_quantity", "") or "0")) or 0)
+            except Exception:
+                fq = 0.0
+            if fq > 0 and abs(fq - float(free)) < 0.01:
+                af["free_quantity"] = "0"
+        logger.warning(
+            f"⚠️ ANIL MEDICAL DEAL: restored QNTY/RATE for "
+            f"'{item.get('product_description', '')}': "
+            f"qty {cur_qty}->{new_qty}, rate {cur_rate}->{new_rate}"
+        )
+
+    # DEAL-as-qty: Vision stored DEAL paid (10 from 10+2) as quantity and
+    # amount/paid as rate (>> MRP). Recover printed QNTY/RATE using MRP bounds.
+    for item in items:
+        cur_qty = _to_float(item.get("quantity"))
+        cur_rate = _to_float(item.get("unit_price"))
+        cur_amt = _to_float(item.get("total_amount"))
+        af = item.get("additional_fields")
+        if not isinstance(af, dict) or cur_qty <= 0 or cur_rate <= 0 or cur_amt <= 0:
+            continue
+        if abs(cur_qty * cur_rate - cur_amt) / max(cur_amt, 1) > 0.02:
+            continue
+        try:
+            fq = float(normalize_numeric_value(
+                str(af.get("free_quantity", "") or "0")) or 0)
+            mrp_val = float(normalize_numeric_value(
+                str(af.get("mrp", "") or "0")) or 0)
+        except Exception:
+            continue
+        if fq < 1 or fq > 20 or mrp_val < 8:
+            continue
+        if cur_rate <= mrp_val * 1.05:
+            continue
+        if cur_qty > 40:
+            continue
+        paid, free = int(round(cur_qty)), int(round(fq))
+        if paid <= 0:
+            continue
+
+        def _rate_ok(pr: float) -> bool:
+            return 8 <= pr <= mrp_val * 1.02 and pr >= mrp_val * 0.45
+
+        recovered = None
+        # Pattern B: RATE column actually holds printed QNTY (COMBIMIST 13 / 1320)
+        if abs(cur_rate - round(cur_rate)) < 0.01 and cur_rate >= 50:
+            qp = float(round(cur_rate))
+            pr = cur_amt / qp * (paid + free) / paid
+            if _rate_ok(pr):
+                recovered = (qp, round(pr + 1e-9, 2))
+
+        if recovered is None:
+            cands = []
+            for qp in (10, 30, 50, 60, 100, 150, 200, 300, 480, 1320):
+                pr = cur_amt / qp * (paid + free) / paid
+                if not _rate_ok(pr):
+                    continue
+                # Prefer rates that land on 2 decimals matching amount math
+                err = abs(qp * pr * paid / (paid + free) - cur_amt)
+                cands.append((err, qp, round(pr + 1e-9, 2)))
+            if cands:
+                cands.sort()
+                recovered = (cands[0][1], cands[0][2])
+
+        if not recovered:
+            continue
+        new_qty, new_rate = recovered
+        if abs(cur_qty - new_qty) < 0.51 and \
+                abs(cur_rate - new_rate) / max(new_rate, 0.01) <= 0.02:
+            continue
+        item["quantity"] = _fmt_qty(float(new_qty))
+        item["unit_price"] = f"{new_rate:.2f}"
+        af["free_quantity"] = "0"
+        logger.warning(
+            f"⚠️ ANIL MEDICAL DEAL: recovered DEAL-as-qty for "
+            f"'{item.get('product_description', '')}': "
+            f"qty {cur_qty}->{item['quantity']}, "
+            f"rate {cur_rate}->{item['unit_price']} "
+            f"(deal {paid}+{free})"
+        )
+
+    # Expand net/paid qty when free_quantity is DEAL free-side and rate is printed
+    # (e.g. QNTY 100 DEAL 9+1 → Vision qty=90 rate=95 amount=8550).
+    _known_deals = (
+        (9, 1), (10, 1), (10, 2), (6, 1), (13, 7), (10, 3),
+        (30, 3), (10, 4), (5, 1), (7, 1), (8, 1),
+    )
+    for item in items:
+        cur_qty = _to_float(item.get("quantity"))
+        cur_rate = _to_float(item.get("unit_price"))
+        cur_amt = _to_float(item.get("total_amount"))
+        if cur_qty <= 0 or cur_rate < 8 or cur_amt <= 0:
+            continue
+        if abs(cur_qty * cur_rate - cur_amt) / max(cur_amt, 1) > 0.025:
+            continue
+        # Already a valid printed QNTY×DEAL relationship — do not expand
+        if _deal_frac_ok(cur_qty, cur_rate, cur_amt) and \
+                abs(cur_qty * cur_rate - cur_amt) / max(cur_amt, 1) > 0.04:
+            continue
+        af = item.get("additional_fields")
+        if not isinstance(af, dict):
+            continue
+        try:
+            fq = float(normalize_numeric_value(
+                str(af.get("free_quantity", "") or "0")) or 0)
+        except Exception:
+            fq = 0.0
+        if fq < 1 or fq > 20:
+            continue
+        # DEAL-as-qty invents rate=amount/qty (often >> MRP) — do not expand
+        try:
+            mrp_val = float(normalize_numeric_value(
+                str(af.get("mrp", "") or "0")) or 0)
+        except Exception:
+            mrp_val = 0.0
+        if mrp_val > 0 and cur_rate > mrp_val * 1.05:
+            continue
+        if cur_rate >= 400:
+            continue
+        best_q = None
+        for n, f in _known_deals:
+            if abs(f - fq) > 0.01:
+                continue
+            q_print = cur_qty * (n + f) / n
+            nearest = round(q_print)
+            if nearest < 10 or abs(q_print - nearest) > 0.05:
+                continue
+            if nearest % int(n + f) != 0:
+                continue
+            expect = nearest * cur_rate * n / (n + f)
+            if abs(expect - cur_amt) / max(cur_amt, 1) > 0.02:
+                continue
+            if abs(cur_qty - nearest) < 0.51:
+                continue
+            best_q = (nearest, n, f)
+            break
+        if not best_q:
+            continue
+        nearest, n, f = best_q
+        item["quantity"] = _fmt_qty(float(nearest))
+        af["free_quantity"] = "0"
+        logger.warning(
+            f"⚠️ ANIL MEDICAL DEAL: expanded net qty for "
+            f"'{item.get('product_description', '')}': "
+            f"{cur_qty}->{item['quantity']} (deal {n}+{f})"
+        )
+
+    # Amount-anchored fallback when line names are too garbled to match
+    text_amt = (ocr_text or "").replace("\r", "\n")
+    text_amt = re.sub(
+        r'(\d)[QO@](\.0\b)',
+        lambda m: m.group(1) + "0" + m.group(2),
+        text_amt,
+    )
+    for item in items:
+        item_name = _anil_norm_product(item.get("product_description", ""))
+        cur_qty = _to_float(item.get("quantity"))
+        cur_rate = _to_float(item.get("unit_price"))
+        cur_amt = _to_float(item.get("total_amount"))
+        if cur_amt <= 0 or cur_qty <= 0:
+            continue
+        if (
+            cur_rate < 400
+            and _deal_frac_ok(cur_qty, cur_rate, cur_amt)
+            and abs(cur_qty * cur_rate - cur_amt) / max(cur_amt, 1) > 0.04
+        ):
+            continue
+
+        core = (
+            str(int(round(cur_amt)))
+            if abs(cur_amt - round(cur_amt)) < 0.001
+            else f"{cur_amt:.2f}".split(".")[0]
+        )
+        cents = f"{cur_amt:.2f}".split(".")[1]
+        spans = []
+        for pat in (
+            re.escape(core) + r'[^\d]{0,4}' + re.escape(cents),
+            re.escape(core) + r'[^\d]{0,6}(?:\d{2})?',
+        ):
+            spans.extend(list(re.finditer(pat, text_amt)))
+            if spans:
+                break
+        if not spans:
+            continue
+
+        af = item.get("additional_fields") or {}
+        try:
+            fq = float(normalize_numeric_value(
+                str(af.get("free_quantity", "") or "0")) or 0)
+        except Exception:
+            fq = 0.0
+        try:
+            mrp_val = float(normalize_numeric_value(
+                str(af.get("mrp", "") or "0")) or 0)
+        except Exception:
+            mrp_val = 0.0
+
+        name_toks = [
+            t for t in re.findall(r'[A-Z]{4,}', item_name)
+            if t not in {'TABS', 'CAPS', 'GOLD', 'TABLET'}
+        ]
+        best = None
+        best_rank = -1
+        for found in spans:
+            win = text_amt[max(0, found.start() - 120):found.end()]
+            win_norm = _anil_norm_product(win)
+            name_hit = bool(name_toks) and any(
+                t in win_norm for t in name_toks[:2])
+            qty_matches = [
+                (m.start(), float(m.group(1)))
+                for m in re.finditer(
+                    r'(?<![\d.])(\d{1,5})\.0(?!\d)', win)
+                if float(m.group(1)) >= 10
+            ]
+            paid = free = None
+            search_from = qty_matches[-1][0] if qty_matches else 0
+            after = win[search_from:]
+            deal_m = re.search(
+                r'(\d{1,3})\s*[+tT]\s*(\d{1,3})', after[:40])
+            if deal_m:
+                paid, free = int(deal_m.group(1)), int(deal_m.group(2))
+            else:
+                fuzz = re.search(r'\b(\d{1,2})0([1-7])\b', after[:40])
+                if fuzz and int(fuzz.group(1)) in {5, 6, 9, 10, 13, 30}:
+                    paid, free = int(fuzz.group(1)), int(fuzz.group(2))
+            if free is None and fq >= 1:
+                free = int(round(fq))
+            rates = []
+            for rm in re.finditer(
+                    r'(?<![\d.])(\d{1,4}\.\d{2,})(?!\d)', after):
+                cand = round(float(rm.group(1)) + 1e-9, 2)
+                if 8 <= cand < cur_amt * 0.9:
+                    if mrp_val > 0 and cand > mrp_val * 1.15:
+                        continue
+                    rates.append(cand)
+            cand_best = None
+            if qty_matches:
+                q_cand = qty_matches[-1][1]
+                for r in rates[:4]:
+                    if _deal_frac_ok(q_cand, r, cur_amt, paid, free):
+                        cand_best = (q_cand, r)
+                        break
+                    if paid and free and paid > 0:
+                        derived = cur_amt / r * (paid + free) / paid
+                        nearest = round(derived)
+                        if (
+                            nearest >= 1
+                            and abs(derived - nearest) / max(nearest, 1) <= 0.03
+                        ):
+                            cand_best = (float(nearest), r)
+                            break
+            if not cand_best and rates and free:
+                for n, f in (
+                    (9, 1), (10, 1), (10, 2), (6, 1), (13, 7),
+                    (10, 3), (30, 3),
+                ):
+                    if abs(f - free) > 0.01:
+                        continue
+                    r = rates[0]
+                    derived = cur_amt / r * (n + f) / n
+                    nearest = round(derived)
+                    if (
+                        nearest >= 10
+                        and abs(derived - nearest) / max(nearest, 1) <= 0.03
+                        and nearest % int(n + f) == 0
+                    ):
+                        cand_best = (float(nearest), r)
+                        break
+            if not cand_best:
+                continue
+            rank = (2 if name_hit else 0) + (1 if qty_matches else 0)
+            if rank > best_rank:
+                best_rank = rank
+                best = cand_best
+                if name_hit:
+                    break
+        if not best:
+            continue
+        if name_toks and best_rank < 2 and fq < 1:
+            continue
+
+        ocr_qty, ocr_rate = best
+        if (
+            abs(cur_qty - ocr_qty) < 0.51
+            and abs(cur_rate - ocr_rate) / max(ocr_rate, 0.01) <= 0.02
+        ):
+            continue
+        item["quantity"] = _fmt_qty(ocr_qty)
+        item["unit_price"] = f"{ocr_rate:.2f}"
+        if isinstance(item.get("additional_fields"), dict):
+            # Clear DEAL free-side that Vision stored as free_quantity
+            try:
+                fq2 = float(normalize_numeric_value(
+                    str(item["additional_fields"].get(
+                        "free_quantity", "") or "0")) or 0)
+            except Exception:
+                fq2 = 0.0
+            if fq2 > 0:
+                item["additional_fields"]["free_quantity"] = "0"
+        logger.warning(
+            f"⚠️ ANIL MEDICAL DEAL: amount-window restored "
+            f"'{item.get('product_description', '')}': "
+            f"qty {cur_qty}->{item['quantity']}, "
+            f"rate {cur_rate}->{item['unit_price']}"
+        )
+    return items
 
 
 def remove_weak_zero_amount_items(items: List[Dict]) -> List[Dict]:
@@ -4026,6 +5001,27 @@ def ocr_suggests_yen_pharma(ocr_text: str) -> bool:
     return bool(re.search(
         r'YEN[\-\s]?PHARMA|YENEPOYA\s+PHARMACEUTICALS',
         ocr_text,
+        re.IGNORECASE,
+    ))
+
+
+def ocr_suggests_beta_agencies_saleprint(ocr_text: str = "", vendor: str = "") -> bool:
+    """BETA AGENCIES MEDIBILL SalePrint: RCK MFR QTY DESCRIPTION + schedule DIS."""
+    blob = f"{vendor or ''}\n{ocr_text or ''}"
+    if not re.search(r'\bBETA\s+AGENC', blob, re.IGNORECASE):
+        return False
+    return bool(
+        re.search(r'\bRCK\b', blob, re.IGNORECASE)
+        and re.search(r'\bDESCRIPTION\b', blob, re.IGNORECASE)
+        and re.search(r'\b(?:MFR|QTY)\b', blob, re.IGNORECASE)
+    )
+
+
+def _is_saleprint_schedule_qty_phantom(desc: str) -> bool:
+    """DIS column 'S' fused with Qty (e.g. 'S 2800', 'S* 10')."""
+    return bool(re.fullmatch(
+        r'S\s*\*?\s*\d{1,5}',
+        str(desc or "").strip(),
         re.IGNORECASE,
     ))
 
@@ -4422,6 +5418,20 @@ def recover_yen_pharma_line_items_from_ocr(
     return cleaned
 
 
+def ocr_suggests_new_jb_sales_pms(ocr_text: str = "", vendor: str = "") -> bool:
+    """NEW.J.B.SALES PMS GST INVOICE (Particulars / Rate / QTY / Net.Amt)."""
+    blob = f"{vendor or ''}\n{ocr_text or ''}"
+    if not re.search(r'NEW\s*\.?\s*J\s*\.?\s*B\s*\.?\s*SALES', blob, re.IGNORECASE):
+        return False
+    return bool(
+        re.search(r'OUR\s+SOFTWARE\s+PMS', blob, re.IGNORECASE)
+        or (
+            re.search(r'TYPE\s+OF\s+INV', blob, re.IGNORECASE)
+            and re.search(r'\bNET\.?\s*AMT\b', blob, re.IGNORECASE)
+        )
+    )
+
+
 def ocr_suggests_prakash_medical_stores(ocr_text: str = "") -> bool:
     """Detect PRAKASH MEDICAL STORES credit invoices with a glued packing slip.
 
@@ -4481,6 +5491,15 @@ def recover_missing_items_from_ocr(existing_items: List[Dict], ocr_text: str) ->
         )
         return existing_items
 
+    # NEW.J.B.SALES PMS: Tesseract reads 5MG as SMG, so generic recovery
+    # appends a duplicate (AMLODAC SMG TAB) next to Vision's AMLODAC 5MG TAB.
+    if ocr_suggests_new_jb_sales_pms(ocr_text, ""):
+        logger.info(
+            "⏭️ Skipping OCR missing-item recovery for NEW.J.B.SALES PMS "
+            "(Tesseract 5MG→SMG typo is not a line item)"
+        )
+        return existing_items
+
     # MANGLAM ASSOCIATES: manufacturer wrap ("INTAS INSTITUTION") and hospital
     # receiving-stamp text sit under/over the product table. Generic recovery
     # would treat those as extra line items. Vision already has the real rows.
@@ -4499,6 +5518,28 @@ def recover_missing_items_from_ocr(existing_items: List[Dict], ocr_text: str) ->
         )
         return existing_items
 
+    # Medica/Torero stockist: table-band OCR owns QTY/RATE; generic recovery
+    # treats shifted AMOUNT tokens as extra products.
+    if ocr_suggests_medica_torero_stockist(ocr_text, ""):
+        logger.info(
+            "⏭️ Skipping OCR missing-item recovery for Medica/Torero stockist"
+        )
+        return existing_items
+
+    if ocr_suggests_plus_distribution_stn(ocr_text, ""):
+        logger.info(
+            "⏭️ Skipping OCR missing-item recovery for PLUS DISTRIBUTION STN"
+        )
+        return existing_items
+
+    # Bharath Medical: dedicated Qty-before-Pack / Rate-after-HSN parser owns
+    # qty/rate. Generic recovery treats pack/HSN fragments as extra products.
+    if ocr_suggests_bharath_medical(ocr_text or ""):
+        logger.info(
+            "⏭️ Skipping OCR missing-item recovery for Bharath Medical"
+        )
+        return existing_items
+
     # ESKAY MEDICALS MARG: generic recovery treats Mfr+Qty+Pack as a product
     # (e.g. "ZYDU 50 - VIAL" from "ZYDU 50 - VIAL MEROZA 1 GM INJ ...").
     # Vision already has the real rows, including legitimate same-name repeats.
@@ -4513,6 +5554,24 @@ def recover_missing_items_from_ocr(existing_items: List[Dict], ocr_text: str) ->
         logger.info(
             "⏭️ Skipping OCR missing-item recovery for SIVAGAMI MEDICAL "
             "(rotated table OCR owns line items)"
+        )
+        return existing_items
+
+    # YASHIKA AGENCIES: pdfplumber pipe-dumps the GST footer (SUB TOTAL /
+    # T.ITEMS / TRANS). Generic pipe-table recovery treats that as a product.
+    if ocr_suggests_yashika_agencies(ocr_text, ""):
+        logger.info(
+            "⏭️ Skipping OCR missing-item recovery for YASHIKA AGENCIES "
+            "(GST footer pipe table is not a line item)"
+        )
+        return existing_items
+
+    # BETA AGENCIES SalePrint: pipe-table OCR invents 'S 2800' products from
+    # schedule DIS fused with Qty (same phantom as YEN-PHARMA 'S 1100').
+    if ocr_suggests_beta_agencies_saleprint(ocr_text, ""):
+        logger.info(
+            "⏭️ Skipping OCR missing-item recovery for BETA AGENCIES SalePrint "
+            "(schedule+qty pipe cell is not a line item)"
         )
         return existing_items
 
@@ -4548,6 +5607,16 @@ def recover_missing_items_from_ocr(existing_items: List[Dict], ocr_text: str) ->
             "⏭️ Using CHANDUKA PARTICULARS OCR recovery (skip generic FIX 9)"
         )
         return recover_chanduka_line_items_from_ocr(existing_items, ocr_text)
+
+    # SR. PHARMACEUTICALS CREDIT TAX INVOICE: NUCOXIA/AMLODAC/NASOCLEAR have no
+    # TAB/CAP/INJ suffix, so generic FIX 9 drops every product. Dedicated parser.
+    if ocr_suggests_sr_pharma_me9_credit_invoice(ocr_text):
+        logger.info(
+            "⏭️ Using SR PHARMACEUTICALS CREDIT TAX INVOICE OCR recovery "
+            "(skip generic FIX 9)"
+        )
+        return recover_sr_pharma_me9_line_items_from_ocr(
+            existing_items, ocr_text)
 
     # KYAL AGENCIES: same COMP/PARTICULARS table family as CHANDUKA but HSN
     # before COMP. Generic NELSON recovery treats 'ZYDUS CO' as a product.
@@ -6135,6 +7204,11 @@ def fix_marg_erp_qty_rate_from_ocr(items, ocr_text: str):
         return items
     if ocr_suggests_sivagami_medical(ocr_text):
         return items
+    if ocr_suggests_smartpharma360_qty_rate(ocr_text):
+        return items
+    # SR. PHARMACEUTICALS: ZYDUS is the Company column, not MARG Qty/FQTY layout.
+    if ocr_suggests_sr_pharma_me9_credit_invoice(ocr_text):
+        return items
 
     # Check if this is MARG ERP format (Supreme Life Sciences, etc.)
     is_marg_format = (
@@ -7127,6 +8201,369 @@ def _extract_smartpharma360_rate_rows(
     return extracted_rows
 
 
+def ocr_suggests_smartpharma360_qty_rate(ocr_text: str = "", vendor: str = "") -> bool:
+    """SmartPharma360 distributor tables: Qty | Free | Rate | MRP | Amount (ALARIC)."""
+    blob = f"{ocr_text or ''} {vendor or ''}".upper()
+    if not blob.strip():
+        return False
+    has_vendor = (
+        "SMARTPHARMA360" in blob
+        or "SMARTPHARMA 360" in blob
+        or "ALARIC ENTERPRISES" in blob
+    )
+    if not has_vendor:
+        return False
+    has_table = (
+        bool(re.search(r'\bQTY\b', blob))
+        and bool(re.search(r'\bMRP\b', blob))
+        and bool(re.search(r'\bAMOUNT\b', blob))
+    )
+    return has_table or "SMARTPHARMA360" in blob
+
+
+def _parse_smartpharma360_qty_rate_serialized(ocr_text: str) -> list:
+    """Parse SP360\\tNAME\\tqty\\trate\\tamt lines emitted by column-band OCR."""
+    rows = []
+    for line in (ocr_text or "").splitlines():
+        if not line.startswith("SP360\t"):
+            continue
+        parts = line.split("\t")
+        if len(parts) < 5:
+            continue
+        name = parts[1].strip()
+        if len(re.sub(r'[^A-Z]', '', name.upper())) < 4:
+            continue
+        def _num(raw):
+            raw = str(raw or "").strip()
+            if not raw or raw.upper() in {"", "NONE", "NULL"}:
+                return None
+            try:
+                return float(normalize_numeric_value(raw))
+            except Exception:
+                return None
+        qty = _num(parts[2])
+        rate = _num(parts[3])
+        amt = _num(parts[4])
+        if qty is None and rate is None and amt is None:
+            continue
+        rows.append({
+            "product_description": name,
+            "quantity": qty,
+            "unit_price": rate,
+            "total_amount": amt,
+        })
+    return rows
+
+
+def _ocr_smartpharma360_qty_rate_region(page=None, image_bytes: bytes = None) -> str:
+    """Column-band OCR for SmartPharma360 Qty / Rate / Amount (format-scoped)."""
+    if not TESSERACT_AVAILABLE:
+        return ""
+    try:
+        if page is not None:
+            pix = page.get_pixmap(matrix=fitz.Matrix(3.5, 3.5))
+            image_bytes = pix.tobytes("png")
+            pix = None
+        if not image_bytes:
+            return ""
+        img = PILImage.open(io.BytesIO(image_bytes)).convert("RGB")
+        width, height = img.size
+        data = pytesseract.image_to_data(
+            img, config="--psm 6", output_type=pytesseract.Output.DICT)
+        try:
+            img.close()
+        except Exception:
+            pass
+
+        tokens = []
+        n = len(data.get("text") or [])
+        for i in range(n):
+            t = str(data["text"][i] or "").strip()
+            if not t:
+                continue
+            try:
+                conf = float(data["conf"][i])
+            except Exception:
+                conf = -1
+            if 0 <= conf < 15:
+                continue
+            tokens.append({
+                "t": t,
+                "x": data["left"][i] + data["width"][i] / 2.0,
+                "y": data["top"][i] + data["height"][i] / 2.0,
+            })
+        if not tokens:
+            return ""
+
+        qty_lo, qty_hi = 0.52 * width, 0.61 * width
+        rate_lo, rate_hi = 0.61 * width, 0.69 * width
+        amt_lo, amt_hi = 0.82 * width, 0.91 * width
+        name_lo, name_hi = 0.12 * width, 0.42 * width
+        skip_name = {
+            "INT", "FRE", "DRR", "MAN", "REL", "UNI", "HET", "ORR", "ZYD",
+            "TNT", "THT", "DAR", "INJECTION", "INJECTIONS", "TAB", "CAP",
+            "HSN", "MFG", "PACK", "BATCH", "SNO", "GSTIN", "CREDIT",
+        }
+        num_re = re.compile(
+            r'^[\[\(\{]?(?P<n>\d{1,7}(?:\.\d{1,2})?)[\]\)\}\|]*$')
+
+        tokens.sort(key=lambda z: z["y"])
+        grouped = []
+        for tok in tokens:
+            if not grouped or abs(tok["y"] - grouped[-1][0]["y"]) > 22:
+                grouped.append([tok])
+            else:
+                grouped[-1].append(tok)
+
+        lines = []
+        for row in grouped:
+            names = []
+            qty = rate = amt = None
+            for tok in row:
+                tu = tok["t"].upper()
+                if name_lo <= tok["x"] <= name_hi and re.search(r'[A-Z]{3,}', tu):
+                    token_clean = re.sub(r'[^A-Z0-9%]', '', tu)
+                    if token_clean not in skip_name and token_clean not in {
+                            "BUILDING", "BEARING", "GARHI", "CHOWK", "UDYOG",
+                            "NAGAR", "INDUSTRIAL", "WWW", "SMARTPHARMA360",
+                            "IN", "HDFC", "BANK", "IFSC", "BRANCH", "AIRPORT"}:
+                        names.append(tok["t"])
+                cleaned = tok["t"].replace(",", "")
+                m = num_re.match(cleaned)
+                if not m:
+                    m2 = re.search(r'(\d{1,7}(?:\.\d{1,2})?)', cleaned)
+                    if not m2 or tok["x"] < qty_lo:
+                        continue
+                    val = float(m2.group(1))
+                else:
+                    val = float(m.group("n"))
+                x = tok["x"]
+                if qty_lo <= x <= qty_hi and qty is None and abs(val - int(val)) < 0.01 and 1 <= val <= 500:
+                    qty = int(round(val))
+                elif rate_lo <= x <= rate_hi and rate is None and val >= 0:
+                    rate = val
+                elif amt_lo <= x <= amt_hi and amt is None and val >= 0:
+                    amt = val
+            name = re.sub(r'\s+', ' ', " ".join(names)).strip()
+            name = re.sub(r'\b(?:fis|jis|tis)\b', '', name, flags=re.IGNORECASE)
+            name = re.sub(r'\s+', ' ', name).strip()
+            if not name or (qty is None and rate is None and amt is None):
+                continue
+            if re.search(r'BUILDING|GARHI|SMARTPHARMA|HDFC|IFSC|BRANCH', name, re.I):
+                continue
+            q_s = "" if qty is None else str(qty)
+            r_s = "" if rate is None else f"{rate:.2f}"
+            a_s = "" if amt is None else f"{amt:.2f}"
+            lines.append(f"SP360\t{name}\t{q_s}\t{r_s}\t{a_s}")
+        return "\n".join(lines)
+    except Exception as exc:
+        logger.debug(f"SmartPharma360 qty/rate OCR skipped: {exc}")
+        return ""
+
+
+def _collect_smartpharma360_qty_rate_ocr(
+    page_results: list, pages: list, doc=None
+) -> str:
+    parts = []
+    for pidx in pages or []:
+        try:
+            pr = page_results[pidx] if page_results else None
+        except Exception:
+            pr = None
+        text = str((pr or {}).get("smartpharma360_table_ocr", "") or "").strip()
+        if not text and doc is not None:
+            try:
+                text = (_ocr_smartpharma360_qty_rate_region(
+                    page=doc.load_page(pidx)) or "").strip()
+            except Exception:
+                text = ""
+        if text:
+            parts.append(text)
+    return "\n".join(parts)
+
+
+def _attach_smartpharma360_qty_rate_ocr(
+    data_with_ocr: dict, page_results: list, pages: list, doc, raw_ocr_text: str
+) -> None:
+    if not isinstance(data_with_ocr, dict):
+        return
+    data_obj = data_with_ocr.get("data")
+    if not isinstance(data_obj, dict):
+        return
+    existing = str(data_obj.get("smartpharma360_table_ocr", "") or "").strip()
+    if existing:
+        return
+    vendor = ""
+    summary = data_obj.get("invoice_summary")
+    if isinstance(summary, dict):
+        vendor = str(summary.get("vendor") or "")
+    blob = f"{raw_ocr_text or ''} {vendor}"
+    if not ocr_suggests_smartpharma360_qty_rate(blob, vendor):
+        return
+    text = _collect_smartpharma360_qty_rate_ocr(page_results, pages, doc=doc)
+    if text.strip():
+        data_obj["smartpharma360_table_ocr"] = text
+        logger.info(
+            "    ✅ SmartPharma360 qty/rate column OCR captured (%s chars)",
+            len(text),
+        )
+
+
+def fix_smartpharma360_qty_rate_from_ocr(
+    items, ocr_text: str = "", table_ocr: str = "", vendor: str = ""
+) -> list:
+    """Restore Qty/Rate from SmartPharma360 Qty|Free|Rate|MRP columns.
+
+    Shared MRP/qty-misread logic maps Amount or MRP into Rate on this layout.
+    Only rows that are currently inconsistent (or Amount-as-Rate) are updated.
+    """
+    if not items:
+        return items
+    combined = f"{ocr_text or ''}\n{table_ocr or ''}"
+    if not ocr_suggests_smartpharma360_qty_rate(combined, vendor):
+        return items
+    ocr_rows = _parse_smartpharma360_qty_rate_serialized(table_ocr or "")
+    if not ocr_rows:
+        ocr_rows = _parse_smartpharma360_qty_rate_serialized(ocr_text or "")
+    if not ocr_rows:
+        logger.info("📋 SmartPharma360 qty/rate fixer: no column-band rows")
+        return items
+
+    def _to_float(value) -> float:
+        try:
+            return float(normalize_numeric_value(str(value or "0")) or 0)
+        except Exception:
+            return 0.0
+
+    def _norm_desc(value: str) -> str:
+        text = re.sub(r'[^A-Z0-9]', '', str(value or '').upper())
+        for tok in ("INJECTION", "INJECTIONS", "INJ", "TABLET", "TAB", "CAPSULE",
+                    "CAP"):
+            text = text.replace(tok, "")
+        return text
+
+    def _names_match(a: str, b: str) -> bool:
+        if not a or not b:
+            return False
+        # Keep strength digits so NANOXEL 100 ≠ NANOXEL 30.
+        return a == b or a in b or b in a
+
+    def _near(a: float, b: float, rel: float = 0.05) -> bool:
+        if a <= 0 or b <= 0:
+            return False
+        return abs(a - b) <= 0.05 or abs(a - b) / max(b, 0.01) <= rel
+
+    used = set()
+    for item in items:
+        desc = str(item.get("product_description", "") or "")
+        item_key = _norm_desc(desc)
+        cur_qty = _to_float(item.get("quantity"))
+        cur_rate = _to_float(item.get("unit_price"))
+        cur_total = _to_float(item.get("total_amount"))
+        if not item_key:
+            continue
+
+        foc_like = "FOC" in desc.upper() and cur_total > 0 and cur_total < 2
+
+        best_idx = None
+        best_score = -1
+        for idx, row in enumerate(ocr_rows):
+            if idx in used:
+                continue
+            if not _names_match(item_key, _norm_desc(row.get("product_description"))):
+                continue
+            score = 5
+            ocr_qty = row.get("quantity")
+            ocr_rate = row.get("unit_price")
+            ocr_amt = row.get("total_amount")
+            if ocr_qty and cur_qty > 0 and abs(ocr_qty - cur_qty) < 0.01:
+                score += 3
+            if ocr_rate and cur_rate > 0 and _near(ocr_rate, cur_rate):
+                score += 2
+            if ocr_amt and cur_total > 0 and _near(ocr_amt, cur_total):
+                score += 5
+            if ocr_rate and cur_qty > 0 and ocr_amt and _near(cur_qty * ocr_rate, ocr_amt):
+                score += 6
+            elif (
+                ocr_rate and ocr_amt and ocr_rate > 0 and cur_qty > 0
+                and abs((ocr_amt / ocr_rate) - cur_qty) >= 1
+            ):
+                score -= 4
+            if score > best_score:
+                best_score = score
+                best_idx = idx
+        if best_idx is None:
+            if foc_like and cur_qty >= 2:
+                new_rate = cur_total / cur_qty
+                if new_rate > 0:
+                    old_rate = cur_rate
+                    item["unit_price"] = f"{new_rate:.2f}"
+                    logger.warning(
+                        "⚠️ SmartPharma360 FOC rate %s -> %s for %r",
+                        old_rate, item["unit_price"], desc[:40],
+                    )
+            continue
+
+        used.add(best_idx)
+        row = ocr_rows[best_idx]
+        ocr_qty = row.get("quantity")
+        ocr_rate = row.get("unit_price")
+        ocr_amt = row.get("total_amount")
+        new_qty = cur_qty
+        new_rate = cur_rate
+
+        if (
+            ocr_rate and ocr_amt and ocr_rate > 0 and ocr_amt > 0
+            and abs(ocr_rate - ocr_amt) / max(ocr_amt, 1.0) <= 0.02
+            and cur_qty >= 2
+            and abs(ocr_amt / ocr_rate - 1.0) <= 0.05
+        ):
+            new_qty = 1.0
+            new_rate = ocr_amt
+        elif (
+            ocr_rate and ocr_rate > 0 and cur_qty > 0 and ocr_amt
+            and _near(cur_qty * ocr_rate, ocr_amt)
+        ):
+            new_rate = ocr_rate
+        elif (
+            ocr_qty and ocr_rate and ocr_amt
+            and ocr_qty > 0 and ocr_rate > 0
+            and _near(ocr_qty * ocr_rate, ocr_amt)
+        ):
+            new_qty = float(ocr_qty)
+            new_rate = ocr_rate
+        elif ocr_amt and ocr_amt > 0 and cur_qty > 0:
+            inferred = ocr_amt / cur_qty
+            if inferred > 0:
+                new_rate = inferred
+        elif ocr_rate and ocr_rate > 0:
+            new_rate = ocr_rate
+            if ocr_amt and ocr_amt > 0 and new_rate > 0:
+                inferred_qty = ocr_amt / new_rate
+                if abs(inferred_qty - round(inferred_qty)) <= 0.05 and 1 <= round(inferred_qty) <= 500:
+                    if cur_qty <= 0 or abs(cur_qty * new_rate - ocr_amt) / max(ocr_amt, 1.0) > 0.05:
+                        new_qty = float(int(round(inferred_qty)))
+
+        qty_changed = abs(new_qty - cur_qty) >= 0.5
+        rate_changed = (
+            new_rate > 0 and (
+                cur_rate <= 0
+                or abs(new_rate - cur_rate) > 0.05
+                or abs(new_rate - cur_rate) / max(new_rate, 0.01) > 0.005
+            )
+        )
+        if qty_changed:
+            item["quantity"] = str(int(new_qty) if abs(new_qty - int(new_qty)) < 0.01 else new_qty)
+        if rate_changed:
+            item["unit_price"] = f"{new_rate:.2f}"
+        if qty_changed or rate_changed:
+            logger.warning(
+                "⚠️ SmartPharma360 qty/rate %r: qty %s->%s rate %s->%s",
+                desc[:40], cur_qty, item.get("quantity"), cur_rate, item.get("unit_price"),
+            )
+    return items
+
+
 def extract_rate_candidates_from_ocr_table(ocr_text: str) -> List[Dict[str, float]]:
     """
     Extract probable per-line "Rate" values from OCR table blocks like:
@@ -7673,6 +9110,11 @@ def fix_novacare_qty_rate_from_ocr(items, ocr_text: str) -> list:
             return True
         if len(ac) >= 6 and len(bc) >= 6 and (ac.startswith(bc) or bc.startswith(ac)):
             return True
+        # Scanned OCR: AB04763 vs ABO47E3 (6↔E etc.) — same length, ≤2 edits
+        if len(ac) >= 6 and len(ac) == len(bc):
+            diffs = sum(1 for x, y in zip(ac, bc) if x != y)
+            if diffs <= 2 and ac[0] == bc[0]:
+                return True
         return False
 
     def _clean_product_name(raw: str) -> str:
@@ -7892,6 +9334,194 @@ def fix_novacare_qty_rate_from_ocr(items, ocr_text: str) -> list:
             })
         return rows
 
+    def _parse_novacare_scanned_batch_qty_rate_rows(text: str) -> list:
+        """GGN/scanned Novacare: BATCH [QTY] OLD NEW RATE AMOUNT [TD%] ...
+
+        Primary pipe parser needs EXP as dd/yy and |MFG|; scans often lose both.
+        Only emit qty/rate (and free markers). Do not invent product names.
+        """
+        rows = []
+        seen = set()
+        money_re = re.compile(r"\d{1,3}(?:,\d{3})+\.\d{1,2}|\d+\.\d{1,2}")
+        batch_re = re.compile(
+            r"(?<![A-Z0-9])((?:[A-Z]{1,5}\d{2,}[A-Z0-9]{0,8})|(?:\d[A-Z]\d{3,}[A-Z0-9]{0,6}))(?![A-Z0-9])",
+            re.IGNORECASE,
+        )
+
+        def _commit(batch, qty, rate, amount, is_free, explicit_qty=False):
+            key = (_batch_key(batch), int(qty), round(float(rate), 2))
+            if not batch or key in seen or qty <= 0:
+                return
+            seen.add(key)
+            rows.append({
+                "hsn_code": "",
+                "product_description": "",
+                "mfg": "",
+                "lot_batch_number": batch.upper(),
+                "quantity": int(qty),
+                "unit_price": 0.0 if is_free else round(float(rate), 2),
+                "total_amount": 0.0 if is_free else round(float(amount or 0), 2),
+                "mrp": None,
+                "scm_mrp": None,
+                "expiry_date": "",
+                "_qty_rate_only": True,
+                "_explicit_qty": bool(explicit_qty),
+                "is_free": bool(is_free),
+            })
+
+        for raw_line in (text or "").splitlines():
+            line = raw_line.strip()
+            if len(line) < 12:
+                continue
+            lu = line.upper()
+            if re.search(r"\b(GROSS\s*AMT|TOPAY|IRN\s*NO|PREVIOUS\s+OUTSTANDING)\b", lu):
+                continue
+            if "PRODUCT DESCRIPTION" in lu and "BATCH" in lu:
+                continue
+            # Require a product-table signal (HSN and/or STR + TD%/money trail)
+            if not re.search(r"(?<!\d)\d{8}(?!\d)", line) and not re.search(
+                r"\b(?:AC|RT|GS|ST|IG)\b", line, re.IGNORECASE
+            ):
+                continue
+            s = line.replace("—", " ").replace("–", " ").replace("_", " ")
+            s = re.sub(r"[\[\]\{\}]", "|", s)
+            free_m = re.search(r"\bFREE\b", s, re.IGNORECASE)
+            # Prefer the rightmost batch-like token before the money trail
+            candidates = list(batch_re.finditer(s))
+            if not candidates:
+                continue
+            chosen = None
+            for bm in reversed(candidates):
+                batch = bm.group(1)
+                if batch.isdigit():
+                    continue
+                if len(batch) < 5:
+                    continue
+                if re.fullmatch(r"[A-Z]{2,6}", batch, re.I):
+                    continue
+                # Skip bank/IFSC/CIN-like tokens
+                if re.search(
+                    r"(?:HDFC|ICICI|SBIN|UTIB|IFSC|CIN|GSTIN|FSSAI)",
+                    batch,
+                    re.IGNORECASE,
+                ):
+                    continue
+                rest = s[bm.end():]
+                moneys = [
+                    float(n.replace(",", ""))
+                    for n in money_re.findall(rest)
+                ]
+                if len(moneys) < 2 and not free_m:
+                    continue
+                qty = None
+                explicit_qty = False
+                qty_m = re.match(
+                    r"\s*(?:[|/]*)?(?:FREE\s+)?(\d{1,5})(?!\d)(?:\s|/|\|)",
+                    rest,
+                    re.IGNORECASE,
+                )
+                if qty_m:
+                    try:
+                        qty = int(qty_m.group(1))
+                    except Exception:
+                        qty = None
+                    if qty is not None and (qty <= 0 or qty > 99999):
+                        qty = None
+                    if qty is not None:
+                        explicit_qty = True
+                # FREE-only row: FREE qty with no paid amount trail
+                if free_m and qty and (not moneys or all(m <= 0.005 for m in moneys[:2])):
+                    chosen = (batch, qty, 0.0, 0.0, True, explicit_qty)
+                    break
+                if len(moneys) < 2:
+                    continue
+                # Money before first TD%/GST% (5.00 or 12.00/18.00)
+                td_idxs = [
+                    i for i, n in enumerate(moneys)
+                    if abs(n - 5.0) < 0.001
+                    or abs(n - 12.0) < 0.001
+                    or abs(n - 18.0) < 0.001
+                ]
+                before = moneys[: td_idxs[0]] if td_idxs else moneys
+                if len(before) < 2:
+                    before = moneys
+                rate = amount = None
+                # Prefer qty * rate ≈ amount among before-TD moneys
+                if qty:
+                    for i, cand_rate in enumerate(before):
+                        if cand_rate <= 0.05:
+                            continue
+                        if abs(cand_rate - 5.0) < 0.001:
+                            continue
+                        for cand_amt in before[i + 1:]:
+                            if cand_amt <= cand_rate:
+                                continue
+                            if abs(qty * cand_rate - cand_amt) <= max(1.0, cand_amt * 0.02):
+                                rate, amount = cand_rate, cand_amt
+                                break
+                        if rate is not None:
+                            break
+                    # Scans often drop AMOUNT before TD%: OLD NEW RATE [TD]
+                    # Do NOT treat before[2] as RATE when it is clearly AMOUNT
+                    # (RATE OCR-dropped → [OLD, NEW, AMOUNT], e.g. EMV261359).
+                    if rate is None and len(before) >= 3:
+                        cand_rate = before[2]
+                        mrp_cap = max(before[0], before[1])
+                        if (
+                            cand_rate > 0.05
+                            and abs(cand_rate - 5.0) > 0.001
+                            and cand_rate <= mrp_cap * 1.05
+                        ):
+                            rate = cand_rate
+                            amount = round(qty * rate, 2)
+                    elif rate is None and len(before) == 2:
+                        # RATE AMOUNT
+                        if abs(qty * before[0] - before[1]) <= max(1.0, before[1] * 0.02):
+                            rate, amount = before[0], before[1]
+                else:
+                    # Infer qty from rate/amount pair nearest TD%
+                    search = before if len(before) >= 2 else moneys
+                    # [OLD≈NEW, AMOUNT] with RATE missing — do not invent qty
+                    # from NEW_MRP×AMOUNT (DPE260815 → 7×120.00).
+                    if (
+                        len(search) >= 3
+                        and search[2] > max(search[0], search[1]) * 1.5
+                        and abs(search[0] - search[1]) / max(search[0], search[1], 1.0) <= 0.15
+                    ):
+                        continue
+                    best = None
+                    for i in range(len(search) - 1):
+                        for j in range(i + 1, len(search)):
+                            cand_rate, cand_amt = search[i], search[j]
+                            if cand_rate <= 0.05 or cand_amt <= cand_rate:
+                                continue
+                            if abs(cand_rate - 5.0) < 0.001:
+                                continue
+                            q = int(round(cand_amt / cand_rate))
+                            if q < 1 or q > 99999:
+                                continue
+                            if abs(q * cand_rate - cand_amt) > max(1.0, cand_amt * 0.02):
+                                continue
+                            # Prefer pairs closer to end (RATE AMOUNT over OLD NEW)
+                            score = (j, i)
+                            if best is None or score > best[0]:
+                                best = (score, q, cand_rate, cand_amt)
+                    if best:
+                        qty, rate, amount = best[1], best[2], best[3]
+                if rate is None or qty is None:
+                    continue
+                if amount is not None and amount <= 0.005:
+                    chosen = (batch, qty, 0.0, 0.0, True, explicit_qty)
+                else:
+                    chosen = (
+                        batch, qty, rate, amount or round(qty * rate, 2),
+                        False, explicit_qty,
+                    )
+                break
+            if chosen:
+                _commit(*chosen)
+        return rows
+
     def _parse_novacare_row(line: str) -> Optional[Dict]:
         line = _normalize_novacare_ocr_delimiters(line.strip())
         if not re.match(r'^\d{6,8}\b', line):
@@ -8019,6 +9649,16 @@ def fix_novacare_qty_rate_from_ocr(items, ocr_text: str) -> list:
             logger.info(
                 f"🔧 FIX12e: Using garbled-row fallback ({len(parsed_rows)} products)")
 
+    # GGN/scanned Novacare: expiry often OCR'd as MMYY (no slash) and pipes drop,
+    # so the primary HSN-pipe parser finds zero rows. Recover QTY/RATE from
+    # BATCH + OLD/NEW/RATE/AMOUNT money trail only (FREE rows keep rate 0).
+    if not parsed_rows:
+        parsed_rows = _parse_novacare_scanned_batch_qty_rate_rows(ocr_text)
+        if parsed_rows:
+            logger.info(
+                f"🔧 FIX12e: Using scanned batch/qty/rate fallback "
+                f"({len(parsed_rows)} products)")
+
     if not parsed_rows:
         return items
 
@@ -8091,6 +9731,83 @@ def fix_novacare_qty_rate_from_ocr(items, ocr_text: str) -> list:
                     break
 
         if not matched_row:
+            continue
+
+        # Scanned batch/qty/rate fallback: correct ONLY quantity + unit_price
+        # (leave product name, totals, HSN, invoice fields untouched).
+        if matched_row.get("_qty_rate_only"):
+            try:
+                cur_qty = float(normalize_numeric_value(
+                    str(item.get("quantity", "0"))) or 0)
+                cur_rate = float(normalize_numeric_value(
+                    str(item.get("unit_price", "0"))) or 0)
+            except Exception:
+                cur_qty, cur_rate = 0.0, 0.0
+            ocr_qty = float(matched_row["quantity"])
+            ocr_rate = float(matched_row["unit_price"])
+            if matched_row.get("is_free"):
+                item["quantity"] = str(int(ocr_qty)) if abs(
+                    ocr_qty - round(ocr_qty)) < 0.01 else f"{ocr_qty:.2f}"
+                item["unit_price"] = "0.00"
+                af = item.get("additional_fields")
+                if not isinstance(af, dict):
+                    af = {}
+                    item["additional_fields"] = af
+                af["free_quantity"] = str(int(ocr_qty))
+                logger.warning(
+                    f"⚠️ FIX12e: Corrected FREE qty/rate for batch "
+                    f"{item_batch}: qty {cur_qty}->{item.get('quantity')}, "
+                    f"rate {cur_rate}->0.00"
+                )
+                continue
+            qty_wrong = abs(cur_qty - ocr_qty) >= 1
+            rate_wrong = cur_rate <= 0 or abs(
+                cur_rate - ocr_rate) / max(ocr_rate, 0.01) > 0.05
+            # Keep coherent Vision qty×rate≈amount when scanned OCR dropped RATE
+            # and invented NEW-MRP/AMOUNT-as-rate (GGN-26-23064 FOLINEXT/IMEGLYN).
+            try:
+                cur_total = float(normalize_numeric_value(
+                    str(item.get("total_amount", "0"))) or 0)
+            except Exception:
+                cur_total = 0.0
+            ocr_total = float(matched_row.get("total_amount") or 0)
+            vision_math_ok = (
+                cur_qty > 0 and cur_rate > 0 and cur_total > 0
+                and abs(cur_qty * cur_rate - cur_total) / max(cur_total, 1.0) <= 0.02
+            )
+            ocr_amount_as_rate = (
+                ocr_rate > 0 and ocr_total > 0
+                and abs(ocr_rate - ocr_total) / max(ocr_total, 1.0) <= 0.02
+                and ocr_qty >= 2
+            )
+            ocr_math_ok = (
+                ocr_qty > 0 and ocr_rate > 0 and ocr_total > 0
+                and abs(ocr_qty * ocr_rate - ocr_total) / max(ocr_total, 1.0) <= 0.02
+                and not ocr_amount_as_rate
+            )
+            # Coherent Vision wins when scanned OCR dropped RATE and guessed
+            # from NEW MRP / AMOUNT. Still allow override when Vision qty is an
+            # OCR digit-smear (>999) and the scanned row recovered a sane qty.
+            if vision_math_ok and (
+                ocr_amount_as_rate
+                or not ocr_math_ok
+                or (
+                    not matched_row.get("_explicit_qty")
+                    and cur_qty <= 999
+                )
+            ):
+                continue
+            if qty_wrong or rate_wrong:
+                if qty_wrong:
+                    item["quantity"] = str(int(ocr_qty)) if abs(
+                        ocr_qty - round(ocr_qty)) < 0.01 else f"{ocr_qty:.2f}"
+                if rate_wrong:
+                    item["unit_price"] = f"{ocr_rate:.2f}"
+                logger.warning(
+                    f"⚠️ FIX12e: Corrected qty/rate (scanned) for batch "
+                    f"{item_batch}: qty {cur_qty}->{item.get('quantity')}, "
+                    f"rate {cur_rate}->{item.get('unit_price')}"
+                )
             continue
 
         # Garbled fallback: only Product Name + Rate (leave qty/amount untouched)
@@ -8543,6 +10260,541 @@ def fix_satiija_distributors_rate_from_ocr(
         logger.warning(
             f"⚠️ SATIJA vision unit_price '{old}' → '{item['unit_price']}' "
             f"(Dis%={dis}, Sch%={sch}) for '{str(item.get('product_description', ''))[:40]}'"
+        )
+
+    return items
+
+
+def ocr_suggests_shreejee_distributor(ocr_text: str = "", vendor: str = "") -> bool:
+    """Detect SHREEJEE DISTRIBUTOR GST invoice (MRP OldMRP Qty Free Rate Amount layout)."""
+    blob = f"{vendor or ''}\n{ocr_text or ''}".upper()
+    return "SHREEJEE" in blob and "DISTRIBUTOR" in blob
+
+
+def _shreejee_tokenize_numeric_line(line: str) -> list:
+    """Tokenize a SHREEJEE numeric table OCR line."""
+    cleaned = re.sub(r"['\"°£$]", "", str(line or ""))
+    cleaned = cleaned.replace(",", ".")
+    parts = re.findall(r'\d+\.\d+|\d+', cleaned)
+    vals = []
+    for part in parts:
+        if "." in part:
+            vals.append(float(part))
+        elif len(part) >= 5:
+            vals.append(float(part) / 100.0)
+        else:
+            vals.append(float(part))
+    expanded = []
+    for val in vals:
+        merged = re.match(r'^(\d+)\.(\d{2})(\d{1,3})$', f"{val:.4f}")
+        if merged and 1 <= float(merged.group(3)) <= 5000:
+            expanded.extend([
+                float(f"{merged.group(1)}.{merged.group(2)}"),
+                float(merged.group(3)),
+            ])
+        else:
+            expanded.append(val)
+    return expanded
+
+
+def _shreejee_infer_mrp(tokens: list) -> float:
+    """Infer MRP from first token(s); OCR often drops the leading digit (0.52→80.52)."""
+    if not tokens:
+        return 0.0
+    mrp = tokens[0]
+    if 0 < mrp < 10 and len(tokens) > 2:
+        return round(80.0 + mrp, 2)
+    return mrp
+
+
+def _parse_shreejee_table_row_tokens(tokens: list):
+    """Parse one SHREEJEE MRP|OldMRP|Qty|Rate|Amount row from numeric tokens."""
+    if len(tokens) < 4:
+        return None
+    mrp = _shreejee_infer_mrp(tokens)
+    if mrp <= 0 or mrp > 100000:
+        return None
+
+    for qty_idx in range(1, min(8, len(tokens))):
+        qty = tokens[qty_idx]
+        if qty != int(qty) or qty < 1 or qty > 5000:
+            continue
+        for rate_idx in range(qty_idx + 1, min(qty_idx + 4, len(tokens))):
+            rate = tokens[rate_idx]
+            if rate <= 0 or rate > mrp * 1.1:
+                continue
+            for amt_idx in range(rate_idx + 1, min(rate_idx + 4, len(tokens))):
+                amount = tokens[amt_idx]
+                if amount <= 0:
+                    continue
+                if abs((qty * rate) - amount) / max(amount, 1.0) <= 0.03:
+                    if rate >= mrp * 0.99:
+                        continue
+                    return {
+                        "mrp": mrp,
+                        "qty": qty,
+                        "rate": round(rate, 2),
+                        "amount": round(amount, 2),
+                    }
+
+    disc_vals = [t for t in tokens if abs(t - 5.0) <= 0.65]
+    amt_vals = [t for t in tokens if 500 < t < 100000]
+    tax_vals = [
+        t for t in tokens
+        if 100 < t < 100000
+        and abs(t - mrp) / max(mrp, 1.0) > 0.05
+    ]
+    taxable_vals = []
+    for val in tax_vals:
+        if any(
+            other > val and abs(other / val - 1.05) <= 0.005
+            for other in tax_vals
+            if other != val
+        ):
+            taxable_vals.append(val)
+    if not taxable_vals:
+        taxable_vals = list(tax_vals)
+    disc = disc_vals[0] if disc_vals else 5.0
+
+    def _row_from_amount(amount: float, qty_candidates):
+        for qty in qty_candidates:
+            rate = amount / qty
+            if rate <= 0 or rate >= mrp * 0.99:
+                continue
+            rounded_rate = round(rate, 2)
+            if mrp > 50 and rounded_rate < 5.0:
+                continue
+            if abs(qty * rounded_rate - amount) / max(amount, 1.0) <= 0.03:
+                return {
+                    "mrp": mrp,
+                    "qty": float(qty),
+                    "rate": rounded_rate,
+                    "amount": round(amount, 2),
+                }
+        return None
+
+    qty_candidates = (10, 20, 30, 60, 100, 120, 300, 360)
+    if mrp < 50 and amt_vals and taxable_vals:
+        max_amt = max(amt_vals)
+        tax_amount = max(taxable_vals) / (1.0 - disc / 100.0)
+        if abs(max_amt - tax_amount) / max(tax_amount, 1.0) > 0.04:
+            parsed = _row_from_amount(max_amt, qty_candidates)
+            if parsed:
+                return parsed
+    for taxable in sorted(set(taxable_vals), reverse=True):
+        amount = taxable / (1.0 - disc / 100.0)
+        if amt_vals and not any(
+            abs(amt - amount) / max(amount, 1.0) <= 0.06 for amt in amt_vals
+        ):
+            continue
+        parsed = _row_from_amount(amount, qty_candidates)
+        if parsed:
+            return parsed
+
+    for amount in sorted(set(amt_vals), reverse=True):
+        parsed = _row_from_amount(amount, qty_candidates)
+        if parsed:
+            return parsed
+    return None
+
+
+def _parse_shreejee_numeric_table_rows(ocr_text: str) -> list:
+    """Parse SHREEJEE MRP|OldMRP|Qty|Rate|Amount table rows from OCR."""
+    if not ocr_text:
+        return []
+    lines = ocr_text.splitlines()
+    rows = []
+    in_table = False
+    pending = ""
+    for i, line in enumerate(lines):
+        up = re.sub(r'\s+', '', line.upper())
+        if not in_table and (
+            ("OLDMRP" in up and "QTY" in up and "RATE" in up)
+            or ("MRP" in up and "NETAMT" in up)
+        ):
+            in_table = True
+            continue
+        if not in_table:
+            continue
+        if not str(line or "").strip():
+            continue
+        if re.search(
+            r'TOTAL\s*ITEM|TAX\s*TYPE|FOR,\s*SHREEJEE|MANAGED\s+BY|'
+            r'TETAT\s+TEM|TAXABLE\s+CGST',
+            line,
+            re.IGNORECASE,
+        ):
+            break
+        candidate = f"{pending} {line}".strip() if pending else line
+        parsed = _parse_shreejee_table_row_tokens(
+            _shreejee_tokenize_numeric_line(candidate))
+        next_table_line = ""
+        for _nl in lines[i + 1:i + 4]:
+            if str(_nl or "").strip():
+                next_table_line = _nl
+                break
+        if (
+            parsed
+            and not pending
+            and parsed["mrp"] < 50
+            and parsed["rate"] < 15
+            and next_table_line
+            and re.search(r'2[34]\d{2}\.\d{2}', next_table_line)
+        ):
+            pending = candidate
+            continue
+        if parsed:
+            pending = ""
+            rows.append(parsed)
+            continue
+        line_tokens = _shreejee_tokenize_numeric_line(line)
+        if line_tokens and line_tokens[0] < 500:
+            pending = candidate
+        elif pending:
+            pending = ""
+    return rows
+
+
+def _clean_shreejee_product_name(text: str) -> str:
+    """Strip HSN/batch noise from SHREEJEE OCR product lines."""
+    text = re.sub(r'^\s*[iyYoO]\s+', '', str(text or ""), flags=re.IGNORECASE)
+    text = re.sub(r'^\d+\s+', '', text.strip())
+    text = re.sub(r'\s+', ' ', text).strip(" ,.")
+    m = re.match(r'^([A-Za-z][A-Za-z0-9\s\.\-\+\'/]+?)(?:\s+\d{4,}|\s+[A-Z]{2,}\s+\d)', text)
+    if m:
+        return m.group(1).strip(" ,.")
+    return text[:48].strip(" ,.")
+
+
+def _extract_shreejee_product_names(ocr_text: str) -> list:
+    """Extract product description lines above the SHREEJEE numeric table."""
+    if not ocr_text:
+        return []
+    lines = ocr_text.splitlines()
+    names = []
+    capture = False
+    for line in lines:
+        up = line.upper()
+        if "PRODUCT" in up and ("RACK" in up or "HSN" in up or "BATCH" in up):
+            capture = True
+            continue
+        if not capture:
+            continue
+        if re.sub(r'\s+', '', up).startswith("MRP") and "QTY" in up:
+            break
+        text = re.sub(r'^\s*\d+\s+', '', line.strip())
+        text = re.sub(r'^\s*[iyYoO]\s+', '', text, flags=re.IGNORECASE)
+        text = re.sub(r'\s+', ' ', text).strip(" ,.")
+        if len(text) < 4:
+            continue
+        if re.search(
+            r'VENUS|PHARMACY|HOSPITAL|GST|TAX\s+INVOICE|DELIVER|INV\.?\s*NO|'
+            r'HSN|MFG|PACK|EXP|BATCH|BATCHNO|J2NUS|RAMPURA|PR\.:',
+            text,
+            re.IGNORECASE,
+        ):
+            continue
+        if sum(ch.isalpha() for ch in text) < 4:
+            continue
+        names.append(_clean_shreejee_product_name(text))
+    return names
+
+
+def _apply_shreejee_table_row_to_item(item: dict, row: dict) -> None:
+    """Apply parsed SHREEJEE OCR row values onto a line item."""
+    item["quantity"] = str(int(row["qty"]) if row["qty"] == int(row["qty"]) else row["qty"])
+    item["unit_price"] = f"{row['rate']:.2f}"
+    item["total_amount"] = f"{row['amount']:.2f}"
+    af = item.get("additional_fields")
+    if not isinstance(af, dict):
+        af = {}
+    af["mrp"] = f"{row['mrp']:.2f}"
+    af["gross_amount"] = f"{row['amount']:.2f}"
+    item["additional_fields"] = af
+
+
+def _new_shreejee_recovered_item(name: str, row: dict) -> dict:
+    """Build a recovered SHREEJEE line item from OCR table row."""
+    item = {
+        "product_description": name,
+        "quantity": str(int(row["qty"]) if row["qty"] == int(row["qty"]) else row["qty"]),
+        "unit_price": f"{row['rate']:.2f}",
+        "total_amount": f"{row['amount']:.2f}",
+        "additional_fields": {
+            "mrp": f"{row['mrp']:.2f}",
+            "gross_amount": f"{row['amount']:.2f}",
+        },
+        "recovered_from_ocr": True,
+    }
+    return item
+
+
+def fix_shreejee_distributor_rate_from_ocr(
+    items,
+    ocr_text: str = "",
+    vendor: str = "",
+    invoice_summary: dict = None,
+) -> list:
+    """
+    SHREEJEE DISTRIBUTOR only:
+    - Gemini often maps Taxable÷Qty as unit_price instead of the Rate column.
+    - OCR path: recover Rate/Amount from batch-anchored table rows.
+    - Vision path: when Disc% is present, undo discount on taxable/qty to get Rate.
+    """
+    if not ocr_suggests_shreejee_distributor(ocr_text, vendor):
+        return items
+
+    logger.info(
+        "🔧 FIX: SHREEJEE DISTRIBUTOR — correcting Rate vs Taxable÷Qty from OCR/discounts"
+    )
+
+    if not isinstance(items, list):
+        items = list(items or [])
+
+    table_rows = _parse_shreejee_numeric_table_rows(ocr_text or "")
+    product_names = _extract_shreejee_product_names(ocr_text or "")
+    if table_rows:
+        logger.info(
+            f"🔧 SHREEJEE: parsed {len(table_rows)} numeric table row(s) from OCR"
+        )
+        matched_rows = set()
+        for idx, item in enumerate(items):
+            if not isinstance(item, dict):
+                continue
+            af = item.get("additional_fields") if isinstance(
+                item.get("additional_fields"), dict) else {}
+            try:
+                item_mrp = float(normalize_numeric_value(str(af.get("mrp", "0"))))
+            except Exception:
+                item_mrp = 0.0
+            best_idx = None
+            for ri, row in enumerate(table_rows):
+                if ri in matched_rows:
+                    continue
+                if item_mrp > 0 and abs(row["mrp"] - item_mrp) / max(item_mrp, 1.0) <= 0.15:
+                    best_idx = ri
+                    break
+            if best_idx is None and idx < len(table_rows):
+                best_idx = idx
+            if best_idx is None:
+                continue
+            row = table_rows[best_idx]
+            matched_rows.add(best_idx)
+            try:
+                cur_q = float(normalize_numeric_value(str(item.get("quantity", "0"))))
+                cur_r = float(normalize_numeric_value(str(item.get("unit_price", "0"))))
+            except Exception:
+                cur_q = cur_r = 0.0
+            if (
+                abs(cur_q - row["qty"]) > 0.5
+                or abs(cur_r - row["rate"]) > 0.05
+            ):
+                logger.warning(
+                    f"⚠️ SHREEJEE table OCR '{str(item.get('product_description', ''))[:40]}': "
+                    f"qty/rate {cur_q}@{cur_r} → {row['qty']}@{row['rate']:.2f}"
+                )
+            _apply_shreejee_table_row_to_item(item, row)
+
+        for ri, row in enumerate(table_rows):
+            if ri in matched_rows:
+                continue
+            name = (
+                product_names[ri]
+                if ri < len(product_names)
+                else f"SHREEJEE ITEM {ri + 1}"
+            )
+            items.append(_new_shreejee_recovered_item(name, row))
+            logger.warning(
+                f"⚠️ SHREEJEE recovered missing row {ri + 1}: "
+                f"'{name[:40]}' qty={row['qty']} rate={row['rate']:.2f}"
+            )
+        return items
+
+    if not items:
+        return items
+
+    def _batch_key(value: str) -> str:
+        return re.sub(r'[^A-Z0-9]', '', str(value or '').upper())
+
+    def _parse_row_after_batch(line: str, batch: str):
+        if not line or not batch:
+            return None, None
+        if _batch_key(batch) not in _batch_key(line):
+            return None, None
+        m = re.search(
+            rf'\b{re.escape(batch)}\s+'
+            r'(?:\d{1,2}/\d{2,4}\s+)?'
+            r'(?P<mrp>\d+\.\d{2})\s+'
+            r'(?:(?P<old_mrp>\d+\.\d{2})\s+)?'
+            r'(?P<qty>\d+(?:\.\d{2})?)\s+'
+            r'(?P<free>\d+(?:\.\d{2})?)?\s*'
+            r'(?P<rate>\d+\.\d{2})\s+'
+            r'(?P<amount>\d+\.\d{2})\s+'
+            r'(?P<disc>\d+\.\d{2})\s+'
+            r'(?P<taxable>\d+\.\d{2})\s+'
+            r'(?P<gst>\d+\.\d{2})\s+'
+            r'(?P<net>\d+\.\d{2})\b',
+            line,
+            re.IGNORECASE,
+        )
+        if not m:
+            return None, None
+        try:
+            qty = float(m.group("qty"))
+            rate = float(m.group("rate"))
+            amount = float(m.group("amount"))
+        except (TypeError, ValueError):
+            return None, None
+        if qty > 0 and rate > 0 and amount > 0:
+            if abs((qty * rate) - amount) / max(amount, 1.0) <= 0.05:
+                return rate, amount
+        return None, None
+
+    def _parse_rate_from_mrp_qty(line: str, mrp_val: float, qty_val: float):
+        """Fallback when batch OCR is garbled: MRP Qty Rate tokens on one line."""
+        if not line or mrp_val <= 0 or qty_val <= 0:
+            return None
+        qty_s = str(int(qty_val)) if qty_val == int(qty_val) else str(qty_val)
+        mrp_s = f"{mrp_val:.2f}"
+        m = re.search(
+            rf'(?<!\d){re.escape(mrp_s)}\s+{re.escape(qty_s)}\s+'
+            r'(?P<rate>\d+\.\d{2}|\d{4,6})(?!\d)',
+            line,
+        )
+        if not m:
+            mrp_compact = mrp_s.replace(".", "")
+            m = re.search(
+                rf'(?<!\d){re.escape(mrp_compact)}\s+{re.escape(qty_s)}\s+'
+                r'(?P<rate>\d+\.\d{2}|\d{4,6})(?!\d)',
+                line.replace(".", " "),
+            )
+        if not m:
+            return None
+        rate_raw = m.group("rate")
+        try:
+            if "." in rate_raw:
+                rate = float(rate_raw)
+            else:
+                rate = float(rate_raw) / 100.0
+        except (TypeError, ValueError):
+            return None
+        if rate <= 0 or rate > mrp_val * 1.05:
+            return None
+        return rate
+
+    ocr_has_rows = False
+    if ocr_text and ocr_text.strip():
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            rate = amount = None
+            batch = str(item.get("lot_batch_number", "") or "").strip()
+            if batch:
+                for line in ocr_text.splitlines():
+                    rate, amount = _parse_row_after_batch(line, batch)
+                    if rate:
+                        break
+            if not rate:
+                af = item.get("additional_fields")
+                if isinstance(af, dict):
+                    try:
+                        mrp_val = float(normalize_numeric_value(
+                            str(af.get("mrp", "0"))))
+                        qty_val = float(normalize_numeric_value(
+                            str(item.get("quantity", "0"))))
+                    except Exception:
+                        mrp_val = qty_val = 0.0
+                    if mrp_val > 0 and qty_val > 0:
+                        for line in ocr_text.splitlines():
+                            rate = _parse_rate_from_mrp_qty(
+                                line, mrp_val, qty_val)
+                            if rate:
+                                amount = qty_val * rate
+                                break
+            if not rate:
+                continue
+            ocr_has_rows = True
+            try:
+                cur = float(normalize_numeric_value(
+                    str(item.get("unit_price", "0"))))
+            except Exception:
+                cur = 0.0
+            if abs(cur - rate) > 0.02:
+                old = item.get("unit_price")
+                item["unit_price"] = f"{rate:.2f}"
+                logger.warning(
+                    f"⚠️ SHREEJEE unit_price '{old}' → '{item['unit_price']}' "
+                    f"for '{str(item.get('product_description', ''))[:40]}'"
+                )
+            if amount:
+                try:
+                    qty = float(normalize_numeric_value(
+                        str(item.get("quantity", "0"))))
+                except Exception:
+                    qty = 0.0
+                if qty > 0:
+                    af = item.get("additional_fields")
+                    if not isinstance(af, dict):
+                        af = {}
+                    af["gross_amount"] = f"{amount:.2f}"
+                    item["additional_fields"] = af
+
+    if ocr_has_rows:
+        return items
+
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        af = item.get("additional_fields")
+        if not isinstance(af, dict):
+            continue
+        try:
+            dis = float(normalize_numeric_value(
+                str(af.get("discount_percentage", "") or "0")))
+        except Exception:
+            dis = 0.0
+        if dis <= 0:
+            continue
+        try:
+            cur = float(normalize_numeric_value(
+                str(item.get("unit_price", "0"))))
+            qty = float(normalize_numeric_value(
+                str(item.get("quantity", "0"))))
+            gross = float(normalize_numeric_value(
+                str(af.get("gross_amount", "") or "0")))
+            total = float(normalize_numeric_value(
+                str(item.get("total_amount", "0"))))
+        except Exception:
+            continue
+        if cur <= 0 or qty <= 0 or gross <= 0:
+            continue
+        # gross_amount may be Amount (Rate×Qty) or Taxable (after Disc%).
+        # Only undo Disc% when gross is Taxable and unit_price was set to Taxable÷Qty.
+        gst_uplift = 1.05
+        gross_is_amount = (
+            total > 0
+            and dis > 0
+            and abs(total - gross * (1.0 - dis / 100.0) * gst_uplift)
+            / max(total, 1.0) <= 0.03
+        )
+        gross_is_taxable = (
+            not gross_is_amount
+            and total > 0
+            and abs(total - gross * gst_uplift) / max(total, 1.0) <= 0.03
+        )
+        if not gross_is_taxable:
+            continue
+        taxable_per_unit = gross / qty
+        if abs(cur - taxable_per_unit) / max(taxable_per_unit, 1.0) > 0.02:
+            continue
+        rate = taxable_per_unit / (1.0 - dis / 100.0)
+        if rate <= 0:
+            continue
+        old = item.get("unit_price")
+        item["unit_price"] = f"{rate:.2f}"
+        logger.warning(
+            f"⚠️ SHREEJEE vision unit_price '{old}' → '{item['unit_price']}' "
+            f"(Disc%={dis}) for '{str(item.get('product_description', ''))[:40]}'"
         )
 
     return items
@@ -10582,6 +12834,242 @@ def fix_trilok_enterprises_overlap_pack_product_fallback(
             f"(pack={pack}, mfg={mfg})"
         )
 
+    return items
+
+
+def ocr_suggests_marg_nano_hsn_mfg_gst(
+    ocr_text: str = "", vendor: str = ""
+) -> bool:
+    """MARG ERP NANO GST stockist: HSN | MFG | PRODUCT | PACK | MRP | QTY | RATE.
+
+    Dual-copy (Recipient/Supplier) bills fuse MFG into PRODUCT and map RATE
+    from VALUE÷QTY (QTY includes scheme free). TRILOK uses the same columns
+    on TAX INVOICE and keeps its own handlers.
+    """
+    blob = f"{vendor or ''}\n{ocr_text or ''}"
+    if not blob.strip():
+        return False
+    if re.search(r'TRILOK\s+ENTERPRISES', blob, re.IGNORECASE):
+        return False
+    if re.search(r'RAJESH\s+PHARMA|RAJESH\s+SPECIALITIES', blob, re.IGNORECASE):
+        return False
+    if not re.search(r'MARG\s+ERP\s+NANO', blob, re.IGNORECASE):
+        return False
+    if not re.search(r'GST\s+INVOICE', blob, re.IGNORECASE):
+        return False
+    if not re.search(
+        r'\bHSN\b.*\bMFG\b.*\bPRODUCT\b', blob, re.IGNORECASE | re.DOTALL
+    ):
+        return False
+    return bool(re.search(
+        r'\bMRP\b.*\bQTY\b.*\bRATE\b', blob, re.IGNORECASE | re.DOTALL
+    ))
+
+
+_MARG_NANO_GST_ROW_RE = re.compile(
+    r'(?P<hsn>\d{6,8})\s+'
+    r'(?:(?P<mfg>[A-Z]{2,4})\s+|(?P<mfg_fused>[A-Z]{3})(?=[A-Z]))'
+    r'(?P<product>.+?)\s+'
+    r'(?P<batch>(?!\d+(?:MG|ML|GM|IU|S)\b)'
+    r'(?=[A-Z0-9\-]*[A-Z])(?=[A-Z0-9\-]*\d)[A-Z0-9\-]{5,})'
+    r'(?:/(?P<fused_yy>\d{2}))?\s+'
+    r'(?:(?P<exp>\d{1,2}/\d{2})\s+)?'
+    r'(?P<mrp>\d+\.\d{2})\s+'
+    r'(?P<qty>\d+)\s+'
+    r'(?P<rate>\d+\.\d{2})\s+'
+    r'(?P<dis>\d+\.\d{2})\s+'
+    r'(?P<disamt>\d+\.\d{2})\s+'
+    r'(?P<gst>\d{1,2})\s+'
+    r'(?P<value>\d+\.\d{2})\s+'
+    r'(?P<scheme>\d+(?:\+\d+)?)',
+    re.IGNORECASE,
+)
+
+_MARG_NANO_GST_SKIP_PRODUCT = re.compile(
+    r'\b(?:STORAGE|SUB\s*TOTAL|CLASS|REMARK|FLASH)\b',
+    re.IGNORECASE,
+)
+
+
+def _marg_nano_gst_name_key(name: str) -> str:
+    return re.sub(r'[^A-Z0-9]+', '', (name or '').upper())
+
+
+def _marg_nano_gst_batch_key(value: str) -> str:
+    return re.sub(r'[^A-Z0-9]', '', str(value or '').upper())
+
+
+def _parse_marg_nano_hsn_mfg_gst_rows(ocr_text: str) -> list:
+    """Parse PRODUCT / billed QTY / RATE from MARG Nano GST stockist lines."""
+    if not ocr_text:
+        return []
+    rows = []
+    seen = set()
+    for match in _MARG_NANO_GST_ROW_RE.finditer(ocr_text):
+        mfg = (match.group('mfg') or match.group('mfg_fused') or '').upper()
+        product = re.sub(r'\s+', ' ', (match.group('product') or '').strip())
+        if not product or _MARG_NANO_GST_SKIP_PRODUCT.search(product):
+            continue
+        if mfg in {
+            'TAB', 'CAP', 'INJ', 'SYP', 'GEL', 'AMP', 'BTL', 'HSN',
+            'PACK', 'MRP', 'QTY', 'GST', 'THE', 'AND', 'FOR', 'NEW',
+        }:
+            continue
+        try:
+            qty_col = int(match.group('qty'))
+            rate = float(match.group('rate'))
+            value = float(match.group('value'))
+        except (TypeError, ValueError):
+            continue
+        if qty_col <= 0 or rate < 0 or value < 0:
+            continue
+        scheme = (match.group('scheme') or '').strip()
+        paid = qty_col
+        free = 0
+        if '+' in scheme:
+            try:
+                sch_paid, sch_free = scheme.split('+', 1)
+                sch_paid_i = int(sch_paid)
+                sch_free_i = int(sch_free)
+            except ValueError:
+                sch_paid_i = 0
+                sch_free_i = 0
+            if sch_paid_i > 0:
+                paid_ok = (
+                    value <= 0.009
+                    or abs(sch_paid_i * rate - value) / max(value, 0.01) <= 0.03
+                )
+                qty_ok = (
+                    value <= 0.009
+                    or abs(qty_col * rate - value) / max(value, 0.01) <= 0.03
+                )
+                if paid_ok or not qty_ok:
+                    paid = sch_paid_i
+                    free = sch_free_i if sch_free_i > 0 else 0
+        is_free = (value <= 0.009 and rate <= 0.009) or (
+            paid > 0 and value <= 0.009 and rate <= 0.009
+        )
+        batch = (match.group('batch') or '').upper()
+        key = (
+            _marg_nano_gst_batch_key(batch),
+            _marg_nano_gst_name_key(product),
+            paid,
+            round(rate, 2),
+            round(value, 2),
+        )
+        if key in seen:
+            continue
+        seen.add(key)
+        rows.append({
+            'product_description': product,
+            'mfg': mfg,
+            'batch': batch,
+            'quantity': paid,
+            'free_quantity': 0 if is_free else free,
+            'unit_price': 0.0 if is_free else round(rate, 2),
+            'total_amount': round(value, 2),
+            'is_free': bool(is_free),
+        })
+    return rows
+
+
+def fix_marg_nano_hsn_mfg_gst_line_items_from_ocr(
+    items: list, ocr_text: str = "", vendor: str = ""
+) -> list:
+    """Restore PRODUCT, billed Quantity, and RATE for MARG Nano GST stockists.
+
+    Does not change totals or other already-correct fields. Scheme free (20+1)
+    stays on free_quantity and is not copied onto a neighbouring paid row.
+    """
+    if not items or not ocr_suggests_marg_nano_hsn_mfg_gst(ocr_text, vendor):
+        return items
+    rows = _parse_marg_nano_hsn_mfg_gst_rows(ocr_text or '')
+    if not rows:
+        return items
+
+    def _f(val) -> float:
+        try:
+            return float(normalize_numeric_value(str(val))) if val not in (None, '') else 0.0
+        except Exception:
+            return 0.0
+
+    used = set()
+    logger.info(
+        "🔧 FIX: MARG Nano GST HSN/MFG/PRODUCT — restoring name/qty/rate from OCR"
+    )
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        desc = str(item.get('product_description', '') or '')
+        ikey = _marg_nano_gst_name_key(desc)
+        batch = _marg_nano_gst_batch_key(
+            str(item.get('lot_batch_number', '') or ''))
+        cur_q, cur_r, cur_t = (
+            _f(item.get('quantity')),
+            _f(item.get('unit_price')),
+            _f(item.get('total_amount')),
+        )
+        best_i = None
+        best_score = -1
+        for i, row in enumerate(rows):
+            if i in used:
+                continue
+            rkey = _marg_nano_gst_name_key(row['product_description'])
+            rbatch = _marg_nano_gst_batch_key(row.get('batch', ''))
+            score = 0
+            if batch and rbatch:
+                if batch == rbatch or batch.startswith(rbatch) or rbatch.startswith(batch):
+                    score += 8
+            if ikey and rkey:
+                if ikey == rkey:
+                    score += 6
+                elif ikey in rkey or rkey in ikey:
+                    score += 4
+            if cur_t > 0 and abs(cur_t - row['total_amount']) <= 0.05:
+                score += 3
+            if cur_r > 0 and abs(cur_r - row['unit_price']) <= 0.02:
+                score += 1
+            if cur_q > 0 and abs(cur_q - row['quantity']) <= 0.01:
+                score += 1
+            if score > best_score:
+                best_score = score
+                best_i = i
+        if best_i is None or best_score < 4:
+            continue
+        used.add(best_i)
+        row = rows[best_i]
+        new_name = row['product_description']
+        if new_name and new_name.upper() != desc.upper():
+            logger.warning(
+                f"⚠️ MARG Nano GST product '{desc}' → '{new_name}'"
+            )
+            item['product_description'] = new_name
+        new_qty = row['quantity']
+        new_rate = row['unit_price']
+        qty_str = (
+            str(int(new_qty)) if float(new_qty) == int(new_qty)
+            else f"{new_qty:.2f}"
+        )
+        rate_str = f"{new_rate:.2f}"
+        if abs(cur_q - new_qty) > 0.01 or abs(cur_r - new_rate) > 0.01:
+            logger.warning(
+                f"⚠️ MARG Nano GST qty/rate '{item.get('product_description', '')[:30]}' "
+                f"qty {item.get('quantity')}→{qty_str}, rate {item.get('unit_price')}→{rate_str}"
+            )
+            item['quantity'] = qty_str
+            item['unit_price'] = rate_str
+        af = item.get('additional_fields')
+        if not isinstance(af, dict):
+            af = {}
+            item['additional_fields'] = af
+        if row.get('mfg') and not str(af.get('mfg', '') or '').strip():
+            af['mfg'] = row['mfg']
+        free_qty = int(row.get('free_quantity') or 0)
+        if free_qty > 0:
+            af['free_quantity'] = str(free_qty)
+        elif row.get('is_free'):
+            item['unit_price'] = '0.00'
+            af['free_quantity'] = qty_str
     return items
 
 
@@ -12807,6 +15295,351 @@ def drop_manglam_associates_extra_items(items, ocr_text: str) -> list:
     return cleaned if cleaned else items
 
 
+_YASHIKA_FOOTER_LABEL_RE = re.compile(
+    r'^(?:SUB\s*TOTAL|SUBTOTAL|C[\s\-]?GST|S[\s\-]?GST|I[\s\-]?GST|'
+    r'T[\s\-]?GST|T[\s.]?QTY|T[\s.]?ITEMS|PROD[\s.]?DISC|BILL\s*DISC|'
+    r'CLASS\s*GST|NET\s*PAY|SCAN\s*&?\s*PAY|CR\s*NOTE|DR\s*NOTE|'
+    r'LIFE\s+SCAN\b.*)$',
+    re.IGNORECASE,
+)
+
+
+def drop_yashika_agencies_extra_items(items, ocr_text: str = "", vendor: str = "") -> list:
+    """Drop GST-footer labels recovered as products on YASHIKA AGENCIES invoices."""
+    if not items or not ocr_suggests_yashika_agencies(ocr_text, vendor):
+        return items
+    cleaned = []
+    dropped = 0
+    for item in items:
+        if not isinstance(item, dict):
+            cleaned.append(item)
+            continue
+        desc = re.sub(
+            r'[^A-Z0-9&]+', ' ', str(item.get("product_description", "") or "").upper())
+        desc = re.sub(r'\s+', ' ', desc).strip()
+        if desc and _YASHIKA_FOOTER_LABEL_RE.match(desc):
+            dropped += 1
+            logger.info(
+                f"YASHIKA AGENCIES: Dropped extra footer row '{item.get('product_description', '')}'")
+            continue
+        cleaned.append(item)
+    if dropped:
+        logger.info(
+            f"YASHIKA AGENCIES: Dropped {dropped} extra product row(s)")
+    return cleaned if cleaned else items
+
+
+def drop_beta_agencies_saleprint_extra_items(
+    items, ocr_text: str = "", vendor: str = ""
+) -> list:
+    """Drop schedule+qty phantoms (S 2800) on BETA AGENCIES SalePrint invoices."""
+    if not items or not ocr_suggests_beta_agencies_saleprint(ocr_text, vendor):
+        return items
+    cleaned = []
+    dropped = 0
+    for item in items:
+        if not isinstance(item, dict):
+            cleaned.append(item)
+            continue
+        desc = str(item.get("product_description", "") or "").strip()
+        if _is_saleprint_schedule_qty_phantom(desc):
+            dropped += 1
+            logger.info(
+                f"BETA AGENCIES SalePrint: Dropped extra schedule+qty row '{desc}'")
+            continue
+        cleaned.append(item)
+    if dropped:
+        logger.info(
+            f"BETA AGENCIES SalePrint: Dropped {dropped} extra product row(s)")
+    return cleaned if cleaned else items
+
+
+_NEW_JB_SALES_FOOTER_LABEL_RE = re.compile(
+    r'^(?:S\s*GST(?:\s*2\.?5\s*%?)?|C\s*GST(?:\s*2\.?5\s*%?)?|I\s*GST|'
+    r'GST\s*5\s*%|TOTAL|DISCOUNT|TAX\s*AMT|GROSS\s*AMOUNT|'
+    r'NET\s*PAY(?:\s*AMT)?|C\s*N\s*ADJ(?:\s*AMT)?|'
+    r'ROUND\s*OFF|ROUNDOFF|AMOUNT\s*IN\s*WORDS|REMARKS|'
+    r'GOODS\s+ONCE\s+SOLD)\b.*$',
+    re.IGNORECASE,
+)
+
+
+def _new_jb_sales_normalize_product_name(name: str) -> str:
+    """Treat Tesseract SMG as 5MG so AMLODAC SMG TAB matches AMLODAC 5MG TAB."""
+    s = re.sub(r'[^A-Z0-9]+', ' ', str(name or '').upper())
+    s = re.sub(r'\bS(\d*)MG\b', r'5\1MG', s)
+    return re.sub(r'\s+', ' ', s).strip()
+
+
+_NEW_JB_SALES_ROW_RE = re.compile(
+    r'(?im)^\s*(\d{1,3})\.?\s*[|\]]?\s*'
+    r'([A-Z][A-Z0-9 \-\.]{2,50}?\b(?:TABLETS?|TABS?|CAPS?|INJ|SYP|GEL|DROPS?)\b)'
+    r'\s*[|\]]?\s*(\d{6,8})'
+)
+
+
+def _parse_new_jb_sales_pms_line_items(ocr_text: str) -> list:
+    """Parse numbered Particulars rows: MRP Rate QTY Free ACT Dis Amount Tax% Net.Amt."""
+    if not ocr_text:
+        return []
+    rows = []
+    seen_sn = set()
+    for raw in str(ocr_text).splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if re.search(
+            r'AMOUNT\s+IN\s+WORDS|NET\s+PAY|GROSS\s+AMOUNT',
+            line, re.IGNORECASE,
+        ) and not re.match(r'^\s*\d{1,3}\b', line):
+            continue
+        match = _NEW_JB_SALES_ROW_RE.search(line)
+        if not match:
+            continue
+        sn = int(match.group(1))
+        if sn in seen_sn or sn < 1:
+            continue
+        name = re.sub(r'\s+', ' ', match.group(2)).strip()
+        name = re.sub(r'\bS(MG)\b', r'5\1', name, flags=re.IGNORECASE)
+        hsn = match.group(3)
+        rest = re.sub(r'[\[\]\|]', ' ', line[match.end():])
+        rest = re.sub(r'\b\d{1,2}\s*[/:-]\s*\d{2,4}\b', ' ', rest)
+        rest = rest.replace(',', '.')
+        nums = []
+        for tok in re.findall(r'\d+(?:\.\d+)?', rest):
+            try:
+                nums.append(float(tok))
+            except Exception:
+                continue
+        best = None
+        for i, rate in enumerate(nums):
+            if rate <= 0:
+                continue
+            for j, qty in enumerate(nums):
+                if i == j or qty < 1 or qty > 20000:
+                    continue
+                if abs(qty - round(qty)) > 0.051:
+                    continue
+                for k, amount in enumerate(nums):
+                    if k in (i, j) or amount < 10:
+                        continue
+                    calc = rate * qty
+                    if calc <= 0:
+                        continue
+                    rel = abs(calc - amount) / amount
+                    if rel > 0.08:
+                        continue
+                    # This layout prints Rate immediately before QTY.
+                    order_bonus = 0.0 if i < j else 0.5
+                    score = rel + order_bonus
+                    if best is None or score < best[0]:
+                        best = (score, qty, rate, amount)
+        if not best:
+            continue
+        _, qty, rate, amount = best
+        seen_sn.add(sn)
+        rows.append({
+            "sn": sn,
+            "product_description": name,
+            "hsn_code": hsn,
+            "quantity": qty,
+            "unit_price": rate,
+            "total_amount": amount,
+        })
+    rows.sort(key=lambda r: r["sn"])
+    return rows
+
+
+def _new_jb_sales_fmt_qty(qty: float) -> str:
+    if abs(qty - round(qty)) < 0.01:
+        return str(int(round(qty)))
+    return f"{qty:.2f}"
+
+
+def _new_jb_sales_pms_digital_ocr(pdf_text: str) -> str:
+    """Return digital PDF text when Particulars serials 1..N parse cleanly."""
+    if not pdf_text or not ocr_suggests_new_jb_sales_pms(pdf_text, ""):
+        return ""
+    rows = _parse_new_jb_sales_pms_line_items(pdf_text)
+    sns = [r["sn"] for r in rows]
+    if sns and sns == list(range(1, len(rows) + 1)):
+        return pdf_text
+    return ""
+
+
+def _rebuild_new_jb_sales_pms_items_from_rows(items, ocr_rows: list) -> list:
+    """Build one output row per numbered Particulars line; keep Vision batch/HSN."""
+    rebuilt = []
+    used = set()
+    for row in ocr_rows:
+        row_key = _new_jb_sales_normalize_product_name(row["product_description"])
+        best_i = None
+        best_score = -1
+        for i, item in enumerate(items or []):
+            if i in used or not isinstance(item, dict):
+                continue
+            desc = str(item.get("product_description", "") or "")
+            score = 0
+            if _new_jb_sales_normalize_product_name(desc) == row_key:
+                score += 10
+            try:
+                q = float(normalize_numeric_value(str(item.get("quantity", "") or 0)) or 0)
+                r = float(normalize_numeric_value(str(item.get("unit_price", "") or 0)) or 0)
+            except Exception:
+                q, r = 0.0, 0.0
+            if q > 0 and abs(q - row["quantity"]) < 0.02:
+                score += 3
+            if r > 0 and abs(r - row["unit_price"]) <= 0.05:
+                score += 3
+            if re.search(r'\b5\s*MG\b', desc.upper()):
+                score += 2
+            if score > best_score:
+                best_score = score
+                best_i = i
+        if best_i is not None and best_score >= 10:
+            used.add(best_i)
+            item = dict(items[best_i])
+            desc = str(item.get("product_description", "") or "")
+            if re.search(r'\bSMG\b', desc.upper()) and not re.search(r'\b5\s*MG\b', desc.upper()):
+                item["product_description"] = row["product_description"]
+            if row.get("hsn_code") and not str(item.get("hsn_code") or "").strip():
+                item["hsn_code"] = row["hsn_code"]
+        else:
+            item = {
+                "product_description": row["product_description"],
+                "hsn_code": row.get("hsn_code", ""),
+                "lot_batch_number": "",
+                "additional_fields": {},
+            }
+        item["quantity"] = _new_jb_sales_fmt_qty(row["quantity"])
+        item["unit_price"] = f"{row['unit_price']:.2f}"
+        item["total_amount"] = f"{row['total_amount']:.2f}"
+        rebuilt.append(item)
+    extra = 0
+    for i, item in enumerate(items or []):
+        if i in used or not isinstance(item, dict):
+            continue
+        desc = str(item.get("product_description", "") or "")
+        # Keep forms the Particulars regex does not parse (e.g. RESPULES).
+        if not re.search(
+            r'\b(?:TABLETS?|TABS?|CAPS?|INJ|SYP|GEL|DROPS?)\b',
+            desc, re.IGNORECASE,
+        ):
+            rebuilt.append(item)
+            continue
+        extra += 1
+    if extra:
+        logger.info(
+            f"NEW.J.B.SALES PMS: Dropped {extra} extra product row(s) "
+            f"(Particulars table has {len(ocr_rows)} numbered row(s))"
+        )
+    return rebuilt
+
+
+def fix_new_jb_sales_pms_line_items_from_ocr(
+    items, ocr_text: str = "", vendor: str = ""
+) -> list:
+    """Use numbered Particulars rows as the product list when serials are 1..N."""
+    if not ocr_suggests_new_jb_sales_pms(ocr_text, vendor):
+        return items
+
+    cleaned = drop_new_jb_sales_pms_extra_items(items, ocr_text, vendor)
+    ocr_rows = _parse_new_jb_sales_pms_line_items(ocr_text)
+    if not ocr_rows:
+        return cleaned
+    sns = [r["sn"] for r in ocr_rows]
+    if sns == list(range(1, len(ocr_rows) + 1)):
+        return _rebuild_new_jb_sales_pms_items_from_rows(cleaned, ocr_rows)
+
+    if not cleaned:
+        return cleaned
+    used_rows = set()
+    for item in cleaned:
+        if not isinstance(item, dict):
+            continue
+        desc = str(item.get("product_description", "") or "")
+        name_key = _new_jb_sales_normalize_product_name(desc)
+        try:
+            cur_q = float(normalize_numeric_value(str(item.get("quantity", "") or 0)) or 0)
+            cur_r = float(normalize_numeric_value(str(item.get("unit_price", "") or 0)) or 0)
+        except Exception:
+            cur_q, cur_r = 0.0, 0.0
+        best_i = None
+        best_score = -1
+        for i, row in enumerate(ocr_rows):
+            if i in used_rows:
+                continue
+            score = 0
+            if name_key == _new_jb_sales_normalize_product_name(row["product_description"]):
+                score += 10
+            if cur_q > 0 and abs(cur_q - row["quantity"]) < 0.02:
+                score += 3
+            if cur_r > 0 and abs(cur_r - row["unit_price"]) <= 0.05:
+                score += 3
+            if score > best_score:
+                best_score = score
+                best_i = i
+        if best_i is None or best_score < 10:
+            continue
+        used_rows.add(best_i)
+        row = ocr_rows[best_i]
+        if re.search(r'\bSMG\b', desc.upper()) and not re.search(r'\b5\s*MG\b', desc.upper()):
+            item["product_description"] = row["product_description"]
+        item["quantity"] = _new_jb_sales_fmt_qty(row["quantity"])
+        item["unit_price"] = f"{row['unit_price']:.2f}"
+        item["total_amount"] = f"{row['total_amount']:.2f}"
+        if row.get("hsn_code") and not str(item.get("hsn_code") or "").strip():
+            item["hsn_code"] = row["hsn_code"]
+    return cleaned
+
+
+def drop_new_jb_sales_pms_extra_items(
+    items, ocr_text: str = "", vendor: str = ""
+) -> list:
+    """Drop footer labels and 5MG→SMG duplicates on NEW.J.B.SALES PMS."""
+    if not items or not ocr_suggests_new_jb_sales_pms(ocr_text, vendor):
+        return items
+    cleaned = []
+    dropped = 0
+    kept_index = {}
+    for item in items:
+        if not isinstance(item, dict):
+            cleaned.append(item)
+            continue
+        desc = str(item.get("product_description", "") or "").strip()
+        desc_label = re.sub(r'[^A-Z0-9&]+', ' ', desc.upper())
+        desc_label = re.sub(r'\s+', ' ', desc_label).strip()
+        if desc_label and _NEW_JB_SALES_FOOTER_LABEL_RE.match(desc_label):
+            dropped += 1
+            logger.info(
+                f"NEW.J.B.SALES PMS: Dropped extra footer row '{desc}'")
+            continue
+        name_key = _new_jb_sales_normalize_product_name(desc)
+        if name_key and name_key in kept_index:
+            prev_i = kept_index[name_key]
+            prev = cleaned[prev_i]
+            prev_desc = str(prev.get("product_description", "") or "").upper()
+            cur_has_digit_mg = bool(re.search(r'\b5\s*MG\b', desc.upper()))
+            prev_has_digit_mg = bool(re.search(r'\b5\s*MG\b', prev_desc))
+            if cur_has_digit_mg and not prev_has_digit_mg:
+                logger.info(
+                    f"NEW.J.B.SALES PMS: Dropped extra SMG-typo row "
+                    f"'{prev.get('product_description', '')}'")
+                cleaned[prev_i] = item
+            else:
+                logger.info(
+                    f"NEW.J.B.SALES PMS: Dropped extra SMG-typo row '{desc}'")
+            dropped += 1
+            continue
+        if name_key:
+            kept_index[name_key] = len(cleaned)
+        cleaned.append(item)
+    if dropped:
+        logger.info(
+            f"NEW.J.B.SALES PMS: Dropped {dropped} extra product row(s)")
+    return cleaned if cleaned else items
+
+
 def ocr_suggests_jackson_medicals(ocr_text: str = "", vendor: str = "") -> bool:
     """Detect JACKSON MEDICALS credit invoices (KL-KTM / ST.THOMAS style tables)."""
     blob = f"{vendor or ''}\n{ocr_text or ''}".upper()
@@ -13127,9 +15960,52 @@ def _parse_jackson_qty_rate_rows(ocr_text: str) -> list:
                                     score += 5
                                 else:
                                     score -= 5
+                            # OCR dropped a QTY trailing 0 and Rate decimal:
+                            # "3 434 13020" is 30×4.34=130.20, not 3×43.40.
+                            if (
+                                not r_tok["dec"]
+                                and q_use == qi * 10
+                                and abs(r_tok["v"] / 100.0 - rate) <= 0.011
+                            ):
+                                score += 6
                             if best is None or score > best[0]:
                                 best = (score, q_use, round(
                                     rate, 2), round(amount, 2))
+
+        # Qty glued onto Rate: "14"+"52.10" OCR as "1452.10" (SUPRADYN 14×52.10)
+        for t in tokens:
+            raw = str(t.get("raw") or "")
+            if "." not in raw:
+                continue
+            ip, fp = raw.split(".", 1)
+            if len(ip) < 3 or len(fp) != 2:
+                continue
+            for n in (1, 2):
+                if len(ip) <= n:
+                    continue
+                try:
+                    qg = int(ip[:n])
+                    rg = float(ip[n:] + "." + fp)
+                except Exception:
+                    continue
+                if not (1 <= qg <= 200 and 3.5 <= rg <= 2000):
+                    continue
+                for a_tok in tokens:
+                    if a_tok is t:
+                        continue
+                    amount = a_tok["v"]
+                    if not a_tok["dec"] and amount >= 10000:
+                        amount = amount / 100.0
+                    if amount < 50:
+                        continue
+                    calc = round(qg * rg, 2)
+                    if abs(calc - amount) > 0.05:
+                        continue
+                    if abs(calc - amount) / max(amount, 1.0) > 0.002:
+                        continue
+                    cand = (12, qg, round(rg, 2), round(calc, 2))
+                    if best is None or cand[0] > best[0]:
+                        best = cand
 
         if not best and len(tokens) >= 2:
             a_tok = tokens[-1]
@@ -13728,21 +16604,40 @@ def fix_jackson_medicals_line_items_from_ocr(
 
         paid_coherent = [g for g in group if _coherent_paid(g)]
         # Two AMLOPIN 10×20.32=203.20 rows (different batches) must both be kept.
+        # ECOSPRIN GOLD 1×206.56 and 4×206.56 (different batches, different Amounts)
+        # must also both be kept — do not collapse the smaller paid row into Free.
         if len(paid_coherent) >= 2:
             totals = [g[1] for g in paid_coherent]
             tmax = max(totals) if totals else 0
             tmin = min(totals) if totals else 0
-            if tmax > 0 and tmin / tmax >= 0.98:
-                batches = {
-                    str(g[2].get("lot_batch_number") or "").strip().upper()
-                    for g in paid_coherent
-                }
-                if len(batches) >= 2 or len(paid_coherent) == len(group):
-                    for _idx, _tot, keep_item in sorted(paid_coherent, key=lambda x: x[0]):
-                        keep_item["product_description"] = _clean_jackson_product_name(
-                            keep_item.get("product_description", ""))
-                        deduped.append(keep_item)
-                    continue
+            batches = {
+                str(g[2].get("lot_batch_number") or "").strip().upper()
+                for g in paid_coherent
+            }
+            rates = []
+            for _g in paid_coherent:
+                try:
+                    rates.append(round(float(normalize_numeric_value(
+                        str(_g[2].get("unit_price", 0) or 0))), 2))
+                except Exception:
+                    rates.append(0.0)
+            same_rate = (
+                len(rates) >= 2
+                and min(rates) >= 3.5
+                and (max(rates) - min(rates)) <= max(
+                    0.05, 0.002 * max(max(rates), 1.0))
+            )
+            totals_close = tmax > 0 and tmin / tmax >= 0.98
+            if (
+                (totals_close and (
+                    len(batches) >= 2 or len(paid_coherent) == len(group)))
+                or (same_rate and len(batches) >= 2)
+            ):
+                for _idx, _tot, keep_item in sorted(paid_coherent, key=lambda x: x[0]):
+                    keep_item["product_description"] = _clean_jackson_product_name(
+                        keep_item.get("product_description", ""))
+                    deduped.append(keep_item)
+                continue
 
         # Keep highest invoice Amount (paid line); others are free/MRP phantoms
         group_sorted = sorted(group, key=lambda x: x[1], reverse=True)
@@ -14354,6 +17249,27 @@ def fix_jackson_medicals_line_items_from_ocr(
         if not named:
             continue
         named_amt = float(named.get("total_amount") or 0)
+        # Dual-batch same name (ECOSPRIN GOLD 206.56 and 826.24): keep every
+        # row whose Amount is a distinct paid OCR triple.
+        qr_matched_amts = set()
+        for item in group:
+            try:
+                amt = float(normalize_numeric_value(
+                    str(item.get("total_amount", 0) or 0)))
+            except Exception:
+                continue
+            if amt < 50:
+                continue
+            if any(
+                abs(row["total_amount"] - amt) / max(amt, 1.0) <= 0.02
+                and abs(
+                    row["quantity"] * row["unit_price"] - row["total_amount"]
+                ) / max(row["total_amount"], 1.0) <= 0.03
+                for row in qr_rows
+            ):
+                qr_matched_amts.add(round(amt, 2))
+        if len(qr_matched_amts) >= 2:
+            continue
         for item in group:
             try:
                 amt = float(normalize_numeric_value(
@@ -14827,6 +17743,1419 @@ def _recover_jackson_missing_items_from_qr(
     return out
 
 
+def ocr_suggests_standard_agencies(ocr_text: str = "", vendor: str = "") -> bool:
+    """Detect STANDARD AGENCIES (Kottayam) Rate|QTY|Free|Amount tables."""
+    blob = f"{vendor or ''}\n{ocr_text or ''}".upper()
+    return bool(re.search(r'\bSTANDARD\s+AGENC', blob))
+
+
+def _parse_standard_agencies_qty_rate_line(line: str) -> Optional[dict]:
+    """Parse MRP Rate QTY Amount GST% from one STANDARD AGENCIES product line.
+
+    Amount OCR often drops the decimal (22585.50 → 2258550). QTY may lose a
+    leading digit (126 → 26). Rate column usually still has two decimals.
+    """
+    if not line or re.search(r'\bFREE\b', line, re.I) and not re.search(
+        r'\d+[.,]\d{2}', line
+    ):
+        return None
+    nums = []
+    for m in re.finditer(r'(\d{1,8}(?:[.,]\d{1,2})?)', line.replace(',', '.')):
+        raw = m.group(1).replace(',', '.')
+        try:
+            nums.append({"v": float(raw), "dec": "." in raw})
+        except Exception:
+            continue
+    gst_i = None
+    for i, n in enumerate(nums):
+        if n["dec"] and abs(n["v"] - 5.0) < 0.011:
+            gst_i = i
+            break
+    if gst_i is None or gst_i < 3:
+        return None
+    before = nums[:gst_i]
+    amount_tok = before[-1]
+    amount_face = amount_tok["v"]
+    amount_cands = [amount_face]
+    if not amount_tok["dec"] and amount_face >= 1000:
+        amount_cands.append(amount_face / 100.0)
+    rates = [
+        n["v"] for n in before[:-1]
+        if n["dec"] and 5.0 <= n["v"] <= 2000
+    ]
+    ocr_qtys = [
+        int(round(n["v"])) for n in before
+        if abs(n["v"] - round(n["v"])) <= 0.01 and 1 <= round(n["v"]) <= 5000
+    ]
+    best = None
+    for rate in rates:
+        for amt in amount_cands:
+            if amt < 50 or rate <= 0:
+                continue
+            q = amt / rate
+            if abs(q - round(q)) > 0.02:
+                continue
+            qi = int(round(q))
+            if not (1 <= qi <= 2000):
+                continue
+            if abs(qi * rate - amt) > 0.05:
+                continue
+            if abs(qi * rate - amt) / max(amt, 1.0) > 0.002:
+                continue
+            score = 0
+            if amount_tok["dec"] or abs(amt - amount_face / 100.0) <= 0.02:
+                score += 3
+            if any(qi == oq or str(qi).endswith(str(oq)) for oq in ocr_qtys):
+                score += 4
+            if 1 <= rate <= 500:
+                score += 1
+            cand = (score, qi, round(rate, 2), round(amt, 2))
+            if best is None or cand[0] > best[0]:
+                best = cand
+    if not best:
+        return None
+    return {
+        "quantity": best[1],
+        "unit_price": best[2],
+        "total_amount": best[3],
+    }
+
+
+def fix_standard_agencies_qty_rate_from_ocr(
+    items: list, ocr_text: str = "", vendor: str = ""
+) -> list:
+    """Restore Rate and QTY from STANDARD AGENCIES OCR (format-scoped).
+
+    Shared FIX 1 rewrites Rate as Amount÷QTY when QTY lost a digit and Amount
+    lost its decimal. Re-read Rate from the Rate column on the product line.
+    """
+    if not items or not ocr_suggests_standard_agencies(ocr_text, vendor):
+        return items
+    skip_tok = {
+        "TAB", "TABS", "TABLET", "TABLETS", "CAP", "CAPS", "GEL", "SPRAY",
+        "INH", "NASAL", "THE", "AND", "FOR",
+    }
+    parsed = []
+    for line in (ocr_text or "").splitlines():
+        up = line.upper()
+        row = _parse_standard_agencies_qty_rate_line(line)
+        if not row:
+            continue
+        parsed.append((up, row))
+
+    if not parsed:
+        return items
+
+    used = set()
+    for item in items:
+        desc = str(item.get("product_description", "") or "").upper()
+        tokens = [
+            t for t in re.findall(r'[A-Z]{2,}', desc)
+            if t not in skip_tok
+        ]
+        if not tokens:
+            continue
+        try:
+            cur_q = float(normalize_numeric_value(
+                str(item.get("quantity", 0) or 0)))
+            cur_r = float(normalize_numeric_value(
+                str(item.get("unit_price", 0) or 0)))
+            cur_t = float(normalize_numeric_value(
+                str(item.get("total_amount", 0) or 0)))
+        except Exception:
+            cur_q = cur_r = cur_t = 0.0
+        best_i = None
+        best_score = -1
+        for i, (up, row) in enumerate(parsed):
+            if i in used:
+                continue
+            score = sum(3 for t in tokens if t in up)
+            if score <= 0:
+                continue
+            if cur_t > 0:
+                for t_try in (cur_t, cur_t / 100.0):
+                    if abs(row["total_amount"] - t_try) / max(t_try, 1.0) <= 0.02:
+                        score += 4
+                        break
+            if cur_r >= 5 and abs(cur_r - row["unit_price"]) <= 0.05:
+                score += 2
+            if score > best_score:
+                best_score = score
+                best_i = i
+        if best_i is None or best_score < 3:
+            continue
+        row = parsed[best_i][1]
+        used.add(best_i)
+        already_ok = (
+            cur_q > 0 and 5 <= cur_r <= 2000 and cur_t >= 50
+            and abs(cur_q - row["quantity"]) < 0.01
+            and abs(cur_r - row["unit_price"]) <= 0.05
+            and abs(cur_q * cur_r - cur_t) / max(cur_t, 1.0) <= 0.02
+        )
+        if already_ok:
+            continue
+        old_q, old_r = item.get("quantity"), item.get("unit_price")
+        item["quantity"] = str(row["quantity"])
+        item["unit_price"] = f"{row['unit_price']:.2f}"
+        # Restore Amount only when it is a 100× decimal-drop of qty×rate
+        expected_amt = round(row["quantity"] * row["unit_price"], 2)
+        if cur_t > 0 and abs(cur_t - expected_amt * 100.0) / max(cur_t, 1.0) <= 0.02:
+            item["total_amount"] = f"{expected_amt:.2f}"
+        logger.warning(
+            f"⚠️ STANDARD AGENCIES: '{str(item.get('product_description', ''))[:30]}' "
+            f"qty {old_q}->{item['quantity']}, rate {old_r}->{item['unit_price']}"
+        )
+    return items
+
+
+def ocr_suggests_national_pharmaceuticals_stockist(
+    ocr_text: str = "", vendor: str = ""
+) -> bool:
+    """NATIONAL PHARMACEUTICALS stockist: ITEM NAME & PACK | NET RATE | RATE | C.D%."""
+    blob = f"{vendor or ''}\n{ocr_text or ''}"
+    if not re.search(r'NATIONAL\s+PHARMACEUTICALS', blob, re.IGNORECASE):
+        return False
+    if not re.search(r'ITEM\s+NAME\s*&\s*PACK', blob, re.IGNORECASE):
+        return False
+    if not re.search(r'NET\s*RATE', blob, re.IGNORECASE):
+        return False
+    if not re.search(r'C\.?\s*D\s*%', blob, re.IGNORECASE):
+        return False
+    return bool(re.search(r'\bRATE\b', blob, re.IGNORECASE))
+
+
+_NAT_PHARMA_QTY_RATE_TAIL_RE = re.compile(
+    r'(?P<exp>\d{2}/\d{2})\s+'
+    r'(?P<qty>\d+\.\d{2})\s+'
+    r'(?P<net>\d+\.\d{2})\s+'
+    r'(?P<mrp>\d+\.\d{2})\s+'
+    r'(?P<rate>\d+\.\d{2})\s+'
+    r'(?P<cd>\d+(?:\.\d+)?)\s+'
+    r'(?P<gst>\d+\s*%)\s+'
+    r'(?P<amt>[\d,]+\.\d{2})\s*$',
+    re.IGNORECASE,
+)
+
+
+def _national_pharma_name_key(name: str) -> str:
+    return re.sub(r'[^A-Z0-9]+', '', (name or '').upper())
+
+
+def _parse_national_pharmaceuticals_qty_rate_rows(ocr_text: str) -> list:
+    """Parse QTY. and RATE (not NET RATE) from NATIONAL PHARMACEUTICALS lines."""
+    if not ocr_text:
+        return []
+    rows = []
+    seen = set()
+    for raw in (ocr_text or '').splitlines():
+        line = re.sub(r'\s+', ' ', (raw or '').strip())
+        if len(line) < 20:
+            continue
+        m = _NAT_PHARMA_QTY_RATE_TAIL_RE.search(line)
+        if not m:
+            continue
+        left = line[: m.start()].strip()
+        # Drop leading SN
+        left = re.sub(r'^\d+\s+', '', left)
+        # Batch is typically the last token before EXPIRY
+        tokens = left.split()
+        batch = ''
+        name_tokens = tokens
+        if tokens:
+            last = tokens[-1]
+            if re.fullmatch(r'[A-Z0-9]{5,}', last, re.IGNORECASE):
+                batch = last.upper()
+                name_tokens = tokens[:-1]
+            # Drop trailing HSN / digit-heavy MFG tokens only — never strip
+            # pure word tokens (TAB/SAMPLE/ZYDUS) or free-row names vanish.
+            while name_tokens:
+                last = name_tokens[-1]
+                if re.fullmatch(r'\d{6,}', last):
+                    name_tokens = name_tokens[:-1]
+                    continue
+                if (
+                    re.fullmatch(r'[A-Z]{1,8}\d{5,}[A-Z0-9]*', last, re.IGNORECASE)
+                    or (
+                        re.search(r'\d', last)
+                        and sum(ch.isdigit() for ch in last) >= 5
+                    )
+                ):
+                    name_tokens = name_tokens[:-1]
+                    continue
+                break
+        name = ' '.join(name_tokens).strip()
+        if not name or len(_national_pharma_name_key(name)) < 3:
+            continue
+        try:
+            qty = float(m.group('qty'))
+            rate = float(m.group('rate'))
+            amt = float(m.group('amt').replace(',', ''))
+            exp = m.group('exp')
+        except Exception:
+            continue
+        is_free = (amt <= 0.009 and rate <= 0.009) or (
+            rate <= 0.009 and qty > 0 and amt <= 0.009
+        )
+        # Include expiry so identical QTY/RATE/AMOUNT batches are not dropped
+        key = (
+            _national_pharma_name_key(name), batch, exp,
+            qty, round(rate, 2), round(amt, 2),
+        )
+        if key in seen:
+            continue
+        seen.add(key)
+        rows.append({
+            'product_description': name,
+            'batch': batch,
+            'expiry': exp,
+            'quantity': qty,
+            'unit_price': 0.0 if is_free else round(rate, 2),
+            'total_amount': round(amt, 2),
+            'is_free': bool(is_free),
+        })
+    return rows
+
+
+def fix_national_pharmaceuticals_qty_rate_from_ocr(
+    items: list, ocr_text: str = "", vendor: str = ""
+) -> list:
+    """Restore QTY/RATE for NATIONAL PHARMACEUTICALS stockist tables only.
+
+    Shared fix_swapped_quantity_unit_price treats printed QTY like 5.00 as a
+    price and RATE like 20.00 as a qty (BETD). Re-read QTY. and RATE columns;
+    do not use NET RATE, and do not assign a paid Rate to free rows.
+    """
+    if not items or not ocr_suggests_national_pharmaceuticals_stockist(
+            ocr_text, vendor):
+        return items
+    rows = _parse_national_pharmaceuticals_qty_rate_rows(ocr_text or '')
+    if not rows:
+        return items
+
+    def _f(val) -> float:
+        try:
+            return float(normalize_numeric_value(str(val))) if val not in (None, '') else 0.0
+        except Exception:
+            return 0.0
+
+    used = set()
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        desc = str(item.get('product_description', '') or '')
+        ikey = _national_pharma_name_key(desc)
+        batch = re.sub(
+            r'[^A-Z0-9]', '',
+            str(item.get('lot_batch_number', '') or '').upper())
+        cur_q, cur_r, cur_t = (
+            _f(item.get('quantity')),
+            _f(item.get('unit_price')),
+            _f(item.get('total_amount')),
+        )
+        best_i = None
+        best_score = -1
+        for i, row in enumerate(rows):
+            if i in used:
+                continue
+            rkey = _national_pharma_name_key(row['product_description'])
+            score = 0
+            if ikey == rkey:
+                score = 20
+            elif ikey and rkey and (ikey in rkey or rkey in ikey):
+                score = 12
+            else:
+                # Token overlap for names like "BETD 0.5ML B.E" vs "BETD 0.5ML"
+                itoks = set(re.findall(r'[A-Z]{3,}', desc.upper()))
+                rtoks = set(re.findall(
+                    r'[A-Z]{3,}', row['product_description'].upper()))
+                overlap = itoks & rtoks
+                if not overlap:
+                    continue
+                score = 3 * len(overlap)
+            if batch and row.get('batch') and batch == row['batch']:
+                score += 8
+            if cur_t > 0 and abs(row['total_amount'] - cur_t) / max(cur_t, 1.0) <= 0.02:
+                score += 6
+            if cur_q > 0 and abs(cur_q - row['quantity']) < 0.01:
+                score += 2
+            if score > best_score:
+                best_score = score
+                best_i = i
+        if best_i is None or best_score < 6:
+            continue
+        row = rows[best_i]
+        used.add(best_i)
+        if row.get('is_free'):
+            item['quantity'] = (
+                str(int(row['quantity']))
+                if abs(row['quantity'] - int(row['quantity'])) < 0.01
+                else f"{row['quantity']:.2f}"
+            )
+            item['unit_price'] = '0.00'
+            item['total_amount'] = '0.00'
+            af = item.get('additional_fields')
+            if not isinstance(af, dict):
+                af = {}
+                item['additional_fields'] = af
+            af['free_quantity'] = item['quantity']
+            continue
+        if (
+            abs(cur_q - row['quantity']) < 0.01
+            and abs(cur_r - row['unit_price']) <= 0.02
+        ):
+            continue
+        old_q, old_r = item.get('quantity'), item.get('unit_price')
+        item['quantity'] = (
+            str(int(row['quantity']))
+            if abs(row['quantity'] - int(row['quantity'])) < 0.01
+            else f"{row['quantity']:.2f}"
+        )
+        item['unit_price'] = f"{row['unit_price']:.2f}"
+        logger.warning(
+            f"⚠️ NATIONAL PHARMACEUTICALS: '{desc[:40]}' "
+            f"qty {old_q}->{item['quantity']}, rate {old_r}->{item['unit_price']}"
+        )
+    return items
+
+
+def ocr_suggests_plus_distribution_stn(
+    ocr_text: str = "", vendor: str = ""
+) -> bool:
+    """PLUS DISTRIBUTION Stock Transfer Note: Bill Qty | Rate | DIS% | Net Amt."""
+    blob = f"{vendor or ''}\n{ocr_text or ''}"
+    if not re.search(r'STOCK\s+TRANSFER\s+NOTE', blob, re.IGNORECASE):
+        return False
+    if not re.search(r'PLUS\s+DISTRIBUTION|plusdistributions', blob, re.IGNORECASE):
+        return False
+    return bool(re.search(r'NET\s*AMT', blob, re.IGNORECASE))
+
+
+_PLUS_STN_MONTH_RE = (
+    r'(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)'
+)
+_PLUS_STN_NAME_SKIP = {
+    'ZYDUS', 'PLUS', 'DISTRIBUTION', 'PRIVATE', 'LIMITED', 'STOCK',
+    'TRANSFER', 'NOTE', 'PRODUCT', 'NAME', 'COMPANY', 'PARK', 'PHARMACY',
+    'HOSPITAL', 'GURUGRAM', 'SHIPPING', 'STATE', 'HARYANA', 'UNDEFINED',
+    'TOTAL', 'ROUND',
+}
+
+
+def _plus_stn_name_key(name: str) -> str:
+    return re.sub(r'[^A-Z0-9]+', '', (name or '').upper())
+
+
+def _plus_stn_close(a: float, b: float, tol: float = 0.04) -> bool:
+    if a <= 0 or b <= 0:
+        return False
+    return abs(a - b) / max(a, b) <= tol
+
+
+def _plus_stn_int_variants(n: float) -> list:
+    """Repair OCR amounts that dropped a decimal point (65085 → 650.85)."""
+    out = [n]
+    if n == int(n) and n >= 1000:
+        out.extend((n / 10.0, n / 100.0, n / 1000.0))
+    return out
+
+
+def _plus_stn_parse_nums(line: str) -> list:
+    line = re.sub(r'(\d),(\d{2})(?!\d)', r'\1.\2', line or '')
+    nums = []
+    for m in re.finditer(r'\d+(?:\.\d+)?', line):
+        try:
+            nums.append(float(m.group(0)))
+        except Exception:
+            continue
+    return nums
+
+
+def _plus_stn_is_hsn(n: float) -> bool:
+    if n != int(n):
+        return False
+    s = str(int(n))
+    return s.startswith('30') and len(s) in (6, 8)
+
+
+def _plus_stn_is_year(n: float) -> bool:
+    return n == int(n) and 2020 <= n <= 2039
+
+
+def _plus_stn_strip_batch_tokens(line: str) -> str:
+    """Drop mixed alphanumeric batch tokens so IB01063A digits are not qty."""
+    return re.sub(
+        r'(?=[A-Z0-9_]*[A-Z])(?=[A-Z0-9_]*\d)[A-Z0-9_]{4,}',
+        ' ',
+        line or '',
+        flags=re.IGNORECASE,
+    )
+
+
+def _parse_plus_stn_footer(ocr_text: str) -> tuple:
+    """Return (footer_qty, footer_net) from QTY: / NET AMT: when present."""
+    text = ocr_text or ''
+    qty = None
+    net = None
+    mq = re.search(r'\bQTY\s*:\s*([\d,]+)', text, re.IGNORECASE)
+    if mq:
+        try:
+            qty = float(mq.group(1).replace(',', ''))
+        except Exception:
+            qty = None
+    mn = re.search(
+        r'NET\s*AMT\s*:?\s*([\d,]+(?:\.\d+)?)', text, re.IGNORECASE)
+    if not mn:
+        mn = re.search(
+            r'(?:ROUND\s*OFF|OFF)\s*:\s*[\d.]+\s+([\d,]+)\b',
+            text,
+            re.IGNORECASE,
+        )
+    if mn:
+        try:
+            net = float(mn.group(1).replace(',', ''))
+        except Exception:
+            net = None
+    return qty, net
+
+
+def _parse_plus_stn_product_names(ocr_text: str) -> list:
+    """Product names from STN OCR (TAB/CAPS/CREAM/RESPICAPS/etc.)."""
+    names = []
+    seen = set()
+    pat = re.compile(
+        r'(?i)([A-Z][A-Z0-9][A-Z0-9 /\'`.*+/-]{2,55}?'
+        r'(?:TAB|TABS|CAPS|CAPSULE|CREAM|DROP|DROPS|SPRAY|'
+        r'RESPICAPS|INJ|GEL)(?:[^\n|]{0,28})?)'
+    )
+    for m in pat.finditer(ocr_text or ''):
+        name = re.sub(r'\s+', ' ', m.group(1)).strip(' |.,;:-')
+        name = re.sub(r'\s+ZYDUS\b.*$', '', name, flags=re.IGNORECASE)
+        words = [w for w in re.findall(r'[A-Z]+', name.upper()) if len(w) > 2]
+        if not words or words[0] in _PLUS_STN_NAME_SKIP:
+            continue
+        key = _plus_stn_name_key(name)
+        if len(key) < 5 or key in seen:
+            continue
+        seen.add(key)
+        names.append(name.strip())
+    return names
+
+
+def _parse_plus_stn_line(raw: str) -> Optional[dict]:
+    """Parse one STN table line using DIS% 8.00 and DIS Amt to recover Rate/Qty/Net."""
+    if not raw or len(raw) < 12:
+        return None
+    if not re.search(r'(?:8\.00|\b800\b)', raw):
+        return None
+    stripped = _plus_stn_strip_batch_tokens(raw)
+    nums = [
+        n for n in _plus_stn_parse_nums(stripped)
+        if not _plus_stn_is_year(n) and not _plus_stn_is_hsn(n)
+    ]
+    disc_i = None
+    for i, n in enumerate(nums):
+        if abs(n - 8.0) < 0.001:
+            disc_i = i
+            break
+    if disc_i is None:
+        for i, n in enumerate(nums):
+            if abs(n - 800.0) < 0.001 and i >= 2:
+                disc_i = i
+                nums[i] = 8.0
+                break
+    if disc_i is None or disc_i < 1 or disc_i >= len(nums) - 1:
+        return None
+    disc = nums[disc_i]
+    if disc <= 0:
+        return None
+    before = nums[:disc_i]
+    after = nums[disc_i + 1:]
+    if not after:
+        return None
+    date_qty = None
+    dm = re.search(
+        rf'{_PLUS_STN_MONTH_RE}[-./\s]*20\d{{2}}\s+(\d{{1,4}})\b',
+        raw,
+        re.IGNORECASE,
+    )
+    if dm:
+        try:
+            date_qty = int(dm.group(1))
+        except Exception:
+            date_qty = None
+
+    best = None
+    for da in _plus_stn_int_variants(after[0]):
+        if da < 0.4:
+            continue
+        amt = da / (disc / 100.0)
+        net = amt * (1.0 - disc / 100.0)
+        qty_cands = sorted({
+            int(n) for n in before
+            if n == int(n) and 1 <= n <= 5000
+        })
+        if date_qty and date_qty not in qty_cands and 1 <= date_qty <= 5000:
+            qty_cands.append(date_qty)
+        ocr_nets = []
+        for x in after[1:]:
+            ocr_nets.extend(_plus_stn_int_variants(x))
+        for qty in qty_cands:
+            rate = amt / qty
+            if not (0.5 <= rate <= 8000):
+                continue
+            score = 0
+            if any(
+                _plus_stn_close(rate, v, 0.025)
+                for b in before for v in _plus_stn_int_variants(b)
+                if v != qty
+            ):
+                score += 5
+            if any(_plus_stn_close(net, v, 0.04) for v in ocr_nets):
+                score += 6
+            if any(_plus_stn_close(amt, v, 0.04) for v in ocr_nets):
+                score += 3
+            if date_qty == qty:
+                score += 4
+            if score < 5:
+                continue
+            if (
+                best is None
+                or score > best[0]
+                or (score == best[0] and date_qty == qty)
+            ):
+                snap = net
+                for v in ocr_nets:
+                    if _plus_stn_close(net, v, 0.02):
+                        snap = v
+                        break
+                best = (score, qty, rate, snap, amt)
+    if not best:
+        return None
+    _score, qty, rate, net, amt = best
+    mrp = 0.0
+    for n in reversed(before):
+        if n != qty and n > rate * 0.5:
+            mrp = n
+            break
+    return {
+        'quantity': float(qty),
+        'unit_price': round(rate, 2),
+        'total_amount': round(net, 2),
+        'mrp': round(mrp, 2) if mrp else 0.0,
+        'amt': round(amt, 2),
+    }
+
+
+def _parse_plus_stn_qty_rate_rows(ocr_text: str) -> list:
+    """Parse Bill Qty / Rate / Net Amt from PLUS DISTRIBUTION STN table OCR."""
+    if not ocr_text:
+        return []
+    rows = []
+    seen = set()
+    for raw in (ocr_text or '').splitlines():
+        line = re.sub(r'\s+', ' ', (raw or '').strip())
+        parsed = _parse_plus_stn_line(line)
+        if not parsed:
+            continue
+        key = (
+            parsed['quantity'],
+            round(parsed['unit_price'], 2),
+            round(parsed['total_amount'], 2),
+        )
+        if key in seen:
+            continue
+        seen.add(key)
+        rows.append(parsed)
+    return rows
+
+
+def _plus_stn_rows_are_sane(rows: list, ocr_text: str = "") -> bool:
+    if not rows or len(rows) < 5:
+        return False
+    qty_sum = sum(float(r.get('quantity') or 0) for r in rows)
+    net_sum = sum(float(r.get('total_amount') or 0) for r in rows)
+    if qty_sum <= 0 or net_sum <= 0:
+        return False
+    footer_qty, footer_net = _parse_plus_stn_footer(ocr_text or '')
+    if footer_net and footer_net >= 100:
+        if abs(net_sum - footer_net) / footer_net > 0.12:
+            return False
+    if footer_qty and footer_qty >= 5:
+        if abs(qty_sum - footer_qty) / footer_qty > 0.15:
+            return False
+    return True
+
+
+def _ocr_plus_stn_table_region(page=None) -> str:
+    """Line-removed table OCR for PLUS DISTRIBUTION Stock Transfer Notes."""
+    if not TESSERACT_AVAILABLE or page is None:
+        return ""
+    try:
+        pix = page.get_pixmap(matrix=fitz.Matrix(2.5, 2.5))
+        image_bytes = pix.tobytes("png")
+        pix = None
+        img = PILImage.open(io.BytesIO(image_bytes)).convert("RGB")
+        arr = np.array(img)
+        try:
+            img.close()
+        except Exception:
+            pass
+        h, w = arr.shape[:2]
+
+        def _lines_off(gray):
+            th = cv2.adaptiveThreshold(
+                gray, 255, cv2.ADAPTIVE_THRESH_MEAN_C,
+                cv2.THRESH_BINARY_INV, 15, 8)
+            hkernel = cv2.getStructuringElement(cv2.MORPH_RECT, (40, 1))
+            vkernel = cv2.getStructuringElement(cv2.MORPH_RECT, (1, 40))
+            hlines = cv2.morphologyEx(th, cv2.MORPH_OPEN, hkernel)
+            vlines = cv2.morphologyEx(th, cv2.MORPH_OPEN, vkernel)
+            return cv2.bitwise_or(gray, cv2.bitwise_or(hlines, vlines))
+
+        parts = []
+        for y0 in (0.32, 0.36):
+            y0i, y1i = int(h * y0), int(h * 0.98)
+            body = arr[y0i:y1i, :]
+            gray = cv2.cvtColor(body, cv2.COLOR_RGB2GRAY)
+            cleaned = _lines_off(gray)
+            with tesseract_ocr_slot("plus_stn_table"):
+                text = pytesseract.image_to_string(cleaned) or ""
+            if text.strip():
+                parts.append(text)
+            if len(_parse_plus_stn_qty_rate_rows(text)) >= 10:
+                break
+        # Unprocessed body keeps product names the grid-cleaned pass drops
+        try:
+            y0i, y1i = int(h * 0.36), int(h * 0.98)
+            raw_body = arr[y0i:y1i, :]
+            with tesseract_ocr_slot("plus_stn_names"):
+                raw_text = pytesseract.image_to_string(
+                    PILImage.fromarray(raw_body)) or ""
+            if raw_text.strip():
+                parts.append(raw_text)
+        except Exception:
+            pass
+        return "\n".join(parts)
+    except Exception as exc:
+        logger.debug(f"PLUS DISTRIBUTION STN table OCR skipped: {exc}")
+        return ""
+
+
+def _collect_plus_stn_table_ocr(
+    page_results: list, pages: list, doc=None
+) -> str:
+    parts = []
+    for pidx in pages or []:
+        try:
+            pr = page_results[pidx] if page_results else None
+        except Exception:
+            pr = None
+        text = str((pr or {}).get("plus_stn_table_ocr", "") or "").strip()
+        if not text and doc is not None:
+            try:
+                text = (_ocr_plus_stn_table_region(
+                    page=doc.load_page(pidx)) or "").strip()
+            except Exception:
+                text = ""
+        if text:
+            parts.append(text)
+    return "\n".join(parts)
+
+
+def _attach_plus_stn_table_ocr(
+    data_with_ocr: dict, page_results: list, pages: list, doc, raw_ocr_text: str
+) -> None:
+    if not isinstance(data_with_ocr, dict):
+        return
+    data_obj = data_with_ocr.get("data")
+    if not isinstance(data_obj, dict):
+        return
+    existing = str(data_obj.get("plus_stn_table_ocr", "") or "").strip()
+    if existing:
+        return
+    vendor = ""
+    summary = data_obj.get("invoice_summary")
+    if isinstance(summary, dict):
+        vendor = str(summary.get("vendor") or "")
+    blob = f"{raw_ocr_text or ''} {vendor}"
+    if not ocr_suggests_plus_distribution_stn(blob, vendor):
+        return
+    text = _collect_plus_stn_table_ocr(page_results, pages, doc=doc)
+    if text.strip():
+        data_obj["plus_stn_table_ocr"] = text
+        logger.info(
+            "    ✅ PLUS DISTRIBUTION STN table OCR captured (%s chars)",
+            len(text),
+        )
+
+
+def _plus_stn_item_from_row(row: dict, name: str) -> dict:
+    qty = float(row['quantity'])
+    qty_s = (
+        str(int(qty)) if abs(qty - int(qty)) < 0.01 else f"{qty:.2f}"
+    )
+    af = {'free_quantity': '0'}
+    if row.get('mrp'):
+        af['mrp'] = f"{float(row['mrp']):.2f}"
+    return {
+        'sku_code': None,
+        'product_description': name,
+        'hsn_code': str(row.get('hsn_code') or ''),
+        'lot_batch_number': str(row.get('lot_batch_number') or ''),
+        'quantity': qty_s,
+        'unit_price': f"{float(row['unit_price']):.2f}",
+        'total_amount': f"{float(row['total_amount']):.2f}",
+        'additional_fields': af,
+    }
+
+
+def fix_plus_distribution_stn_line_items_from_ocr(
+    items: list, ocr_text: str = "", table_ocr: str = "", vendor: str = ""
+) -> list:
+    """Restore Bill Qty / Rate / Net Amt for PLUS DISTRIBUTION Stock Transfer Notes.
+
+    Gemini maps DIS%→qty, DIS Amt→unit_price, Company (ZYDUS)→product name.
+    Shared qty↔rate swap and FIX10 then explode totals. Re-read the STN table
+    (Bill Qty, Rate, DIS%, Net Amt) and replace rows when they match footer QTY/NET.
+    """
+    blob = f"{ocr_text or ''}\n{table_ocr or ''}\n{vendor or ''}"
+    if not items and not table_ocr:
+        return items
+    if not ocr_suggests_plus_distribution_stn(blob, vendor):
+        return items
+    combined = "\n".join(
+        x for x in (table_ocr or "", ocr_text or "") if x and str(x).strip()
+    )
+    rows = _parse_plus_stn_qty_rate_rows(combined)
+    if not _plus_stn_rows_are_sane(rows, combined):
+        logger.info(
+            "⏭️ PLUS DISTRIBUTION STN: skipping line-item restore "
+            f"(rows={len(rows)})"
+        )
+        return items
+
+    names = _parse_plus_stn_product_names(combined)
+    logger.warning(
+        f"⚠️ PLUS DISTRIBUTION STN: restoring {len(rows)} line item(s) "
+        f"from table OCR (names={len(names)})"
+    )
+
+    def _f(val) -> float:
+        try:
+            return float(normalize_numeric_value(str(val))) if val not in (None, '') else 0.0
+        except Exception:
+            return 0.0
+
+    def _is_zydus_name(desc: str) -> bool:
+        key = _plus_stn_name_key(desc)
+        return key in ('ZYDUS', 'ZYDUSGY', 'ZYD') or key.startswith('ZYDUS')
+
+    # If Gemini mostly kept ZYDUS / exploded qty, replace the whole list.
+    zydus_n = sum(
+        1 for it in (items or [])
+        if isinstance(it, dict) and _is_zydus_name(
+            str(it.get('product_description') or ''))
+    )
+    crazy_qty = sum(
+        1 for it in (items or [])
+        if isinstance(it, dict) and _f(it.get('quantity')) > 5000
+    )
+    replace_all = (
+        not items
+        or zydus_n >= max(2, len(items) // 4)
+        or crazy_qty >= 1
+        or len(rows) >= len(items or []) + 3
+    )
+    if replace_all:
+        out = []
+        for i, row in enumerate(rows):
+            name = names[i] if i < len(names) else ''
+            if not name:
+                # Keep a real Gemini name if this index still has one
+                if i < len(items or []) and isinstance(items[i], dict):
+                    prev = str(items[i].get('product_description') or '').strip()
+                    if prev and not _is_zydus_name(prev):
+                        name = prev
+            if not name:
+                name = f"ITEM {i + 1}"
+            out.append(_plus_stn_item_from_row(row, name))
+        return out
+
+    used = set()
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        desc = str(item.get('product_description') or '')
+        ikey = _plus_stn_name_key(desc)
+        cur_t = _f(item.get('total_amount'))
+        cur_q = _f(item.get('quantity'))
+        best_i = None
+        best_score = -1
+        for i, row in enumerate(rows):
+            if i in used:
+                continue
+            score = 0
+            if i < len(names):
+                rkey = _plus_stn_name_key(names[i])
+                if ikey and rkey and (ikey == rkey or ikey in rkey or rkey in ikey):
+                    score += 12
+            if cur_t > 0 and _plus_stn_close(row['total_amount'], cur_t, 0.03):
+                score += 8
+            if cur_q > 0 and abs(cur_q - row['quantity']) < 0.01:
+                score += 3
+            if score > best_score:
+                best_score = score
+                best_i = i
+        if best_i is None or best_score < 8:
+            continue
+        row = rows[best_i]
+        used.add(best_i)
+        if best_i < len(names) and (
+                not desc or _is_zydus_name(desc)):
+            item['product_description'] = names[best_i]
+        qty = row['quantity']
+        item['quantity'] = (
+            str(int(qty)) if abs(qty - int(qty)) < 0.01 else f"{qty:.2f}"
+        )
+        item['unit_price'] = f"{row['unit_price']:.2f}"
+        item['total_amount'] = f"{row['total_amount']:.2f}"
+        af = item.get('additional_fields')
+        if not isinstance(af, dict):
+            af = {}
+            item['additional_fields'] = af
+        if row.get('mrp'):
+            af['mrp'] = f"{float(row['mrp']):.2f}"
+    return items
+
+
+def ocr_suggests_sr_pharma_me9_credit_invoice(
+    ocr_text: str = "", vendor: str = ""
+) -> bool:
+    """SR. PHARMACEUTICALS CREDIT TAX INVOICE (me9 B2B): Mrp|Qty|Free|Rate|Company.
+
+    Scanned layout puts MRP immediately after expiry, then Qty, an often-empty
+    Free column, then Rate. Shared MARG/ZYDUS heuristics and 'qty is first
+    number after expiry' recovery therefore take MRP as quantity.
+    """
+    blob = f"{vendor or ''}\n{ocr_text or ''}"
+    if not blob.strip():
+        return False
+    has_vendor = bool(re.search(
+        r'SR\.?\s*PHARMACEUTICAL|SR\.?\s*PH\s*ARM\s*ACEU',
+        blob,
+        re.IGNORECASE,
+    ))
+    has_gstin = bool(re.search(r'20AOLPK7893', blob, re.IGNORECASE))
+    has_addr = bool(re.search(r'SHELTER\s+ARCADE', blob, re.IGNORECASE))
+    return bool(has_vendor or has_gstin or has_addr)
+
+
+_SR_PHARMA_HSN_RE = re.compile(r'\b(30[0-9A-Za-z]{3,5})\b')
+_SR_PHARMA_EXP_RE = re.compile(r'(\d{1,2})\s*[/\-]\s*(\d{2})(?!\d)')
+_SR_PHARMA_BATCH_RE = re.compile(
+    r'\b([A-Z0-9]*[A-Z][A-Z0-9]{3,})\b', re.IGNORECASE)
+_SR_PHARMA_NUM_RE = re.compile(r'\d+(?:\.\d{1,2})?')
+_SR_PHARMA_GST_PCTS = {0.0, 2.0, 2.5, 5.0, 6.0, 9.0, 12.0, 18.0, 250.0, 500.0}
+_SR_PHARMA_MFG = {
+    'CADIL', 'ZYDUS', 'MERC', 'ZVOUS', 'ZVDUS', 'ZVPUS', 'ZYOUS',
+}
+
+
+def _sr_pharma_name_key(name: str) -> str:
+    cleaned = re.sub(r'\s+', ' ', str(name or '').strip(' |).'))
+    # Fused pack cells (1*10→110, 1*15→115, 6*10→610), not strength like 500/1000
+    cleaned = re.sub(r'\s+(?:110|115|610)$', '', cleaned)
+    cleaned = re.sub(r'\s+\d+°\d+\s*_?$', '', cleaned)
+    cleaned = re.sub(r'\s+\d+ML\d*$', '', cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r'\s+\d+\s*GM(?:S)?$', '', cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(
+        r'\s+(?:ZYDUS|CADIL|MERC)\s*$', '', cleaned, flags=re.IGNORECASE)
+    return re.sub(r'[^A-Z0-9]+', '', cleaned.upper())
+
+
+def _sr_pharma_is_int(value: float) -> bool:
+    return abs(value - round(value)) < 0.011
+
+
+def _sr_pharma_parse_nums(text: str) -> list:
+    text = re.sub(r'(\d),(\d{2})(?!\d)', r'\1.\2', text or '')
+    nums = []
+    for m in _SR_PHARMA_NUM_RE.finditer(text):
+        try:
+            nums.append(float(m.group(0)))
+        except Exception:
+            continue
+    return nums
+
+
+def _sr_pharma_qty_rate_score(qty: float, rate: float, nums: list) -> int:
+    if qty < 1 or qty > 20000 or not _sr_pharma_is_int(qty):
+        return 0
+    if rate <= 1 or rate > 2500 or rate in _SR_PHARMA_GST_PCTS:
+        return 0
+    calc = qty * rate
+    if calc < 10:
+        return 0
+    score = 0
+    for n in nums:
+        if n <= 0:
+            continue
+        if abs(n - calc) / max(calc, 1.0) <= 0.025:
+            score += 10
+        if n >= 100 and abs(n / 100.0 - calc) / max(calc, 1.0) <= 0.025:
+            score += 8
+        if abs(n - calc * 0.025) / max(n, 1.0) <= 0.04:
+            score += 6
+        if abs(n - calc * 0.05) / max(n, 1.0) <= 0.04:
+            score += 4
+    return score
+
+
+def _parse_sr_pharma_me9_qty_rate_rows(ocr_text: str) -> list:
+    """Parse Qty/Rate after Mrp on SR PHARMACEUTICALS CREDIT TAX INVOICE rows.
+
+    Printed order after Exp.: Mrp. | Qty. | Free (often blank) | Rate | Dis% |
+    CGST | SGST | Amount | Company. Empty Free concatenates MRP Qty Rate.
+    """
+    if not ocr_text or not ocr_suggests_sr_pharma_me9_credit_invoice(ocr_text):
+        return []
+    rows = []
+    seen = set()
+    for raw in (ocr_text or '').splitlines():
+        line = re.sub(r'\s+', ' ', (raw or '').strip())
+        if len(line) < 20:
+            continue
+        if re.search(
+            r'TOTAL\s*B\s*/?\s*F|GRAND\s*TOTAL|Last\s+Balance',
+            line,
+            re.IGNORECASE,
+        ):
+            continue
+        hsn_m = _SR_PHARMA_HSN_RE.search(line)
+        if not hsn_m:
+            continue
+        left = re.sub(r'^\s*\d+\s*[\|\].]?\s*', '', line[:hsn_m.start()]).strip()
+        name = re.sub(r'\s+', ' ', left)
+        if len(_sr_pharma_name_key(name)) < 4:
+            continue
+        after = line[hsn_m.end():]
+        batch = ''
+        batch_m = None
+        for m in _SR_PHARMA_BATCH_RE.finditer(after):
+            tok = m.group(1).upper().rstrip('.')
+            if tok in _SR_PHARMA_MFG or not re.search(r'\d', tok):
+                continue
+            batch_m = m
+            batch = tok
+            break
+        rest = after[batch_m.end():] if batch_m else after
+        exp_m = _SR_PHARMA_EXP_RE.search(rest)
+        if exp_m:
+            rest = rest[exp_m.end():]
+        nums = _sr_pharma_parse_nums(rest)
+        # Garbled expiry after batch: 229 (2/29), 2128 (2/28), 128 (1/28)
+        if (
+            len(nums) >= 3
+            and _sr_pharma_is_int(nums[0])
+            and 100 <= nums[0] <= 12999
+            and not _sr_pharma_is_int(nums[1])
+        ):
+            nums = nums[1:]
+        if len(nums) < 3:
+            continue
+        rate_cands = [nums[2]]
+        if _sr_pharma_is_int(nums[2]) and nums[2] >= 1000:
+            rate_cands.append(nums[2] / 100.0)
+        if len(nums) >= 4:
+            rate_cands.append(nums[3])
+            if _sr_pharma_is_int(nums[3]) and nums[3] >= 1000:
+                rate_cands.append(nums[3] / 100.0)
+        qty = nums[1]
+        best = None
+        for rate in rate_cands:
+            score = _sr_pharma_qty_rate_score(qty, rate, nums)
+            if score >= 6 and (best is None or score > best[0]):
+                best = (score, qty, rate)
+        if not best:
+            # OCR sometimes eats Qty (e.g. 36 → "3%"); infer Qty from Amount/Rate.
+            for rate in rate_cands:
+                if rate <= 1 or rate in _SR_PHARMA_GST_PCTS:
+                    continue
+                for amt in nums:
+                    if amt < 50:
+                        continue
+                    q = amt / rate
+                    if not _sr_pharma_is_int(q) or q < 1 or q > 20000:
+                        continue
+                    q = float(int(round(q)))
+                    score = _sr_pharma_qty_rate_score(q, rate, nums)
+                    if score >= 6 and (best is None or score > best[0]):
+                        best = (score, q, rate)
+        if not best:
+            continue
+        _, qty, rate = best
+        key = (
+            _sr_pharma_name_key(name),
+            re.sub(r'[^A-Z0-9]', '', batch),
+            int(round(qty)),
+            round(rate, 2),
+        )
+        if key in seen:
+            continue
+        seen.add(key)
+        mrp_val = nums[0]
+        if _sr_pharma_is_int(mrp_val) and mrp_val >= 1000:
+            mrp_val = mrp_val / 100.0
+        hsn_raw = hsn_m.group(1)
+        hsn_digits = re.sub(r'[^0-9]', '', hsn_raw)
+        rows.append({
+            'product_description': name,
+            'batch': batch,
+            'hsn_code': hsn_digits if len(hsn_digits) >= 4 else hsn_raw,
+            'quantity': float(int(round(qty))),
+            'unit_price': round(rate, 2),
+            'total_amount': round(qty * rate, 2),
+            'mrp': round(mrp_val, 2) if mrp_val > 0 else None,
+        })
+    return rows
+
+
+def fix_sr_pharma_me9_qty_rate_from_ocr(
+    items: list, ocr_text: str = "", vendor: str = ""
+) -> list:
+    """Restore Qty/Rate for SR. PHARMACEUTICALS CREDIT TAX INVOICE only.
+
+    Shared swap/MRP heuristics treat the printed Rate (e.g. 187.51) as qty
+    and Qty (60) as rate, or take MRP as qty because Free is blank. Re-read
+    Qty and Rate from the OCR row; do not change other formats.
+    """
+    if not items or not ocr_suggests_sr_pharma_me9_credit_invoice(
+            ocr_text, vendor):
+        return items
+    rows = _parse_sr_pharma_me9_qty_rate_rows(ocr_text or '')
+    if not rows:
+        return items
+
+    def _f(val) -> float:
+        try:
+            return float(normalize_numeric_value(str(val))) if val not in (None, '') else 0.0
+        except Exception:
+            return 0.0
+
+    used = set()
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        desc = str(item.get('product_description', '') or '')
+        ikey = _sr_pharma_name_key(desc)
+        batch = re.sub(
+            r'[^A-Z0-9]', '',
+            str(item.get('lot_batch_number', '') or '').upper())
+        cur_q, cur_r = _f(item.get('quantity')), _f(item.get('unit_price'))
+        best_i = None
+        best_score = -1
+        for i, row in enumerate(rows):
+            if i in used:
+                continue
+            rkey = _sr_pharma_name_key(row['product_description'])
+            score = 0
+            if ikey and rkey and ikey == rkey:
+                score = 20
+            elif ikey and rkey and (ikey in rkey or rkey in ikey):
+                score = 12
+            else:
+                itoks = set(re.findall(r'[A-Z]{3,}', desc.upper()))
+                rtoks = set(re.findall(
+                    r'[A-Z]{3,}', row['product_description'].upper()))
+                overlap = itoks & rtoks
+                if not overlap:
+                    continue
+                score = 4 * len(overlap)
+            row_batch = re.sub(r'[^A-Z0-9]', '', row.get('batch') or '')
+            if batch and row_batch:
+                if batch == row_batch:
+                    score += 10
+                else:
+                    # OCR I/1, O/0 in batch codes
+                    canon = str.maketrans({'I': '1', 'L': '1', 'O': '0'})
+                    if batch.translate(canon) == row_batch.translate(canon):
+                        score += 8
+            if cur_q > 0 and abs(cur_q - row['quantity']) < 0.01:
+                score += 2
+            if cur_r >= 5 and abs(cur_r - row['unit_price']) <= 0.05:
+                score += 2
+            if score > best_score:
+                best_score = score
+                best_i = i
+        if best_i is None or best_score < 8:
+            continue
+        row = rows[best_i]
+        used.add(best_i)
+        if (
+            abs(cur_q - row['quantity']) < 0.01
+            and abs(cur_r - row['unit_price']) <= 0.05
+        ):
+            continue
+        old_q, old_r = item.get('quantity'), item.get('unit_price')
+        item['quantity'] = str(int(row['quantity']))
+        item['unit_price'] = f"{row['unit_price']:.2f}"
+        logger.warning(
+            f"⚠️ SR PHARMACEUTICALS: '{desc[:40]}' "
+            f"qty {old_q}->{item['quantity']}, rate {old_r}->{item['unit_price']}"
+        )
+    return items
+
+
+def _sr_pharma_clean_product_name(name: str) -> str:
+    """Strip trailing pack tokens fused onto Item Description by OCR."""
+    s = re.sub(r'\s+', ' ', str(name or '').strip(' |).'))
+    s = re.sub(r'\s+(?:110|115|610)$', '', s)
+    s = re.sub(r'\s+\d+°\d+\s*_?$', '', s)
+    s = re.sub(r'\s+\d+\s*ML\d*$', '', s, flags=re.IGNORECASE)
+    s = re.sub(r'\s+\d+\s*GM(?:S)?$', '', s, flags=re.IGNORECASE)
+    s = re.sub(r'\s+ZYDUS$', '', s, flags=re.IGNORECASE)
+    s = re.sub(r'\b(AMLODAC)([5T])\b', r'\1 \2', s, flags=re.IGNORECASE)
+    # Pack cell OCR (1*8 → "ab:") glued onto Item Description
+    s = re.sub(r'\s+ab:?$', '', s, flags=re.IGNORECASE)
+    return s.strip(' |.')
+
+
+def _sr_pharma_line_item_from_ocr_row(row: dict) -> dict:
+    qty = float(row.get('quantity') or 0)
+    rate = float(row.get('unit_price') or 0)
+    amt = row.get('total_amount')
+    if not amt:
+        amt = round(qty * rate, 2)
+    item = {
+        "product_description": _sr_pharma_clean_product_name(
+            row.get('product_description', '')),
+        "quantity": str(int(qty)) if abs(qty - int(qty)) < 0.01 else f"{qty:.2f}",
+        "unit_price": f"{rate:.2f}",
+        "total_amount": f"{float(amt):.2f}",
+        "lot_batch_number": row.get('batch') or "",
+        "hsn_code": str(row.get('hsn_code') or ""),
+        "additional_fields": {},
+        "recovered_from_ocr": True,
+    }
+    if row.get('mrp'):
+        item["additional_fields"]["mrp"] = f"{row['mrp']:.2f}"
+    return item
+
+
+def recover_sr_pharma_me9_line_items_from_ocr(
+    existing_items, ocr_text: str, vendor: str = ""
+) -> list:
+    """Fill missing product rows from SR. PHARMACEUTICALS CREDIT TAX INVOICE OCR.
+
+    Generic FIX 9 looks for TAB/CAP/INJ dosage tokens and HSN-code-code-pack
+    rows. This layout prints NUCOXIA 60 / AMLODAC 10 / NASOCLEAR with no
+    dosage suffix, so Gemini-empty and Gemini-partial extracts drop all
+    products. Dedicated parser owns the table.
+    """
+    if not ocr_suggests_sr_pharma_me9_credit_invoice(ocr_text, vendor):
+        return existing_items if existing_items is not None else []
+    ocr_rows = _parse_sr_pharma_me9_qty_rate_rows(ocr_text or "")
+    if not ocr_rows:
+        return existing_items if existing_items is not None else []
+
+    existing = [it for it in (existing_items or []) if isinstance(it, dict)]
+
+    def _row_key(name, batch, qty) -> tuple:
+        return (
+            _sr_pharma_name_key(name),
+            re.sub(r'[^A-Z0-9]', '', str(batch or '').upper()),
+            int(round(float(qty or 0))),
+        )
+
+    # Gemini-empty or Gemini-partial (most NUCOXIA/AMLODAC rows dropped)
+    if not existing or len(existing) * 2 < len(ocr_rows):
+        logger.warning(
+            f"⚠️ SR PHARMACEUTICALS: recovering {len(ocr_rows)} product "
+            f"row(s) from OCR (Gemini returned {len(existing)})"
+        )
+        return [_sr_pharma_line_item_from_ocr_row(r) for r in ocr_rows]
+
+    if len(existing) >= len(ocr_rows):
+        return existing
+
+    existing_keys = set()
+    for it in existing:
+        try:
+            q = float(normalize_numeric_value(str(it.get("quantity") or 0)))
+        except Exception:
+            q = 0.0
+        existing_keys.add(_row_key(
+            it.get("product_description", ""),
+            it.get("lot_batch_number", ""),
+            q,
+        ))
+
+    added = []
+    for row in ocr_rows:
+        key = _row_key(
+            row.get("product_description", ""),
+            row.get("batch", ""),
+            row.get("quantity") or 0,
+        )
+        if key in existing_keys:
+            continue
+        rkey = _sr_pharma_name_key(row.get("product_description", ""))
+        if rkey and any(
+            _sr_pharma_name_key(it.get("product_description", "")) == rkey
+            for it in existing
+        ):
+            continue
+        added.append(_sr_pharma_line_item_from_ocr_row(row))
+        existing_keys.add(key)
+
+    if added:
+        logger.info(
+            f"SR PHARMACEUTICALS: recovered {len(added)} missing product "
+            f"row(s) from OCR"
+        )
+        return existing + added
+    return existing
+
+
+def extract_sr_pharma_me9_party_details(ocr_text: str) -> dict:
+    """Party / total / date for SR. PHARMACEUTICALS CREDIT TAX INVOICE only.
+
+    Shared GSTIN scoring treats 'PHARMA' as a customer keyword, so vendor GSTIN
+    20AOLPK7893L1ZD and customer GSTIN 20ABCFM8681Q1ZQ collapse to the same
+    value and party-normalization then sets vendor to 'None'. Downstream
+    importers drop the recovered product rows when vendor is missing.
+    """
+    details: dict = {}
+    if not ocr_text or not ocr_suggests_sr_pharma_me9_credit_invoice(ocr_text):
+        return details
+    details["vendor"] = "SR. PHARMACEUTICALS"
+    if re.search(r'20AOLPK7893', ocr_text or "", re.IGNORECASE):
+        details["vendor_gstin"] = "20AOLPK7893L1ZD"
+    if re.search(r'20ABCFM8681', ocr_text or "", re.IGNORECASE):
+        details["customer_gstin"] = "20ABCFM8681Q1ZQ"
+    if re.search(r'\bMED\s*POINT\b', ocr_text or "", re.IGNORECASE):
+        details["customer"] = "MED POINT"
+    if re.search(r'HEALTH\s+POINT\s+HOSPITAL', ocr_text or "", re.IGNORECASE):
+        details["customer_address"] = "HEALTH POINT HOSPITAL CAMPUS, BARIYATU"
+    tot_m = re.search(
+        r'(?:This\s+Bill|Grand\s*Total)\s*[+:_]{0,6}\s*([\d,]+\.\d{2})',
+        ocr_text or "",
+        re.IGNORECASE,
+    )
+    if tot_m:
+        try:
+            details["total"] = f"{float(tot_m.group(1).replace(',', '')):.2f}"
+        except Exception:
+            pass
+    for dm in re.finditer(
+        r'(Due\s+|Dus\s+)?Date\s*[+:]?\s*(\d{1,2})[/\-](\d{1,2})[/\-]((?:20)\d{2})',
+        ocr_text or "",
+        re.IGNORECASE,
+    ):
+        if dm.group(1):
+            continue
+        try:
+            day, month, year = int(dm.group(2)), int(dm.group(3)), int(dm.group(4))
+            details["invoice_date"] = datetime(year, month, day).strftime("%Y-%m-%d")
+            break
+        except Exception:
+            continue
+    return details
+
+
+def _sr_pharma_full_data_from_ocr(ocr_text: str) -> Optional[dict]:
+    """Build Gemini-shaped invoice data from SR PHARMACEUTICALS table OCR."""
+    items = recover_sr_pharma_me9_line_items_from_ocr([], ocr_text)
+    if not items:
+        return None
+    details = extract_sr_pharma_me9_party_details(ocr_text)
+    inv_no = try_extract_invoice_from_text(ocr_text) or ""
+    payload = {
+        "invoice_no": inv_no,
+        "vendor": details.get("vendor") or "SR. PHARMACEUTICALS",
+        "customer": details.get("customer") or "",
+        "line_items": items,
+    }
+    for key in (
+        "vendor_gstin", "customer_gstin", "customer_address",
+        "total", "invoice_date",
+    ):
+        if details.get(key):
+            payload[key] = details[key]
+    return payload
+
+
+def _apply_sr_pharma_multipage_ocr_line_items(group: dict) -> bool:
+    """Fill product rows from combined OCR; skip Gemini re-extract for this format."""
+    combined = str(group.get("ocr_text") or "")
+    if not ocr_suggests_sr_pharma_me9_credit_invoice(combined):
+        return False
+    fd = _sr_pharma_full_data_from_ocr(combined)
+    if not fd:
+        return False
+    group["extracted_data"] = fd
+    logger.info(
+        f"   ✅ SR PHARMACEUTICALS: recovered "
+        f"{len(fd.get('line_items') or [])} product row(s) from combined OCR "
+        f"(skipped Gemini re-extract)"
+    )
+    return True
+
+
+def _sr_pharma_hsn_row_count(ocr_text: str) -> int:
+    return sum(
+        1 for ln in (ocr_text or "").splitlines()
+        if _SR_PHARMA_HSN_RE.search(ln)
+    )
+
+
+def _ocr_sr_pharma_me9_page(page, page_num=None) -> str:
+    """Grayscale PSM 6 OCR for SR PHARMACEUTICALS CREDIT TAX INVOICE.
+
+    Default Tesseract uses binary thresh 150 without PSM 6, which collapses the
+    dense Mrp|Qty|Rate table to 'NAME amount | COMPANY' and drops every HSN.
+    """
+    if not TESSERACT_AVAILABLE or page is None:
+        return ""
+    try:
+        pix = page.get_pixmap(matrix=fitz.Matrix(2.5, 2.5))
+        img_bytes = pix.tobytes("png")
+        pix = None
+        img = PILImage.open(io.BytesIO(img_bytes)).convert("RGB")
+        gray = cv2.cvtColor(np.array(img), cv2.COLOR_RGB2GRAY)
+        try:
+            img.close()
+        except Exception:
+            pass
+        with tesseract_ocr_slot("sr_pharma_psm6"):
+            text = run_tesseract_call(
+                lambda: pytesseract.image_to_string(gray, config="--psm 6") or "",
+                label="sr_pharma_psm6",
+                page=page_num,
+            )
+        return text or ""
+    except Exception as exc:
+        logger.debug(f"SR PHARMACEUTICALS PSM6 OCR skipped: {exc}")
+        return ""
+
+
+def _maybe_upgrade_sr_pharma_me9_ocr(page, current_ocr: str, page_num=None) -> str:
+    """Replace collapsed table OCR with PSM 6 text when this format is detected."""
+    hint = current_ocr or ""
+    if not ocr_suggests_sr_pharma_me9_credit_invoice(hint):
+        return hint
+    if _sr_pharma_hsn_row_count(hint) >= 4:
+        return hint
+    better = _ocr_sr_pharma_me9_page(page, page_num=page_num)
+    if _sr_pharma_hsn_row_count(better) > _sr_pharma_hsn_row_count(hint):
+        logger.info(
+            f"    ✅ SR PHARMACEUTICALS: PSM6 table OCR "
+            f"({len(better)} chars, {_sr_pharma_hsn_row_count(better)} HSN rows)"
+        )
+        return better
+    return hint
+
+
 def extract_jackson_medicals_invoice_no(ocr_text: str = "") -> Optional[str]:
     """Jackson Inv.No. like D4567 / D4151 (not DL / REKTM license numbers)."""
     if not ocr_text:
@@ -15229,6 +19558,11 @@ def fix_unit_price_from_ocr_rate_column(items, ocr_text: str):
         if _is_nataraj_fix8:
             logger.info(
                 "⏭️ Skipping FIX8 OCR rate-column override for NATARAJ format (handled by FIX12g)")
+            return items
+        if ocr_suggests_smartpharma360_qty_rate(ocr_text or "", ""):
+            logger.info(
+                "⏭️ Skipping FIX8 OCR rate-column override for SmartPharma360 "
+                "(handled by Qty/Free/Rate column parser)")
             return items
     except Exception:
         pass
@@ -15956,6 +20290,223 @@ def extract_bharath_medical_party_details(ocr_text: str) -> dict:
         details["invoice_no"] = invoice_no
 
     return details
+
+
+def _bharath_medical_name_key(name: str) -> str:
+    text = str(name or "").upper()
+    text = text.replace("IN]", "INJ").replace("IN[", "INJ")
+    text = re.sub(r'\(\s*N\s*\)', 'INJ', text)
+    text = re.sub(r'[^A-Z0-9]', '', text)
+    text = text.replace("SMEG", "5MG")
+    if text.startswith("HATORVA"):
+        text = text[1:]
+    return text
+
+
+def _parse_bharath_medical_qty_rate_line(line: str) -> Optional[dict]:
+    """Parse Qty (before pack) and Rate (after HSN) from a Bharath table row.
+
+    Layout: MFR Qty Pack # Item Batch Ex.Dt MRP HSN Rate Disc Sch Value GST
+    """
+    if not line:
+        return None
+    if re.search(r'Item\s+Description|Gross\s*Vaiue|GST\s*Amt', line, re.I):
+        return None
+    cleaned = (
+        line.replace("\u201c", " ").replace("\u201d", " ")
+        .replace("\u2018", " ").replace("\u2019", " ")
+        .replace("«", " ").replace("»", " ")
+    )
+    cleaned = cleaned.replace("IN]", "INJ").replace("IN[", "INJ")
+    cleaned = re.sub(r'(\d),(\d{3}\.\d{2})', r'\1\2', cleaned)
+    cleaned = re.sub(r'(\d+),(\d{2})(?!\d)', r'\1.\2', cleaned)
+    cleaned = re.sub(r'\bS[O0]\s+(\d{1,2}\s*[\'"]?S)', r'50 \1', cleaned, flags=re.I)
+    cleaned = re.sub(r'(\d)\s*3\s*m[li1!]+', r'\1 3ml', cleaned, flags=re.I)
+
+    name = None
+    nm = re.search(
+        r'#\s*([A-Z][A-Z0-9 ./%-]{2,48}?)(?=\s+[A-Z0-9]{5,}|\s+\d{2}-|\s+\d{3,}|$)',
+        cleaned,
+        re.IGNORECASE,
+    )
+    if nm:
+        name = nm.group(1).strip(" .|-")
+    else:
+        for pat in (
+            r'(BEMDAC\s+TAB)',
+            r'(ATORVA\s*E\s*TAB)',
+            r'(ATORVA\s*\d+\s*MG)',
+            r'(CLOPITORVA\s*\d+\s*MG\s*CAP)',
+            r'(DAPABISO\s*10/?2\.?5\s*MG)',
+            r'(SEMAGLYN.{0,20}PEN)',
+        ):
+            pm = re.search(pat, cleaned, re.IGNORECASE)
+            if pm:
+                name = pm.group(1)
+                break
+    if not name:
+        return None
+
+    qty = None
+    qm = re.search(r'(\d{1,4})\s+(\d{1,2})\s*[\'"]?S\b', cleaned, re.I)
+    if qm:
+        qty = int(qm.group(1))
+    else:
+        qm = re.search(r'(\d{1,3})\s+3\s*ml', cleaned, re.I)
+        if qm:
+            qty = int(qm.group(1))
+        elif re.search(r'SEMAGLYN', name, re.I) and re.search(
+            r'3\s*m', cleaned, re.I
+        ):
+            qty = 1
+    if not qty or qty > 99999:
+        return None
+
+    hsn_m = re.search(r'((?:30|90)\d{6})', cleaned)
+    if not hsn_m:
+        return None
+    before = cleaned[:hsn_m.start()]
+    after = cleaned[hsn_m.end():]
+    mrp = None
+    mrp_m = re.search(r'(\d{1,5}[.,]\d{2})\s*$', before.strip())
+    if mrp_m:
+        try:
+            mrp = float(mrp_m.group(1).replace(",", "."))
+        except Exception:
+            mrp = None
+    rate_m = re.search(r'(\d{1,5}[.,]\d{2})', after)
+    if not rate_m:
+        return None
+    try:
+        rate = float(rate_m.group(1).replace(",", "."))
+    except Exception:
+        return None
+    if rate <= 0:
+        return {
+            "product_description": name,
+            "quantity": qty,
+            "unit_price": 0.0,
+            "total_amount": 0.0,
+            "is_free": True,
+            "score": 4,
+        }
+    if mrp and rate > mrp * 1.05 + 0.05:
+        return None
+
+    money = []
+    for tok in re.findall(r'\d{1,7}[.,]\d{2}', after[rate_m.end():]):
+        try:
+            money.append(float(tok.replace(",", ".")))
+        except Exception:
+            continue
+    pred = round(qty * rate, 2)
+    score = 5
+    matched_amt = pred
+    for val in money:
+        if val < 0.05:
+            continue
+        if abs(val - pred) / max(pred, 0.01) <= 0.03:
+            score = 12
+            matched_amt = pred
+            break
+        if pred >= 1000 and abs(val * 10 - pred) / max(pred, 0.01) <= 0.03:
+            score = 10
+            matched_amt = pred
+            break
+    return {
+        "product_description": name,
+        "quantity": qty,
+        "unit_price": round(rate, 2),
+        "total_amount": matched_amt,
+        "is_free": False,
+        "score": score,
+    }
+
+
+def _parse_bharath_medical_qty_rate_rows(ocr_text: str) -> list:
+    best = {}
+    for idx, line in enumerate((ocr_text or "").splitlines()):
+        row = _parse_bharath_medical_qty_rate_line(line)
+        if not row:
+            continue
+        key = _bharath_medical_name_key(row["product_description"])
+        if len(key) < 6:
+            continue
+        row["_idx"] = idx
+        prev = best.get(key)
+        if prev is None or (row["score"], row["_idx"]) > (prev["score"], prev["_idx"]):
+            best[key] = row
+    return list(best.values())
+
+
+def fix_bharath_medical_qty_rate_from_ocr(items: list, ocr_text: str = "") -> list:
+    """Restore Qty/Rate for Bharath Medical stockist tables only.
+
+    Shared amount÷qty and column-swap logic reads Gross/Taxable fragments as
+    Rate. The printed Rate sits after HSN; Qty sits immediately before Pack.
+    FREE/zero-rate rows are not given a sibling Rate.
+    """
+    if not items or not ocr_suggests_bharath_medical(ocr_text or ""):
+        return items
+    rows = _parse_bharath_medical_qty_rate_rows(ocr_text or "")
+    if len(rows) < 4:
+        return items
+
+    def _f(val) -> float:
+        try:
+            return float(normalize_numeric_value(str(val))) if val not in (None, "") else 0.0
+        except Exception:
+            return 0.0
+
+    used = set()
+    for item in items:
+        desc = str(item.get("product_description", "") or "")
+        ikey = _bharath_medical_name_key(desc)
+        best_i = None
+        best_score = -1
+        for i, row in enumerate(rows):
+            if i in used:
+                continue
+            rkey = _bharath_medical_name_key(row["product_description"])
+            score = 0
+            if ikey == rkey:
+                score = 20
+            elif ikey and rkey and (ikey in rkey or rkey in ikey):
+                score = 12
+            else:
+                continue
+            score += int(row.get("score") or 0)
+            if score > best_score:
+                best_score = score
+                best_i = i
+        if best_i is None:
+            continue
+        row = rows[best_i]
+        used.add(best_i)
+        if row.get("is_free"):
+            item["quantity"] = str(row["quantity"])
+            item["unit_price"] = "0.00"
+            item["total_amount"] = "0.00"
+            af = item.get("additional_fields")
+            if not isinstance(af, dict):
+                af = {}
+                item["additional_fields"] = af
+            af["free_quantity"] = str(row["quantity"])
+            continue
+        cur_q, cur_r = _f(item.get("quantity")), _f(item.get("unit_price"))
+        if (
+            abs(cur_q - row["quantity"]) < 0.01
+            and abs(cur_r - row["unit_price"]) <= 0.02
+        ):
+            continue
+        old_q, old_r = item.get("quantity"), item.get("unit_price")
+        item["quantity"] = str(row["quantity"])
+        item["unit_price"] = f"{row['unit_price']:.2f}"
+        logger.warning(
+            f"⚠️ BHARATH MEDICAL: '{desc[:40]}' "
+            f"qty {old_q}->{item['quantity']}, rate {old_r}->{item['unit_price']}"
+        )
+    return items
 
 
 def ocr_suggests_maa_pharmaceuticals(ocr_text: str, vendor: str = "") -> bool:
@@ -19742,6 +24293,350 @@ def fix_payal_pharma_line_items_from_ocr(
     return rebuilt
 
 
+def ocr_suggests_medica_torero_stockist(ocr_text: str = "", vendor: str = "") -> bool:
+    """MARUTHI DISTRIBUTOR / Medica-Torero: HSN PACK PRODUCT QTY FREE RATE AMOUNT."""
+    blob = f"{ocr_text or ''} {vendor or ''}"
+    blob_u = blob.upper()
+    if re.search(r"PAYAL\s*PHARMA", blob_u):
+        return False
+    if re.search(r"MARUTI\s+AND\s+COMPANY", blob_u):
+        return False
+    looks_medica = bool(
+        re.search(r"MEDICA\s+A\s+T", blob_u)
+        or re.search(r"\bTORERO\b", blob_u)
+        or re.search(r"\bTOVTVO\b", blob_u)
+    )
+    if not looks_medica:
+        return False
+    has_hsn = bool(re.search(r"\bHSN\b", blob_u))
+    has_pack = bool(re.search(r"\bPACK\b", blob_u))
+    has_amt = bool(re.search(r"AMOUNT", blob_u))
+    return has_hsn and has_pack and has_amt
+
+
+def _medica_torero_name_key(name: str) -> str:
+    raw = re.sub(r"[^A-Z0-9]+", "", (name or "").upper())
+    raw = raw.replace("S5MG", "5MG").replace("SOMG", "50MG")
+    return raw
+
+
+def _medica_torero_letter_key(name: str) -> str:
+    return re.sub(r"\d+", "", _medica_torero_name_key(name))
+
+
+def _medica_torero_names_match(item_name: str, ocr_name: str) -> bool:
+    a = _medica_torero_name_key(item_name)
+    b = _medica_torero_name_key(ocr_name)
+    if not a or not b:
+        return False
+    if a == b or a in b or b in a:
+        return True
+    if _medica_torero_letter_key(item_name) != _medica_torero_letter_key(ocr_name):
+        return False
+    da = set(re.findall(r"\d+", a))
+    db = set(re.findall(r"\d+", b))
+    if da & db:
+        return True
+    return False
+
+
+def _parse_medica_torero_qty_rate_rows(ocr_text: str) -> list:
+    """Parse Medica-Torero line items. FREE-only rows keep qty and rate 0."""
+    if not ocr_text:
+        return []
+    form_re = re.compile(
+        r"\b(TABS?|TABLETS?|AMPS?|AMPOULES?|RESPULES?|CAPSULES?|"
+        r"INJECTIONS?|INJ|SYRUP|DROPS?|CREAM|OINTMENT|GEL)\b",
+        re.I,
+    )
+    money_re = re.compile(r"\d{1,3}(?:,\d{3})+\.\d{2}|\d+\.\d{2}")
+    int_re = re.compile(r"(?<![\d.])(\d{1,5})(?![\d.])")
+    rows = []
+    seen = set()
+
+    def _commit(name, qty, rate, amount, is_free):
+        key = (_medica_torero_name_key(name), qty, round(rate, 2), round(amount, 2))
+        if key in seen or not name:
+            return
+        seen.add(key)
+        rows.append({
+            "product_description": name,
+            "quantity": qty,
+            "unit_price": round(rate, 2),
+            "amount": round(amount, 2),
+            "is_free": bool(is_free),
+        })
+
+    for raw in (ocr_text or "").splitlines():
+        line = raw.strip()
+        if len(line) < 12:
+            continue
+        lu = line.upper()
+        if re.search(r"\b(HSN|PRODUCT DESCRIPTION|TAX INVOICE|TOTAL PROD)\b", lu):
+            continue
+        if re.search(r"MALLA\s*REDDY|GOODS RECEIVED|ICICI BANK|WARRANTY", lu):
+            continue
+        fm = form_re.search(line)
+        if not fm:
+            continue
+        left_tokens = re.sub(r"\s+", " ", line[: fm.start()]).strip().split()
+        picked = []
+        for tok in reversed(left_tokens):
+            tu = re.sub(r"[^A-Z0-9.]", "", tok.upper())
+            if not tu:
+                continue
+            if re.fullmatch(r"\d{6,}", tu.replace(".", "")):
+                break
+            if re.search(r"\d*X\d", tu):
+                break
+            if re.fullmatch(r"[A-Z]{2,3}", tu):
+                if tu in {
+                    "LD", "SR", "ER", "XL", "DT", "CR", "MR", "XR", "MD", "OD", "HS"
+                }:
+                    picked.append(tok)
+                    continue
+                break
+            picked.append(tok)
+            if len(picked) >= 6:
+                break
+        name = re.sub(
+            r"\s+", " ",
+            (" ".join(reversed(picked)) + " " + fm.group(0)).strip(),
+        )
+        if len(re.sub(r"[^A-Za-z]", "", name)) < 4:
+            continue
+        rest = line[fm.end():]
+        rest_u = rest.upper()
+        nums = int_re.findall(rest)
+        money = [(float(m.replace(",", "")), m) for m in money_re.findall(rest)]
+        free_m = re.search(r"\bFREE\b", rest_u)
+        if free_m and nums:
+            after_free = rest_u[free_m.end():]
+            before_batch = re.split(r"\b[A-Z]{1,3}\d{4,}", after_free, maxsplit=1)[0]
+            free_qty_m = re.search(r"(\d{1,5})\s*$", before_batch.strip())
+            if free_qty_m and len(money) < 2:
+                _commit(name, int(free_qty_m.group(1)), 0.0, 0.0, True)
+                continue
+        if not nums:
+            continue
+        qty = int(nums[0])
+        amount = money[-1][0] if money else 0.0
+        if money and amount <= 0.005:
+            _commit(name, qty, 0.0, 0.0, True)
+            continue
+        rate = None
+        if len(money) >= 2:
+            amount = money[-1][0]
+            for cand, _tok in reversed(money[:-1]):
+                if cand <= 0.005:
+                    continue
+                if qty > 0 and abs(qty * cand - amount) <= max(1.0, amount * 0.02):
+                    rate = cand
+                    break
+            if rate is None and qty > 0 and len(money) >= 2:
+                last_m, prev_m = money[-1][0], money[-2][0]
+                if last_m > prev_m and last_m > qty:
+                    inferred = round(last_m / qty, 2)
+                    if inferred > 0.05 and inferred <= prev_m * 1.05:
+                        rate = inferred
+                        amount = last_m
+                elif 0.05 < last_m < prev_m:
+                    rate = last_m
+                    amount = round(qty * rate, 2)
+        if rate is None:
+            continue
+        _commit(name, qty, rate, amount, False)
+    return rows
+
+
+def _ocr_medica_torero_table_region(page) -> str:
+    """Crop the product table (RATE column lives on the right) and OCR at 3x."""
+    if not TESSERACT_AVAILABLE:
+        return ""
+    try:
+        rect = page.rect
+        w, h = float(rect.width), float(rect.height)
+        crops = [
+            fitz.Rect(0, h * 0.16, w, h * 0.78),
+            fitz.Rect(0, h * 0.18, w, h * 0.72),
+            fitz.Rect(w * 0.02, h * 0.20, w * 0.98, h * 0.70),
+            fitz.Rect(0, h * 0.22, w, h * 0.58),
+        ]
+        best_text, best_n = "", -1
+        for crop in crops:
+            pix = page.get_pixmap(matrix=fitz.Matrix(3.0, 3.0), clip=crop, alpha=False)
+            img = PILImage.open(io.BytesIO(pix.tobytes("png"))).convert("RGB")
+            try:
+                with tesseract_ocr_slot("medica_torero_table"):
+                    text = pytesseract.image_to_string(
+                        img, lang="eng", config="--psm 6 --oem 3"
+                    ) or ""
+            finally:
+                try:
+                    img.close()
+                except Exception:
+                    pass
+            n = len(_parse_medica_torero_qty_rate_rows(text))
+            if n > best_n:
+                best_n, best_text = n, text
+            if n >= 5:
+                break
+        return best_text or ""
+    except Exception as exc:
+        logger.debug(f"Medica/Torero table OCR skipped: {exc}")
+        return ""
+
+
+def _collect_medica_torero_table_ocr(page_results: list, pages: list, doc=None) -> str:
+    parts = []
+    for pidx in pages or []:
+        try:
+            pr = page_results[pidx] if page_results else None
+        except Exception:
+            pr = None
+        text = str((pr or {}).get("medica_torero_table_ocr", "") or "").strip()
+        if not text and doc is not None:
+            try:
+                text = (_ocr_medica_torero_table_region(
+                    page=doc.load_page(pidx)) or "").strip()
+            except Exception:
+                text = ""
+        if text:
+            parts.append(text)
+    return "\n".join(parts)
+
+
+def _attach_medica_torero_table_ocr(
+    data_with_ocr: dict, page_results: list, pages: list, doc, raw_ocr_text: str
+) -> None:
+    if not isinstance(data_with_ocr, dict):
+        return
+    data_obj = data_with_ocr.get("data")
+    if not isinstance(data_obj, dict):
+        return
+    existing = str(data_obj.get("medica_torero_table_ocr", "") or "").strip()
+    if existing:
+        return
+    vendor = ""
+    summary = data_obj.get("invoice_summary")
+    if isinstance(summary, dict):
+        vendor = str(summary.get("vendor") or "")
+    blob = f"{raw_ocr_text or ''} {vendor}"
+    if not ocr_suggests_medica_torero_stockist(blob, vendor):
+        return
+    text = _collect_medica_torero_table_ocr(page_results, pages, doc=doc)
+    if text.strip():
+        data_obj["medica_torero_table_ocr"] = text
+        logger.info(
+            "    ✅ Medica/Torero table OCR captured (%s chars)",
+            len(text),
+        )
+
+
+def _medica_torero_blank_item(row: dict) -> dict:
+    qty = row["quantity"]
+    rate = row["unit_price"]
+    is_free = bool(row.get("is_free"))
+    return {
+        "product_description": row["product_description"],
+        "hsn_code": "",
+        "lot_batch_number": "",
+        "expiry_date": "",
+        "mrp": "0.00",
+        "quantity": str(qty),
+        "unit_price": "0.00" if is_free else f"{rate:.2f}",
+        "discount": "0.00",
+        "tax_amount": "0.00",
+        "total_amount": "0.00" if is_free else f"{row['amount']:.2f}",
+        "additional_fields": {
+            "free_quantity": str(qty) if is_free else "0",
+        },
+    }
+
+
+def fix_medica_torero_stockist_qty_rate_from_ocr(
+    items, ocr_text, extra_ocr="", vendor=""
+):
+    """Correct qty/rate from table OCR; append OCR rows the LLM dropped."""
+    if items is None:
+        items = []
+    blob = f"{ocr_text or ''}\n{extra_ocr or ''}\n{vendor or ''}"
+    if not ocr_suggests_medica_torero_stockist(blob, vendor):
+        return items
+    parsed = _parse_medica_torero_qty_rate_rows(
+        f"{ocr_text or ''}\n{extra_ocr or ''}"
+    )
+    if not parsed:
+        return items
+
+    def _iname(it):
+        return str(
+            it.get("product_description")
+            or it.get("product")
+            or it.get("product_name")
+            or ""
+        )
+
+    used = set()
+    out = []
+    for it in items:
+        if not isinstance(it, dict):
+            out.append(it)
+            continue
+        new = dict(it)
+        match = None
+        name = _iname(it)
+        if name:
+            for i, row in enumerate(parsed):
+                if i in used:
+                    continue
+                if _medica_torero_names_match(name, row["product_description"]):
+                    match = row
+                    used.add(i)
+                    break
+            if match is None:
+                letter = _medica_torero_letter_key(name)
+                candidates = [
+                    i for i, row in enumerate(parsed)
+                    if i not in used
+                    and _medica_torero_letter_key(row["product_description"]) == letter
+                ]
+                if len(candidates) == 1:
+                    match = parsed[candidates[0]]
+                    used.add(candidates[0])
+        if match:
+            new["quantity"] = str(match["quantity"])
+            if match.get("is_free"):
+                new["unit_price"] = "0.00"
+                af = new.get("additional_fields")
+                if not isinstance(af, dict):
+                    af = {}
+                    new["additional_fields"] = af
+                af["free_quantity"] = str(match["quantity"])
+            else:
+                new["unit_price"] = f"{match['unit_price']:.2f}"
+        out.append(new)
+
+    existing_keys = {
+        _medica_torero_name_key(_iname(it))
+        for it in out if isinstance(it, dict)
+    }
+    for i, row in enumerate(parsed):
+        if i in used:
+            continue
+        pk = _medica_torero_name_key(row["product_description"])
+        if pk in existing_keys:
+            continue
+        if any(
+            _medica_torero_names_match(_iname(it), row["product_description"])
+            for it in out if isinstance(it, dict)
+        ):
+            continue
+        existing_keys.add(pk)
+        out.append(_medica_torero_blank_item(row))
+    return out
+
+
 def ocr_suggests_sri_lakshmi_pharma(ocr_text: str) -> bool:
     """Detect SRI LAKSHMI PHARMA PVT LTD invoice layout."""
     if not ocr_text:
@@ -23010,6 +27905,492 @@ def fix_bhasin_agencies_swapped_qty_rate_from_ocr(items, ocr_text: str) -> list:
     return items
 
 
+def _ocr_suggests_sg_pharma_csquare(ocr_text: str = "", vendor: str = "") -> bool:
+    """SG PHARMA DISTRIBUTORS / C-Square GST Tax Invoice layout."""
+    blob = f"{vendor or ''}\n{ocr_text or ''}"
+    if not re.search(r'SG\s+PHARMA\s+DISTRIBUTORS', blob, re.IGNORECASE):
+        return False
+    # OCR often garbles "Info" → "lifo" / drops Tot Qty → "Tot Hems"
+    if re.search(r'C[\-\s]?Square', blob, re.IGNORECASE):
+        return True
+    return bool(
+        re.search(r'TAX\s*U?INV\.?\s*NO|FTAXU?INVNO|TAXINVNO', blob, re.IGNORECASE)
+        or re.search(r'\bTot\s*(?:Qty|Items|Hems)\b', blob, re.IGNORECASE)
+        or re.search(r'\bZYDU\b', blob, re.IGNORECASE)
+    )
+
+
+def _normalize_sg_pharma_ocr_line(line: str) -> str:
+    """Normalize C-Square OCR noise for qty/rate/amount parsing."""
+    ln = str(line or "")
+    ln = ln.replace('§', '5')
+    ln = ln.replace('»', ' ').replace('«', ' ')
+    # Glued OCR junk after integers: 12—= → 12
+    ln = re.sub(r'(\d)[—–=+]+', r'\1 ', ln)
+    # Sch column OCR: a.00 / o.00 → 0.00
+    ln = re.sub(r'\b[ao]\.00\b', '0.00', ln, flags=re.IGNORECASE)
+    # Decimal commas: 0,00 / 2407,30
+    ln = re.sub(r'(\d),(\d{2})\b', r'\1.\2', ln)
+    # Trailing OCR junk after decimals: 260.39, → 260.39
+    ln = re.sub(r'(\d+\.\d{2})[,.](?=\s)', r'\1', ln)
+    return ln
+
+
+def _sg_pharma_amount_candidates(amount: float, raw_amount: str) -> list:
+    """OCR often drops the decimal (290950 → 2909.50, 17030250 → 170302.50)."""
+    if amount <= 0:
+        return []
+    raw = str(raw_amount or "")
+    # Integer OCR amount → interpret as paise (2 decimal places). Do NOT
+    # keep the raw integer or /10 — those create false 10× qty matches.
+    if raw and '.' not in raw and amount >= 1000:
+        return [round(amount / 100.0, 2)]
+    return [amount]
+
+
+def _sg_pharma_qty_candidates(qty: float) -> list:
+    """Gemini/Tesseract often append a trailing 0 (10→100, 870→8700)."""
+    cands = [qty]
+    q = qty
+    for _ in range(2):
+        if q >= 10 and abs(q / 10.0 - round(q / 10.0)) < 1e-9:
+            q = q / 10.0
+            cands.append(q)
+        else:
+            break
+    out = []
+    for c in cands:
+        if c >= 1 and not any(abs(c - x) < 0.001 for x in out):
+            out.append(c)
+    return out
+
+
+def _parse_sg_pharma_csquare_qty_rate_rows(ocr_text: str) -> list:
+    """
+    Parse C-Square rows:
+      HSN | Item | Pack | Batch | Exp | QTY | Sch | MRP | Rate | Disc | Amount | Tax | Mfg
+    Live Tesseract often mirrors Gemini's 10× QTY / missing-decimal Amount errors;
+    resolve by finding qty×rate≈amount among qty and amount candidates.
+    """
+    if not ocr_text:
+        return []
+
+    # (?<![A-Za-z0-9.]) blocks batch tails like AFC1040; (?<![\d.]) alone is not enough
+    qty_b = r'(?<![A-Za-z0-9.])(?P<qty>\d{1,5})(?![A-Za-z0-9])'
+    # qty [sch] mrp rate disc amount tax
+    pat_full = re.compile(
+        qty_b + r'\s+(?:0(?:\.00)?\s+)?'
+        r'(?P<mrp>\d+\.\d{2})\s+(?P<rate>\d+\.\d{2})\s+'
+        r'0(?:\.00)?\s+(?P<amount>\d+\.\d{2}|\d{4,8})\s+'
+        r'(?P<tax>5(?:\.0)?|12(?:\.0)?|18(?:\.0)?|6(?:\.0)?|8(?:\.0)?|9(?:\.0)?)\b'
+    )
+    # qty rate disc amount tax (MRP dropped)
+    pat_short = re.compile(
+        qty_b + r'\s+(?P<rate>\d+\.\d{2})\s+'
+        r'0(?:\.00)?\s+(?P<amount>\d+\.\d{2}|\d{4,8})\s+'
+        r'(?P<tax>5(?:\.0)?|12(?:\.0)?|18(?:\.0)?|6(?:\.0)?|8(?:\.0)?|9(?:\.0)?)\b'
+    )
+    # qty [junk/sch] mrp rate disc amount tax — MELGAIN "6 12 O O 0.00 1018.83 548.18"
+    pat_loose = re.compile(
+        qty_b + r'(?:\s+\S+){0,6}?\s+'
+        r'(?P<mrp>\d+\.\d{2})\s+(?P<rate>\d+\.\d{2})\s+'
+        r'(?:0(?:\.00)?\s+)?(?P<amount>\d+\.\d{2}|\d{4,8})\s+'
+        r'(?P<tax>5(?:\.0)?|12(?:\.0)?|18(?:\.0)?|6(?:\.0)?|8(?:\.0)?|9(?:\.0)?)\b'
+    )
+    # qty [sch] mrp GARBLED_RATE disc amount tax → rate from amount/qty later
+    pat_garbled_rate = re.compile(
+        qty_b + r'\s+(?:0(?:\.00)?\s+)?'
+        r'(?P<mrp>\d+\.\d{2})\s+(?P<rate_tok>(?!\d+\.\d{2}\b)\S+)\s+'
+        r'0(?:\.00)?\s+(?P<amount>\d+\.\d{2}|\d{4,8})\s+'
+        r'(?P<tax>5(?:\.0)?|12(?:\.0)?|18(?:\.0)?|6(?:\.0)?|8(?:\.0)?|9(?:\.0)?)\b'
+    )
+
+    rows = []
+    for raw in str(ocr_text).splitlines():
+        if not (
+            re.search(r'\b30\d{6}\b', raw)
+            or re.search(r'\bs?00\d{6}\b', raw, re.I)
+            or re.search(r'\bZYDU\b', raw, re.IGNORECASE)
+            or re.search(r'\b[A-Z]{2,4}\d{4,}[A-Z0-9]*\b', raw)
+            or re.search(
+                r'DECA|ATORVA|CLOPITORVA|MELGAIN|DAPAGLYN|DEXONA|VOCID|ALDONIL|'
+                r'OXALGIN|SITAGLYN|LIPAGLYN|IPAGLYN|OCID|TORVA',
+                raw,
+                re.I,
+            )
+        ):
+            continue
+        if re.search(r'Tot\s*(?:Items|Qty|Hems)|TAXABLE|Invoice\s*Total', raw, re.I):
+            continue
+
+        ln = _normalize_sg_pharma_ocr_line(raw)
+        best = None
+        best_err = None
+
+        def _consider(qty, rate, amount, amount_raw="", mrp=None, garbled_rate=False):
+            nonlocal best, best_err
+            if rate <= 0:
+                return
+            if mrp is not None and mrp > 0 and rate > mrp * 1.05 and not garbled_rate:
+                return
+            for amt in _sg_pharma_amount_candidates(float(amount), amount_raw):
+                if amt <= 0:
+                    continue
+                qty_opts = list(_sg_pharma_qty_candidates(float(qty)))
+                # Prefer qty implied by amount/rate (fixes 670→570 digit errors)
+                if not garbled_rate and rate > 0:
+                    implied = amt / rate
+                    if implied >= 1 and abs(implied - round(implied)) <= 0.02:
+                        qi = float(round(implied))
+                        if not any(abs(qi - x) < 0.001 for x in qty_opts):
+                            qty_opts.insert(0, qi)
+                for q in qty_opts:
+                    if q < 1:
+                        continue
+                    if garbled_rate:
+                        rate_use = round(amt / q, 2)
+                        if rate_use <= 0:
+                            continue
+                        if mrp is not None and mrp > 0 and rate_use > mrp * 1.05:
+                            continue
+                        calc = round(q * rate_use, 2)
+                        err = abs(calc - amt) / max(amt, 1.0)
+                    else:
+                        rate_use = rate
+                        calc = round(q * rate_use, 2)
+                        err = abs(calc - amt) / max(amt, 1.0)
+                    if err > 0.08:
+                        if abs(calc - amt) / max(calc, 1.0) <= 0.08:
+                            amt_use = calc
+                            err = 0.0
+                        else:
+                            ratio = calc / max(amt, 1.0)
+                            # 10× OCR qty vs correct amount → skip; qty/10 handles it
+                            if 9.5 <= ratio <= 10.5:
+                                continue
+                            # Truncated/garbled amount (2625.00 vs 21625.00 ≈ 8.2×)
+                            if (
+                                amount_raw
+                                and '.' in str(amount_raw)
+                                and 7.5 <= ratio <= 12.5
+                                and q >= 10
+                            ):
+                                amt_use = calc
+                                err = 0.0
+                            elif (
+                                amount_raw
+                                and '.' in str(amount_raw)
+                                and str(int(round(amt))) in str(int(round(calc)))
+                                and calc > amt * 1.5
+                            ):
+                                amt_use = calc
+                                err = 0.0
+                            else:
+                                continue
+                    else:
+                        amt_use = calc
+                    if rate_use >= amt_use * 0.9 and amt_use > 0:
+                        continue
+                    # Prefer lower error; then qty closest to amount/rate; then larger amount
+                    better = False
+                    if best is None:
+                        better = True
+                    elif err < best_err - 1e-9:
+                        better = True
+                    elif abs(err - best_err) <= 1e-9:
+                        best_implied = best["total_amount"] / max(best["unit_price"], 1e-9)
+                        cur_implied = amt_use / max(rate_use, 1e-9)
+                        if abs(q - cur_implied) < abs(best["quantity"] - best_implied) - 1e-9:
+                            better = True
+                        elif abs(q - cur_implied) <= abs(best["quantity"] - best_implied) + 1e-9:
+                            if amt_use > best["total_amount"]:
+                                better = True
+                    if better:
+                        best_err = err
+                        best = {
+                            "quantity": q,
+                            "unit_price": rate_use,
+                            "total_amount": amt_use,
+                            "mrp": mrp,
+                            "raw": raw,
+                        }
+
+        for pat in (pat_full, pat_short):
+            for m in pat.finditer(ln):
+                # Skip Exp-date day as qty (02-28 6 12 …)
+                if m.start() >= 1 and ln[m.start() - 1] == '-':
+                    continue
+                try:
+                    qty = float(m.group('qty'))
+                    rate = float(m.group('rate'))
+                    amount_raw = m.group('amount')
+                    amount = float(amount_raw)
+                except Exception:
+                    continue
+                mrp = None
+                if 'mrp' in m.groupdict() and m.groupdict().get('mrp'):
+                    try:
+                        mrp = float(m.group('mrp'))
+                    except Exception:
+                        mrp = None
+                _consider(qty, rate, amount, amount_raw, mrp)
+
+        if best is None:
+            # Independent qty candidates (finditer is non-overlapping and would
+            # let Exp-date "28" consume "6 12 … amount")
+            for qm in re.finditer(qty_b, ln):
+                if qm.start() >= 1 and ln[qm.start() - 1] == '-':
+                    continue
+                try:
+                    qty = float(qm.group('qty'))
+                except Exception:
+                    continue
+                tail = ln[qm.end():]
+                m2 = re.match(
+                    r'(?:\s+\S+){0,6}?\s+'
+                    r'(?P<mrp>\d+\.\d{2})\s+(?P<rate>\d+\.\d{2})\s+'
+                    r'(?:0(?:\.00)?\s+)?(?P<amount>\d+\.\d{2}|\d{4,8})\s+'
+                    r'(?P<tax>5(?:\.0)?|12(?:\.0)?|18(?:\.0)?|6(?:\.0)?|8(?:\.0)?|9(?:\.0)?)\b',
+                    tail,
+                )
+                if not m2:
+                    continue
+                try:
+                    rate = float(m2.group('rate'))
+                    amount_raw = m2.group('amount')
+                    amount = float(amount_raw)
+                    mrp = float(m2.group('mrp'))
+                except Exception:
+                    continue
+                _consider(qty, rate, amount, amount_raw, mrp)
+
+        if best is None:
+            for m in pat_garbled_rate.finditer(ln):
+                if m.start() >= 1 and ln[m.start() - 1] == '-':
+                    continue
+                try:
+                    qty = float(m.group('qty'))
+                    amount_raw = m.group('amount')
+                    amount = float(amount_raw)
+                    mrp = float(m.group('mrp'))
+                except Exception:
+                    continue
+                # Placeholder rate; _consider recomputes from amount/qty
+                _consider(qty, 1.0, amount, amount_raw, mrp, garbled_rate=True)
+
+        # MELGAIN-style: two qty tokens "6 12" before sch — try explicit nearby ints
+        if best is None:
+            decs = list(re.finditer(r'(?<![\d.])(\d+\.\d{2})(?![\d])', ln))
+            if len(decs) >= 2:
+                # Heuristic: ... qty sch mrp rate disc amount
+                try:
+                    mrp_v = float(decs[-4].group(1)) if len(decs) >= 4 else None
+                    rate_v = float(decs[-3].group(1)) if len(decs) >= 3 else float(decs[-2].group(1))
+                    # amount may be last-but tied to tax; find int/decimal before tax
+                    am = re.search(
+                        r'(?<![\d.])(\d+\.\d{2}|\d{4,8})\s+(?:5|6|8|9|12|18)(?:\.0)?\b',
+                        ln,
+                    )
+                    if am and rate_v > 0:
+                        amount_raw = am.group(1)
+                        amount_v = float(amount_raw)
+                        # qty tokens immediately before first of trailing decimals
+                        head = ln[:decs[0].start()] if decs else ln
+                        for qm in re.finditer(r'(?<![\d.])(\d{1,5})(?![\d.])', head):
+                            _consider(
+                                float(qm.group(1)),
+                                rate_v,
+                                amount_v,
+                                amount_raw,
+                                mrp_v,
+                            )
+                except Exception:
+                    pass
+
+        if not best:
+            continue
+
+        # Description / batch for matching — skip pack/HSN fragments (1X10, S0049039)
+        cleaned = re.sub(r'[^A-Za-z0-9\s]', ' ', raw).upper()
+        batch_cands = []
+        for bm2 in re.finditer(
+            r'\b([A-Z]{1,5}\d{2,}[A-Z0-9]*|\d[A-Z]{1,4}\d{2,}[A-Z0-9]*)\b',
+            cleaned,
+        ):
+            tok = bm2.group(1)
+            if re.match(r'^(?:30|S?00)\d{6}$', tok):
+                continue
+            if re.fullmatch(r'\d{6,}', tok):
+                continue
+            if re.match(r'^\dX\d', tok):
+                continue
+            if re.match(r'^S\d{2}MG$', tok):
+                continue
+            batch_cands.append(tok)
+        batch = ""
+        if batch_cands:
+            batch = max(
+                batch_cands,
+                key=lambda t: (len(re.findall(r'\d', t)), len(t)),
+            )
+        name = raw
+        if batch:
+            name = re.split(re.escape(batch), name, flags=re.IGNORECASE)[0]
+        name = re.sub(r'^\s*\|?\s*\d{8}\s*', '', name)
+        name = re.sub(r'^\s*\|?\s*s?\d{8}\s*', '', name, flags=re.I)
+        name = re.sub(r'\b1[xX]\d+\w*\b', ' ', name)
+        name = re.sub(r'[^A-Za-z0-9\s/\-]', ' ', name)
+        name = re.sub(r'\s+', ' ', name).strip()
+        name = re.sub(r'\s+\d{1,2}[\-/]\d{2}.*$', '', name).strip()
+
+        best["product_description"] = name
+        best["lot_batch_number"] = batch
+        rows.append(best)
+
+    return rows
+
+
+def fix_sg_pharma_csquare_qty_rate_from_ocr(items, ocr_text: str, vendor: str = "") -> list:
+    """
+    SG PHARMA (C-Square) only: Gemini Text invents math-consistent wrong QTY
+    (10→100, 870→8700) from garbled Tesseract. Restore QTY/Rate/Amount from OCR
+    table rows (Tot Qty footer used as soft sanity check).
+    """
+    if not items or not ocr_text:
+        return items
+    if not _ocr_suggests_sg_pharma_csquare(ocr_text, vendor):
+        return items
+
+    ocr_rows = _parse_sg_pharma_csquare_qty_rate_rows(ocr_text)
+    if len(ocr_rows) < 3:
+        return items
+
+    def _norm(value: str) -> str:
+        return re.sub(r'[^A-Z0-9]', '', str(value or '').upper())
+
+    def _to_float(value) -> float:
+        try:
+            return float(normalize_numeric_value(str(value or "0")) or 0)
+        except Exception:
+            return 0.0
+
+    def _names_match(a: str, b: str) -> bool:
+        if not a or not b:
+            return False
+        if a == b or a in b or b in a:
+            return True
+        # Leading-char OCR drop (IPAGLYN↔LIPAGLYN, TORVA↔ATORVA)
+        for x, y in ((a, b), (b, a)):
+            if len(x) >= 5 and (y.endswith(x) or x[1:] and x[1:] in y):
+                return True
+        # Glued OCR names: ALDONILODTAB1X10 vs JUUCUESEALDONILODTABAPFO2ABB
+        pa = re.sub(r'[^A-Z]', '', a)
+        pb = re.sub(r'[^A-Z]', '', b)
+        if len(pa) >= 6 and len(pb) >= 6:
+            short, long = (pa, pb) if len(pa) <= len(pb) else (pb, pa)
+            for i in range(len(short) - 5):
+                if short[i:i + 6] in long:
+                    return True
+        skip = {'TAB', 'CAP', 'INJ', 'LOTION', 'THE', 'AND', 'OD'}
+        ta = {t for t in re.findall(r'[A-Z]{3,}', a) if t not in skip}
+        tb = {t for t in re.findall(r'[A-Z]{3,}', b) if t not in skip}
+        return bool(ta and tb and (ta & tb))
+
+    used = set()
+    fixed = 0
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        item_desc = _norm(item.get("product_description", ""))
+        item_batch = _norm(item.get("lot_batch_number", ""))
+        cur_qty = _to_float(item.get("quantity"))
+        cur_rate = _to_float(item.get("unit_price"))
+        cur_tot = _to_float(item.get("total_amount"))
+
+        best_idx = None
+        best_score = -1
+        for idx, row in enumerate(ocr_rows):
+            if idx in used:
+                continue
+            score = 0
+            row_batch = _norm(row.get("lot_batch_number"))
+            # Canonicalize common OCR I/1 O/0 confusions for batch match
+            def _canon(b: str) -> str:
+                return b.translate(str.maketrans({'I': '1', 'L': '1', 'O': '0'}))
+            if item_batch and row_batch:
+                if item_batch == row_batch or _canon(item_batch) == _canon(row_batch):
+                    score += 8
+            if _names_match(item_desc, _norm(row.get("product_description"))):
+                score += 5
+            oq = float(row["quantity"])
+            orate = float(row["unit_price"])
+            ot = float(row["total_amount"])
+            if cur_qty > 0 and abs(cur_qty - oq) / max(oq, 1) <= 0.02:
+                score += 3
+            if cur_rate > 0 and abs(cur_rate - orate) / max(orate, 1) <= 0.02:
+                score += 3
+            if cur_tot > 0 and abs(cur_tot - ot) / max(ot, 1) <= 0.05:
+                score += 4
+            # Extra zero on qty (10→100, 870→8700)
+            if cur_qty > 0 and oq > 0 and abs(cur_qty - oq * 10) / max(cur_qty, 1) <= 0.02:
+                score += 6
+            if cur_tot > 0 and ot > 0 and abs(cur_tot - ot * 10) / max(cur_tot, 1) <= 0.05:
+                score += 4
+            if score > best_score:
+                best_score = score
+                best_idx = idx
+
+        if best_idx is None or best_score < 8:
+            continue
+
+        row = ocr_rows[best_idx]
+        used.add(best_idx)
+        oq = float(row["quantity"])
+        orate = float(row["unit_price"])
+        ot = float(row["total_amount"])
+
+        changed = False
+        if abs(cur_qty - oq) > 0.05 or abs(cur_rate - orate) > 0.05 or (
+            cur_tot > 0 and abs(cur_tot - ot) / max(ot, 1) > 0.05
+        ):
+            changed = True
+
+        item["quantity"] = str(int(oq)) if float(oq).is_integer() else f"{oq:.2f}"
+        item["unit_price"] = f"{orate:.2f}"
+        item["total_amount"] = f"{ot:.2f}"
+        if row.get("mrp"):
+            af = item.get("additional_fields")
+            if not isinstance(af, dict):
+                af = {}
+            af["mrp"] = f"{float(row['mrp']):.2f}"
+            item["additional_fields"] = af
+        if changed:
+            fixed += 1
+            logger.warning(
+                f"⚠️ FIX SG-PHARMA/C-Square: restored qty/rate for "
+                f"'{str(item.get('product_description', ''))[:40]}': "
+                f"qty {cur_qty}->{item['quantity']}, "
+                f"rate {cur_rate}->{item['unit_price']}, "
+                f"amt {cur_tot}->{item['total_amount']}"
+            )
+
+    if fixed:
+        tot_footer = extract_total_qty_from_ocr(ocr_text)
+        try:
+            sum_qty = sum(
+                float(normalize_numeric_value(str(it.get("quantity", 0) or 0)) or 0)
+                for it in items if isinstance(it, dict)
+            )
+        except Exception:
+            sum_qty = 0.0
+        if tot_footer and sum_qty > 0:
+            logger.info(
+                f"   SG-PHARMA/C-Square: fixed {fixed} row(s); "
+                f"qty sum={sum_qty:.0f} footer Tot Qty={tot_footer:.0f}"
+            )
+    return items
+
+
 def _ocr_suggests_bruklyn_associates_price_table(ocr_text: str) -> bool:
     """BRUKLYN ASSOCIATES: Description Of Goods | Qty | M.R.P | Price | Taxable | Amount."""
     if not ocr_text:
@@ -23179,13 +28560,14 @@ def ocr_suggests_eskay_medicals_marg_table(ocr_text: str = "", vendor: str = "")
 
 
 # Mfr Qty Free Pack Item Batch Exp HSN MRP Rate Dis% SGST Value CGST Value Amount
+# Pack may be 10'S / 10GM / 50ML / VIAL; batch may include '-' or '/' (COA-26009, LGQ01/217/10).
 _ESKAY_MEDICALS_RATE_ROW_RE = re.compile(
-    r'(?m)\b[A-Z]{3,5}\s+'
+    r'(?m)\b(?:[A-Z]{1,5}&[A-Z]{1,5}|[A-Z]{3,5})\s+'
     r'(\d{1,5})\s+'
     r'(?:-|\d+)\s+'
-    r"(?:\d{1,4}['\u2019`]?S|VAIL)\s+"
+    r"(?:\d{1,4}['\u2019`]?S|\d+\s*(?:ML|GM|MDI)|VAIL|VIAL)\s+"
     r'(.+?)\s+'
-    r'([A-Z0-9]{5,})\s+'
+    r'([A-Z0-9][A-Z0-9\-\/]{4,})\s+'
     r'\d{1,2}/\d{2}\s+'
     r'\d{6,8}\s+'
     r'([\d,]+\.\d{1,2})\s+'
@@ -23227,11 +28609,11 @@ def _parse_eskay_medicals_rate_rows(ocr_text: str) -> list:
 
 
 def fix_eskay_medicals_rate_from_ocr(items, ocr_text: str, vendor: str = "") -> list:
-    """Restore Rate-column unit_price on discounted ESKAY MARG rows; qty/totals stay.
+    """Restore Qty and Rate columns on ESKAY MARG rows.
 
-    Shared fix_mrp_as_unit_price uses qty×rate≈Amount within 5%. TIGEMAC 90 has
-    Dis% 20 so Amount/qty (210.83) replaces printed Rate 261.44. Other rows already
-    match Amount within 5% and must not change.
+    Shared/Gemini mapping often takes Pack as quantity and M.R.P or Amount/qty
+    as unit_price. TIGEMAC 90 also has Dis% 20 so Amount/qty (210.83) replaces
+    printed Rate 261.44. Totals stay; dash-Qty rows are handled separately.
     """
     if not items or not ocr_text:
         return items
@@ -23255,16 +28637,23 @@ def fix_eskay_medicals_rate_from_ocr(items, ocr_text: str, vendor: str = "") -> 
             return False
         return abs(a - b) <= 0.05 or abs(a - b) / max(b, 0.01) <= 0.01
 
+    def _qty_str(qty: float) -> str:
+        if qty == int(qty):
+            return str(int(qty))
+        return f"{qty:.2f}"
+
     used = set()
     for item in items:
         if not isinstance(item, dict):
+            continue
+        if str(item.get("quantity", "") or "").strip() == "-":
             continue
         item_desc = _norm_desc(item.get("product_description", ""))
         item_batch = re.sub(
             r'[^A-Z0-9]', '', str(item.get("lot_batch_number", "") or "").upper())
         cur_qty = _to_float(item.get("quantity"))
         cur_rate = _to_float(item.get("unit_price"))
-        if not item_desc or cur_qty <= 0:
+        if not item_desc:
             continue
 
         best_idx = None
@@ -23291,16 +28680,22 @@ def fix_eskay_medicals_rate_from_ocr(items, ocr_text: str, vendor: str = "") -> 
         row = ocr_rows[best_idx]
         ocr_qty = float(row["quantity"])
         ocr_rate = float(row["unit_price"])
-        if not _near(cur_qty, ocr_qty):
-            continue
         used.add(best_idx)
-        if _near(cur_rate, ocr_rate):
+        qty_wrong = cur_qty <= 0 or not _near(cur_qty, ocr_qty)
+        rate_wrong = cur_rate <= 0 or not _near(cur_rate, ocr_rate)
+        if not qty_wrong and not rate_wrong:
             continue
-        item["unit_price"] = f"{ocr_rate:.2f}"
+        old_qty = item.get("quantity")
+        old_rate = item.get("unit_price")
+        if qty_wrong and ocr_qty > 0:
+            item["quantity"] = _qty_str(ocr_qty)
+        if rate_wrong and ocr_rate > 0:
+            item["unit_price"] = f"{ocr_rate:.2f}"
         logger.warning(
-            f"⚠️ ESKAY MEDICALS: restored Rate column for "
+            f"⚠️ ESKAY MEDICALS: restored Qty/Rate columns for "
             f"'{item.get('product_description', '')}': "
-            f"{cur_rate}->{item['unit_price']} (qty unchanged)"
+            f"qty {old_qty}->{item.get('quantity')}, "
+            f"rate {old_rate}->{item.get('unit_price')}"
         )
     return items
 
@@ -23663,6 +29058,12 @@ def fix_mrp_as_unit_price(item, vendor: str = "", ocr_text: str = ""):
                 f"'{str(item.get('product_description', ''))[:40]}' "
                 f"(name/qty/rate restored from rotated table OCR)")
             return item
+        if ocr_suggests_smartpharma360_qty_rate(ocr_text, vendor):
+            logger.info(
+                f"⏭️ Skipping fix_mrp_as_unit_price for SmartPharma360 row "
+                f"'{str(item.get('product_description', ''))[:40]}' "
+                f"(Qty/Rate restored from Qty|Free|Rate columns)")
+            return item
         if ocr_suggests_eskay_medicals_marg_table(ocr_text, vendor):
             logger.info(
                 f"⏭️ Skipping fix_mrp_as_unit_price for ESKAY MEDICALS row "
@@ -23694,6 +29095,62 @@ def fix_mrp_as_unit_price(item, vendor: str = "", ocr_text: str = ""):
                     f"'{str(item.get('product_description', ''))[:40]}' "
                     f"(qty={qty} looks like GST%%, gross={_g:.2f})")
                 return item
+        # SG PHARMA / C-Square: Gemini/Tesseract invent math-consistent 10× QTY and
+        # scaled Amount; gross/qty "correction" then invents rates (1146, 1957).
+        # Dedicated fix_sg_pharma_csquare_qty_rate_from_ocr restores true Rate column.
+        if _ocr_suggests_sg_pharma_csquare(ocr_text, vendor):
+            logger.info(
+                f"⏭️ Skipping fix_mrp_as_unit_price for SG-PHARMA/C-Square row "
+                f"'{str(item.get('product_description', ''))[:40]}'")
+            return item
+        # GST portal Goods Details (DIPALI / A00xxxx): Unit Price column is authoritative.
+        # Scheme lines (COCO BABY OIL) have Qty×UnitPrice ≠ Taxable; do NOT replace
+        # Unit Price with Taxable÷Qty.
+        if _ocr_suggests_gst_portal_goods_details(ocr_text):
+            logger.info(
+                f"⏭️ Skipping fix_mrp_as_unit_price for GST portal Goods Details row "
+                f"'{str(item.get('product_description', ''))[:40]}' "
+                f"(keep printed Unit Price column)")
+            return item
+        # ANIL MEDICAL STORE: DEAL (10+2) makes QNTY×RATE ≠ AMOUNT; shared rewrite
+        # sets qty=amount/rate or rate=amount/qty. OCR restorer owns QNTY/RATE.
+        if _ocr_suggests_anil_medical_deal_qnty(ocr_text, vendor):
+            logger.info(
+                f"⏭️ Skipping fix_mrp_as_unit_price for ANIL MEDICAL DEAL row "
+                f"'{str(item.get('product_description', ''))[:40]}' "
+                f"(QNTY/RATE restored from DEAL table OCR)")
+            return item
+        # SHREEJEE DISTRIBUTOR: gross_amount is Taxable (after Disc%), not Amount.
+        # Shared gross/qty rewrite sets Rate→Taxable÷Qty; dedicated fix restores Rate.
+        if ocr_suggests_shreejee_distributor(ocr_text, vendor):
+            logger.info(
+                f"⏭️ Skipping fix_mrp_as_unit_price for SHREEJEE DISTRIBUTOR row "
+                f"'{str(item.get('product_description', ''))[:40]}' "
+                f"(Rate restored from Rate column / Disc% handler)")
+            return item
+        # NATIONAL PHARMACEUTICALS: AMOUNT = QTY×NET RATE, but unit_price must stay
+        # the RATE column. Shared amount÷qty would rewrite RATE→NET RATE (or after a
+        # false qty↔rate swap, invent rates like BETD 5.15). OCR restorer owns QTY/RATE.
+        if ocr_suggests_national_pharmaceuticals_stockist(ocr_text, vendor):
+            logger.info(
+                f"⏭️ Skipping fix_mrp_as_unit_price for NATIONAL PHARMACEUTICALS row "
+                f"'{str(item.get('product_description', ''))[:40]}' "
+                f"(QTY/RATE restored from RATE column OCR)")
+            return item
+        if ocr_suggests_plus_distribution_stn(ocr_text, vendor):
+            logger.info(
+                f"⏭️ Skipping fix_mrp_as_unit_price for PLUS DISTRIBUTION STN row "
+                f"'{str(item.get('product_description', ''))[:40]}' "
+                f"(Bill Qty/Rate/Net Amt restored from STN table OCR)")
+            return item
+        # SR. PHARMACEUTICALS: Qty can be 1360/3780; shared total÷rate caps qty at
+        # 1000 and empty Free makes MRP look like quantity. OCR restorer owns it.
+        if ocr_suggests_sr_pharma_me9_credit_invoice(ocr_text, vendor):
+            logger.info(
+                f"⏭️ Skipping fix_mrp_as_unit_price for SR PHARMACEUTICALS row "
+                f"'{str(item.get('product_description', ''))[:40]}' "
+                f"(Qty/Rate restored from Mrp|Qty|Rate columns)")
+            return item
         # YASH AGENCIES: AMOUNT often extracted as unit_price (rate≈total). Keep qty and
         # derive RATE = amount/qty — do NOT collapse qty→1 via the generic QTY-misread path.
         if (
@@ -26448,6 +31905,41 @@ def enforce_schema(raw_data):
         items = []
 
     processed_items = []
+    _sp360_skip_shared_qty = ocr_suggests_smartpharma360_qty_rate(
+        ocr_text,
+        str(template["data"]["invoice_summary"].get("vendor", "") or ""),
+    )
+    # GST portal Goods Details (DIPALI A00xxxx): Qty is often a large integer
+    # stored as "336.00" while Unit Price is a round rupee (33.00). Shared
+    # swap heuristics then flip them (336↔33 / 504↔33). Skip those heuristics;
+    # fix_gst_portal_einvoice_qty_rate_swap owns Qty/Rate for this format.
+    _gst_portal_skip_shared_qty = _ocr_suggests_gst_portal_goods_details(ocr_text)
+    _bharath_skip_shared_qty = ocr_suggests_bharath_medical(ocr_text or "")
+    _medica_skip_shared_qty = ocr_suggests_medica_torero_stockist(
+        ocr_text or "",
+        str(template["data"]["invoice_summary"].get("vendor", "") or ""),
+    )
+    _nat_pharma_vendor = str(
+        template["data"]["invoice_summary"].get("vendor", "") or "")
+    _nat_pharma_skip_shared_qty = ocr_suggests_national_pharmaceuticals_stockist(
+        ocr_text or "", _nat_pharma_vendor)
+    _sr_pharma_skip_shared_qty = ocr_suggests_sr_pharma_me9_credit_invoice(
+        ocr_text or "", _nat_pharma_vendor)
+    _plus_stn_skip_shared_qty = ocr_suggests_plus_distribution_stn(
+        ocr_text or "", _nat_pharma_vendor)
+    _anil_vendor = str(template["data"]["invoice_summary"].get("vendor", "") or "")
+    _anil_skip_shared_qty = _ocr_suggests_anil_medical_deal_qnty(
+        ocr_text, _anil_vendor)
+    _skip_shared_qty = (
+        _sp360_skip_shared_qty
+        or _gst_portal_skip_shared_qty
+        or _bharath_skip_shared_qty
+        or _medica_skip_shared_qty
+        or _nat_pharma_skip_shared_qty
+        or _sr_pharma_skip_shared_qty
+        or _plus_stn_skip_shared_qty
+        or _anil_skip_shared_qty
+    )
     # 🔧 FIX e-Invoice: correct qty/rate from Quantity:/Unit Price: before auto-fixes
     items = fix_structured_einvoice_qty_rate_from_ocr(items, ocr_text)
     # GST portal Goods Details table: Rate/Qty column swap (JAI MATADI style)
@@ -26455,6 +31947,9 @@ def enforce_schema(raw_data):
     items = dedupe_gst_portal_einvoice_recovered_items(items, ocr_text)
     # NIC-IRP item table: Taxable/Total misread as qty/rate (CR2403 / invoice_4)
     items = fix_nic_irp_einvoice_qty_rate_from_ocr(items, ocr_text)
+    # ANIL MEDICAL STORE: restore QNTY/RATE before shared DEAL-breaking rewrites
+    items = fix_anil_medical_deal_qty_rate_from_ocr(
+        items, ocr_text, _anil_vendor)
 
     _maa_vendor = str(
         template["data"]["invoice_summary"].get("vendor", "") or "")
@@ -26481,7 +31976,10 @@ def enforce_schema(raw_data):
 
                 calculated = qty * price
 
-                if abs(calculated - total) > (total * 0.1) and qty > price:
+                if (
+                    not _skip_shared_qty
+                    and abs(calculated - total) > (total * 0.1) and qty > price
+                ):
                     logger.warning(
                         f"⚠️ Swap detected: qty={qty}, price={price}")
                     item["quantity"], item["unit_price"] = item["unit_price"], item["quantity"]
@@ -26500,10 +31998,12 @@ def enforce_schema(raw_data):
                 item["additional_fields"]["free_quantity"] = free_qty
 
         # 🔧 FIX 1: Detect and fix swapped quantity ↔ unit_price
-        item = fix_swapped_quantity_unit_price(item)
+        if not _skip_shared_qty:
+            item = fix_swapped_quantity_unit_price(item)
 
         # 🔧 FIX 1b: PHARMACEUTICAL INVOICE - Fix when Gemini reads from wrong columns entirely
-        item = fix_pharmaceutical_column_misread(item)
+        if not _skip_shared_qty:
+            item = fix_pharmaceutical_column_misread(item)
 
         # 🔧 FIX 2: Detect and fix MRP/Rate confusion
         _vendor_for_mrp = str(
@@ -26527,7 +32027,7 @@ def enforce_schema(raw_data):
             total = float(normalize_numeric_value(
                 str(item.get("total_amount", 0))))
 
-            if qty > 0 and up > 0 and total > 0:
+            if qty > 0 and up > 0 and total > 0 and not _skip_shared_qty:
                 calc = qty * up
                 ratio = calc / total if total > 0 else 0
 
@@ -26754,6 +32254,25 @@ def enforce_schema(raw_data):
     processed_items = fix_jackson_medicals_line_items_from_ocr(
         processed_items, ocr_text, _jackson_table_ocr, _vendor_name)
 
+    processed_items = fix_standard_agencies_qty_rate_from_ocr(
+        processed_items, ocr_text, _vendor_name)
+
+    # NATIONAL PHARMACEUTICALS stockist: restore QTY./RATE (not NET RATE) from OCR
+    processed_items = fix_national_pharmaceuticals_qty_rate_from_ocr(
+        processed_items, ocr_text, _vendor_name)
+
+    # PLUS DISTRIBUTION Stock Transfer Note: Bill Qty / Rate / Net Amt
+    _plus_stn_table_ocr = ""
+    if isinstance(data, dict):
+        _plus_stn_table_ocr = str(
+            data.get("plus_stn_table_ocr", "") or "").strip()
+    processed_items = fix_plus_distribution_stn_line_items_from_ocr(
+        processed_items, ocr_text, _plus_stn_table_ocr, _vendor_name)
+
+    # SR. PHARMACEUTICALS CREDIT TAX INVOICE: Qty/Rate after Mrp (empty Free)
+    processed_items = fix_sr_pharma_me9_qty_rate_from_ocr(
+        processed_items, ocr_text, _vendor_name)
+
     # 🔧 FIX 4b: Remove items whose description is just the customer/vendor company name
     def _company_word_overlap(_desc: str, _company: str) -> float:
         _stop = {'THE', 'AND', 'OF', 'A', 'AN',
@@ -26879,6 +32398,27 @@ def enforce_schema(raw_data):
     # MANGLAM ASSOCIATES: drop INTAS INSTITUTION wrap + receiving-stamp extras
     processed_items = drop_manglam_associates_extra_items(
         processed_items, ocr_text)
+
+    # YASHIKA AGENCIES: drop GST-footer pipe-table phantoms (SUB TOTAL / T.ITEMS)
+    processed_items = drop_yashika_agencies_extra_items(
+        processed_items,
+        ocr_text,
+        vendor=str(template["data"]["invoice_summary"].get("vendor", "") or ""),
+    )
+
+    # BETA AGENCIES SalePrint: drop schedule+qty pipe-table phantoms (S 2800)
+    processed_items = drop_beta_agencies_saleprint_extra_items(
+        processed_items,
+        ocr_text,
+        vendor=str(template["data"]["invoice_summary"].get("vendor", "") or ""),
+    )
+
+    # NEW.J.B.SALES PMS: keep numbered Particulars rows only (Rate/QTY columns)
+    processed_items = fix_new_jb_sales_pms_line_items_from_ocr(
+        processed_items,
+        ocr_text,
+        vendor=str(template["data"]["invoice_summary"].get("vendor", "") or ""),
+    )
 
     # 🔧 FIX 11: Correct qty/rate for MARG ERP style invoices (Supreme Life Sciences, ZYDUS)
     processed_items = fix_marg_erp_qty_rate_from_ocr(
@@ -27140,8 +32680,12 @@ def enforce_schema(raw_data):
     # If unit_price × quantity doesn't equal total_amount, find correct values from OCR
     _skip_fix10_sivagami = ocr_suggests_sivagami_medical(
         ocr_text, _vendor_name)
+    _skip_fix10_sg_pharma = _ocr_suggests_sg_pharma_csquare(
+        ocr_text, _vendor_name)
+    _skip_fix10_plus_stn = ocr_suggests_plus_distribution_stn(
+        ocr_text, _vendor_name)
     for item in processed_items:
-        if _skip_fix10_sivagami:
+        if _skip_fix10_sivagami or _skip_fix10_sg_pharma or _skip_fix10_plus_stn:
             break
         try:
             qty_str = str(item.get("quantity", "0"))
@@ -27306,6 +32850,35 @@ def enforce_schema(raw_data):
     processed_items = fix_novacare_qty_rate_from_ocr(
         processed_items, ocr_text)
 
+    # NATIONAL PHARMACEUTICALS: re-apply after FIX10 amount÷qty (RATE ≠ NET RATE)
+    processed_items = fix_national_pharmaceuticals_qty_rate_from_ocr(
+        processed_items,
+        ocr_text,
+        vendor=str(template["data"]["invoice_summary"].get("vendor", "") or ""),
+    )
+
+    # PLUS DISTRIBUTION STN: re-apply Bill Qty/Rate/Net Amt after FIX10
+    processed_items = fix_plus_distribution_stn_line_items_from_ocr(
+        processed_items,
+        ocr_text,
+        str((data.get("plus_stn_table_ocr", "") if isinstance(data, dict) else "") or ""),
+        vendor=str(template["data"]["invoice_summary"].get("vendor", "") or ""),
+    )
+
+    # SR. PHARMACEUTICALS: re-apply Qty/Rate after shared amount÷qty (qty>1000 rows)
+    processed_items = fix_sr_pharma_me9_qty_rate_from_ocr(
+        processed_items,
+        ocr_text,
+        vendor=str(template["data"]["invoice_summary"].get("vendor", "") or ""),
+    )
+
+    # MARG Nano GST stockist: PRODUCT from MFG column, RATE (not VALUE÷QTY), billed qty
+    processed_items = fix_marg_nano_hsn_mfg_gst_line_items_from_ocr(
+        processed_items,
+        ocr_text,
+        vendor=str(template["data"]["invoice_summary"].get("vendor", "") or ""),
+    )
+
     # 🔧 FIX e-Invoice (final): restore qty/rate after OCR-column fixes may corrupt labeled rows
     processed_items = fix_structured_einvoice_qty_rate_from_ocr(
         processed_items, ocr_text)
@@ -27319,10 +32892,30 @@ def enforce_schema(raw_data):
         processed_items, ocr_text)
     processed_items = fix_dang_medicals_swapped_qty_rate_from_ocr(
         processed_items, ocr_text)
+    processed_items = fix_anil_medical_deal_qty_rate_from_ocr(
+        processed_items,
+        ocr_text,
+        vendor=str(template["data"]["invoice_summary"].get("vendor", "") or ""),
+    )
     processed_items = fix_life_line_care_swapped_qty_rate_from_ocr(
         processed_items, ocr_text)
     processed_items = fix_bhasin_agencies_swapped_qty_rate_from_ocr(
         processed_items, ocr_text)
+    processed_items = fix_sg_pharma_csquare_qty_rate_from_ocr(
+        processed_items,
+        ocr_text,
+        vendor=str(template["data"]["invoice_summary"].get("vendor", "") or ""),
+    )
+    _sp360_table_ocr = ""
+    if isinstance(data, dict):
+        _sp360_table_ocr = str(
+            data.get("smartpharma360_table_ocr", "") or "").strip()
+    processed_items = fix_smartpharma360_qty_rate_from_ocr(
+        processed_items,
+        ocr_text,
+        _sp360_table_ocr,
+        str(template["data"]["invoice_summary"].get("vendor", "") or ""),
+    )
     processed_items = fix_sterling_pharma_free_rate_items(
         processed_items,
         ocr_text,
@@ -27514,6 +33107,10 @@ def enforce_schema(raw_data):
             logger.info(
                 "⏭️ FIX17: Skipping gross-based rate correction for Pharmacea Link "
                 "(handled by FIX18 Unit Price column normalizer)")
+        elif ocr_suggests_shreejee_distributor(ocr_text or "", _vendor_17):
+            logger.info(
+                "⏭️ FIX17: Skipping gross-based rate correction for SHREEJEE DISTRIBUTOR "
+                "(gross_amount is Taxable after Disc%; handled by SHREEJEE rate fix)")
         else:
             _candidates_17 = []
             for _item_17 in processed_items:
@@ -27590,6 +33187,15 @@ def enforce_schema(raw_data):
                     f"cross-item threshold not met (need >=2); no correction applied")
     except Exception as _e17:
         logger.debug(f"FIX17 error: {_e17}")
+
+    # SHREEJEE DISTRIBUTOR: Taxable÷Qty mapped as unit_price instead of Rate column
+    # (must run after FIX17, which would otherwise overwrite Rate with Taxable÷Qty)
+    processed_items = fix_shreejee_distributor_rate_from_ocr(
+        processed_items,
+        ocr_text,
+        _vendor_name,
+        template["data"].get("invoice_summary"),
+    )
 
     processed_items = fix_pharmacea_link_product_names_from_ocr(
         processed_items, ocr_text)
@@ -28588,6 +34194,10 @@ def enforce_schema(raw_data):
             or ocr_suggests_united_medical_agencies_bluefox(ocr_text or "")
             or ocr_suggests_jackson_medicals(ocr_text or "", str(
                 template["data"]["invoice_summary"].get("vendor", "") or ""))
+            or ocr_suggests_sr_pharma_me9_credit_invoice(
+                ocr_text or "",
+                str(template["data"]["invoice_summary"].get("vendor", "") or ""),
+            )
         )
         _vendor = str(_summary.get("vendor", "") or "").strip()
         _customer = str(_summary.get("customer", "") or "").strip()
@@ -28613,6 +34223,72 @@ def enforce_schema(raw_data):
                     "⚠️ Vendor normalized to None (same as customer name/GSTIN)")
     except Exception as _party_norm_err:
         logger.debug(f"Vendor normalization skipped: {_party_norm_err}")
+
+    if ocr_text and ocr_suggests_sr_pharma_me9_credit_invoice(
+        ocr_text,
+        str(template["data"]["invoice_summary"].get("vendor", "") or ""),
+    ):
+        _srp_summary = template["data"]["invoice_summary"]
+        _srp_details = extract_sr_pharma_me9_party_details(ocr_text)
+        for field in (
+            "vendor", "vendor_gstin", "customer", "customer_address",
+            "customer_gstin", "invoice_date", "total",
+        ):
+            value = _srp_details.get(field)
+            if not value:
+                continue
+            current = str(_srp_summary.get(field, "") or "").strip()
+            if field == "vendor":
+                _srp_summary[field] = value
+            elif field == "vendor_gstin":
+                _srp_summary[field] = value
+            elif field == "customer":
+                if (
+                    not current
+                    or current.upper() in {"NONE", "NULL", "N/A"}
+                    or _looks_like_generic_party_name(current)
+                ):
+                    _srp_summary[field] = value
+            elif field == "customer_address":
+                # Shared address fallback glues the vendor shop onto MED POINT.
+                if (
+                    not current
+                    or "SHELTER ARCADE" in current.upper()
+                    or "MAICKY ROAD" in current.upper()
+                ):
+                    _srp_summary[field] = value
+            elif field == "customer_gstin":
+                if (
+                    not current
+                    or current.upper() in {"NONE", "NULL", "N/A"}
+                    or current == str(_srp_summary.get("vendor_gstin", "") or "")
+                ):
+                    _srp_summary[field] = value
+            elif field == "invoice_date":
+                if (
+                    not current
+                    or current.upper() in {"NONE", "NULL", "N/A"}
+                    or current.startswith("2006-")
+                    or current.startswith("2008-")
+                ):
+                    _srp_summary[field] = value
+            elif field == "total":
+                try:
+                    cur_f = float(normalize_numeric_value(current) or 0) if current else 0.0
+                    new_f = float(normalize_numeric_value(str(value)) or 0)
+                except Exception:
+                    cur_f, new_f = 0.0, 0.0
+                if new_f >= 100 and (
+                    not current
+                    or current.upper() in {"NONE", "NULL", "N/A"}
+                    or abs(cur_f - new_f) > 0.5
+                ):
+                    _srp_summary[field] = value
+        if _srp_details.get("vendor"):
+            logger.info(
+                f"✅ SR PHARMACEUTICALS vendor/party from OCR: "
+                f"{_srp_details.get('vendor')} / {_srp_details.get('customer')}"
+            )
 
     if ocr_text and (
         re.search(r'Party\s+Name\s*:', ocr_text, re.IGNORECASE)
@@ -28699,6 +34375,14 @@ def enforce_schema(raw_data):
             logger.info(
                 f"✅ Bharath Medical customer from OCR: "
                 f"{_bharath_details['customer']}")
+
+        _bharath_items = fix_bharath_medical_qty_rate_from_ocr(
+            template["data"]["line_items"].get("items") or [],
+            ocr_text,
+        )
+        if _bharath_items:
+            template["data"]["line_items"]["items"] = _bharath_items
+            template["data"]["line_items"]["count"] = len(_bharath_items)
 
     if ocr_text and ocr_suggests_sr_health_care(ocr_text):
         _sr_summary = template["data"]["invoice_summary"]
@@ -29290,6 +34974,24 @@ def enforce_schema(raw_data):
     if "ocr_text" in data:
         template["data"]["ocr_text"] = data["ocr_text"]  # ✅ Full text
 
+    # Medica/Torero stockist: QTY/RATE from table-band OCR only (do not touch totals).
+    try:
+        _mt_vendor = template["data"]["invoice_summary"].get("vendor", "") or ""
+        _mt_tocr = ""
+        if isinstance(data, dict):
+            _mt_tocr = str(data.get("medica_torero_table_ocr", "") or "").strip()
+        _mt_items = fix_medica_torero_stockist_qty_rate_from_ocr(
+            template["data"]["line_items"].get("items") or [],
+            ocr_text or "",
+            _mt_tocr,
+            _mt_vendor,
+        )
+        if _mt_items:
+            template["data"]["line_items"]["items"] = _mt_items
+            template["data"]["line_items"]["count"] = len(_mt_items)
+    except Exception as _mt_err:
+        logger.debug(f"Medica/Torero qty/rate fix skipped: {_mt_err}")
+
     if isinstance(template.get("data"), dict):
         template["data"].pop("rathna_table_ocr", None)
         template["data"].pop("maa_table_ocr", None)
@@ -29300,6 +35002,9 @@ def enforce_schema(raw_data):
         template["data"].pop("saraswati_table_ocr", None)
         template["data"].pop("someshwara_detail_ocr", None)
         template["data"].pop("tulsyan_rate_ocr", None)
+        template["data"].pop("smartpharma360_table_ocr", None)
+        template["data"].pop("medica_torero_table_ocr", None)
+        template["data"].pop("plus_stn_table_ocr", None)
         template["data"].pop("jackson_invoice_date", None)
         template["data"].pop("jackson_invoice_no", None)
         template["data"].pop("jackson_invoice_total", None)
@@ -29314,6 +35019,9 @@ def enforce_schema(raw_data):
         _summary_out.pop("saraswati_table_ocr", None)
         _summary_out.pop("someshwara_detail_ocr", None)
         _summary_out.pop("tulsyan_rate_ocr", None)
+        _summary_out.pop("smartpharma360_table_ocr", None)
+        _summary_out.pop("medica_torero_table_ocr", None)
+        _summary_out.pop("plus_stn_table_ocr", None)
         _summary_out.pop("jackson_invoice_date", None)
         _summary_out.pop("jackson_invoice_no", None)
         _summary_out.pop("jackson_invoice_total", None)
@@ -30039,6 +35747,7 @@ def extract_full_invoice_data_combined(page, page_bytes=None, pdf_path=None, pag
     _tesseract_gemini_fallback = None
     _text_tier_gemini_fallback = None
     _tier12_ocr_text = ""
+    _excel_unknown_text_attempted = False
     _hyd_26_date_crop_iso = None
     _del_26_date_crop_iso = None
     _is_hyd26_file = bool(
@@ -30142,6 +35851,23 @@ def extract_full_invoice_data_combined(page, page_bytes=None, pdf_path=None, pag
                             "ocr_method": "pdfplumber",
                             "ocr_confidence": confidence
                         }, page, page_num=page_num)
+            else:
+                # Narrow cost path: EXCEL + UNKNOWN_* + usable text → Gemini Text
+                # before paid Vision (stockist forced-Tesseract still wins).
+                _excel_res, _excel_tried = _attempt_excel_unknown_gemini_text(
+                    pdfplumber_text,
+                    pdf_path=pdf_path,
+                    ocr_stats=ocr_stats,
+                    ocr_stats_lock=ocr_stats_lock,
+                    ocr_method="pdfplumber",
+                    ocr_confidence=confidence,
+                    page=page,
+                    page_num=page_num,
+                )
+                if _excel_tried:
+                    _excel_unknown_text_attempted = True
+                if _excel_res is not None:
+                    return _excel_res
 
     # ✅ TIER 2: PyMuPDF text extraction (fallback)
     text = page.get_text("text") or ""
@@ -30160,7 +35886,8 @@ def extract_full_invoice_data_combined(page, page_bytes=None, pdf_path=None, pag
                 "falling back to Tesseract..."
             )
     elif len(text.strip()) > 100:
-        _tier12_ocr_text = text
+        if not _new_jb_sales_pms_digital_ocr(_tier12_ocr_text):
+            _tier12_ocr_text = text
         increment_ocr_stat(ocr_stats, ocr_stats_lock, "pymupdf_success", 1)
         invoice_no = try_extract_invoice_from_text(text)
 
@@ -30212,6 +35939,22 @@ def extract_full_invoice_data_combined(page, page_bytes=None, pdf_path=None, pag
                         "ocr_method": "pymupdf",
                         "ocr_confidence": 90.0
                     }, page, page_num=page_num)
+        else:
+            if not _excel_unknown_text_attempted:
+                _excel_res, _excel_tried = _attempt_excel_unknown_gemini_text(
+                    text,
+                    pdf_path=pdf_path,
+                    ocr_stats=ocr_stats,
+                    ocr_stats_lock=ocr_stats_lock,
+                    ocr_method="pymupdf",
+                    ocr_confidence=90.0,
+                    page=page,
+                    page_num=page_num,
+                )
+                if _excel_tried:
+                    _excel_unknown_text_attempted = True
+                if _excel_res is not None:
+                    return _excel_res
 
     if not fallback_ocr_text and _tier12_ocr_text:
         fallback_ocr_text = _tier12_ocr_text
@@ -30222,9 +35965,61 @@ def extract_full_invoice_data_combined(page, page_bytes=None, pdf_path=None, pag
         # Scans the top 30% of the page at reduced DPI to detect if invoice text is readable.
         # If the header yields no invoice tokens or low confidence, skip straight to Gemini Vision.
         tesseract_text, confidence = None, 0.0
-        _probe_viable, _probe_conf, _probe_sample = _quick_page_quality_check(
-            page, page_num=page_num)
-        if not _probe_viable:
+        _probe_viable, _probe_conf, _probe_sample = False, 0.0, ""
+        _ocr_routing_hint = fallback_ocr_text or _tier12_ocr_text or ""
+        _routing_pages = _pdf_page_count(page, pdf_path=pdf_path)
+        _routing_type = _pdf_routing_type(page, pdf_path=pdf_path)
+        _stockist_tesseract_rule = _stockist_requires_tesseract_ocr(
+            pdf_path, _ocr_routing_hint)
+        # Page count must not skip Tesseract. CPU steal guard is unchanged.
+        _skip_tesseract_heavy_scan = _should_skip_tesseract_for_heavy_scan(
+            page, pdf_path=pdf_path, ocr_hint=_ocr_routing_hint)
+        _cpu_block_tesseract = _cpu_guard_blocks_tesseract(
+            pdf_path, _ocr_routing_hint)
+
+        if _stockist_tesseract_rule:
+            log_pod_ocr_routing(
+                pdf_type=_routing_type,
+                pages=_routing_pages,
+                stockist_fallback=_stockist_tesseract_rule,
+                strategy="tesseract",
+                reason="stockist_specific_rule",
+            )
+        elif _cpu_block_tesseract:
+            log_pod_ocr_routing(
+                pdf_type=_routing_type,
+                pages=_routing_pages,
+                strategy="gemini",
+                reason="cpu_steal_guard",
+            )
+            logger.warning(
+                "    ⚠️ CPU steal guard — skipping Tesseract → Gemini Vision"
+            )
+        elif _is_heavy_multipage_image_scan(page, pdf_path=pdf_path):
+            log_pod_ocr_routing(
+                pdf_type=_routing_type,
+                pages=_routing_pages,
+                strategy="tesseract",
+                reason="heavy_scan_tesseract_enabled",
+            )
+            logger.info(
+                "    🔍 Heavy multipage image scan — "
+                "attempting Tesseract before Gemini Vision fallback"
+            )
+        else:
+            log_pod_ocr_routing(
+                pdf_type=_routing_type,
+                pages=_routing_pages,
+                strategy="tesseract",
+                reason="standard_ocr_path",
+            )
+
+        if not (_skip_tesseract_heavy_scan or _cpu_block_tesseract):
+            _probe_viable, _probe_conf, _probe_sample = _quick_page_quality_check(
+                page, page_num=page_num)
+        if _skip_tesseract_heavy_scan or _cpu_block_tesseract:
+            pass  # tesseract_text stays None → Gemini Vision below
+        elif not _probe_viable:
             logger.warning(
                 f"    ⚡ Page quality pre-check: conf={_probe_conf:.1f}%, no invoice tokens in header. "
                 f"Skipping Tesseract → going directly to Gemini Vision."
@@ -30279,6 +36074,12 @@ def extract_full_invoice_data_combined(page, page_bytes=None, pdf_path=None, pag
                 )
                 tesseract_text, confidence = extract_text_with_tesseract_relaxed(
                     page, page_num=page_num)
+            elif ocr_suggests_sr_pharma_me9_credit_invoice(_probe_sample or ""):
+                logger.warning(
+                    "    ⚠️ SR PHARMACEUTICALS: PSM6 table OCR (skip thresh-150 Tesseract)"
+                )
+                tesseract_text = _ocr_sr_pharma_me9_page(page, page_num=page_num)
+                confidence = 80.0 if tesseract_text else 0.0
             elif _probe_sample and not _ocr_text_has_invoice_cues(_probe_sample):
                 logger.warning(
                     "    ⚠️ Garbled header probe — forcing relaxed Tesseract OCR"
@@ -30289,8 +36090,15 @@ def extract_full_invoice_data_combined(page, page_bytes=None, pdf_path=None, pag
                 tesseract_text, confidence = None, 0.0
         else:
             logger.info(f"    🔍 Trying Tesseract OCR...")
-            tesseract_text, confidence = extract_text_with_tesseract(
-                page, page_num=page_num)
+            if ocr_suggests_sr_pharma_me9_credit_invoice(_probe_sample or ""):
+                logger.warning(
+                    "    ⚠️ SR PHARMACEUTICALS: PSM6 table OCR (skip thresh-150 Tesseract)"
+                )
+                tesseract_text = _ocr_sr_pharma_me9_page(page, page_num=page_num)
+                confidence = 80.0 if tesseract_text else 0.0
+            else:
+                tesseract_text, confidence = extract_text_with_tesseract(
+                    page, page_num=page_num)
 
         if tesseract_text and len(tesseract_text.strip()) > 100:
             # Keep OCR text for downstream fallbacks even if we end up using Gemini Vision.
@@ -30309,6 +36117,47 @@ def extract_full_invoice_data_combined(page, page_bytes=None, pdf_path=None, pag
             increment_ocr_stat(ocr_stats, ocr_stats_lock,
                                "tesseract_success", 1)
 
+        # SR. PHARMACEUTICALS: thresh-150 OCR drops HSN/Qty/Rate; PSM 6 keeps them.
+        try:
+            _sr_ocr_hint = (
+                fallback_ocr_text or tesseract_text or _probe_sample or ""
+            )
+            _sr_up = _maybe_upgrade_sr_pharma_me9_ocr(
+                page, _sr_ocr_hint, page_num=page_num)
+            if _sr_up and _sr_up != _sr_ocr_hint:
+                fallback_ocr_text = _sr_up
+                tesseract_text = _sr_up
+        except Exception as _sr_ocr_err:
+            logger.debug(f"SR PHARMACEUTICALS PSM6 upgrade skipped: {_sr_ocr_err}")
+
+        try:
+            if (
+                fallback_ocr_text
+                and ocr_suggests_sr_pharma_me9_credit_invoice(fallback_ocr_text)
+            ):
+                _sr_early = _sr_pharma_full_data_from_ocr(fallback_ocr_text)
+                if _sr_early and _count_extracted_line_items(_sr_early) >= 4:
+                    logger.info(
+                        "    ✅ SR PHARMACEUTICALS: using table OCR "
+                        f"({_count_extracted_line_items(_sr_early)} products); "
+                        "skipping Gemini for this page"
+                    )
+                    return _finalize_bluefox_page_result({
+                        "invoice_no": (
+                            _sr_early.get("invoice_no")
+                            or try_extract_invoice_from_text(fallback_ocr_text)
+                        ),
+                        "full_data": _sr_early,
+                        "extraction_method": "tesseract+sr_pharma_ocr",
+                        "ocr_text": fallback_ocr_text,
+                        "ocr_method": "tesseract",
+                        "ocr_confidence": float(confidence or 0),
+                    }, page, page_num=page_num)
+        except Exception as _sr_early_err:
+            logger.debug(
+                f"SR PHARMACEUTICALS early OCR extract skipped: {_sr_early_err}")
+
+        if tesseract_text and len(tesseract_text.strip()) > 100:
             # 🔍 Check OCR quality before processing
             ocr_quality_issues = 0
 
@@ -30368,6 +36217,26 @@ def extract_full_invoice_data_combined(page, page_bytes=None, pdf_path=None, pag
                     if m:
                         invoice_no = m.group(1).replace(
                             "_", "-").replace(" ", "")
+
+                if (
+                    not invoice_no
+                    and not _novacare_scanned
+                    and not _excel_unknown_text_attempted
+                ):
+                    _excel_res, _excel_tried = _attempt_excel_unknown_gemini_text(
+                        tesseract_text,
+                        pdf_path=pdf_path,
+                        ocr_stats=ocr_stats,
+                        ocr_stats_lock=ocr_stats_lock,
+                        ocr_method="tesseract",
+                        ocr_confidence=confidence,
+                        page=page,
+                        page_num=page_num,
+                    )
+                    if _excel_tried:
+                        _excel_unknown_text_attempted = True
+                    if _excel_res is not None:
+                        return _excel_res
 
                 if invoice_no or _novacare_scanned:
                     if invoice_no:
@@ -30616,6 +36485,13 @@ def extract_full_invoice_data_combined(page, page_bytes=None, pdf_path=None, pag
                                 f"    ⚠️ Tesseract+Gemini extracted 0 line items. Falling back to Gemini Vision...")
 
     # ✅ TIER 4: Gemini Vision (PAID - Last Resort)
+    if _excel_unknown_text_attempted:
+        log_pod_ocr_routing(
+            pdf_type=_pdf_routing_type(page, pdf_path=pdf_path),
+            pages=_pdf_page_count(page, pdf_path=pdf_path),
+            strategy="gemini_vision",
+            reason="excel_unknown_gemini_text_fallback",
+        )
     logger.warning(f"    💰 Using Gemini Vision (paid)...")
     increment_ocr_stat(ocr_stats, ocr_stats_lock, "gemini_vision_calls", 1)
 
@@ -30694,9 +36570,35 @@ def extract_full_invoice_data_combined(page, page_bytes=None, pdf_path=None, pag
                 current_items = []
                 if isinstance(line_items_container, dict) and isinstance(line_items_container.get("items"), list):
                     current_items = line_items_container["items"]
+                elif isinstance(full_data.get("line_items"), list):
+                    current_items = full_data["line_items"]
 
-                missing_candidates = _collect_sparse_missing_candidates(
-                    current_items, fallback_ocr_text)
+                _jb_digital = _new_jb_sales_pms_digital_ocr(_tier12_ocr_text)
+                if _jb_digital:
+                    fallback_ocr_text = _jb_digital
+                    logger.info(
+                        "NEW.J.B.SALES PMS: using PDF text for Particulars "
+                        "(not Tesseract 5MG→SMG)"
+                    )
+                    _jb_fixed = fix_new_jb_sales_pms_line_items_from_ocr(
+                        current_items, _jb_digital, "")
+                    if _jb_fixed:
+                        _merge_line_items_into_full_data(full_data, _jb_fixed)
+                        current_items = _jb_fixed
+                        line_items_container = _get_line_items_container(full_data)
+
+                # NEW.J.B.SALES PMS: Tesseract reads Particulars "5MG" as "SMG".
+                # Sparse-candidate collection then treats that as a missing row and
+                # a second Vision pass inserts a duplicate product.
+                if ocr_suggests_new_jb_sales_pms(fallback_ocr_text, ""):
+                    logger.info(
+                        "⏭️ Skipping focused Vision sparse recovery for "
+                        "NEW.J.B.SALES PMS (Tesseract 5MG→SMG is the same row)"
+                    )
+                    missing_candidates = []
+                else:
+                    missing_candidates = _collect_sparse_missing_candidates(
+                        current_items, fallback_ocr_text)
 
                 if missing_candidates:
                     recovered_items = recover_missing_sparse_items_from_image_gemini(
@@ -30777,18 +36679,25 @@ def extract_full_invoice_data_combined(page, page_bytes=None, pdf_path=None, pag
             result["ocr_text"] = fallback_ocr_text
         elif "ocr_text" not in result:
             result["ocr_text"] = ""
+        _jb_digital = _new_jb_sales_pms_digital_ocr(_tier12_ocr_text)
+        if _jb_digital:
+            result["ocr_text"] = _jb_digital
+            fallback_ocr_text = _jb_digital
 
         # Bharath scans: probe sample is too short — upgrade to full relaxed OCR
         try:
             _bharath_ocr_hint = result.get(
                 "ocr_text") or fallback_ocr_text or ""
             if (
+                not _jb_digital
+                and (
                 len(str(_bharath_ocr_hint).strip()) < 1200
                 or _ocr_text_needs_rotation_retry(_bharath_ocr_hint)
                 or not _ocr_text_has_invoice_cues(_bharath_ocr_hint)
                 or ocr_suggests_tulsyan_pharmaceuticals(_bharath_ocr_hint)
                 or ocr_suggests_ksk_speciality(_bharath_ocr_hint)
                 or ocr_suggests_sri_lakshmi_pharma(_bharath_ocr_hint)
+                )
             ):
                 _bharath_relaxed, _ = extract_text_with_tesseract_relaxed(
                     page, page_num=page_num)
@@ -30806,6 +36715,18 @@ def extract_full_invoice_data_combined(page, page_bytes=None, pdf_path=None, pag
         except Exception as _bharath_ocr_err:
             logger.debug(
                 f"Bharath vision OCR upgrade skipped: {_bharath_ocr_err}")
+
+        try:
+            if not _jb_digital:
+                _sr_vis_hint = result.get("ocr_text") or fallback_ocr_text or ""
+                _sr_vis_up = _maybe_upgrade_sr_pharma_me9_ocr(
+                    page, _sr_vis_hint, page_num=page_num)
+                if _sr_vis_up and _sr_vis_up != _sr_vis_hint:
+                    result["ocr_text"] = _sr_vis_up
+                    fallback_ocr_text = _sr_vis_up
+        except Exception as _sr_vis_ocr_err:
+            logger.debug(
+                f"SR PHARMACEUTICALS vision PSM6 upgrade skipped: {_sr_vis_ocr_err}")
 
         # RATHNA AGENCIES screenshot scans: enrich OCR with table-band text for FIX12i
         try:
@@ -30888,6 +36809,54 @@ def extract_full_invoice_data_combined(page, page_bytes=None, pdf_path=None, pag
             logger.debug(
                 f"SIVAGAMI table OCR enrichment skipped: {_siv_ocr_err}")
 
+        try:
+            _mt_ocr = (
+                str(result.get("ocr_text") or "")
+                or str(fallback_ocr_text or "")
+            )
+            _mt_fd = result.get("full_data") if isinstance(
+                result.get("full_data"), dict) else {}
+            _mt_data = _mt_fd.get("data") if isinstance(
+                _mt_fd.get("data"), dict) else _mt_fd
+            _mt_sum = _mt_data.get("invoice_summary") if isinstance(
+                _mt_data.get("invoice_summary"), dict) else {}
+            _mt_vendor = str(
+                _mt_sum.get("vendor") or _mt_fd.get("vendor") or "")
+            if ocr_suggests_medica_torero_stockist(_mt_ocr, _mt_vendor):
+                _mt_tocr = _ocr_medica_torero_table_region(page=page)
+                if _mt_tocr.strip():
+                    result["medica_torero_table_ocr"] = _mt_tocr
+                    logger.info(
+                        f"    ✅ Medica/Torero table OCR captured "
+                        f"({len(_mt_tocr)} chars)")
+        except Exception as _mt_ocr_err:
+            logger.debug(
+                f"Medica/Torero table OCR enrichment skipped: {_mt_ocr_err}")
+
+        try:
+            _pstn_ocr = (
+                str(result.get("ocr_text") or "")
+                or str(fallback_ocr_text or "")
+            )
+            _pstn_fd = result.get("full_data") if isinstance(
+                result.get("full_data"), dict) else {}
+            _pstn_data = _pstn_fd.get("data") if isinstance(
+                _pstn_fd.get("data"), dict) else _pstn_fd
+            _pstn_sum = _pstn_data.get("invoice_summary") if isinstance(
+                _pstn_data.get("invoice_summary"), dict) else {}
+            _pstn_vendor = str(
+                _pstn_sum.get("vendor") or _pstn_fd.get("vendor") or "")
+            if ocr_suggests_plus_distribution_stn(_pstn_ocr, _pstn_vendor):
+                _pstn_tocr = _ocr_plus_stn_table_region(page=page)
+                if _pstn_tocr.strip():
+                    result["plus_stn_table_ocr"] = _pstn_tocr
+                    logger.info(
+                        f"    ✅ PLUS DISTRIBUTION STN table OCR captured "
+                        f"({len(_pstn_tocr)} chars)")
+        except Exception as _pstn_ocr_err:
+            logger.debug(
+                f"PLUS DISTRIBUTION STN table OCR skipped: {_pstn_ocr_err}")
+
         # JACKSON MEDICALS scans: capture QTY/Rate/Amount band for FIX12j
         try:
             _jk_ocr = (
@@ -30933,6 +36902,30 @@ def extract_full_invoice_data_combined(page, page_bytes=None, pdf_path=None, pag
         except Exception as _jk_ocr_err:
             logger.warning(
                 f"JACKSON qty/rate OCR enrichment failed: {_jk_ocr_err}")
+
+        try:
+            _sp360_ocr = (
+                str(result.get("ocr_text") or "")
+                or str(fallback_ocr_text or "")
+            )
+            _sp360_fd = result.get("full_data") if isinstance(
+                result.get("full_data"), dict) else {}
+            _sp360_data = _sp360_fd.get("data") if isinstance(
+                _sp360_fd.get("data"), dict) else _sp360_fd
+            _sp360_sum = _sp360_data.get("invoice_summary") if isinstance(
+                _sp360_data.get("invoice_summary"), dict) else {}
+            _sp360_vendor = str(
+                _sp360_sum.get("vendor") or _sp360_fd.get("vendor") or "")
+            if ocr_suggests_smartpharma360_qty_rate(_sp360_ocr, _sp360_vendor):
+                _sp360_table = _ocr_smartpharma360_qty_rate_region(page=page)
+                if _sp360_table.strip():
+                    result["smartpharma360_table_ocr"] = _sp360_table
+                    logger.info(
+                        f"    ✅ SmartPharma360 qty/rate column OCR captured "
+                        f"({len(_sp360_table)} chars)")
+        except Exception as _sp360_ocr_err:
+            logger.debug(
+                f"SmartPharma360 qty/rate OCR enrichment skipped: {_sp360_ocr_err}")
 
         # DROGARIA COLVALCAR scans: capture table band for qty/rate recovery
         try:
@@ -31216,6 +37209,35 @@ def extract_full_invoice_data_combined(page, page_bytes=None, pdf_path=None, pag
         except Exception as _trust_fix_err:
             logger.debug(
                 f"TRUST PHARMACEUTICALS Vision date override skipped: {_trust_fix_err}")
+
+    # SR. PHARMACEUTICALS CREDIT TAX INVOICE: scanned table with no TAB/CAP/INJ
+    # tokens. Gemini text+vision often 403/empty; Tesseract still has every row.
+    if fallback_ocr_text and ocr_suggests_sr_pharma_me9_credit_invoice(
+            fallback_ocr_text):
+        _sr_vis_count = _count_extracted_line_items(
+            (result or {}).get("full_data") if isinstance(result, dict) else None)
+        if _sr_vis_count == 0:
+            _sr_ocr_data = _sr_pharma_full_data_from_ocr(fallback_ocr_text)
+            if _sr_ocr_data:
+                logger.warning(
+                    "    ⚠️ Gemini empty/failed on SR PHARMACEUTICALS scan; "
+                    "using Tesseract table OCR for product rows"
+                )
+                _sr_inv = None
+                if isinstance(result, dict):
+                    _sr_inv = result.get("invoice_no")
+                result = {
+                    "invoice_no": (
+                        _sr_inv
+                        or _sr_ocr_data.get("invoice_no")
+                        or try_extract_invoice_from_text(fallback_ocr_text)
+                    ),
+                    "full_data": _sr_ocr_data,
+                    "extraction_method": "tesseract+sr_pharma_ocr",
+                    "ocr_text": fallback_ocr_text,
+                    "ocr_method": "tesseract",
+                    "ocr_confidence": 0.0,
+                }
 
     if (not result or not result.get("full_data")) and _tesseract_gemini_fallback:
         logger.warning(
@@ -33320,6 +39342,321 @@ Return JSON only: {"customer":"","customer_address":"","customer_gstin":""}"""
         return {"customer": "", "customer_address": "", "customer_gstin": ""}
 
 
+_UNKNOWN_INVOICE_SENTINEL_RE = re.compile(r'(?i)^UNKNOWN(?:_\d+)?$')
+_EXCEL_CUSTOMER_NAME_RE = re.compile(r'(?im)^CUSTOMER\s*:\s*(.+)$')
+_EXCEL_CUSTOMER_ADDR_RE = re.compile(r'(?im)^CUSTOMER\s+ADDRESS\s*:\s*(.+)$')
+_EXCEL_CUSTOMER_GSTIN_RE = re.compile(r'(?im)^CUSTOMER\s+GSTIN\s*:\s*(.+)$')
+_EXCEL_VENDOR_GSTIN_RE = re.compile(r'(?im)^VENDOR\s+GSTIN\s*:\s*(.+)$')
+_LABELED_CUSTOMER_GSTIN_RE = re.compile(
+    r'(?i)(?:CUSTOMER|BUYER|BILL\s*TO|SHIP\s*TO|CONSIGNEE)\s+'
+    r'GSTIN\s*:?\s*([A-Z0-9][A-Z0-9\s\-]{12,20})'
+)
+_BUYER_BLOCK_HEADER_RE = re.compile(
+    r'(?im)^\s*(?:BILL\s+TO|SHIP\s+TO|CONSIGNEE|CUSTOMER\s+DETAILS|'
+    r'BUYER(?:\s+DETAILS)?)\s*:?\s*(.*)$'
+)
+_BUYER_BLOCK_STOP_RE = re.compile(
+    r'(?i)^\s*(?:GSTIN|GST\s*NO|GST\s*NUMBER|INVOICE|TAX\s+INVOICE|'
+    r'PHONE|TEL\b|MOB(?:ILE)?|D\.?L\.?\s*NO|IRN|ACK(?:\s*NO)?|HSN|'
+    r'TOTAL|VENDOR|SUPPLIER|SELLER|SOURCE\s*:)\b'
+)
+
+
+def _is_unknown_invoice_sentinel(invoice_no: Optional[str]) -> bool:
+    """True for grouping sentinels UNKNOWN / UNKNOWN_N only."""
+    return bool(_UNKNOWN_INVOICE_SENTINEL_RE.match(str(invoice_no or "").strip()))
+
+
+def _customer_recovery_still_needed(
+    customer_name: str,
+    customer_address: str,
+    customer_gstin: str,
+) -> bool:
+    """Same sufficiency bar as the existing grouping customer-recovery trigger."""
+    name = str(customer_name or "").strip()
+    address = str(customer_address or "").strip()
+    gstin = str(customer_gstin or "").strip()
+    return (
+        (not name)
+        or _looks_like_generic_party_name(name)
+        or name.upper() in {"NONE", "NULL", "N/A"}
+        or (not address)
+        or (not gstin)
+    )
+
+
+def _strict_indian_gstin(raw: str, vendor_gstin: str = "") -> str:
+    """Accept only a format-valid Indian GSTIN that is not the vendor GSTIN."""
+    cleaned = clean_gstin(str(raw or ""))
+    if not cleaned:
+        return ""
+    try:
+        state = int(cleaned[:2])
+    except ValueError:
+        return ""
+    if not (1 <= state <= 38 or state == 97):
+        return ""
+    vendor_clean = clean_gstin(str(vendor_gstin or "")) or str(
+        vendor_gstin or "").strip().upper()
+    if vendor_clean and cleaned == vendor_clean:
+        return ""
+    return cleaned
+
+
+def _usable_ocr_customer_name(name: str, vendor_name: str = "") -> str:
+    cleaned = re.sub(r'\s+', ' ', str(name or "").strip())
+    if not cleaned or _looks_like_generic_party_name(cleaned):
+        return ""
+    if cleaned.upper() in {"NONE", "NULL", "N/A"}:
+        return ""
+    if clean_gstin(cleaned):
+        return ""
+    if not re.search(r'[A-Za-z]', cleaned):
+        return ""
+    if vendor_name and _party_names_equivalent(cleaned, vendor_name):
+        return ""
+    return cleaned
+
+
+def _usable_ocr_customer_address(address: str, *, labeled: bool = False) -> str:
+    cleaned = re.sub(r'\s+', ' ', str(address or "").strip(' ,'))
+    if not cleaned or cleaned.upper() in {"NONE", "NULL", "N/A"}:
+        return ""
+    if _looks_like_generic_party_name(cleaned):
+        return ""
+    if clean_gstin(cleaned):
+        return ""
+    if labeled:
+        return cleaned if len(cleaned) >= 4 else ""
+    score = 0
+    if re.search(r'\d', cleaned):
+        score += 2
+    if ',' in cleaned or '-' in cleaned:
+        score += 1
+    if re.search(
+        r'\b(?:ROAD|RD|STREET|NAGAR|MARG|PIN|DIST|STATE|'
+        r'MUMBAI|DELHI|BENGALURU|BANGALORE|CHENNAI|HYDERABAD|'
+        r'KOLKATA|PUNE|AHMEDABAD)\b',
+        cleaned,
+        re.IGNORECASE,
+    ):
+        score += 2
+    return cleaned if score >= 2 and len(cleaned) >= 6 else ""
+
+
+def _extract_reliable_customer_data_from_existing_ocr(
+    ocr_text: str,
+    *,
+    current_vendor: str = "",
+    current_vendor_gstin: str = "",
+) -> Dict[str, str]:
+    """Deterministic customer fields from existing OCR/native text. Never invents."""
+    empty = {"customer": "", "customer_address": "", "customer_gstin": ""}
+    text = str(ocr_text or "")
+    if not text.strip():
+        return empty
+
+    vendor_gstin = current_vendor_gstin
+    vendor_m = _EXCEL_VENDOR_GSTIN_RE.search(text)
+    if vendor_m and not vendor_gstin:
+        vendor_gstin = _strict_indian_gstin(vendor_m.group(1), "") or vendor_gstin
+
+    name = ""
+    address = ""
+    gstin = ""
+
+    name_m = _EXCEL_CUSTOMER_NAME_RE.search(text)
+    if name_m:
+        name = _usable_ocr_customer_name(name_m.group(1), current_vendor)
+
+    addr_m = _EXCEL_CUSTOMER_ADDR_RE.search(text)
+    if addr_m:
+        address = _usable_ocr_customer_address(addr_m.group(1), labeled=True)
+
+    gstin_m = _EXCEL_CUSTOMER_GSTIN_RE.search(text)
+    if gstin_m:
+        gstin = _strict_indian_gstin(gstin_m.group(1), vendor_gstin)
+
+    if not gstin:
+        labeled_gstin = _LABELED_CUSTOMER_GSTIN_RE.search(text)
+        if labeled_gstin:
+            gstin = _strict_indian_gstin(labeled_gstin.group(1), vendor_gstin)
+
+    if not name or not address or not gstin:
+        lines = [re.sub(r'\s+', ' ', ln).strip() for ln in text.splitlines()]
+        for idx, line in enumerate(lines):
+            header = _BUYER_BLOCK_HEADER_RE.match(line)
+            if not header:
+                continue
+            same_line = _usable_ocr_customer_name(header.group(1), current_vendor)
+            block_name = same_line
+            start = idx + 1
+            if not block_name:
+                for j in range(idx + 1, min(idx + 4, len(lines))):
+                    if not lines[j] or _BUYER_BLOCK_STOP_RE.match(lines[j]):
+                        continue
+                    cand = _usable_ocr_customer_name(lines[j], current_vendor)
+                    if cand:
+                        block_name = cand
+                        start = j + 1
+                        break
+            addr_parts = []
+            block_gstin = ""
+            for j in range(start, min(start + 8, len(lines))):
+                cur = lines[j]
+                if not cur:
+                    continue
+                gstin_line = re.search(
+                    r'(?i)GSTIN\s*:?\s*([A-Z0-9][A-Z0-9\s\-]{12,20})', cur)
+                if gstin_line:
+                    block_gstin = _strict_indian_gstin(
+                        gstin_line.group(1), vendor_gstin)
+                    break
+                if _BUYER_BLOCK_STOP_RE.match(cur):
+                    break
+                if block_name and _party_names_equivalent(cur, block_name):
+                    continue
+                addr_parts.append(cur)
+            block_addr = _usable_ocr_customer_address(
+                ", ".join(addr_parts[:4]), labeled=False)
+            if not name and block_name:
+                name = block_name
+            if not address and block_addr:
+                address = block_addr
+            if not gstin and block_gstin:
+                gstin = block_gstin
+            if name and address and gstin:
+                break
+
+    return {
+        "customer": name,
+        "customer_address": address,
+        "customer_gstin": gstin,
+    }
+
+
+def _merge_customer_recovery_fields(
+    current_customer: str,
+    current_customer_address: str,
+    current_customer_gstin: str,
+    extracted: Dict[str, str],
+    vendor_name: str = "",
+) -> Dict[str, str]:
+    """Fill only missing customer fields from OCR extracts (same apply rules as Vision)."""
+    name = str(current_customer or "").strip()
+    address = str(current_customer_address or "").strip()
+    gstin = str(current_customer_gstin or "").strip()
+    extra_name = _usable_ocr_customer_name(
+        extracted.get("customer", ""), vendor_name)
+    extra_addr = extracted.get("customer_address", "") or ""
+    extra_gstin = _strict_indian_gstin(extracted.get("customer_gstin", ""), "")
+
+    if extra_name and (
+        not name or _looks_like_generic_party_name(name)
+        or name.upper() in {"NONE", "NULL", "N/A"}
+    ):
+        name = extra_name
+    if extra_addr and not address:
+        address = extra_addr
+    if extra_gstin and not gstin:
+        gstin = extra_gstin
+    return {
+        "customer": name,
+        "customer_address": address,
+        "customer_gstin": gstin,
+    }
+
+
+def _log_unknown_customer_recovery_decision(
+    *,
+    invoice_no: str,
+    reason: str,
+    strategy: str,
+    fields: List[str],
+    page_num: Optional[int] = None,
+) -> None:
+    batch_id = "-"
+    source = "-"
+    with request_progress_lock:
+        batch_id = str(_request_progress.get("batch_id") or "-")
+        source = str(_request_progress.get("source_filename") or "-")
+        if page_num is None:
+            page_num = _request_progress.get("current_page")
+    field_csv = ",".join(fields) if fields else "none"
+    page_s = str(page_num) if page_num not in (None, "") else "-"
+    logger.info(
+        "Customer recovery: "
+        f"invoice={str(invoice_no or '').strip() or '-'} "
+        f"batch_id={batch_id} "
+        f"source={source} "
+        f"page={page_s} "
+        f"fields={field_csv} "
+        f"strategy={strategy} "
+        f"reason={reason}"
+    )
+
+
+def _unknown_invoice_customer_from_ocr_if_sufficient(
+    invoice_no: str,
+    ocr_text: str,
+    *,
+    current_customer: str = "",
+    current_customer_address: str = "",
+    current_customer_gstin: str = "",
+    current_vendor: str = "",
+    current_vendor_gstin: str = "",
+    page_num: Optional[int] = None,
+) -> Optional[Dict[str, str]]:
+    """UNKNOWN_* only: return merged customer fields when OCR is sufficient.
+
+    Returns None for real invoice numbers (caller keeps existing Vision) and
+    when OCR cannot fill the existing recovery bar (name + address + GSTIN).
+    """
+    if not _is_unknown_invoice_sentinel(invoice_no):
+        return None
+
+    extracted = _extract_reliable_customer_data_from_existing_ocr(
+        ocr_text,
+        current_vendor=current_vendor,
+        current_vendor_gstin=current_vendor_gstin,
+    )
+    found_labels = []
+    if extracted.get("customer"):
+        found_labels.append("name")
+    if extracted.get("customer_address"):
+        found_labels.append("address")
+    if extracted.get("customer_gstin"):
+        found_labels.append("gstin")
+
+    merged = _merge_customer_recovery_fields(
+        current_customer,
+        current_customer_address,
+        current_customer_gstin,
+        extracted,
+        current_vendor,
+    )
+    if not _customer_recovery_still_needed(
+        merged["customer"], merged["customer_address"], merged["customer_gstin"]
+    ):
+        _log_unknown_customer_recovery_decision(
+            invoice_no=invoice_no,
+            reason="unknown_customer_ocr_sufficient",
+            strategy="ocr",
+            fields=found_labels,
+            page_num=page_num,
+        )
+        return merged
+
+    _log_unknown_customer_recovery_decision(
+        invoice_no=invoice_no,
+        reason="unknown_customer_ocr_insufficient",
+        strategy="vision",
+        fields=found_labels,
+        page_num=page_num,
+    )
+    return None
+
+
 def recover_customer_details_from_image_gemini(image_bytes: bytes, current_customer: str, current_customer_address: str,
                                                current_customer_gstin: str, current_vendor: str, ocr_text: str,
                                                ocr_stats: Dict[str, float], ocr_stats_lock: Lock) -> Dict[str, str]:
@@ -35243,6 +41580,9 @@ def split_and_extract_invoices(
                     if _apply_nic_irp_multipage_line_items(g):
                         continue
 
+                    if _apply_sr_pharma_multipage_ocr_line_items(g):
+                        continue
+
                     logger.info(
                         f"   🔄 RE-EXTRACTING multi-page invoice {g['invoice_no']} ({len(g['pages'])} pages, {len(combined_ocr)} chars OCR)...")
                     update_request_progress(
@@ -35726,6 +42066,16 @@ def split_and_extract_invoices(
                         data_with_ocr["data"]["jackson_invoice_total"] = float(
                             _jackson_tot)
 
+                    _attach_smartpharma360_qty_rate_ocr(
+                        data_with_ocr, page_results, g.get("pages") or [],
+                        doc, raw_ocr_text)
+                    _attach_medica_torero_table_ocr(
+                        data_with_ocr, page_results, g.get("pages") or [],
+                        doc, raw_ocr_text)
+                    _attach_plus_stn_table_ocr(
+                        data_with_ocr, page_results, g.get("pages") or [],
+                        doc, raw_ocr_text)
+
                     # ✅ Enforce schema (will preserve full OCR text and all Gemini data)
                     formatted = enforce_schema(data_with_ocr)
 
@@ -35785,29 +42135,50 @@ def split_and_extract_invoices(
                         )
 
                         if _need_customer_recovery:
-                            _page = doc.load_page(first_page_idx)
-                            _pix = _page.get_pixmap(
-                                matrix=fitz.Matrix(2.0, 2.0), alpha=False)
-                            if re.search(r'UNI\s+PHARMA', _vendor_name, re.I):
-                                _recovered_customer = recover_uni_pharma_customer_from_image_gemini(
-                                    _pix.tobytes("png"),
-                                    current_vendor=_vendor_name,
-                                    current_vendor_gstin=_vendor_gstin,
-                                    ocr_stats=ocr_stats,
-                                    ocr_stats_lock=ocr_stats_lock,
+                            _recovered_customer = None
+                            _uni_pharma_vendor = bool(
+                                re.search(r'UNI\s+PHARMA', _vendor_name, re.I))
+                            if not _uni_pharma_vendor:
+                                _recovered_customer = (
+                                    _unknown_invoice_customer_from_ocr_if_sufficient(
+                                        group_invoice_no,
+                                        raw_ocr_text,
+                                        current_customer=_customer_name,
+                                        current_customer_address=_customer_address,
+                                        current_customer_gstin=_customer_gstin,
+                                        current_vendor=_vendor_name,
+                                        current_vendor_gstin=_vendor_gstin,
+                                        page_num=(
+                                            first_page_idx + 1
+                                            if isinstance(first_page_idx, int)
+                                            else None
+                                        ),
+                                    )
                                 )
-                            else:
-                                _recovered_customer = recover_customer_details_from_image_gemini(
-                                    _pix.tobytes("png"),
-                                    current_customer=_customer_name,
-                                    current_customer_address=_customer_address,
-                                    current_customer_gstin=_customer_gstin,
-                                    current_vendor=_vendor_name,
-                                    ocr_text=raw_ocr_text,
-                                    ocr_stats=ocr_stats,
-                                    ocr_stats_lock=ocr_stats_lock,
-                                )
-                            _pix = None
+                            if _recovered_customer is None:
+                                _page = doc.load_page(first_page_idx)
+                                _pix = _page.get_pixmap(
+                                    matrix=fitz.Matrix(2.0, 2.0), alpha=False)
+                                if _uni_pharma_vendor:
+                                    _recovered_customer = recover_uni_pharma_customer_from_image_gemini(
+                                        _pix.tobytes("png"),
+                                        current_vendor=_vendor_name,
+                                        current_vendor_gstin=_vendor_gstin,
+                                        ocr_stats=ocr_stats,
+                                        ocr_stats_lock=ocr_stats_lock,
+                                    )
+                                else:
+                                    _recovered_customer = recover_customer_details_from_image_gemini(
+                                        _pix.tobytes("png"),
+                                        current_customer=_customer_name,
+                                        current_customer_address=_customer_address,
+                                        current_customer_gstin=_customer_gstin,
+                                        current_vendor=_vendor_name,
+                                        ocr_text=raw_ocr_text,
+                                        ocr_stats=ocr_stats,
+                                        ocr_stats_lock=ocr_stats_lock,
+                                    )
+                                _pix = None
 
                             _new_customer = str(
                                 _recovered_customer.get("customer", "") or "").strip()
@@ -36535,6 +42906,8 @@ def test_extract(
                         continue
                     if _apply_nic_irp_multipage_line_items(g):
                         continue
+                    if _apply_sr_pharma_multipage_ocr_line_items(g):
+                        continue
                     logger.info(
                         f"   🔄 RE-EXTRACTING multi-page invoice {g.get('invoice_no')} "
                         f"({len(g['pages'])} pages, {len(combined_ocr)} chars OCR)...")
@@ -36956,6 +43329,16 @@ def test_extract(
                         data_with_ocr["data"]["jackson_invoice_total"] = float(
                             _jackson_tot)
 
+                    _attach_smartpharma360_qty_rate_ocr(
+                        data_with_ocr, page_results, g.get("pages") or [],
+                        doc, raw_ocr_text)
+                    _attach_medica_torero_table_ocr(
+                        data_with_ocr, page_results, g.get("pages") or [],
+                        doc, raw_ocr_text)
+                    _attach_plus_stn_table_ocr(
+                        data_with_ocr, page_results, g.get("pages") or [],
+                        doc, raw_ocr_text)
+
                     formatted = enforce_schema(data_with_ocr)
 
                     try:
@@ -37015,29 +43398,50 @@ def test_extract(
                         )
 
                         if _need_customer_recovery:
-                            _page = doc.load_page(first_page_idx)
-                            _pix = _page.get_pixmap(
-                                matrix=fitz.Matrix(2.0, 2.0), alpha=False)
-                            if re.search(r'UNI\s+PHARMA', _vendor_name, re.I):
-                                _recovered_customer = recover_uni_pharma_customer_from_image_gemini(
-                                    _pix.tobytes("png"),
-                                    current_vendor=_vendor_name,
-                                    current_vendor_gstin=_vendor_gstin,
-                                    ocr_stats=ocr_stats,
-                                    ocr_stats_lock=ocr_stats_lock,
+                            _recovered_customer = None
+                            _uni_pharma_vendor = bool(
+                                re.search(r'UNI\s+PHARMA', _vendor_name, re.I))
+                            if not _uni_pharma_vendor:
+                                _recovered_customer = (
+                                    _unknown_invoice_customer_from_ocr_if_sufficient(
+                                        group_invoice_no,
+                                        raw_ocr_text,
+                                        current_customer=_customer_name,
+                                        current_customer_address=_customer_address,
+                                        current_customer_gstin=_customer_gstin,
+                                        current_vendor=_vendor_name,
+                                        current_vendor_gstin=_vendor_gstin,
+                                        page_num=(
+                                            first_page_idx + 1
+                                            if isinstance(first_page_idx, int)
+                                            else None
+                                        ),
+                                    )
                                 )
-                            else:
-                                _recovered_customer = recover_customer_details_from_image_gemini(
-                                    _pix.tobytes("png"),
-                                    current_customer=_customer_name,
-                                    current_customer_address=_customer_address,
-                                    current_customer_gstin=_customer_gstin,
-                                    current_vendor=_vendor_name,
-                                    ocr_text=raw_ocr_text,
-                                    ocr_stats=ocr_stats,
-                                    ocr_stats_lock=ocr_stats_lock,
-                                )
-                            _pix = None
+                            if _recovered_customer is None:
+                                _page = doc.load_page(first_page_idx)
+                                _pix = _page.get_pixmap(
+                                    matrix=fitz.Matrix(2.0, 2.0), alpha=False)
+                                if _uni_pharma_vendor:
+                                    _recovered_customer = recover_uni_pharma_customer_from_image_gemini(
+                                        _pix.tobytes("png"),
+                                        current_vendor=_vendor_name,
+                                        current_vendor_gstin=_vendor_gstin,
+                                        ocr_stats=ocr_stats,
+                                        ocr_stats_lock=ocr_stats_lock,
+                                    )
+                                else:
+                                    _recovered_customer = recover_customer_details_from_image_gemini(
+                                        _pix.tobytes("png"),
+                                        current_customer=_customer_name,
+                                        current_customer_address=_customer_address,
+                                        current_customer_gstin=_customer_gstin,
+                                        current_vendor=_vendor_name,
+                                        ocr_text=raw_ocr_text,
+                                        ocr_stats=ocr_stats,
+                                        ocr_stats_lock=ocr_stats_lock,
+                                    )
+                                _pix = None
 
                             _new_customer = str(
                                 _recovered_customer.get("customer", "") or "").strip()

@@ -3597,6 +3597,18 @@ def _append_unlabelled_closing_value_header(
     return hdrs
 
 
+# Lines above a repeated header that are never product rows: dates (ledger /
+# invoice lines), letterhead (phone, GST, DL, PIN), carried-forward balances.
+_PRE_HEADER_NON_PRODUCT = re.compile(
+    r"\d{1,2}[./-]\d{1,2}[./-]\d{2,4}"
+    r"|\b(?:GSTIN|GST\s*No|D\.?\s*L\.?\s*No|Ph(?:one)?|Mob(?:ile)?|Tel|E-?mail|PIN)\b"
+    r"|-\s*\d{6}\b"
+    r"|^\s*(?:B\s*/\s*F|C\s*/\s*F|Bal\.?\s*b/?f|Brought\s+Forward|Carried\s+Forward)\b"
+    r"|\b(?:INVOICE|SUPPLIER|PURCHASE\s+DETAIL)\b",
+    re.I,
+)
+
+
 def from_pdf_words(
     page_or_pdf: Any,
     *,
@@ -3661,6 +3673,50 @@ def from_pdf_words(
             for i, row in enumerate(all_rows)
             if i not in skip_rows and (header_idx < 0 or i >= data_start)
         ]
+        # Continuation rows printed ABOVE a repeated header (previous section
+        # runs onto the next page, then the header repeats for the next block).
+        # Keep them when this page's header matches the carried one and each row
+        # lines up with that header's columns; otherwise they were dropped as
+        # preamble (page-2 PILEX rows above the ZEAL block header).
+        if (
+            header_idx > 0
+            and carried_header
+            and local_header
+            and _headers_align(carried_header, local_header)
+        ):
+            lead = [
+                row
+                for i, row in enumerate(all_rows[:header_idx])
+                if i not in skip_rows
+                and row
+                and not _is_footer_or_total_tokens(row)
+                and not _is_repeated_header_tokens(row, carried_header)
+                and _tokens_align_to_header(row, carried_header)
+                # Starts with a product-like name (letters), and is not a
+                # letterhead / ledger / carried-forward line.
+                and re.match(r"[A-Za-z]", str(row[0].get("text") or "").strip())
+                and not _PRE_HEADER_NON_PRODUCT.search(
+                    " ".join(str(t.get("text") or "") for t in row)
+                )
+                # Product rows print >=2 qty cells (numbers or dashes);
+                # letterhead / report-title lines do not.
+                and sum(
+                    1
+                    for t in row
+                    if re.fullmatch(
+                        r"-+|-?[\d,]+(?:\.\d+)?",
+                        str(t.get("text") or "").strip(),
+                    )
+                )
+                >= 2
+            ]
+            if lead:
+                logger.info(
+                    "STOCK_PDF_WORDS_PRE_HEADER_CONTINUATION page=%s rows=%s",
+                    page_index,
+                    len(lead),
+                )
+                candidate_rows = lead + candidate_rows
 
         page_header: List[Dict[str, Any]] = []
         resolved = False
