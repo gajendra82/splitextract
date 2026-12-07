@@ -9465,6 +9465,137 @@ def apply_universal_sales_qty_value_guard(result: Dict[str, Any]) -> Dict[str, A
     return result
 
 
+def repair_zero_sales_from_stock_identity(result: Dict[str, Any]) -> Dict[str, Any]:
+    """Infer sales_qty from stock identity when sales column was missed.
+
+    When a large fraction of lines have sales_qty == 0 but
+    opening + receipts − closing > 0, fill in the implied sales qty.
+    Also detects rupee values misplaced in sales_qty and re-slots them
+    to sales_value.
+    """
+    if not isinstance(result, dict):
+        return result
+    items = result.get("line_items")
+    if not items or not isinstance(items, list):
+        return result
+    totals = result.get("totals") or {}
+    extra = totals.get("extra") if isinstance(totals.get("extra"), dict) else {}
+    # Skip qty-only sheets — they legitimately have no sales value.
+    if extra.get("qty_only") or extra.get("no_sales_value"):
+        return result
+
+    def _fl(v):
+        try:
+            return float(v) if v is not None else 0.0
+        except (TypeError, ValueError):
+            return 0.0
+
+    # --- Phase 1: detect value-as-qty on individual lines ---
+    # Collect all non-zero qty values per line to find median scale.
+    all_orc = []
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        for k in ("opening_qty", "receipts_qty", "closing_qty"):
+            v = _fl(it.get(k))
+            if 0 < v < 100000:
+                all_orc.append(v)
+    median_qty = 0.0
+    if all_orc:
+        s = sorted(all_orc)
+        median_qty = s[len(s) // 2]
+
+    value_as_qty_fixed = 0
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        sq = _fl(it.get("sales_qty"))
+        sv = _fl(it.get("sales_value"))
+        oq = _fl(it.get("opening_qty"))
+        rq = _fl(it.get("receipts_qty"))
+        cq = _fl(it.get("closing_qty"))
+        if sq <= 0:
+            continue
+        # Heuristic: sq has decimal places and is >> median qty → likely a value.
+        has_decimals = isinstance(it.get("sales_qty"), (float, str)) and "." in str(it.get("sales_qty", ""))
+        is_huge = median_qty > 0 and sq > median_qty * 50 and sq > 500
+        if (has_decimals and sq > 500 and (sv == 0 or sv is None or _fl(it.get("sales_value")) == 0)) or is_huge:
+            # Check stock identity: if O+R-C gives a reasonable small qty, the
+            # large sq is almost certainly a value.
+            implied = oq + rq - cq
+            if implied >= 0 and (implied < sq * 0.1 or implied < 500):
+                it["sales_value"] = it["sales_qty"]
+                it["sales_qty"] = implied if implied > 0 else 0
+                ie = it.setdefault("extra", {})
+                if isinstance(ie, dict):
+                    flags = list(ie.get("flags") or [])
+                    if "VALUE_AS_QTY_REPAIR" not in flags:
+                        flags.append("VALUE_AS_QTY_REPAIR")
+                    ie["flags"] = flags
+                value_as_qty_fixed += 1
+
+    # --- Phase 2: infer zero sales from stock identity ---
+    zero_but_moved = 0
+    zero_with_value = 0
+    total_lines = 0
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        total_lines += 1
+        sq = _fl(it.get("sales_qty"))
+        oq = _fl(it.get("opening_qty"))
+        rq = _fl(it.get("receipts_qty"))
+        cq = _fl(it.get("closing_qty"))
+        sv = _fl(it.get("sales_value"))
+        if sq == 0 and (oq + rq) > 0 and (oq + rq - cq) > 0:
+            zero_but_moved += 1
+        if sq == 0 and sv > 0:
+            zero_with_value += 1
+
+    zero_sales_fixed = 0
+    evidence = zero_but_moved + zero_with_value
+    if total_lines > 0 and (zero_but_moved >= max(3, int(total_lines * 0.15)) or evidence >= max(3, int(total_lines * 0.2))):
+        for it in items:
+            if not isinstance(it, dict):
+                continue
+            sq = _fl(it.get("sales_qty"))
+            oq = _fl(it.get("opening_qty"))
+            rq = _fl(it.get("receipts_qty"))
+            cq = _fl(it.get("closing_qty"))
+            if sq == 0 and (oq + rq) > 0:
+                implied = round(oq + rq - cq, 4)
+                if implied > 0:
+                    it["sales_qty"] = implied
+                    ie = it.setdefault("extra", {})
+                    if isinstance(ie, dict):
+                        flags = list(ie.get("flags") or [])
+                        if "ZERO_SALES_IDENTITY_REPAIR" not in flags:
+                            flags.append("ZERO_SALES_IDENTITY_REPAIR")
+                        ie["flags"] = flags
+                    zero_sales_fixed += 1
+
+    # --- Phase 3: recalculate totals from line items ---
+    if value_as_qty_fixed or zero_sales_fixed:
+        new_sq = sum(_fl(it.get("sales_qty")) for it in items if isinstance(it, dict))
+        new_sv = sum(_fl(it.get("sales_value")) for it in items if isinstance(it, dict))
+        totals = result.setdefault("totals", {})
+        if isinstance(totals, dict):
+            if zero_sales_fixed or value_as_qty_fixed:
+                totals["sales_qty"] = new_sq
+            if value_as_qty_fixed and new_sv > 0:
+                totals["sales_value"] = new_sv
+            ex = totals.setdefault("extra", {})
+            if isinstance(ex, dict):
+                ex["zero_sales_identity_repair"] = zero_sales_fixed
+                ex["value_as_qty_repair"] = value_as_qty_fixed
+        logger.info(
+            "STOCK_ZERO_SALES_IDENTITY_REPAIR zero_sales_fixed=%s "
+            "value_as_qty_fixed=%s total_lines=%s",
+            zero_sales_fixed, value_as_qty_fixed, total_lines,
+        )
+    return result
+
+
 def _universal_sales_qty_value_fallback_enabled() -> bool:
     """Recover a printed footer sales qty and flag qty/value mismatches.
 

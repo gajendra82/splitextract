@@ -14050,6 +14050,12 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
         result = repair_opbal_qty_only_fields(result)
     except Exception:
         pass
+    try:
+        from services.stock_native_resolver import repair_zero_sales_from_stock_identity
+
+        result = repair_zero_sales_from_stock_identity(result)
+    except Exception:
+        pass
     result = _product_wise_drop_banner_items(result)
     result = _drop_promotional_footer_line_items(result)
 
