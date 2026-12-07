@@ -2749,6 +2749,7 @@ def apply_stock_reconciliation(
                 or _preserve_printed_issue
                 or extra_t.get("has_printed_sales_value")
                 or bool(extra_t.get("cumulative_continuation_footer"))
+                or bool(extra_t.get("footer_cumulative_partial_page"))
             )
             if _unexplained_qty and not _keep_printed_footer_gap:
                 extra_t["total_mismatch"] = True
