@@ -9804,6 +9804,96 @@ def repair_totals_from_line_items(result: Dict[str, Any]) -> Dict[str, Any]:
     return result
 
 
+def repair_price_in_opening_column(result: Dict[str, Any]) -> Dict[str, Any]:
+    """Fix extraction where RATE/MRP was read as opening_qty.
+
+    Detects when opening values look like prices (many have 2 decimal places,
+    typical price range 50-500) while other columns are integers. Shifts
+    columns right: opening→receipts, receipts→sales, sales→closing, and
+    sets opening to None.
+    """
+    if not isinstance(result, dict):
+        return result
+    items = result.get("line_items")
+    if not items or not isinstance(items, list) or len(items) < 10:
+        return result
+
+    def _fl(v):
+        try:
+            return float(v) if v is not None else 0.0
+        except (TypeError, ValueError):
+            return 0.0
+
+    decimal_opening = 0
+    integer_rsc = 0
+    total_checked = 0
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        oq = it.get("opening_qty")
+        rq = it.get("receipts_qty")
+        sq = it.get("sales_qty")
+        cq = it.get("closing_qty")
+        oq_f = _fl(oq)
+        if oq_f <= 0:
+            continue
+        total_checked += 1
+        oq_str = str(oq)
+        if "." in oq_str and oq_f != int(oq_f):
+            if 20 < oq_f < 1000:
+                decimal_opening += 1
+        for v in (rq, sq, cq):
+            vf = _fl(v)
+            if vf > 0 and vf == int(vf):
+                integer_rsc += 1
+
+    if total_checked < 10 or decimal_opening < total_checked * 0.4:
+        return result
+    if integer_rsc < total_checked:
+        return result
+
+    fixed = 0
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        oq = _fl(it.get("opening_qty"))
+        if oq <= 0 or oq == int(oq):
+            continue
+        if not (20 < oq < 1000):
+            continue
+        old_o = it.get("opening_qty")
+        old_r = it.get("receipts_qty")
+        it["opening_qty"] = old_r
+        it["receipts_qty"] = None
+        ie = it.setdefault("extra", {})
+        if isinstance(ie, dict):
+            ie["rate_mrp"] = old_o
+            flags = list(ie.get("flags") or [])
+            if "PRICE_IN_OPENING_REPAIR" not in flags:
+                flags.append("PRICE_IN_OPENING_REPAIR")
+            ie["flags"] = flags
+        fixed += 1
+
+    if fixed:
+        totals = result.setdefault("totals", {})
+        if isinstance(totals, dict):
+            new_oq = sum(_fl(it.get("opening_qty")) for it in items if isinstance(it, dict))
+            new_sq = sum(_fl(it.get("sales_qty")) for it in items if isinstance(it, dict))
+            new_cq = sum(_fl(it.get("closing_qty")) for it in items if isinstance(it, dict))
+            totals["opening_qty"] = new_oq
+            totals["sales_qty"] = new_sq
+            totals["closing_qty"] = new_cq
+            totals["receipts_qty"] = None
+            ex = totals.setdefault("extra", {})
+            if isinstance(ex, dict):
+                ex["price_in_opening_repair"] = fixed
+        logger.info(
+            "PRICE_IN_OPENING_REPAIR fixed=%s decimal_opening=%s total=%s",
+            fixed, decimal_opening, total_checked,
+        )
+    return result
+
+
 def _universal_sales_qty_value_fallback_enabled() -> bool:
     """Recover a printed footer sales qty and flag qty/value mismatches.
 

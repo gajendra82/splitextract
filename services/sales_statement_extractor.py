@@ -14056,8 +14056,10 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
             repair_missing_closing_from_identity,
             repair_sales_column_mismatch,
             repair_totals_from_line_items,
+            repair_price_in_opening_column,
         )
 
+        result = repair_price_in_opening_column(result)
         result = repair_zero_sales_from_stock_identity(result)
         result = repair_missing_closing_from_identity(result)
         result = repair_sales_column_mismatch(result)
