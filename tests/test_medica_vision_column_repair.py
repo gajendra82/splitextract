@@ -28,6 +28,62 @@ class MedicaVisionColumnRepairTests(unittest.TestCase):
         self.assertEqual(item["extra"]["in_ot_qty"], 2.0)
         self.assertTrue(item["extra"].get("medica_column_shift_repaired"))
 
+    def test_repairs_stock_parked_in_in_ot_qty(self):
+        # CONFIDO-style: STOCK 40 landed in in_ot_qty; STK VAL stays in closing_value.
+        item = {
+            "product_name": "CONFIDO TABS (FC)",
+            "opening_qty": 255.0,
+            "receipts_qty": 0.0,
+            "sales_qty": 215.0,
+            "sales_value": 39805.0,
+            "closing_qty": 0.0,
+            "closing_value": 6565.0,
+            "extra": {"in_ot_qty": 40.0, "jul_qty": 17.0},
+        }
+        _repair_medica_vision_column_shift(item)
+        self.assertEqual(item["closing_qty"], 40.0)
+        self.assertEqual(item["closing_value"], 6565.0)
+        self.assertEqual(item["extra"]["in_ot_qty"], 0.0)
+        self.assertTrue(item["extra"].get("medica_stock_from_in_ot"))
+
+    def test_repairs_stock_parked_in_jun_qty(self):
+        # DIABECON-style: STOCK 102 landed in jun_qty; STK VAL stays in closing_value.
+        item = {
+            "product_name": "DIABECON TABS (FC)",
+            "opening_qty": 116.0,
+            "receipts_qty": 300.0,
+            "sales_qty": 314.0,
+            "sales_value": 46893.0,
+            "closing_qty": 0.0,
+            "closing_value": 13504.0,
+            "extra": {"in_ot_qty": 0.0, "jul_qty": 205.0, "jun_qty": 102.0},
+        }
+        _repair_medica_vision_column_shift(item)
+        self.assertEqual(item["closing_qty"], 102.0)
+        self.assertEqual(item["closing_value"], 13504.0)
+        self.assertIsNone(item["extra"]["jun_qty"])
+        self.assertEqual(item["extra"]["jul_qty"], 205.0)
+        self.assertTrue(item["extra"].get("medica_stock_from_jun"))
+
+    def test_clears_closing_when_duplicated_from_in_ot(self):
+        # SUGAR FREE-style: IN/OT 4 copied into closing; real STOCK unread.
+        item = {
+            "product_name": "LIV.52 SYRUP (SUGAR FREE)",
+            "opening_qty": 43.0,
+            "receipts_qty": 0.0,
+            "sales_qty": 17.0,
+            "sales_value": 3147.0,
+            "closing_qty": 4.0,
+            "closing_value": 4924.0,
+            "extra": {"in_ot_qty": 4.0},
+        }
+        _repair_medica_vision_column_shift(item)
+        self.assertIsNone(item["closing_qty"])
+        self.assertEqual(item["extra"]["in_ot_qty"], 4.0)
+        self.assertEqual(item["closing_value"], 4924.0)
+        self.assertEqual(item["extra"]["field_source"]["closing_qty"], "missing")
+        self.assertTrue(item["extra"].get("medica_closing_cleared_in_ot_dup"))
+
     def test_leaves_correct_liv_row_alone(self):
         item = {
             "opening_qty": 187.0,

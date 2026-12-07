@@ -25,6 +25,10 @@ STOCK_MULTIPAGE_ROW_FINGERPRINT_FLAG = "STOCK_MULTIPAGE_ROW_FINGERPRINT_DEDUP"
 # When on: drop OCR junk packs (1X00 / 0) when the same product name already has a
 # real pack on an earlier/better row. Camera dual-panel re-reads only.
 STOCK_MULTIPAGE_DROP_GARBAGE_PACK_FLAG = "STOCK_MULTIPAGE_DROP_GARBAGE_PACK"
+# When on: two self-contained pages with different printed company/division
+# (e.g. ZANDRA vs ZENITH) become separate statements even if stockist+month match.
+# Kill-switch only — default ON. True multipage continuations stay merged.
+STOCK_MULTIPAGE_SELF_CONTAINED_SPLIT_FLAG = "STOCK_MULTIPAGE_SELF_CONTAINED_SPLIT"
 
 # Top-level qty fields + extra aliases used for conflict / continuation checks.
 _TOP_QTY = (
@@ -75,6 +79,21 @@ def is_row_fingerprint_dedup_enabled() -> bool:
 def is_drop_garbage_pack_enabled() -> bool:
     """Drop same-name rows whose packing is OCR garbage when a real pack exists."""
     return os.getenv(STOCK_MULTIPAGE_DROP_GARBAGE_PACK_FLAG, "true").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+
+
+def is_self_contained_statement_split_enabled() -> bool:
+    """Split complete statements that share stockist+month but differ by company.
+
+    Default ON. Set STOCK_MULTIPAGE_SELF_CONTAINED_SPLIT=0 to disable.
+    """
+    return os.getenv(
+        STOCK_MULTIPAGE_SELF_CONTAINED_SPLIT_FLAG, "true"
+    ).strip().lower() in {
         "1",
         "true",
         "yes",
@@ -499,13 +518,30 @@ def _drop_same_name_garbage_pack_rows(
     return kept, removed
 
 
+def _pack_cores_look_like_ocr_drift(core_a: str, core_b: str) -> bool:
+    """True for 60↔50 style digit drift; false for distinct packs (1 vs 734)."""
+    a, b = str(core_a or ""), str(core_b or "")
+    if not a or not b:
+        return True
+    if a == b:
+        return True
+    # Different magnitude / shape = real pack variants (1KG vs 7X34G).
+    if abs(len(a) - len(b)) >= 2:
+        return False
+    if len(a) != len(b):
+        return False
+    diffs = sum(1 for x, y in zip(a, b) if x != y)
+    return diffs == 1
+
+
 def _collapse_cross_pack_core_near_dups(
     items: Sequence[Dict[str, Any]],
 ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
     """Collapse same-name rows split only by pack-core OCR drift (60 vs 50).
 
     Pack-core buckets keep 100ml vs 200ml separate for continuation safety; this
-    pass only merges when is_ocr_near_duplicate says the figures are one line.
+    pass only merges when is_ocr_near_duplicate says the figures are one line
+    AND pack cores look like OCR drift (never 1KG vs 7X34G).
     Prefers the identity-balancing / earlier-page row for printed values.
     """
     ordered = sorted(
@@ -526,6 +562,9 @@ def _collapse_cross_pack_core_near_dups(
             cb = pack_numeric_core(nxt.get("packing"))
             # Same pack core already reconciled inside the subgroup.
             if ca and cb and ca == cb:
+                continue
+            # Distinct real packs (1KG vs 7X34G) must never collapse.
+            if ca and cb and not _pack_cores_look_like_ocr_drift(ca, cb):
                 continue
             if not is_ocr_near_duplicate(prev, nxt):
                 continue
@@ -1260,6 +1299,127 @@ def _page_stockist_group_key(page: Dict[str, Any]) -> str:
     return key
 
 
+def _normalize_company_group_key(raw: Any) -> str:
+    """Stable company/division key for multipage statement boundaries."""
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    try:
+        from services.sales_statement_extractor import _detect_statement_division
+
+        div = _detect_statement_division(text)
+        if isinstance(div, dict):
+            code = str(div.get("division_code") or "").strip().upper()
+            if code:
+                return code
+    except Exception:
+        pass
+    key = re.sub(r"[^A-Z0-9]+", "", text.upper())
+    key = re.sub(r"(?:DIVISION|DIVI|DIV)$", "", key)
+    return key
+
+
+def _page_company_group_key(page: Dict[str, Any]) -> str:
+    """Printed company/division identity for a page extract (empty when absent)."""
+    if not isinstance(page, dict):
+        return ""
+    raw = str(page.get("company_name") or "").strip()
+    if not raw:
+        totals = page.get("totals") if isinstance(page.get("totals"), dict) else {}
+        extra = totals.get("extra") if isinstance(totals.get("extra"), dict) else {}
+        raw = str(extra.get("company_name") or "").strip()
+    return _normalize_company_group_key(raw)
+
+
+def _page_has_money_footer(page: Dict[str, Any]) -> bool:
+    """True when the page extract carries printed statement money totals."""
+    if not isinstance(page, dict):
+        return False
+    totals = page.get("totals") if isinstance(page.get("totals"), dict) else {}
+    extra = totals.get("extra") if isinstance(totals.get("extra"), dict) else {}
+    for value in (
+        totals.get("sales_value"),
+        totals.get("closing_value"),
+        totals.get("opening_value"),
+    ):
+        if value not in (None, ""):
+            return True
+    if extra.get("total_row_source"):
+        return True
+    for key in (
+        "opening_value",
+        "purchase_value",
+        "receipts_value",
+        "sales_value",
+        "closing_value",
+    ):
+        if extra.get(key) not in (None, ""):
+            return True
+    return False
+
+
+def _page_looks_self_contained(page: Dict[str, Any]) -> bool:
+    """True when a page looks like a complete statement, not a bare continuation.
+
+    Counts independent chrome signals (period, money footer, company, stockist).
+    Continuation pages typically lack most of these and stay below the threshold.
+    """
+    if not isinstance(page, dict):
+        return False
+    signals = 0
+    if normalize_page_period_yyyy_mm(page):
+        signals += 1
+    if _page_has_money_footer(page):
+        signals += 1
+    if _page_company_group_key(page):
+        signals += 1
+    if _page_stockist_group_key(page):
+        signals += 1
+    return signals >= 2
+
+
+def _group_company_key(current: Dict[str, Any]) -> str:
+    for page in reversed(list(current.get("pages") or [])):
+        key = _page_company_group_key(page if isinstance(page, dict) else {})
+        if key:
+            return key
+    return ""
+
+
+def _should_split_self_contained_statement(
+    current: Dict[str, Any],
+    page: Dict[str, Any],
+    *,
+    request_id: str = "",
+) -> bool:
+    """Split when both pages are complete statements with different companies.
+
+    Same stockist + same YYYY-MM alone is not enough to merge two division
+    statements (e.g. ZANDRA vs ZENITH). Headerless continuations do not split.
+    """
+    if not is_self_contained_statement_split_enabled():
+        return False
+    pages = current.get("pages") or []
+    prev = pages[-1] if pages else None
+    if not isinstance(prev, dict) or not isinstance(page, dict):
+        return False
+    if not _page_looks_self_contained(prev) or not _page_looks_self_contained(page):
+        return False
+    prev_co = _group_company_key(current)
+    new_co = _page_company_group_key(page)
+    if not prev_co or not new_co or prev_co == new_co:
+        return False
+    logger.info(
+        "MULTI_PAGE_SELF_CONTAINED_SPLIT request_id=%s page=%s "
+        "prev_company=%s new_company=%s action=new_statement_group",
+        request_id or "-",
+        page.get("page_number"),
+        prev_co,
+        new_co,
+    )
+    return True
+
+
 def group_pages_by_stockist_period(
     page_entries: Sequence[Dict[str, Any]],
     *,
@@ -1270,6 +1430,10 @@ def group_pages_by_stockist_period(
     Same month/year (different days) stays one group. A different YYYY-MM
     starts a new statement group. Missing period/stockist on a page uses the
     current group (continuation fallback) — never invents a date.
+
+    Self-contained pages with different printed company/division also start a
+    new group (default ON) so two complete statements are not merged solely
+    because they share stockist + calendar month.
     """
     groups: List[Dict[str, Any]] = []
     current: Optional[Dict[str, Any]] = None
@@ -1282,11 +1446,12 @@ def group_pages_by_stockist_period(
         detected_stockist = _page_stockist_group_key(page)
         logger.info(
             "MULTI_PAGE_PERIOD_DETECT request_id=%s page=%s detected_period=%s "
-            "stockist_key=%s",
+            "stockist_key=%s company_key=%s",
             request_id or "-",
             page_no,
             detected_period or "none",
             detected_stockist or "none",
+            _page_company_group_key(page) or "none",
         )
 
         if current is None:
@@ -1310,7 +1475,13 @@ def group_pages_by_stockist_period(
             or detected_stockist == current["stockist_key"]
         )
 
-        if period_compatible and stockist_compatible:
+        if (
+            period_compatible
+            and stockist_compatible
+            and not _should_split_self_contained_statement(
+                current, page, request_id=request_id
+            )
+        ):
             if current["period"] is None and detected_period:
                 current["period"] = detected_period
             if not current["stockist_key"] and detected_stockist:
@@ -1426,7 +1597,100 @@ def _pick_printed_page_totals(pages: Sequence[Dict[str, Any]]) -> Dict[str, Any]
     Identical values repeated on every page stay one grand total. Distinct
     page/section subtotals are summed. Prefer explicit printed section amount
     lists when present. Never invent — only use non-null printed totals.
+
+    Marg ORIC OPENING|RECEIVE|ISSUE|CLOSING statements print one statement-level
+    TOTAL on the last page — never sum page-1 line fills with that footer.
+
+    STOCK AND SALES (CONSOLIDATED) Op.Qty/Op.Val also prints one statement Total
+    on the last page — prefer that peel over summing incomplete page line fills.
     """
+    # Prefer last page with a trusted ORIC / main_stock TOTAL peel.
+    oric_pick: Optional[Dict[str, Any]] = None
+    # CONSOLIDATED Op.Qty last-page Total: prefer full OCR peel (sales+closing)
+    # over Vision that kept only Cls.Val or page line-sum sales.
+    consolidated_peel_pick: Optional[Dict[str, Any]] = None
+    consolidated_pick: Optional[Dict[str, Any]] = None
+    consolidated_weak_pick: Optional[Dict[str, Any]] = None
+    _consolidated_sources = {
+        "consolidated_op_qty_val_total_ocr",
+        "op_stk_rcpts_footer",
+        "stock_sales_detail_total",
+        "printed_footer",
+        "labeled_stock_value_footer",
+    }
+    for page in pages:
+        if not isinstance(page, dict):
+            continue
+        totals = page.get("totals") if isinstance(page.get("totals"), dict) else {}
+        extra = totals.get("extra") if isinstance(totals.get("extra"), dict) else {}
+        src = str(extra.get("total_row_source") or "")
+        if src.startswith("main_stock"):
+            if totals.get("closing_value") in (None, "") and totals.get(
+                "sales_value"
+            ) in (
+                None,
+                "",
+            ):
+                continue
+            oric_pick = {
+                "sales_value": totals.get("sales_value"),
+                "closing_value": totals.get("closing_value"),
+                "extra": dict(extra),
+                "extraction_method": extra.get("extraction_method")
+                or page.get("extraction_method"),
+            }
+            continue
+        if src not in _consolidated_sources:
+            continue
+        if totals.get("closing_value") in (None, "") and totals.get("sales_value") in (
+            None,
+            "",
+        ):
+            continue
+        cand = {
+            "sales_value": totals.get("sales_value"),
+            "closing_value": totals.get("closing_value"),
+            "extra": dict(extra),
+            "extraction_method": extra.get("extraction_method")
+            or page.get("extraction_method"),
+        }
+        sales_src = str(extra.get("sales_value_source") or "")
+        has_sales = cand.get("sales_value") not in (None, "")
+        has_closing = cand.get("closing_value") not in (None, "")
+        is_peel = (
+            src == "consolidated_op_qty_val_total_ocr"
+            or sales_src == "consolidated_op_qty_val_total_ocr"
+        )
+        if is_peel and has_sales and has_closing:
+            consolidated_peel_pick = cand
+            continue
+        # Page-only line sums / closing-only Vision are weak — last-page Total
+        # peel (when present) must win over them.
+        if (not has_sales) or sales_src == "line_item_sum":
+            consolidated_weak_pick = cand
+            continue
+        consolidated_pick = cand
+    if oric_pick is not None:
+        logger.info(
+            "MULTIPAGE EXTRACTION printed_totals source=main_stock_oric "
+            "sales=%s closing=%s",
+            oric_pick.get("sales_value"),
+            oric_pick.get("closing_value"),
+        )
+        return oric_pick
+    consolidated_pick = (
+        consolidated_peel_pick or consolidated_pick or consolidated_weak_pick
+    )
+    if consolidated_pick is not None:
+        logger.info(
+            "MULTIPAGE EXTRACTION printed_totals source=consolidated_op_qty_val "
+            "sales=%s closing=%s total_row_source=%s",
+            consolidated_pick.get("sales_value"),
+            consolidated_pick.get("closing_value"),
+            (consolidated_pick.get("extra") or {}).get("total_row_source"),
+        )
+        return consolidated_pick
+
     sales_vals: List[float] = []
     closing_vals: List[float] = []
     section_sales: List[float] = []
@@ -1546,6 +1810,30 @@ def build_statement_from_page_group(
     resolved, dedup_diag = resolve_cross_page_product_rows(
         all_items, page_count=page_span
     )
+    # MediVision Op/WSale: scrub Sa-val-in-Jul and Cl-qty-in-nm60 after merge.
+    try:
+        from services.sales_statement_extractor import (
+            _repair_medivision_cl_qty_parked_in_nm60,
+            _repair_medivision_held_opening_blank_closing,
+            _repair_medivision_op_wsale_sales,
+            _repair_medivision_spurious_closing_on_empty_row,
+            _scrub_medivision_money_parked_in_qty_extras,
+        )
+
+        for _it in resolved:
+            if not isinstance(_it, dict):
+                continue
+            _ex = _it.get("extra") if isinstance(_it.get("extra"), dict) else {}
+            if str(_ex.get("layout") or "") != "medivision_op_wsale":
+                continue
+            _scrub_medivision_money_parked_in_qty_extras(_it)
+            _repair_medivision_op_wsale_sales(_it)
+            _repair_medivision_cl_qty_parked_in_nm60(_it)
+            _repair_medivision_spurious_closing_on_empty_row(_it)
+            _repair_medivision_held_opening_blank_closing(_it)
+            _scrub_medivision_money_parked_in_qty_extras(_it)
+    except Exception:
+        pass
     meta = _metadata_from_pages(pages)
     printed_totals = _pick_printed_page_totals(pages)
     extra = {
@@ -1563,6 +1851,8 @@ def build_statement_from_page_group(
         _printed_method = str(printed_totals.get("extraction_method") or "")
         if _printed_method.startswith("ssa_"):
             extra["layout"] = "ssa_opening_receipt_issue_value"
+        elif "rate_qty_value" in _printed_method:
+            extra["layout"] = "rate_qty_value"
         elif printed_totals.get("extra", {}).get("layout"):
             extra["layout"] = printed_totals["extra"]["layout"]
 
@@ -1619,8 +1909,9 @@ def extract_multipage_image_stock_statement(
 
     Pages are processed sequentially via the existing image path (_parse_image /
     Geometry V3). Pages are grouped by stockist + calendar month (YYYY-MM);
-    same-month days stay one statement. Cross-page product reconciliation runs
-    per statement group via resolve_cross_page_product_rows.
+    same-month days stay one statement unless both pages are self-contained
+    with different printed company/division. Cross-page product reconciliation
+    runs per statement group via resolve_cross_page_product_rows.
     """
     t0 = time.perf_counter()
     page_count = len(pages)
@@ -1824,6 +2115,24 @@ def extract_multipage_image_stock_statement(
                 )
             except Exception:
                 pass
+            # Last-page CONSOLIDATED Total bar (Op.Val/P.Val/S.Val/Cls.Val).
+            # _parse_image may keep only closing; peel sales/opening here so
+            # multipage merge surfaces the printed statement Total.
+            # Pass real page_no — OCR policy keys bands by page; page="1" reuse
+            # made continuation Total peels return the first page's empty band.
+            try:
+                from services.sales_statement_extractor import (
+                    _apply_consolidated_op_qty_val_printed_total,
+                )
+
+                page_result = _apply_consolidated_op_qty_val_printed_total(
+                    page_result,
+                    file_bytes=file_bytes,
+                    ocr_hint="",
+                    page=str(page_no),
+                )
+            except Exception:
+                pass
         except Exception as exc:
             logger.info(
                 "MULTI_PAGE_EXTRACTION_FAILED request_id=%s page_number=%s "
@@ -1920,8 +2229,10 @@ def extract_multipage_image_stock_statement(
             "period_to": page_result.get("period_to"),
             "report_title": page_result.get("report_title"),
             "stockist_address": page_result.get("stockist_address"),
-            # Keep printed TOTAL footer so group merge can surface sales/closing.
+            # Keep printed TOTAL footer so group merge / self-contained split
+            # can see sales/closing/opening money chrome.
             "totals": {
+                "opening_value": page_totals.get("opening_value"),
                 "sales_value": page_totals.get("sales_value"),
                 "closing_value": page_totals.get("closing_value"),
                 "extra": dict(extra) if isinstance(extra, dict) else {},
@@ -1959,6 +2270,71 @@ def extract_multipage_image_stock_statement(
         )
         for group in groups
     ]
+    # Fallback: statement Total often prints only on the last continuation
+    # page (Op.Val|P.Val|S.Val|Cls.Val). If merge still has null / page-only
+    # line-sum sales, OCR-peel only that stockist group's page images
+    # last→first (layout family, not stockist-named).
+    try:
+        from services.sales_statement_extractor import (
+            _apply_consolidated_op_qty_val_printed_total,
+        )
+
+        for stmt, group in zip(group_statements, groups):
+            if not isinstance(stmt, dict) or not isinstance(group, dict):
+                continue
+            tot = stmt.get("totals") if isinstance(stmt.get("totals"), dict) else {}
+            tex = tot.get("extra") if isinstance(tot.get("extra"), dict) else {}
+            sales_src = str(tex.get("sales_value_source") or "")
+            already_peeled = str(tex.get("total_row_source") or "") == (
+                "consolidated_op_qty_val_total_ocr"
+            ) and tot.get("sales_value") not in (None, "")
+            need_peel = (not already_peeled) and (
+                tot.get("sales_value") in (None, "")
+                or sales_src in {"", "line_item_sum"}
+            )
+            if not need_peel:
+                continue
+            group_page_nos = {
+                int(p)
+                for p in (group.get("page_numbers") or [])
+                if p is not None and str(p).strip().isdigit()
+            }
+            for idx in range(len(pages) - 1, -1, -1):
+                page_no = idx + 1
+                if group_page_nos and page_no not in group_page_nos:
+                    continue
+                _fname, raw = pages[idx]
+                before_sv = tot.get("sales_value")
+                _apply_consolidated_op_qty_val_printed_total(
+                    stmt,
+                    file_bytes=raw or b"",
+                    ocr_hint="",
+                    page=str(page_no),
+                )
+                tot = stmt.get("totals") if isinstance(stmt.get("totals"), dict) else {}
+                tex = tot.get("extra") if isinstance(tot.get("extra"), dict) else {}
+                if (
+                    tot.get("sales_value") not in (None, "")
+                    and str(tex.get("sales_value_source") or "")
+                    == "consolidated_op_qty_val_total_ocr"
+                ):
+                    logger.info(
+                        "MULTIPAGE EXTRACTION consolidated_total_fallback "
+                        "request_id=%s stockist_key=%s page=%s sales=%s "
+                        "closing=%s before_sales=%s",
+                        request_id or "-",
+                        group.get("stockist_key") or "none",
+                        page_no,
+                        tot.get("sales_value"),
+                        tot.get("closing_value"),
+                        before_sv,
+                    )
+                    break
+    except Exception as exc:
+        logger.info(
+            "MULTIPAGE EXTRACTION consolidated_total_fallback_skip err=%s",
+            type(exc).__name__,
+        )
     logger.info(
         "MULTI_PAGE_RECONCILIATION_COMPLETED request_id=%s page_count=%s "
         "duration=%.3f statement_groups=%s",
@@ -2108,9 +2484,13 @@ def extract_multipage_image_stock_statement(
         "opening_value",
         "receipts_qty",
         "receipts_value",
+        "purchase_value",
         "sales_qty",
         "closing_qty",
         "layout",
+        "total_row_source",
+        "sales_value_source",
+        "closing_value_source",
     ):
         if primary_extra.get(key) is not None:
             merged_extra[key] = primary_extra.get(key)
@@ -2208,13 +2588,69 @@ def parse_camera_multipage_stock_pdf(
         vision_pages_ok = 0
         vision_pages_failed = 0
         all_items: List[Dict[str, Any]] = []
+        # RATE|OPENING|RECEIPT|ISSUE|CLOSING qty+value: page-2 often reprints
+        # rows without headers — keep that layout instead of generic vision.
+        prior_rate_qty_value = False
+
+        def _page_is_rate_qty_value(result: Optional[Dict[str, Any]]) -> bool:
+            if not isinstance(result, dict):
+                return False
+            extra = (result.get("totals") or {}).get("extra") or {}
+            method = str(extra.get("extraction_method") or "")
+            layout = str(extra.get("layout") or "")
+            return "rate_qty_value" in method or layout == "rate_qty_value"
+
+        def _try_rate_qty_value_continuation(
+            file_bytes: bytes, page_name: str
+        ) -> Optional[Dict[str, Any]]:
+            try:
+                from services.sales_statement_extractor import (
+                    _extract_rate_qty_value_vision,
+                    _parse_rate_qty_value_image,
+                )
+
+                ocr = _parse_rate_qty_value_image(
+                    file_bytes, page_name, ".png", skip_ocr_gate=True
+                )
+                if ocr and len(ocr.get("line_items") or []) >= 3:
+                    tex = ocr.setdefault("totals", {}).setdefault("extra", {})
+                    if isinstance(tex, dict):
+                        tex["multipage_rate_qty_value_continuation"] = True
+                    return ocr
+                vision = _extract_rate_qty_value_vision(
+                    file_bytes, page_name, ".png", skip_ocr_gate=True
+                )
+                if vision and len(vision.get("line_items") or []) >= 3:
+                    tex = vision.setdefault("totals", {}).setdefault("extra", {})
+                    if isinstance(tex, dict):
+                        tex["multipage_rate_qty_value_continuation"] = True
+                    return vision
+            except Exception as exc:
+                logger.info(
+                    "STOCK_MULTIPAGE rate_qty_value continuation skipped "
+                    "page=%s err=%s",
+                    page_name,
+                    type(exc).__name__,
+                )
+            return None
 
         for page_index in range(page_count):
             page_no = page_index + 1
             png = render_pdf_page_png(doc, page_index, zoom=zoom)
             page_name = f"{filename}#page{page_no}"
             try:
-                page_result = parse_image_fn(png, page_name, ".png")
+                page_result = None
+                if prior_rate_qty_value:
+                    page_result = _try_rate_qty_value_continuation(png, page_name)
+                    if page_result is not None:
+                        logger.info(
+                            "STOCK_MULTIPAGE rate_qty_value continuation "
+                            "page=%s rows=%s",
+                            page_no,
+                            len(page_result.get("line_items") or []),
+                        )
+                if page_result is None:
+                    page_result = parse_image_fn(png, page_name, ".png")
             except Exception as exc:
                 logger.info(
                     "STOCK_MULTIPAGE page=%s extract_failed err=%s",
@@ -2254,6 +2690,8 @@ def parse_camera_multipage_stock_pdf(
             elif "vision" in method or extra.get("vision_called"):
                 vision_pages += 1
             gemini_calls += int(extra.get("gemini_calls") or 0)
+            if _page_is_rate_qty_value(page_result):
+                prior_rate_qty_value = True
 
             for it in page_result.get("line_items") or []:
                 if not isinstance(it, dict):
@@ -2307,11 +2745,33 @@ def parse_camera_multipage_stock_pdf(
             bool(((pr.get("totals") or {}).get("extra") or {}).get("vision_table_final"))
             for pr in page_results
         )
+        any_rate_qty = any(
+            "rate_qty_value" in str(pr.get("extraction_method") or "")
+            or str(
+                ((pr.get("totals") or {}).get("extra") or {}).get("layout") or ""
+            )
+            == "rate_qty_value"
+            for pr in page_results
+        )
+        rate_method = next(
+            (
+                str(pr.get("extraction_method") or "")
+                for pr in page_results
+                if "rate_qty_value" in str(pr.get("extraction_method") or "")
+            ),
+            "rate_qty_value_columns",
+        )
         shared_extra = {
             "extraction_method": (
-                "geometry_cell_ocr"
-                if any_geo_final
-                else ("vision_table" if any_vision_final else "camera_multipage_pdf")
+                rate_method
+                if any_rate_qty
+                else (
+                    "geometry_cell_ocr"
+                    if any_geo_final
+                    else (
+                        "vision_table" if any_vision_final else "camera_multipage_pdf"
+                    )
+                )
             ),
             "extraction_engine": "camera_multipage_pdf",
             "multi_page": True,
@@ -2334,6 +2794,8 @@ def parse_camera_multipage_stock_pdf(
             "vision_first": _vision_first_enabled(),
             "render_zoom": zoom,
         }
+        if any_rate_qty:
+            shared_extra["layout"] = "rate_qty_value"
         if vision_pages_failed > 0:
             shared_extra["vision_incomplete"] = True
             logger.info(
@@ -2382,9 +2844,23 @@ def parse_camera_multipage_stock_pdf(
 
         primary = group_statements[0]
         resolved = list(primary.get("line_items") or [])
-        dedup_diag = ((primary.get("totals") or {}).get("extra") or {}).get(
-            "cross_page_dedup"
-        ) or {}
+        primary_totals = (
+            primary.get("totals") if isinstance(primary.get("totals"), dict) else {}
+        )
+        primary_extra = (
+            primary_totals.get("extra")
+            if isinstance(primary_totals.get("extra"), dict)
+            else {}
+        )
+        dedup_diag = primary_extra.get("cross_page_dedup") or {}
+        # Keep printed footer money/qty from page groups; shared_extra only
+        # adds multipage diagnostics (do not wipe sales_value/closing_value).
+        merged_extra = {
+            **primary_extra,
+            **shared_extra,
+            "statement_count": 1,
+            "cross_page_dedup": dedup_diag,
+        }
         merged: Dict[str, Any] = {
             "source_file": filename,
             "source_format": "pdf",
@@ -2396,13 +2872,9 @@ def parse_camera_multipage_stock_pdf(
             "report_title": primary.get("report_title"),
             "line_items": resolved,
             "totals": {
-                "sales_value": None,
-                "closing_value": None,
-                "extra": {
-                    **shared_extra,
-                    "statement_count": 1,
-                    "cross_page_dedup": dedup_diag,
-                },
+                "sales_value": primary_totals.get("sales_value"),
+                "closing_value": primary_totals.get("closing_value"),
+                "extra": merged_extra,
             },
         }
         logger.info(

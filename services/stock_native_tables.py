@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 
 from services.stock_header_resolver import (
     ALIASES,
+    _merge_sl_iss_header_cells,
     decode_pdf_pseudo_digits,
     normalize_header,
     parse_number,
@@ -559,6 +560,9 @@ _SAME_ROW_QUALIFIERS = frozenset(
         "qty",
         "stock",
         "name",
+        # TOTAL SALES header: "SALES" after "TOTAL" must merge (Lucky Pharma style).
+        "sale",
+        "sales",
     }
 )
 _HEADER_QUALS = frozenset(
@@ -742,6 +746,61 @@ def _qty_and_pack_cluster_split(prev_text: str, text: str) -> bool:
     return False
 
 
+def _split_rate_column_garbage_enabled() -> bool:
+    """STOCK_PDF_SPLIT_RATE_COLUMN_GARBAGE — keep Rate OCR mash off product_name.
+
+    Product|Rate|Opening Qty/value layouts sometimes print a non-numeric Rate
+    glyph mash (e.g. 3109M5L.80) a few px right of the product. Clustering
+    glues it into product_name. Default ON.
+    Kill switch: STOCK_PDF_SPLIT_RATE_COLUMN_GARBAGE=false.
+    """
+    return os.getenv(
+        "STOCK_PDF_SPLIT_RATE_COLUMN_GARBAGE", "true"
+    ).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _looks_like_rate_column_garbage(text: str) -> bool:
+    """Digit-led OCR mash mixing letters — not a pack and not a parseable rate.
+
+    Examples: 3109M5L.80 (Rate glyph mash). Excludes 75GM / 60'S / 100x60'S
+    and Tally pack+code tails (200ML-HIHIM07 / 60'S-HIGUD01 / 20NX8S-HIQDC).
+    Requires a decimal money tail — a bare digit+letter token is a SKU/pack.
+    """
+    token = str(text or "").strip()
+    if len(token) < 4:
+        return False
+    if parse_number(token) is not None:
+        return False
+    if _looks_like_unit_pack(token):
+        return False
+    # Real box-pack cells (100x60'S / 1x30ML), not Rate OCR mash.
+    if re.search(r"(?i)\d\s*[xX×]\s*\d", token):
+        return False
+    # Pack / SKU code glued after size (200ML-HIHIM07, 60'S-HIGUD01).
+    if re.search(
+        r"(?i)\d+(?:\.\d+)?\s*(?:ML|MG|GM|GRM|KG|G|TAB|TABS|CAP|CAPS|SYP|'S|S)\b",
+        token,
+    ):
+        return False
+    if not re.match(r"^\d", token):
+        return False
+    if not re.search(r"[A-Za-z]", token):
+        return False
+    # Rate OCR almost always keeps a decimal money tail (.80 / .00).
+    return bool(re.search(r"\.\d{1,3}$", token))
+
+
+def _product_and_rate_garbage_cluster_split(prev_text: str, text: str) -> bool:
+    """True when a product name must not absorb a Rate-column OCR mash."""
+    if not _split_rate_column_garbage_enabled():
+        return False
+    if not re.search(r"[A-Za-z]", prev_text or ""):
+        return False
+    if _looks_like_unit_pack(prev_text):
+        return False
+    return _looks_like_rate_column_garbage(text)
+
+
 def _header_fragment_kind(text: str) -> Optional[str]:
     """'qual' for Qty/Free/Val, 'primary' for a movement/name alias, else None."""
     norm = normalize_header(text)
@@ -782,6 +841,30 @@ def _exact_header_alias(text: str) -> bool:
     return False
 
 
+def _prefix_of_longer_exact_alias(text: str) -> bool:
+    """True when *text* is a proper prefix of a longer exact primary alias.
+
+    Three-line wrapped headers print OPENIN / RECEIV / CLOSI on the parent
+    row; wrap-glue then appends G / E / NG. Unglue must not split OPENIN into
+    OPEN|IN just because IN is also a short purchase alias — that leaves a
+    stray ignore column and OPENG VALUE instead of OPENING VALUE.
+    """
+    norm = normalize_header(text)
+    compact = re.sub(r"\s+", "", norm)
+    # Tiny stems ("op", "in") are real aliases or too ambiguous to protect.
+    if len(compact) < 4:
+        return False
+    for aliases in ALIASES.values():
+        for alias in aliases:
+            a_norm = normalize_header(alias)
+            if not a_norm:
+                continue
+            a_compact = re.sub(r"\s+", "", a_norm)
+            if len(a_compact) > len(compact) and a_compact.startswith(compact):
+                return True
+    return False
+
+
 def _keep_delimited_movement_headers_enabled() -> bool:
     """STOCK_PDF_KEEP_DELIMITED_MOVEMENT_HEADERS — keep OP_QNTY / OP-AMT whole.
 
@@ -798,6 +881,11 @@ def _keep_delimited_movement_headers_enabled() -> bool:
 _DELIMITED_MOVEMENT_HEADER_RE = re.compile(
     r"(?i)^[A-Za-z]{2,10}[-_](?:QNTY|QNT|QTY|AMT|VAL|VALUE|Q)$"
 )
+# Op.Value / Pur.Qnt. / Sl.Value — already one printed header; never Op|.Value.
+_DOTTED_MOVEMENT_HEADER_RE = re.compile(
+    r"(?i)^(?:Op|Opn|Open|Pur|Purc|Purch|Sl|Sale|Sales|Cl|Cls|Clos|Bal|Rcv|Iss)"
+    r"\.?\s*(?:Qnt|Qty|Qnty|Value|Val|Amt)\.?$"
+)
 
 
 def _split_glued_header_text(text: str) -> Optional[Tuple[str, str]]:
@@ -808,12 +896,24 @@ def _split_glued_header_text(text: str) -> Optional[Tuple[str, str]]:
         return None
     if _exact_header_alias(text):
         return None
+    # Truncated wrap fragment (OPENIN ⊂ OPENING): leave for wrap-glue, do not
+    # split on a short secondary alias such as purchase "IN".
+    if _prefix_of_longer_exact_alias(text):
+        logger.info(
+            "STOCK_PDF_KEEP_WRAP_PREFIX_ALIAS token=%r", text.strip()
+        )
+        return None
     # OP_QNTY / RCV-QNT / ISSUE-AMT / BAL-AMT — already one printed header.
     if _keep_delimited_movement_headers_enabled() and _DELIMITED_MOVEMENT_HEADER_RE.fullmatch(
         text.strip()
     ):
         logger.info(
             "STOCK_PDF_KEEP_DELIMITED_MOVEMENT_HEADERS token=%r", text.strip()
+        )
+        return None
+    if _DOTTED_MOVEMENT_HEADER_RE.fullmatch(text.strip()):
+        logger.info(
+            "STOCK_PDF_KEEP_DOTTED_MOVEMENT_HEADERS token=%r", text.strip()
         )
         return None
     best: Optional[Tuple[int, str, str]] = None
@@ -884,7 +984,11 @@ def _glue_adjacent_qualifier_cells(cells: List[Dict[str, Any]]) -> None:
     """Join SALE+RETURN / REPLACE++OTHERS that sat just apart in the header row.
 
     Does not glue RATE/AMT/VALUE — those are their own columns.
+    Does not glue FREE+OTHERS — on OPENING/PURCHASE/FREE/P.RETURN/…/FREE/OTHERS
+    /CLOSING grids those are separate qty columns (OTHERS is not a FREE qualifier).
     """
+    from services.stock_header_resolver import _pick_group
+
     i = 1
     while i < len(cells):
         right = cells[i]
@@ -892,6 +996,17 @@ def _glue_adjacent_qualifier_cells(cells: List[Dict[str, Any]]) -> None:
             i += 1
             continue
         left = cells[i - 1]
+        left_g, _, _ = _pick_group(normalize_header(str(left.get("text") or "")))
+        right_norm = normalize_header(str(right.get("text") or ""))
+        # FREE | OTHERS stay two columns on FREE/P.RETURN qty-only sheets.
+        if left_g == "free" and right_norm == "others":
+            logger.info(
+                "STOCK_PDF_HEADER_KEEP_FREE_OTHERS left=%r right=%r",
+                left.get("text"),
+                right.get("text"),
+            )
+            i += 1
+            continue
         gap = float(right.get("x0") or 0) - float(left.get("x1") or 0)
         left_w = max(1.0, float(left.get("x1") or 0) - float(left.get("x0") or 0))
         if gap > max(14.0, 0.55 * left_w):
@@ -967,14 +1082,52 @@ def _sheet_total_row_kind(tokens: List[Dict[str, Any]]) -> Optional[str]:
     if is_software_price_ad_name(joined):
         return None
     numeric = sum(1 for t in texts if parse_number(t) is not None)
-    if numeric < 3:
+    has_grand_total = bool(re.search(r"(?i)\bgrand\s+total\b", joined))
+    has_group_total = bool(re.search(r"(?i)\bgroup\s*totals?\b", joined))
+    # Labeled Grand/Group Total may print only 1–2 movement numbers (sparse
+    # In/Out) — still a sheet footer, not a product row.
+    if numeric < 3 and not (has_grand_total or has_group_total):
         return None
+    if numeric < 1:
+        return None
+    # GroupTotal under Opening/Received/Issued/Closing prints money, not qty.
+    if has_group_total:
+        return "value"
+    if has_grand_total:
+        # Qty+Value under Opening/Inwards/Outwards/Closing (Tally category).
+        # Money-looking .xx strips under qty headers are still value totals.
+        if _is_nameless_money_footer_tokens(tokens) or sum(
+            1
+            for t in texts
+            if parse_number(t) is not None
+            and re.search(r"\.\d{2,}$", str(t).replace(",", ""))
+            and not re.search(r"\.0+$", str(t).replace(",", ""))
+        ) >= 1:
+            return "value"
+        return "quantity"
     if re.search(
         r"(?i)(?:^|\b)(?:grand\s+|page\s+|sub\s+|company\s+|division\s+)?"
         r"total\s+(?:quantity|qty|qnt)\b",
         joined,
     ):
         return "quantity"
+    # Busy / Marg STOCK & SALES ANALYSIS division subtotals (HHH-style).
+    name_texts = [t for t in texts if parse_number(t) is None]
+    label_joined = " ".join(name_texts).strip()
+    if re.search(r"(?i)^value\s+in\s+rs\.?$", label_joined):
+        return "value"
+    if re.search(r"(?i)^(?:total\s+)?quantity$", label_joined):
+        return "quantity"
+    # Saleable Stock Report: "Company Total" is the qty band; "Amt=>" is the
+    # money band under the same Opn / N.T.Pur / N.T.Sale / Bal headers.
+    if re.fullmatch(r"(?i)company\s+total", label_joined):
+        logger.info("STOCK_PDF_WORDS_FOOTER_TOTALS kind=quantity company_total")
+        return "quantity"
+    if re.fullmatch(r"(?i)amt\s*=>?", label_joined) or re.fullmatch(
+        r"(?i)amount", label_joined
+    ):
+        logger.info("STOCK_PDF_WORDS_FOOTER_TOTALS kind=value amt_band")
+        return "value"
     # "Total For: All Items" — qty under the movement columns, money under value.
     if re.search(r"(?i)total\s+for\b", joined):
         return "quantity"
@@ -993,6 +1146,25 @@ def _sheet_total_row_kind(tokens: List[Dict[str, Any]]) -> Optional[str]:
             return "quantity"
         if re.match(r"(?i)^value$", second):
             return "value"
+    # Bare TOTAL: / TOTAL with several .xx amounts under qty-only
+    # OPENING|…|CLOSING grids — printed value footer, not a product lot total.
+    if re.match(r"(?i)^(?:grand\s+|page\s+|sub\s+)?totals?\s*:?\s*$", texts[0]):
+        moneyish = sum(
+            1
+            for t in texts
+            if parse_number(t) is not None
+            and re.search(r"\.\d{2}$", str(t).replace(",", ""))
+        )
+        if moneyish >= 2:
+            logger.info(
+                "STOCK_PDF_WORDS_FOOTER_TOTALS kind=value bare_total_colon "
+                "moneyish=%s",
+                moneyish,
+            )
+            return "value"
+    # Nameless .xx strip under Op/Pur/Sale/Bal qty headers is printed money.
+    if _is_nameless_money_footer_tokens(tokens):
+        return "value"
     return None
 
 
@@ -1698,6 +1870,182 @@ def _merge_split_stock_headers_enabled() -> bool:
     ).strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _sale_star_free_return_headers_enabled() -> bool:
+    """STOCK_PDF_SALE_STAR_FREE_RETURN_HEADERS — coalesce Sale*|Free|Retu|Others.
+
+    Default ON. Tight SALE AND STOCK ANALYSIS headers glue App→Sale and
+    Retu→Others, so Sale* money collides, Sale Return is ignored, and
+    recovery can park Return/Others as sales_value. Kill switch:
+    STOCK_PDF_SALE_STAR_FREE_RETURN_HEADERS=false.
+    """
+    return os.getenv(
+        "STOCK_PDF_SALE_STAR_FREE_RETURN_HEADERS", "true"
+    ).strip().lower() in {"1", "true", "yes", "on"}
+
+
+_SALE_STAR_APP_FRAG_RE = re.compile(r"(?i)^(?:approx(?:imate)?|app\.?|ap)$")
+_SALE_RET_FRAG_RE = re.compile(
+    r"(?i)^(?:retu|retr|rtn|ret\.?|return|retrn)$"
+)
+_APP_SALE_CLUSTER_RE = re.compile(
+    r"(?i)^(approx(?:imate)?|app\.?|ap)\s+(sale|sales)$"
+)
+_RETU_OTHERS_CLUSTER_RE = re.compile(
+    r"(?i)^(retu|retr|rtn|ret\.?|return|retrn)\s+(others?)$"
+)
+
+
+def _join_header_cell_pair(
+    left: Dict[str, Any], right: Dict[str, Any]
+) -> Dict[str, Any]:
+    """Merge two adjacent header word boxes into one label cell."""
+    out = dict(left)
+    left_text = str(left.get("text") or "").strip()
+    right_text = str(right.get("text") or "").strip()
+    out["text"] = f"{left_text} {right_text}".strip()
+    out["x0"] = min(float(left.get("x0") or 0), float(right.get("x0") or 0))
+    out["x1"] = max(float(left.get("x1") or 0), float(right.get("x1") or 0))
+    return out
+
+
+def _split_misclustered_sale_analysis_cell(
+    cell: Dict[str, Any],
+) -> List[Dict[str, Any]]:
+    """Undo App+Sale / Retu+Others clusters from tight inter-column gaps."""
+    text = str(cell.get("text") or "").strip()
+    if not text:
+        return [cell]
+    x0 = float(cell.get("x0") or 0)
+    x1 = float(cell.get("x1") or x0)
+    span = max(x1 - x0, 1.0)
+
+    def _bisect(left_text: str, right_text: str) -> List[Dict[str, Any]]:
+        left_w = max(len(left_text), 1)
+        right_w = max(len(right_text), 1)
+        mid = x0 + span * left_w / (left_w + right_w)
+        left = dict(cell)
+        right = dict(cell)
+        left["text"] = left_text
+        right["text"] = right_text
+        left["x0"] = x0
+        left["x1"] = mid
+        right["x0"] = mid
+        right["x1"] = x1
+        return [left, right]
+
+    m = _APP_SALE_CLUSTER_RE.match(text)
+    if m:
+        return _bisect(m.group(1), m.group(2))
+    m = _RETU_OTHERS_CLUSTER_RE.match(text)
+    if m:
+        return _bisect(m.group(1), m.group(2))
+    return [cell]
+
+
+def _coalesce_sale_star_free_return_headers(
+    header: List[Dict[str, Any]],
+    page_width: Optional[float] = None,
+) -> List[Dict[str, Any]]:
+    """Sale|*|App|Sale|Free|Sale|Retu|Others → Sale*App|Sale Free|Sale Retu|Others.
+
+    Only fires when Free + Return-fragment + Others all print beside Sale, so
+    other Sale/Free grids stay unchanged.
+    """
+    if not _sale_star_free_return_headers_enabled() or len(header) < 5:
+        return header
+
+    expanded: List[Dict[str, Any]] = []
+    for cell in header:
+        if not isinstance(cell, dict):
+            continue
+        expanded.extend(_split_misclustered_sale_analysis_cell(dict(cell)))
+
+    norms = [normalize_header(c.get("text")) for c in expanded]
+    has_sale = any(
+        n == "sale"
+        or n == "sales"
+        or n.startswith("sale ")
+        or n.startswith("sales ")
+        for n in norms
+    )
+    has_free = any(
+        n == "free"
+        or n.endswith(" free")
+        or n == "sale free"
+        or n == "sales free"
+        for n in norms
+    )
+    has_ret = any(
+        _SALE_RET_FRAG_RE.match(n or "")
+        or bool(re.search(r"(?i)\bsale(?:s)?\s*ret", n or ""))
+        for n in norms
+    )
+    has_others = any(n in {"other", "others"} for n in norms)
+    if not (has_sale and has_free and has_ret and has_others):
+        return header
+
+    out: List[Dict[str, Any]] = []
+    i = 0
+    while i < len(expanded):
+        cur = dict(expanded[i])
+        t = normalize_header(cur.get("text"))
+        if t in {"sale", "sales"} and i + 1 < len(expanded):
+            nxt = normalize_header(expanded[i + 1].get("text"))
+            if nxt in {"*", "∗", "x"}:
+                cur = _join_header_cell_pair(cur, expanded[i + 1])
+                i += 2
+                if i < len(expanded) and _SALE_STAR_APP_FRAG_RE.match(
+                    normalize_header(expanded[i].get("text"))
+                ):
+                    cur = _join_header_cell_pair(cur, expanded[i])
+                    i += 1
+                out.append(cur)
+                continue
+            if _SALE_STAR_APP_FRAG_RE.match(nxt or ""):
+                cur = _join_header_cell_pair(cur, expanded[i + 1])
+                i += 2
+                out.append(cur)
+                continue
+            if nxt in {"free", "fre"}:
+                cur = _join_header_cell_pair(cur, expanded[i + 1])
+                i += 2
+                out.append(cur)
+                continue
+            if _SALE_RET_FRAG_RE.match(nxt or ""):
+                cur = _join_header_cell_pair(cur, expanded[i + 1])
+                i += 2
+                out.append(cur)
+                continue
+        out.append(cur)
+        i += 1
+
+    width = float(page_width or 0) or None
+    if width is None:
+        for cell in out:
+            xc = cell.get("x_center")
+            if xc not in (None, 0, 0.0):
+                mid = (float(cell.get("x0") or 0) + float(cell.get("x1") or 0)) / 2.0
+                if mid and float(xc):
+                    width = mid / float(xc)
+                    break
+    if not width or width <= 0:
+        width = 1.0
+    for idx, cell in enumerate(out):
+        cell["col_index"] = idx
+        mid = (float(cell.get("x0") or 0) + float(cell.get("x1") or 0)) / 2.0
+        cell["x_center"] = mid / width
+
+    before = [str(c.get("text") or "") for c in header]
+    after = [str(c.get("text") or "") for c in out]
+    if before != after:
+        logger.info(
+            "STOCK_PDF_SALE_STAR_FREE_RETURN_HEADERS before=%s after=%s",
+            before,
+            after,
+        )
+    return out
+
+
 def _merge_split_stock_header_cells(
     header: List[Dict[str, Any]],
     page_width: Optional[float] = None,
@@ -1728,7 +2076,18 @@ def _merge_split_stock_header_cells(
     def _is_name_frag(norm: str) -> bool:
         return norm == "name"
 
+    def _is_opening_balance_pair(n0: str, n1: str) -> bool:
+        return n0 in {"opening", "open", "opn"} and n1 in {"balance", "bal"}
+
+    def _is_closing_balance_pair(n0: str, n1: str) -> bool:
+        return n0 in {"closing", "close", "clos", "cls"} and n1 in {
+            "balance",
+            "bal",
+        }
+
+    # Opening/Balance can sit farther apart than Op.+Stock; still one label.
     max_gap = 8.0
+    balance_gap = 48.0
     merged: List[Dict[str, Any]] = []
     i = 0
     while i < len(header):
@@ -1749,6 +2108,15 @@ def _merge_split_stock_header_cells(
             elif gap <= max_gap and _is_product_frag(n0) and _is_name_frag(n1):
                 join = True
                 label = "product_name"
+            # Tally Stock Category Summary: "Opening" + "Balance" / "Closing" +
+            # "Balance" print as two words. Bare "Balance" aliases to closing and
+            # steals Opening's Value column.
+            elif gap <= balance_gap and _is_opening_balance_pair(n0, n1):
+                join = True
+                label = "opening_balance"
+            elif gap <= balance_gap and _is_closing_balance_pair(n0, n1):
+                join = True
+                label = "closing_balance"
             if join:
                 cur["text"] = (
                     str(cur.get("text") or "").strip()
@@ -1863,7 +2231,8 @@ def _looks_like_legend_or_footer_header(cells: List[Dict[str, Any]]) -> bool:
     blob = " ".join(texts)
     if re.search(
         r"Prepared\s+by|Computer\s+Generated|Does\s+Not\s+Require\s+Stamp|"
-        r"Days\s+Stock\s+on|No\s+Sale\s+No\s+Stock|\bDSTK\b",
+        r"Days\s+Stock\s+on|No\s+Sale\s+No\s+Stock|\bDSTK\b|"
+        r"Report\s*Date\b|Page\s+\d+\s+of\s+\d+",
         blob,
         re.I,
     ):
@@ -1872,6 +2241,89 @@ def _looks_like_legend_or_footer_header(cells: List[Dict[str, Any]]) -> bool:
     if len(re.findall(r"[A-Za-z]{2,}\s*:\s*-?\d", blob)) >= 2:
         return True
     return False
+
+
+def _looks_like_near_expiry_detail_header(cells: List[Dict[str, Any]]) -> bool:
+    """BATCH/MRP/EXPIRY detail tables must not beat OPENING/PURCHASE/LMS grids."""
+    texts = [
+        str(c.get("text") or "").strip()
+        for c in (cells or [])
+        if isinstance(c, dict)
+    ]
+    texts = [t for t in texts if t]
+    if not texts:
+        return False
+    blob = " ".join(texts)
+    has_batch = bool(re.search(r"(?i)\bbatch\b", blob))
+    has_mrp_or_rate = bool(re.search(r"(?i)\bmrp\b|\bp\.?\s*rate\b|\brate\b", blob))
+    has_expiry = bool(re.search(r"(?i)\bexpir", blob))
+    has_opening = bool(re.search(r"(?i)\bopening\b|\bop\.?\s*qnt|\bop\.?\s*stk", blob))
+    has_lms = bool(re.search(r"(?i)\blms\b", blob))
+    if has_opening or has_lms:
+        return False
+    return has_batch and has_mrp_or_rate and has_expiry
+
+
+def _header_layout_bonus(cells: List[Dict[str, Any]]) -> int:
+    """Prefer movement qty grids (OPENING/PURCHASE/LMS/SALES) over batch detail."""
+    texts = [
+        str(c.get("text") or "").strip()
+        for c in (cells or [])
+        if isinstance(c, dict)
+    ]
+    blob = " ".join(texts)
+    bonus = 0
+    if re.search(r"(?i)\bopening\b", blob) and re.search(
+        r"(?i)\bpurchase\b|\bpur\b|\breceipt", blob
+    ):
+        bonus += 3
+    if re.search(r"(?i)\blms\b", blob):
+        bonus += 4
+    if re.search(r"(?i)\bsales?\b", blob) and re.search(r"(?i)\bclosing\b", blob):
+        bonus += 2
+    if _looks_like_near_expiry_detail_header(cells):
+        bonus -= 10
+    return bonus
+
+
+def _is_nameless_money_footer_tokens(tokens: List[Dict[str, Any]]) -> bool:
+    """All-numeric strip with several .xx amounts — sheet money totals, not a lot.
+
+    Op Qty|Pur Qty|Sale Qty|Bal Qty grids print a nameless value band under the
+    last SKU (e.g. ``0 57166.34 19995.03 …``). That must never LOT_CONTINUATION
+    into the prior product.
+
+    Also catches sparse Opening|In|Out|Balance|Value Grand Total continuations
+    like ``1.000 7265.000 851944.720`` (3 tokens, one real money amount).
+    """
+    texts = [
+        str(t.get("text") or "").strip()
+        for t in (tokens or [])
+        if isinstance(t, dict)
+    ]
+    texts = [t for t in texts if t]
+    if len(texts) < 3:
+        return False
+    if any(re.search(r"[A-Za-z]", t) for t in texts):
+        return False
+    from services.stock_header_resolver import parse_number
+
+    numeric = 0
+    moneyish = 0
+    for text in texts:
+        raw = text.replace(",", "")
+        if parse_number(text) is None:
+            return False
+        numeric += 1
+        # Money footers use .xx / .xxx that are not pure qty .000 pads.
+        if re.search(r"\.\d{2,}$", raw) and not re.search(r"\.0+$", raw):
+            moneyish += 1
+        elif re.search(r"\.\d{2}$", raw):
+            moneyish += 1
+    if numeric >= 4 and moneyish >= 2:
+        return True
+    # Grand Total value line under Balance/Value: 3 numbers, ≥1 money cell.
+    return numeric >= 3 and moneyish >= 1
 
 
 def _is_footer_or_total_tokens(tokens: List[Dict[str, Any]]) -> bool:
@@ -1886,10 +2338,18 @@ def _is_footer_or_total_tokens(tokens: List[Dict[str, Any]]) -> bool:
         [{"text": t} for t in texts]
     ):
         return True
-    # Company / page / grand footers only. Product "Total :" rows with movement
-    # numbers must stay so multi-lot sheets can fold printed totals.
+    if _is_nameless_money_footer_tokens(tokens):
+        logger.info(
+            "STOCK_PDF_WORDS_MONEY_FOOTER_SKIP blob=%s", joined[:60]
+        )
+        return True
+    # Company / page / grand / group footers only. Product "Total :" rows with
+    # movement numbers must stay so multi-lot sheets can fold printed totals.
     if re.search(
-        r"GRAND\s+TOTAL|PAGE\s*TOTAL|COMPANY\s*Total|Firm\s*Total|CONTINUED|Page\s*No",
+        r"GRAND\s+TOTAL|GROUP\s*TOTAL|PAGE\s*TOTAL|COMPANY\s*Total|Firm\s*Total|"
+        r"CONTINUED|Page\s*No|"
+        r"Carried\s+Over|Brought\s+Forward|"
+        r"Report\s*Date\b|Page\s+\d+\s+of\s+\d+",
         joined,
         re.I,
     ):
@@ -1898,14 +2358,21 @@ def _is_footer_or_total_tokens(tokens: List[Dict[str, Any]]) -> bool:
 
     numeric = sum(1 for t in texts if parse_number(t) is not None)
     first = texts[0]
-    # Bare TOTAL / GRAND TOTAL is a sheet footer even when qty columns are filled.
-    # Product lot totals print "Total :" (colon) and must remain.
+    # Bare TOTAL / GRAND TOTAL / GroupTotal is a sheet footer even when qty
+    # columns are filled. Product lot totals print "Total :" (colon) and must
+    # remain — except GroupTotal, which is always a money footer.
+    if re.match(r"(?i)^group\s*totals?\b", first):
+        logger.info("STOCK_PDF_WORDS_TOTAL_SKIP footer blob=%s", joined[:60])
+        return True
     if re.match(r"^(?:GRAND\s+)?TOTAL\b", first, re.I) and ":" not in first:
         logger.info("STOCK_PDF_WORDS_TOTAL_SKIP footer blob=%s", joined[:60])
         return True
     if re.match(r"^(?:GRAND\s+)?TOTAL\b", first, re.I) and numeric < 3:
         return True
     alpha = next((t for t in texts if re.search(r"[A-Za-z]", t)), "")
+    if re.match(r"(?i)^group\s*totals?\b", alpha):
+        logger.info("STOCK_PDF_WORDS_TOTAL_SKIP footer blob=%s", joined[:60])
+        return True
     if (
         re.match(r"^(?:GRAND\s+|PAGE\s+|SUB\s+)?TOTAL\b", alpha, re.I)
         and ":" not in alpha
@@ -2139,10 +2606,71 @@ def _left_align_text_column_centers(cells: List[Dict[str, Any]]) -> None:
         cell["x_center"] = old * (gap_mid / word_mid)
 
 
+def _merge_balance_group_parents(
+    parents: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Glue Opening+Balance / Closing+Balance before Qty/Rate/Value fan-out.
+
+    Tally prints those as two words; bare Balance aliases to closing and the
+    Opening Value child binds to the wrong parent.
+    """
+    if len(parents) < 2:
+        return parents
+    out: List[Dict[str, Any]] = []
+    i = 0
+    while i < len(parents):
+        cur = dict(parents[i])
+        if i + 1 < len(parents):
+            nxt = parents[i + 1]
+            n0 = normalize_header(cur.get("text"))
+            n1 = normalize_header(nxt.get("text"))
+            gap = float(nxt.get("x0") or 0) - float(cur.get("x1") or 0)
+            join = False
+            if gap <= 48.0 and n0 in {"opening", "open", "opn"} and n1 in {
+                "balance",
+                "bal",
+            }:
+                join = True
+            elif gap <= 48.0 and n0 in {
+                "closing",
+                "close",
+                "clos",
+                "cls",
+            } and n1 in {"balance", "bal"}:
+                join = True
+            if join:
+                cur["text"] = (
+                    str(cur.get("text") or "").strip()
+                    + " "
+                    + str(nxt.get("text") or "").strip()
+                ).strip()
+                cur["x0"] = min(
+                    float(cur.get("x0") or 0), float(nxt.get("x0") or 0)
+                )
+                cur["x1"] = max(
+                    float(cur.get("x1") or 0), float(nxt.get("x1") or 0)
+                )
+                xc0 = float(cur.get("x_center") or 0)
+                xc1 = float(nxt.get("x_center") or 0)
+                if xc0 or xc1:
+                    cur["x_center"] = (xc0 + xc1) / 2.0
+                logger.info(
+                    "STOCK_PDF_GROUP_QTY_VALUE merge_balance text=%r",
+                    cur["text"],
+                )
+                out.append(cur)
+                i += 2
+                continue
+        out.append(cur)
+        i += 1
+    return out
+
+
 def _pair_group_labels_with_children(
     parents: List[Dict[str, Any]], children: List[Dict[str, Any]]
 ) -> Optional[List[Dict[str, Any]]]:
     """One header cell per child column, labelled by the group above it."""
+    parents = _merge_balance_group_parents(parents)
     group_parents = [
         p for p in parents if _header_group_name(p.get("text"))
     ]
@@ -2499,13 +3027,28 @@ def _extract_pdf_page_rows(
                             text,
                             combined_value,
                         )
+                    # FREE|OTHERS are distinct movement columns; OTHERS is a
+                    # qualifier of REPLACE, never of FREE.
+                    keep_free_others = (
+                        g_prev == "free"
+                        and g_new == "others"
+                        and normalize_header(text) == "others"
+                    )
                     if (
                         g_prev
                         and g_new
                         and g_prev != g_new
-                        and not _is_same_row_qualifier(text)
+                        and (
+                            not _is_same_row_qualifier(text) or keep_free_others
+                        )
                         and not combined_value
                     ):
+                        if keep_free_others:
+                            logger.info(
+                                "STOCK_PDF_HEADER_KEEP_FREE_OTHERS left=%r right=%r",
+                                prev_text,
+                                text,
+                            )
                         cells.append(
                             {
                                 "text": text,
@@ -2597,6 +3140,22 @@ def _extract_pdf_page_rows(
                         }
                     )
                     continue
+                # Rate-column OCR mash (3109M5L.80) must not glue onto product.
+                if _product_and_rate_garbage_cluster_split(prev_text, text):
+                    logger.info(
+                        "STOCK_PDF_SPLIT_RATE_COLUMN_GARBAGE left=%r right=%r",
+                        prev_text,
+                        text,
+                    )
+                    cells.append(
+                        {
+                            "text": text,
+                            "x0": x0,
+                            "x1": x1,
+                            "pipe_split": pipe_split,
+                        }
+                    )
+                    continue
                 # Do not re-glue value|expiry fragments from a pipe-ruled cell.
                 if cells[-1].get("pipe_split") or pipe_split:
                     if _num_or_date.match(prev_text) and _num_or_date.match(text):
@@ -2675,7 +3234,17 @@ def _extract_pdf_page_rows(
             continue
         if _looks_like_legend_or_footer_header(cells):
             continue
+        # Near-expiry BATCH/MRP/EXPIRY detail is a secondary table — never the
+        # primary header when an OPENING/PURCHASE/LMS movement grid is present.
+        if _looks_like_near_expiry_detail_header(cells):
+            logger.info(
+                "STOCK_PDF_SKIP_NEAR_EXPIRY_DETAIL_HEADER row=%s blob=%s",
+                i,
+                " ".join(str(c.get("text") or "") for c in cells)[:80],
+            )
+            continue
         hits, has_closing = _score_header_cells(cells)
+        hits = hits + _header_layout_bonus(cells)
         left_half = (
             _split_column_pages_enabled()
             and hits >= 3
@@ -2705,6 +3274,9 @@ def _extract_pdf_page_rows(
 
     if best_header:
         best_header = _merge_split_stock_header_cells(best_header, width)
+        best_header = _coalesce_sale_star_free_return_headers(
+            best_header, width
+        )
 
     group_qty_value = False
     expanded = _expand_group_qty_value_header(
@@ -2991,12 +3563,14 @@ def resolver_ready(header_cells: List[Dict[str, Any]]) -> Dict[str, Any]:
     """Run resolve_columns; return {resolved, columns, errors}."""
     if not header_cells:
         return {"resolved": False, "columns": [], "errors": ["NO_HEADER"]}
-    resolved = resolve_columns(header_cells)
+    # Merge SL+/Iss before resolve so col_index geometry stays aligned.
+    merged_headers = _merge_sl_iss_header_cells(header_cells)
+    resolved = resolve_columns(merged_headers)
     columns = list(resolved.get("columns") or [])
-    # Preserve geometry from the builder so assign_cells can use x centres.
+    # Preserve geometry from the (merged) builder so assign_cells can use x centres.
     by_idx = {
         int(h.get("col_index") or 0): h
-        for h in header_cells
+        for h in merged_headers
         if isinstance(h, dict)
     }
     for col in columns:
@@ -3005,6 +3579,64 @@ def resolver_ready(header_cells: List[Dict[str, Any]]) -> Dict[str, Any]:
         src = by_idx.get(int(col.get("col_index") or 0))
         if src is not None and src.get("x_center") is not None and col.get("x_center") is None:
             col["x_center"] = src["x_center"]
+    # Position-aware AMOUNT-I / AMOUNT-II correction.
+    # Alias table maps AMOUNT-I→sales_value, AMOUNT-II→closing_value assuming
+    # SALE|AMOUNT-I|CL.STOCK|AMOUNT-II layout.  When the PDF prints them in
+    # the reversed order (SALE|AMOUNT-II|CL.STOCK|AMOUNT-I), swap the
+    # canonicals so the rate-swap heuristic sees correct values.
+    _sale_idx = _cls_idx = _sv_idx = _cv_idx = None
+    _sv_col = _cv_col = None
+    for _c in columns:
+        _cn = str(_c.get("canonical") or "")
+        _ci = int(_c.get("col_index", -1))
+        if _cn == "sales_qty":
+            _sale_idx = _ci
+        elif _cn == "closing_qty":
+            _cls_idx = _ci
+        elif _cn == "sales_value":
+            _sv_idx = _ci
+            _sv_col = _c
+        elif _cn == "closing_value":
+            _cv_idx = _ci
+            _cv_col = _c
+    if (
+        _sale_idx is not None
+        and _cls_idx is not None
+        and _sv_idx is not None
+        and _cv_idx is not None
+        and _sv_col is not None
+        and _cv_col is not None
+        and _sale_idx < _cls_idx
+    ):
+        sv_between_sale_cls = _sale_idx < _sv_idx < _cls_idx
+        cv_between_sale_cls = _sale_idx < _cv_idx < _cls_idx
+        sv_after_cls = _sv_idx > _cls_idx
+        cv_after_cls = _cv_idx > _cls_idx
+
+        def _amount_pair_kind(col: Dict[str, Any]) -> str:
+            norm = normalize_header(col.get("header_text"))
+            compact = re.sub(r"\s+", "", norm)
+            if norm in {"amount i", "amount 1"} or compact in {"amounti", "amount1"}:
+                return "i"
+            if norm in {"amount ii", "amount 2"} or compact in {"amountii", "amount2"}:
+                return "ii"
+            return ""
+
+        if (
+            cv_between_sale_cls
+            and sv_after_cls
+            and _amount_pair_kind(_cv_col) == "ii"
+            and _amount_pair_kind(_sv_col) == "i"
+        ):
+            _cv_col["canonical"] = "sales_value"
+            _sv_col["canonical"] = "closing_value"
+            logger.info(
+                "STOCK_AMOUNT_I_II_POSITION_SWAP closing_value(col=%s)→sales_value "
+                "sales_value(col=%s)→closing_value",
+                _cv_idx,
+                _sv_idx,
+            )
+
     errors = resolved.get("errors") or []
     usable = [
         c
@@ -3036,6 +3668,28 @@ class _FitzWordPage:
 
     def extract_words(self, **_kwargs: Any) -> List[Dict[str, Any]]:
         return list(self._words)
+
+
+def pdf_built_table_empty(built: Optional[Dict[str, Any]]) -> bool:
+    """True when plumber/fitz built no header band and no data rows.
+
+    Some text PDFs (OPENING|PURCHASE|LMS|SALES|CLOSING) yield an empty
+    pdfplumber word table; without a fitz fallback the extract falls through
+    to Vision and packing slides into opening_qty.
+    """
+    if not built:
+        return True
+    headers = built.get("header_cells") or []
+    rows = built.get("data_rows") or []
+    if headers and rows:
+        return False
+    # page_results may still carry a usable page when top-level merge is empty
+    for page in built.get("page_results") or []:
+        if not isinstance(page, dict):
+            continue
+        if (page.get("header_cells") or []) and (page.get("data_rows") or []):
+            return False
+    return True
 
 
 def pdf_built_has_nul_digits(built: Dict[str, Any]) -> bool:

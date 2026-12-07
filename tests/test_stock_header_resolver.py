@@ -832,6 +832,9 @@ class AssignCellsTests(unittest.TestCase):
         self.assertEqual(out["fields"]["closing_qty"], "9")
 
     def test_cell_collision(self):
+        # Two whole qty tokens in an opening band: RIGHTMOST_IN_BAND keeps the
+        # rightmost printed qty (PTR rate bleed / dual-token bands). Do not
+        # blank the column with CELL_COLLISION — that drops a readable qty.
         columns = self._qty_columns([0, 100, 200, 300, 400])
         tokens = [
             {"x": 100, "text": "1"},
@@ -839,8 +842,43 @@ class AssignCellsTests(unittest.TestCase):
             {"x": 400, "text": "9"},
         ]
         out = assign_cells(tokens, columns)
+        self.assertEqual(out["fields"]["opening_qty"], "2")
+        self.assertEqual(out["fields"]["closing_qty"], "9")
+        self.assertFalse(any(e["code"] == "CELL_COLLISION" for e in out["errors"]))
+
+    def test_cell_collision_non_qty_still_errors(self):
+        """Non-qty columns still emit CELL_COLLISION when two tokens collide."""
+        columns = [
+            {
+                "canonical": "product_name",
+                "x_center": 0,
+                "col_index": 0,
+                "is_value": False,
+                "group": "product",
+            },
+            {
+                "canonical": "opening_value",
+                "x_center": 100,
+                "col_index": 1,
+                "is_value": True,
+                "group": "opening",
+            },
+            {
+                "canonical": "closing_qty",
+                "x_center": 400,
+                "col_index": 2,
+                "is_value": False,
+                "group": "closing",
+            },
+        ]
+        tokens = [
+            {"x": 100, "text": "10.5"},
+            {"x": 105, "text": "20.5"},
+            {"x": 400, "text": "9"},
+        ]
+        out = assign_cells(tokens, columns)
         self.assertTrue(any(e["code"] == "CELL_COLLISION" for e in out["errors"]))
-        self.assertIsNone(out["fields"]["opening_qty"])
+        self.assertIsNone(out["fields"]["opening_value"])
 
     def test_pack_token_in_opening_band_does_not_null_qty(self):
         columns = self._qty_columns([15, 119, 157, 295, 374])
@@ -898,6 +936,9 @@ class NormalizeTests(unittest.TestCase):
         self.assertEqual(normalize_header("Op.Bal."), "op bal")
         self.assertEqual(normalize_header("Exp/Dmg"), "exp dmg")
         self.assertEqual(normalize_header("Stock-Value"), "stock value")
+        # SALE+FREE must not collapse into free-out alias "sale free".
+        self.assertEqual(normalize_header("SALE+FREE"), "sale plus free")
+        self.assertEqual(normalize_header("** CL. STCK **"), "cl stck")
 
 
 class OpenBalCloseBalBillAmtTests(unittest.TestCase):
@@ -1010,6 +1051,170 @@ class OpeningObSlashTests(unittest.TestCase):
         self.assertEqual(by_header["Sales Value"], "sales_value")
         self.assertEqual(by_header["Stock Value"], "closing_value")
         self.assertEqual(by_header["SNo"], "ignore")
+
+
+class OpeingStockLmsSalesQtyLayoutTests(unittest.TestCase):
+    """Opeing Stock | … | L.M.S. | Purc. Retrun | SALES QTY | SALES Free | Closing.
+
+    Printed typos (Opeing / Retrun) and Vision-truncated Sales/Purc./SALES
+    headers must still map opening / sales_return / purchase_return /
+    sales_qty / free_out — never drop opening or park SALES QTY under Purc.
+    """
+
+    def test_opeing_stock_and_retrun_aliases(self):
+        result = resolve_columns(
+            _cells(
+                "PRODUCT NAME & PACKING",
+                "RATE",
+                "Opeing Stock",
+                "Purchase QTY.",
+                "Sales Return",
+                "L.M.S. QTY",
+                "Purc. Retrun",
+                "SALES QTY.",
+                "SALES Free",
+                "Closing QTY",
+            )
+        )
+        self.assertEqual(
+            _canons(result),
+            [
+                "product_name",
+                "rate",
+                "opening_qty",
+                "purchase_qty",
+                "sales_return_qty",
+                "lms",
+                "purchase_return_qty",
+                "sales_qty",
+                "free_out_qty",
+                "closing_qty",
+            ],
+        )
+
+    def test_truncated_sales_purc_sales_around_lms(self):
+        result = resolve_columns(
+            _cells(
+                "PRODUCT NAME & PACKING",
+                "RATE",
+                "Opeing",
+                "Purchase",
+                "Sales",
+                "L.M.S.",
+                "Purc.",
+                "SALES",
+                "SALES",
+                "Closing",
+            )
+        )
+        self.assertEqual(
+            _canons(result),
+            [
+                "product_name",
+                "rate",
+                "opening_qty",
+                "purchase_qty",
+                "sales_return_qty",
+                "lms",
+                "purchase_return_qty",
+                "sales_qty",
+                "free_out_qty",
+                "closing_qty",
+            ],
+        )
+        by_idx = {c["col_index"]: c for c in result["columns"]}
+        self.assertEqual(by_idx[4]["canonical"], "sales_return_qty")
+        self.assertEqual(by_idx[6]["canonical"], "purchase_return_qty")
+        self.assertEqual(by_idx[7]["canonical"], "sales_qty")
+        self.assertEqual(by_idx[8]["canonical"], "free_out_qty")
+
+
+class SalePlusFreeOrderValueLayoutTests(unittest.TestCase):
+    """PRODUCT NAME & PACKING | RATE | OPNG | … | SALE+FREE | … | ORDER VALUE.
+
+    SALE+FREE is period sales_qty (not free_out). ORDER VALUE after CL STCK is
+    printed closing stock money (rate×closing) — never sales_value.
+    """
+
+    _HDR = (
+        "PRODUCT NAME & PACKING",
+        "RATE",
+        "OPNG",
+        "PURCHASE",
+        "Rtn",
+        "L.M.S.",
+        "SALE+FREE",
+        "PURC Rtn",
+        "CL STCK",
+        "ORDER VALUE",
+        "ORDER QTY",
+    )
+
+    def test_headers_map_sale_plus_free_and_order_value(self):
+        result = resolve_columns(_cells(*self._HDR))
+        self.assertEqual(
+            _canons(result),
+            [
+                "product_name",
+                "rate",
+                "opening_qty",
+                "purchase_qty",
+                "sales_return_qty",
+                "lms",
+                "sales_qty",
+                "purchase_return_qty",
+                "closing_qty",
+                "closing_value",
+                "order_qty",
+            ],
+        )
+        by = {c["header_text"]: c for c in result["columns"]}
+        self.assertEqual(by["SALE+FREE"]["canonical"], "sales_qty")
+        self.assertEqual(by["ORDER VALUE"]["canonical"], "closing_value")
+        self.assertEqual(by["ORDER VALUE"]["reason"], "order_value_after_closing")
+        self.assertNotIn("sales_value", _canons(result))
+
+    def test_assign_keeps_sale_qty_and_closing_money(self):
+        cols = resolve_columns(_cells(*self._HDR))["columns"]
+        row = [
+            {"col_index": 0, "text": "INTIMA WASH 100ML"},
+            {"col_index": 1, "text": "106.04"},
+            {"col_index": 2, "text": "23"},
+            {"col_index": 3, "text": "0"},
+            {"col_index": 4, "text": "0"},
+            {"col_index": 5, "text": "0"},
+            {"col_index": 6, "text": "3"},
+            {"col_index": 7, "text": "0"},
+            {"col_index": 8, "text": "20"},
+            {"col_index": 9, "text": "2120.80"},
+            {"col_index": 10, "text": ""},
+        ]
+        fields = assign_cells(row, cols)["fields"]
+        self.assertEqual(fields["sales_qty"], "3")
+        self.assertEqual(fields["closing_qty"], "20")
+        self.assertEqual(fields["closing_value"], "2120.80")
+        self.assertEqual(fields["opening_qty"], "23")
+        self.assertEqual(fields["lms"], "0")
+        # No printed sales_value column on this layout.
+        self.assertTrue(
+            "sales_value" not in fields or fields.get("sales_value") in (None, "")
+        )
+
+    def test_plain_sale_free_still_free_out(self):
+        result = resolve_columns(
+            _cells("ITEM", "OPENING", "SALE", "Sale Free", "CLOSING", "SALE VALUE")
+        )
+        self.assertEqual(
+            _canons(result),
+            [
+                "product_name",
+                "opening_qty",
+                "sales_qty",
+                "free_out_qty",
+                "closing_qty",
+                "sales_value",
+            ],
+        )
 
 
 if __name__ == "__main__":

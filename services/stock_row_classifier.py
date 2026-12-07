@@ -68,6 +68,7 @@ FIELD_ALIASES: Dict[str, Tuple[str, ...]] = {
     ),
     "free_in": (
         "free_in_qty",
+        "purchase_free_qty",
         "free_receipt_qty",
         "scheme_in_qty",
     ),
@@ -79,15 +80,26 @@ FIELD_ALIASES: Dict[str, Tuple[str, ...]] = {
         "issue",
     ),
     "free_out": (
-        # Set only when Br.Trf. participates in identity (see sync_br_trf_*).
-        "other_outward_qty",
+        # Sale Free / SAMPLE before generic other_outward so signed Others
+        # parked only on others_qty is not misread as free_out.
+        "sale_free_qty",
+        "sales_free_qty",
         "free_out_qty",
+        # Set when Br.Trf. participates in identity (see sync_br_trf_*).
+        "other_outward_qty",
         "sales_scheme_qty",
         "sales_scheme",
         "scheme_qty",
         "free",
         "sample_qty",
         "free_qty",
+        # PharmAssist ADJ. column (printed outward adjustment).
+        "adj_qty",
+        "stock_adj_qty",
+        # MediVision Sale/WSale: WSale depletes stock with Sale.
+        "wholesale_qty",
+        # Shortage Qty — independent of Expiry/Breakage.
+        "shortage_qty",
     ),
     "sales_return": (
         "sales_return_qty",
@@ -96,6 +108,9 @@ FIELD_ALIASES: Dict[str, Tuple[str, ...]] = {
         "saleret",
         "sret",
         "sales_return",
+        # PharmAssist / Stock-and-Sales Detail credit columns.
+        "credit_qty",
+        "cr_qty",
     ),
     "purchase_return": (
         "purchase_return_qty",
@@ -110,10 +125,14 @@ FIELD_ALIASES: Dict[str, Tuple[str, ...]] = {
         "exp_dmg",
         "expdmg",
         "breakage_qty",
-        "shortage_qty",
+        "expiry_breakage_qty",
     ),
     "others": (
         "others_qty",
+        # SwilERP Surplus Qty (inward adjustment inside / beside Total).
+        "surplus_qty",
+        # Medica IN/OT is a signed transfer: +in / −out. Added in expected_closing.
+        "in_ot_qty",
     ),
     "closing": (
         "closing_qty",
@@ -125,6 +144,7 @@ FIELD_ALIASES: Dict[str, Tuple[str, ...]] = {
     ),
     "total": (
         "total_qty",
+        "total_stock_qty",
         "total_stock",
         "total",
     ),
@@ -144,7 +164,8 @@ _DIGIT_CONFUSIONS = {
 }
 
 _TOTAL_ROW_NAME = re.compile(
-    r"(?i)^\s*(?:grand\s*)?(?:sub\s*)?totals?\b|^\s*total\s*(?:qty|value|amount)?\s*$"
+    r"(?i)^\s*(?:grand\s*|group\s*)?(?:sub\s*)?totals?\b|"
+    r"^\s*total\s*(?:qty|value|amount)?\s*$"
 )
 
 
@@ -316,7 +337,9 @@ _PRINTED_CLOSING_KINDS = frozenset(
         "medica_opstk",
         "medica_opstk_columns",
         "medivision_op_purc_nm60d",
+        "medivision_op_purc_sep_aug_sa_val",
         "medivision_op_val_sr_nm60d",
+        "stock_statement_purchase_free_shortage",
         "summary_rtl",
         "batchwise",
         "stock_valuation",
@@ -533,10 +556,24 @@ def read_row_fields(line_item: Dict[str, Any]) -> Dict[str, Optional[float]]:
     fs = extra.get("field_source") if isinstance(extra.get("field_source"), dict) else {}
     fields: Dict[str, Optional[float]] = {}
     for canonical, aliases in FIELD_ALIASES.items():
-        if any(fs.get(name) == "missing" for name in aliases):
+        if any(fs.get(name) in {"missing", "blank"} for name in aliases):
             fields[canonical] = None
             continue
         fields[canonical] = _lookup_alias(line_item, aliases)
+    # Side-channel for adaptive WSale identity (not a free_out alias by default).
+    for key in ("wholesale_qty", "wsale_qty", "w_sale_qty"):
+        if fs.get(key) in {"missing", "blank"}:
+            continue
+        raw = extra.get(key)
+        if raw is None:
+            raw = line_item.get(key)
+        if raw in (None, ""):
+            continue
+        try:
+            fields["_wholesale_qty"] = float(raw)
+        except (TypeError, ValueError):
+            pass
+        break
     return fields
 
 
@@ -548,6 +585,10 @@ def expected_closing(fields: Dict[str, Optional[float]]) -> Optional[float]:
     When printed ``total`` is present it is used as the inward base.
     If total ≈ opening+purchase+sales_return (Total In), do not add
     sales_return again. If total ≈ opening+purchase only, add sales_return.
+
+    SwilERP double-Retrn sheets print First Retrn / Surplus inside Total Qty
+    (inward). When total ≈ opening+purchase+purchase_return[+others], do not
+    subtract purchase_return again.
     """
     opening = fields.get("opening")
     purchase = fields.get("purchase")
@@ -555,7 +596,10 @@ def expected_closing(fields: Dict[str, Optional[float]]) -> Optional[float]:
     total = fields.get("total")
     sales_return = fields.get("sales_return")
     free_in = fields.get("free_in")
+    purchase_return = fields.get("purchase_return")
+    others = fields.get("others")
 
+    pret_in_total = False
     if total is not None:
         derived = float(total)
         open_pur = 0.0
@@ -566,6 +610,8 @@ def expected_closing(fields: Dict[str, Optional[float]]) -> Optional[float]:
         if free_in is not None:
             open_pur += float(free_in)
         sret = float(sales_return) if sales_return is not None else 0.0
+        pret_f = float(purchase_return) if purchase_return is not None else 0.0
+        others_f = float(others) if others is not None else 0.0
         tol = _valid_tolerance(float(total), open_pur or float(total))
         in_total = abs(float(total) - (open_pur + sret)) <= tol and (
             abs(float(total) - open_pur) > tol or abs(sret) > tol
@@ -574,6 +620,15 @@ def expected_closing(fields: Dict[str, Optional[float]]) -> Optional[float]:
             in_total = True
         if sales_return is not None and not in_total:
             derived += float(sales_return)
+        # First Retrn / Surplus already inside printed Total Qty (inward).
+        if purchase_return is not None and abs(pret_f) > 1e-9:
+            base_with_pret = open_pur + pret_f + others_f
+            if abs(float(total) - base_with_pret) <= tol or abs(
+                float(total) - (base_with_pret + sret)
+            ) <= tol:
+                # total exceeds open+purchase without pret (tol-equal counts).
+                if abs(float(total) - (open_pur + others_f)) >= tol - 1e-9:
+                    pret_in_total = True
     else:
         if opening is None:
             return None
@@ -587,18 +642,34 @@ def expected_closing(fields: Dict[str, Optional[float]]) -> Optional[float]:
         if sales_return is not None:
             derived += float(sales_return)
 
-    others = fields.get("others")
-    if others is not None:
+    if others is not None and total is None:
         derived += float(others)
+    elif others is not None and total is not None and not pret_in_total:
+        # Surplus not already absorbed into Total — add once.
+        open_pur_chk = 0.0
+        if opening is not None:
+            open_pur_chk += float(opening)
+        if purchase is not None:
+            open_pur_chk += float(purchase)
+        if free_in is not None:
+            open_pur_chk += float(free_in)
+        tol_o = _valid_tolerance(float(total), open_pur_chk or float(total))
+        if abs(float(total) - (open_pur_chk + float(others))) > tol_o:
+            derived += float(others)
     for sub_key in ("sales", "free_out", "purchase_return", "expiry_damage"):
         value = fields.get(sub_key)
         if value is not None:
+            if sub_key == "purchase_return" and pret_in_total:
+                continue
             derived -= float(value)
     return round(derived, 4)
 
 
 def total_identity_ok(fields: Dict[str, Optional[float]]) -> Optional[bool]:
     """When total is printed: total ≈ opening + purchase (+ free_in).
+
+    Also accepts First Retrn / Surplus when those inward columns sit inside
+    Total Qty (SwilERP Retrn+Surplus family): total ≈ open+purchase+pret+others.
 
     Returns None when total (or opening) is absent so the check does not apply.
     """
@@ -614,7 +685,18 @@ def total_identity_ok(fields: Dict[str, Optional[float]]) -> Optional[bool]:
     if free_in is not None:
         expected += float(free_in)
     tol = _valid_tolerance(float(opening), float(total))
-    return _diff_ok(expected, float(total), tol)
+    if _diff_ok(expected, float(total), tol):
+        return True
+    # Inward Retrn / Surplus already folded into printed Total Qty.
+    pret = fields.get("purchase_return")
+    others = fields.get("others")
+    if pret is not None:
+        expected += float(pret)
+    if others is not None:
+        expected += float(others)
+    if pret is not None or others is not None:
+        return _diff_ok(expected, float(total), tol)
+    return False
 
 
 def _valid_tolerance(opening: float, closing: float) -> float:
@@ -651,7 +733,54 @@ def _adjacent_swap_candidates(
                     "reason": f"swap_{left}_{right}",
                 }
             )
+    # Issue Qty ↔ Closing Balance: identity holds either way after a pure swap,
+    # so this pair is excluded above. When the current closing fails, still
+    # propose swapping sales↔closing if that restores the formula.
+    sales = fields.get("sales")
+    if sales is not None and abs(float(sales) - float(closing)) > valid_tol:
+        trial = dict(fields)
+        trial["sales"], trial["closing"] = float(closing), float(sales)
+        expected = expected_closing(trial)
+        if expected is not None and _diff_ok(expected, float(trial["closing"]), valid_tol):
+            candidates.append(
+                {
+                    "source": "adjacent_swap",
+                    "fields": {
+                        "sales": trial["sales"],
+                        "closing": trial["closing"],
+                    },
+                    "reason": "swap_sales_closing",
+                }
+            )
     return candidates
+
+
+def identity_ambiguous_sales_closing_swap(
+    fields: Dict[str, Optional[float]],
+) -> bool:
+    """True when swapping sales↔closing still satisfies stock identity.
+
+    Formula validation alone cannot detect this column-assignment error.
+    """
+    opening = fields.get("opening")
+    sales = fields.get("sales")
+    closing = fields.get("closing")
+    if opening is None or sales is None or closing is None:
+        return False
+    if abs(float(sales) - float(closing)) <= 0.05:
+        return False
+    expected = expected_closing(fields)
+    if expected is None:
+        return False
+    valid_tol = _valid_tolerance(float(opening), float(closing))
+    if not _diff_ok(expected, float(closing), valid_tol):
+        return False
+    trial = dict(fields)
+    trial["sales"], trial["closing"] = float(closing), float(sales)
+    expected_swap = expected_closing(trial)
+    if expected_swap is None:
+        return False
+    return _diff_ok(expected_swap, float(trial["closing"]), valid_tol)
 
 
 def _format_qty(value: float) -> str:
@@ -799,6 +928,40 @@ def classify_row(
         info["total_identity_ok"] = bool(tot_ok)
         info["checks"] = list(info.get("checks") or []) + ["total=opening+purchase"]
 
+    # Printed blank stock row (SKU listed, all movement cells empty) — not an
+    # extraction miss. Keep nulls; never invent zeros for classification.
+    if (
+        opening is None
+        and purchase is None
+        and sales is None
+        and closing is None
+    ):
+        info["reason"] = "blank_printed_stock"
+        info["checks"] = list(info.get("checks") or []) + ["blank_printed_stock"]
+        return RowStatus.VALID, info
+
+    # Closing absent: blank purchase with opening≈sales often prints blank Cl=0.
+    if (
+        closing is None
+        and opening is not None
+        and sales is not None
+        and purchase is None
+    ):
+        trial = dict(fields)
+        trial["purchase"] = 0.0
+        expected_blank_cl = expected_closing(trial)
+        if expected_blank_cl is not None:
+            tol_blank = _valid_tolerance(float(opening), float(expected_blank_cl) or 0.0)
+            if abs(float(expected_blank_cl)) <= tol_blank:
+                info["reason"] = "blank_closing_zero_identity"
+                info["assumed_purchase"] = 0.0
+                info["assumed_closing"] = 0.0
+                info["expected_closing"] = expected_blank_cl
+                info["checks"] = list(info.get("checks") or []) + [
+                    "blank_closing_zero_identity"
+                ]
+                return RowStatus.VALID, info
+
     # Closing absent: derive when opening + purchase + sales are all present.
     if closing is None:
         if opening is None or purchase is None or sales is None:
@@ -872,6 +1035,54 @@ def classify_row(
         info["reason"] = "missing_required_field"
         return RowStatus.MISSING_VALUE, info
 
+    # Blank Pur+Sl with opening=closing (no movement) — printed empties, not misses.
+    if (
+        purchase is None
+        and sales is None
+        and opening is not None
+        and closing is not None
+    ):
+        trial = dict(fields)
+        trial["purchase"] = 0.0
+        trial["sales"] = 0.0
+        expected_ps = expected_closing(trial)
+        if expected_ps is not None:
+            diff_ps = abs(float(expected_ps) - float(closing))
+            if diff_ps <= _valid_tolerance(float(opening), float(closing)):
+                info["reason"] = "blank_purchase_sales_zero_identity"
+                info["assumed_purchase"] = 0.0
+                info["assumed_sales"] = 0.0
+                info["expected_closing"] = expected_ps
+                info["diff"] = round(diff_ps, 4)
+                info["checks"] = list(info.get("checks") or []) + [
+                    "blank_purchase_sales_zero_identity"
+                ]
+                return RowStatus.VALID, info
+
+    # Blank opening+sales with purchase=closing (receipt held).
+    if (
+        opening is None
+        and sales is None
+        and purchase is not None
+        and closing is not None
+    ):
+        trial = dict(fields)
+        trial["opening"] = 0.0
+        trial["sales"] = 0.0
+        expected_os = expected_closing(trial)
+        if expected_os is not None:
+            diff_os = abs(float(expected_os) - float(closing))
+            if diff_os <= _valid_tolerance(float(purchase), float(closing)):
+                info["reason"] = "blank_opening_sales_zero_identity"
+                info["assumed_opening"] = 0.0
+                info["assumed_sales"] = 0.0
+                info["expected_closing"] = expected_os
+                info["diff"] = round(diff_os, 4)
+                info["checks"] = list(info.get("checks") or []) + [
+                    "blank_opening_sales_zero_identity"
+                ]
+                return RowStatus.VALID, info
+
     if opening is None or (purchase is None and sales is None):
         info["reason"] = "missing_required_field"
         return RowStatus.MISSING_VALUE, info
@@ -900,6 +1111,22 @@ def classify_row(
     if _diff_ok(expected, float(closing), minor_tol):
         info["tolerance"] = minor_tol
         return RowStatus.MINOR_DISCREPANCY, info
+
+    # MediVision WSale: when Sale-only misses but Sale+WSale matches printed Cl,
+    # treat wholesale as free_out for this row only (classic Sale-only unchanged).
+    trial_w = fields.get("_wholesale_qty")
+    if fields.get("free_out") is None and trial_w is not None and abs(float(trial_w)) > 1e-9:
+        trial = dict(fields)
+        trial["free_out"] = float(trial_w)
+        expected_w = expected_closing(trial)
+        if expected_w is not None and _diff_ok(expected_w, float(closing), valid_tol):
+            info["reason"] = "wholesale_outward_identity"
+            info["expected_closing"] = expected_w
+            info["diff"] = round(abs(expected_w - float(closing)), 4)
+            info["checks"] = list(info.get("checks") or []) + [
+                "wholesale_outward_identity"
+            ]
+            return RowStatus.VALID, info
 
     swap_candidates = _adjacent_swap_candidates(fields, float(closing), valid_tol)
     if swap_candidates:
@@ -981,6 +1208,25 @@ def apply_closing_derived(
         except (TypeError, ValueError):
             pass
 
+    # All-blank printed stock row: keep nulls and classify before any 0 coerce
+    # so blank_printed_stock stays VALID (never MISSING_VALUE / invented zeros).
+    _movement = (
+        fields.get("opening"),
+        fields.get("purchase"),
+        fields.get("sales"),
+        fields.get("closing"),
+    )
+    if all(v is None for v in _movement):
+        status, info = classify_row(fields)
+        extra = line_item.setdefault("extra", {})
+        if not isinstance(extra, dict):
+            extra = {}
+            line_item["extra"] = extra
+        extra["row_status"] = status.value
+        if info.get("reason"):
+            extra["row_status_reason"] = info.get("reason")
+        return status
+
     # Empty cells in a printed movement column count as 0 for derive/identity,
     # not "column absent". Column-absent fields stay None (not in printed).
     for canon_key, field_key in (
@@ -1051,6 +1297,32 @@ def apply_closing_derived(
                 "ROW_CLASSIFY_OPENING_ABSENT_ZERO product=%s",
                 str(line_item.get("product_name") or "")[:60],
             )
+        # Group Wise OpValue: Sales Qty OCR often duplicates Purchase Qty while
+        # Free Out carries the residual that makes identity balance. When
+        # opening+purchase-sales ≠ closing but opening+purchase-sales-free does,
+        # and sales≈purchase, do not leave VALID — digit is unresolved.
+        if status == RowStatus.VALID:
+            try:
+                _op = float(fields.get("opening") or 0.0)
+                _pur = float(fields.get("purchase") or 0.0)
+                _sl = float(fields.get("sales") or 0.0)
+                _cl = float(fields.get("closing") or 0.0)
+                _fo = float(fields.get("free_out") or 0.0)
+            except (TypeError, ValueError):
+                _op = _pur = _sl = _cl = _fo = 0.0
+            if (
+                _fo > 0.005
+                and abs(_sl - _pur) <= 0.01
+                and abs(_pur) >= 1.0
+                and abs((_op + _pur - _sl) - _cl) > 0.51
+                and abs((_op + _pur - _sl - _fo) - _cl) <= 0.51
+            ):
+                status = RowStatus.OCR_VALUE_SUSPECTED
+                info = {
+                    **(info if isinstance(info, dict) else {}),
+                    "reason": "sales_qty_duplicates_purchase_with_free_out",
+                }
+                extra["column_assignment_suspected"] = True
         extra["row_status"] = status.value
         if status not in {
             RowStatus.VALID,
@@ -1142,6 +1414,44 @@ def _line_item_unit_rates_consistent(
         if abs((pv / pq) - rate) / rate > rel_tol:
             return False
     return True
+
+
+def _honor_reconciliation_gate(
+    line_item: Dict[str, Any],
+    status: RowStatus,
+    info: Optional[Dict[str, Any]] = None,
+) -> RowStatus:
+    """Downgrade VALID when enforced reconciliation already failed the row.
+
+    Shadow counts must not report valid_ratio=1.0 while reconciliation.valid
+    is false / identity_gap_document is set. Never rewrites qty cells.
+    """
+    if status != RowStatus.VALID:
+        return status
+    extra = (
+        line_item.get("extra") if isinstance(line_item.get("extra"), dict) else {}
+    )
+    recon = (
+        extra.get("reconciliation")
+        if isinstance(extra.get("reconciliation"), dict)
+        else {}
+    )
+    failed = bool(extra.get("reconciliation_failed")) or recon.get("valid") is False
+    if not failed:
+        return status
+    if isinstance(info, dict):
+        info["reason"] = "reconciliation_failed"
+        try:
+            diff = recon.get("quantity_difference")
+            if diff is not None:
+                info["diff"] = abs(float(diff))
+        except (TypeError, ValueError):
+            pass
+        if extra.get("identity_gap_document") or (
+            info.get("diff") is not None and float(info["diff"]) <= 2.01
+        ):
+            info["document_qty_gap"] = True
+    return RowStatus.MINOR_DISCREPANCY
 
 
 def _soften_document_qty_gap(
@@ -1247,6 +1557,68 @@ def classify_result(result: Dict[str, Any]) -> Dict[str, Any]:
             fields = read_row_fields(item)
             status, info = classify_row(fields)
             status = _soften_document_qty_gap(item, status, info)
+            status = _honor_reconciliation_gate(item, status, info)
+            # Qty identity alone accepts Issue↔Closing swaps. When printed
+            # money rates prefer the swapped assignment, this is a confirmed
+            # column-assignment error even though the formula still balances.
+            if status == RowStatus.VALID and identity_ambiguous_sales_closing_swap(
+                fields
+            ):
+                info["identity_ambiguous_issue_closing"] = True
+                try:
+                    from services.stock_native_resolver import (
+                        issue_closing_rate_prefers_swap,
+                    )
+
+                    if issue_closing_rate_prefers_swap(item):
+                        status = RowStatus.COLUMN_ASSIGNMENT_SUSPECTED
+                        info["reason"] = "issue_closing_rate_mismatch"
+                        info["candidates"] = list(info.get("candidates") or []) + [
+                            {
+                                "source": "rate_evidence",
+                                "reason": "swap_sales_closing",
+                                "fields": {
+                                    "sales": fields.get("closing"),
+                                    "closing": fields.get("sales"),
+                                },
+                            }
+                        ]
+                except Exception:
+                    pass
+            # Marg Open|Purchase|SaleReturn|TotalReceived|Sale|Closing: never
+            # mark VALID when Sale Return is parked as sales or Total Received
+            # as closing (structurally wrong column map).
+            if status == RowStatus.VALID:
+                ex = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+                try:
+                    sales = fields.get("sales")
+                    closing = fields.get("closing")
+                    sret = fields.get("sales_return")
+                    if sret is None and ex.get("sale_return") not in (None, ""):
+                        sret = float(ex.get("sale_return"))
+                    total_recv = None
+                    for key in ("total_receive_qty", "total_stock", "total_qty"):
+                        if ex.get(key) not in (None, ""):
+                            total_recv = float(ex.get(key))
+                            break
+                    if (
+                        sales is not None
+                        and sret is not None
+                        and abs(float(sales) - float(sret)) < 0.01
+                        and abs(float(sales)) > 0.001
+                    ):
+                        status = RowStatus.COLUMN_ASSIGNMENT_SUSPECTED
+                        info["reason"] = "sales_qty_equals_sale_return"
+                    elif (
+                        closing is not None
+                        and total_recv is not None
+                        and abs(float(closing) - float(total_recv)) < 0.01
+                        and abs(float(closing)) > 0.001
+                    ):
+                        status = RowStatus.COLUMN_ASSIGNMENT_SUSPECTED
+                        info["reason"] = "closing_qty_equals_total_receive"
+                except (TypeError, ValueError):
+                    pass
         counts[status.value] = counts.get(status.value, 0) + 1
         row_details.append(
             {
@@ -1258,15 +1630,19 @@ def classify_result(result: Dict[str, Any]) -> Dict[str, Any]:
         )
 
     classified = sum(counts.values())
+    valid_only = int(counts[RowStatus.VALID.value] or 0)
     valid_like = (
-        counts[RowStatus.VALID.value]
-        + counts[RowStatus.MINOR_DISCREPANCY.value]
-        + counts.get(RowStatus.CLOSING_DERIVED.value, 0)
+        valid_only
+        + int(counts[RowStatus.MINOR_DISCREPANCY.value] or 0)
+        + int(counts.get(RowStatus.CLOSING_DERIVED.value, 0) or 0)
     )
-    valid_ratio = (float(valid_like) / float(classified)) if classified else 0.0
+    # valid_ratio = strict VALID share (MINOR document gaps do not inflate it).
+    valid_ratio = (float(valid_only) / float(classified)) if classified else 0.0
+    valid_like_ratio = (float(valid_like) / float(classified)) if classified else 0.0
     return {
         "row_status_counts": counts,
         "valid_ratio": round(valid_ratio, 4),
+        "valid_like_ratio": round(valid_like_ratio, 4),
         "classified_rows": classified,
         "rows": row_details,
     }
@@ -1280,19 +1656,33 @@ def would_fallback(summary: Dict[str, Any]) -> Tuple[bool, str]:
         return True, "no_product_rows"
     if int(counts.get(RowStatus.STRUCTURAL_ERROR.value, 0) or 0) > 0:
         return True, "structural_error"
-    valid_ratio = float(summary.get("valid_ratio") or 0.0)
-    if valid_ratio < 0.90:
+    # Fallback gate still treats MINOR / CLOSING_DERIVED as acceptable so a
+    # few printed ledger gaps do not force re-extraction; stored valid_ratio
+    # remains the strict VALID share.
+    if "valid_like_ratio" in summary and summary.get("valid_like_ratio") is not None:
+        gate_ratio = float(summary.get("valid_like_ratio") or 0.0)
+    else:
+        valid_like = (
+            int(counts.get(RowStatus.VALID.value, 0) or 0)
+            + int(counts.get(RowStatus.MINOR_DISCREPANCY.value, 0) or 0)
+            + int(counts.get(RowStatus.CLOSING_DERIVED.value, 0) or 0)
+        )
+        gate_ratio = (float(valid_like) / float(classified)) if classified else 0.0
+    if gate_ratio < 0.90:
         return True, "valid_ratio_below_0.90"
     return False, "ok"
 
 
 def shadow_summary_for_storage(summary: Dict[str, Any]) -> Dict[str, Any]:
     """Counts + valid_ratio only (no per-row payload)."""
-    return {
+    out = {
         "row_status_counts": dict(summary.get("row_status_counts") or {}),
         "valid_ratio": summary.get("valid_ratio"),
         "classified_rows": summary.get("classified_rows"),
     }
+    if summary.get("valid_like_ratio") is not None:
+        out["valid_like_ratio"] = summary.get("valid_like_ratio")
+    return out
 
 
 def classify_result_safe(result: Dict[str, Any]) -> Dict[str, Any]:

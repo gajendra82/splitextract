@@ -54,6 +54,49 @@ class StockSalesDetailOpQtyValHeaderTests(unittest.TestCase):
         )
         self.assertTrue(_has_stock_sales_op_qty_val_headers(text))
 
+    def test_ob_purcv_sale_val_cls_val_statement(self):
+        """Spreadsheet OB|PURCV|Sale Val|CLS Val must use Sale Val Vision."""
+        from services.stock_direct_vision import (
+            _text_looks_like_ob_purcv_sale_val_cls_chrome,
+        )
+
+        text = (
+            "RAVIDHAN ENTERPRISES\n"
+            "STOCK AND SALES STATEMENT\n"
+            "PCode Product Name Packing OB PURC PURCV sale Sale Val "
+            "CLS CLS Val MRP\n"
+        )
+        self.assertTrue(_text_looks_like_ob_purcv_sale_val_cls_chrome(text))
+        self.assertTrue(_has_stock_sales_op_qty_val_headers(text))
+        self.assertEqual(normalize_header("CLS Val"), "cls val")
+        self.assertEqual(normalize_header("Sale Val"), "sale val")
+        cells = [
+            {"text": t, "col_index": i, "x_center": 10 + i * 20}
+            for i, t in enumerate(
+                [
+                    "PCode",
+                    "Product Name",
+                    "Packing",
+                    "OB",
+                    "PURC",
+                    "PURCV",
+                    "sale",
+                    "Sale Val",
+                    "CLS",
+                    "CLS Val",
+                    "MRP",
+                ]
+            )
+        ]
+        ready = resolver_ready(cells)
+        canons = {
+            str(c.get("header_text") or ""): str(c.get("canonical") or "")
+            for c in (ready.get("columns") or [])
+        }
+        self.assertEqual(canons.get("Sale Val"), "sales_value")
+        self.assertEqual(canons.get("CLS Val"), "closing_value")
+        self.assertEqual(canons.get("OB"), "opening_qty")
+
     def test_medica_opstk_purch_not_matched(self):
         text = "STOCK STATEMENT\nOPSTK PURCH SALE SALE VAL IN/OT STOCK STK VAL\n"
         self.assertFalse(_has_stock_sales_op_qty_val_headers(text))
@@ -65,6 +108,9 @@ class StockSalesDetailOpQtyValHeaderTests(unittest.TestCase):
         self.assertIn("OPV", prompt)
         self.assertIn("STOCKV", prompt)
         self.assertIn("NOT 36", prompt)
+        self.assertIn("Sale Val", prompt)
+        self.assertIn("CLS Val", prompt)
+        self.assertIn("OB", prompt)
 
     def test_saleable_opn_rec_issue_not_matched(self):
         text = (
@@ -142,6 +188,45 @@ class StockSalesDetailOpQtyValHeaderTests(unittest.TestCase):
         self.assertEqual(validation.get("identity_fail_count"), 0)
 
     def test_closing_repair_matches_same_key_by_order(self):
+        # Legacy blank-closing fill: match duplicate product keys by encounter
+        # order so one repair row cannot smash every variant.
+        base = {
+            "line_items": [
+                {
+                    "product_name": "CYSTONE",
+                    "opening_qty": 1,
+                    "closing_qty": None,
+                    "closing_value": None,
+                },
+                {
+                    "product_name": "CYSTONE",
+                    "opening_qty": 2,
+                    "closing_qty": None,
+                    "closing_value": None,
+                },
+            ]
+        }
+        repair = {
+            "line_items": [
+                {
+                    "product_name": "CYSTONE",
+                    "closing_qty": 10,
+                    "closing_value": 100,
+                },
+                {
+                    "product_name": "CYSTONE",
+                    "closing_qty": 20,
+                    "closing_value": 200,
+                },
+            ]
+        }
+        patched = _merge_detail_closing_repair(base, repair)
+        self.assertEqual(patched, 2)
+        self.assertEqual(base["line_items"][0]["closing_value"], 100)
+        self.assertEqual(base["line_items"][1]["closing_value"], 200)
+
+    def test_closing_repair_rejects_worse_identity_gap(self):
+        """Identity guard must not overwrite a balanced row with worse Cl.*."""
         base = {
             "line_items": [
                 {
@@ -173,9 +258,9 @@ class StockSalesDetailOpQtyValHeaderTests(unittest.TestCase):
             ]
         }
         patched = _merge_detail_closing_repair(base, repair)
-        self.assertEqual(patched, 2)
-        self.assertEqual(base["line_items"][0]["closing_value"], 100)
-        self.assertEqual(base["line_items"][1]["closing_value"], 200)
+        self.assertEqual(patched, 0)
+        self.assertEqual(base["line_items"][0]["closing_value"], 1)
+        self.assertEqual(base["line_items"][1]["closing_value"], 2)
 
     def test_scan_per_page_flag_defaults_on(self):
         prev = os.environ.pop("STOCK_SALES_DETAIL_SCAN_PER_PAGE", None)
