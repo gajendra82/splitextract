@@ -433,5 +433,33 @@ class TestPharmAssistSalesFooterNotARow(unittest.TestCase):
             self.assertFalse(rx.match(blob), blob)
 
 
+class TestSaleClosingUnlabelledTrailingColumn(unittest.TestCase):
+    """Unlabelled number printed right of CLOSING VALUE is not a SALE/CLOSING cell."""
+
+    TEXT = "\n".join([
+        "                            NEW OM SAI MEDICAL STORE",
+        "         STOCK & SALES ANALYSIS  (HIMALAYA ZEL) 01-10-2026 - 31-10-2026",
+        "--------------------------------------------------------------------------------",
+        "                                            <===SALE===>   <==CLOSING==>",
+        "ITEM DESCRIPTION                            QTY.   VALUE    QTY.   VALUE",
+        "--------------------------------------------------------------------------------",
+        "HIMALAYA ZEL",
+        "AACTARIL SOAP                   75GM           0       0      25    1748     0",
+        "CONFIDO TAB                     1X30TAB        0       0      78   11522     2",
+        "GALACTOSURE GRANULES 200GM      200GM          2     571      10    2661     0",
+        "LIV 52 SYP 200ML                200ML         95   15630      53    8125    90",
+        "  Total                                       97   16201     166   24056    92",
+    ])
+
+    def test_first_four_numbers(self):
+        from services.sales_statement_extractor import _parse_sale_closing_only_text_pdf
+        res = _parse_sale_closing_only_text_pdf(self.TEXT, "x.pdf")
+        items = {i["product_name"].split()[0]: i for i in res["line_items"]}
+        liv = items["LIV"]
+        self.assertEqual((liv["sales_qty"], liv["sales_value"], liv["closing_qty"], liv["closing_value"]),
+                         (95.0, 15630.0, 53.0, 8125.0))
+        self.assertEqual(sum(i["sales_qty"] for i in res["line_items"]), 97.0)
+
+
 if __name__ == "__main__":
     unittest.main()

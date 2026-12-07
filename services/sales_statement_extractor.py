@@ -17374,6 +17374,10 @@ def _parse_sale_closing_only_text_pdf(
         return None
     lines = [ln.replace("\xa0", " ") for ln in str(text).splitlines()]
     trailing: Optional[int] = None
+    # Fixed-width print: character column where the CLOSING VALUE label ends.
+    # Unlabelled numbers printed right of it (order / dump qty) are not
+    # SALE/CLOSING cells.
+    last_val_end: Optional[int] = None
     for ln in lines:
         toks = ln.split()
         if len(toks) >= 6 and toks[0].upper() == "ITEM" and "QTY." in [t.upper() for t in toks]:
@@ -17381,6 +17385,8 @@ def _parse_sale_closing_only_text_pdf(
             # last QTY./VALUE pair ends the CLOSING group
             last_val = max(i for i, t in enumerate(upper) if t in {"VALUE", "VAL."})
             trailing = len(toks) - 1 - last_val
+            ends = [m.end() for m in re.finditer(r"\S+", ln) if m.group(0).upper() in {"VALUE", "VAL."}]
+            last_val_end = ends[-1] if ends else None
             break
     if trailing is None or trailing > 4:
         return None
@@ -17428,6 +17434,12 @@ def _parse_sale_closing_only_text_pdf(
             ):
                 result["stockist_name"] = _clean_name(stripped)
             continue
+        if trailing == 0 and last_val_end is not None and len(tail) > need:
+            spans = [m for m in re.finditer(r"\S+", ln)][-len(tail):]
+            extra_right = sum(1 for m in spans if m.start() > last_val_end + 1)
+            extra_right = min(extra_right, len(tail) - need)
+            if extra_right:
+                tail = tail[: len(tail) - extra_right]
         # Extra leading numbers belong to the name/pack (e.g. "TAB 60").
         if len(tail) > need:
             i += len(tail) - need
