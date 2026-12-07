@@ -539,6 +539,16 @@ class TestPksCompanyStockStatement(unittest.TestCase):
         self.assertEqual((res["period_from"], res["period_to"]), ("2026-10-01", "2026-10-31"))
         self.assertEqual(res["company_name"], "ZENITH")
 
+    def test_merged_multi_company_skipped(self):
+        import fitz
+        from services.sales_statement_extractor import _parse_pks_company_stock_statement
+
+        doc = self._doc()
+        page = doc.new_page(width=900, height=600)
+        for n, ln in enumerate(l.replace("ZENITH", "ZANDRA") for l in self.LINES):
+            page.insert_text((20, 30 + n * 14), ln, fontsize=8)
+        self.assertIsNone(_parse_pks_company_stock_statement(doc, "merged.pdf"))
+
     def test_other_layout_ignored(self):
         import fitz
         from services.sales_statement_extractor import _parse_pks_company_stock_statement
@@ -546,6 +556,47 @@ class TestPksCompanyStockStatement(unittest.TestCase):
         doc = fitz.open()
         doc.new_page().insert_text((20, 30), "Stock Statement for Company: ZENITH", fontsize=8)
         self.assertIsNone(_parse_pks_company_stock_statement(doc, "x.pdf"))
+
+
+class TestStockStatementWithAmount(unittest.TestCase):
+    """STOCK STATEMENT WITH AMOUNT (PHARMA AGENCIES, BASTI): amounts not qty."""
+
+    LINES = [
+        "PHARMA AGENCIES",
+        "STOCK STATEMENT WITH AMOUNT FROM 01-10-2026 TO 31-10-2026",
+        "SRNO PRODUCT NAME UNIT COMPANY GST <--OPENING--> <--PURCHASE--> <--SALES--> <--CLOSING-->",
+        "Qunatity AMOUNT Qunatity AMOUNT Qunatity AMOUNT Qunatity NET AVR RATE AMOUNT",
+        "PRODUCT OF : HIM3 HIMALAYA WELLNESS ZEAL",
+        "40 ABANA TAB. 60TAB. HIMALAYA 0 87.00 12895.89 0.00 0.00 11.00 1760.02 76.00 148.23 11265.37",
+        "WELLNESS ZEAL",
+        "48 HERBOLAX CAP. 10CAP. HIMALAYA 0 75.00 4105.26 100.00 5659.82 98.00 6015.74 77.00 55.80 4296.64",
+        "WELLNESS ZEAL",
+        "66 TENTEX FORTE TAB. 10' HIMALAYA 0 36.00 3276.01 0.00 0.00 17.00 1732.41 19.00 91.00 1729.01",
+        "WELLNESS ZEAL",
+        "HIMALAYA WELLNESS ZEAL TOTAL 20277.16 5659.82 9508.17 17291.02",
+        "REPORT TOTAL 20277.16 5659.82 9508.17 17291.02",
+    ]
+
+    def test_qty_and_amount_columns(self):
+        import fitz
+        from services.sales_statement_extractor import _parse_stock_statement_with_amount
+
+        doc = fitz.open()
+        page = doc.new_page(width=842, height=595)
+        for n, ln in enumerate(self.LINES):
+            page.insert_text((10, 30 + n * 14), ln, fontsize=7)
+        res = _parse_stock_statement_with_amount(doc, "stock.pdf")
+        items = {i["product_name"]: i for i in res["line_items"]}
+        self.assertEqual(len(items), 3)
+        h = items["HERBOLAX CAP."]
+        self.assertEqual(h["packing"], "10CAP.")
+        self.assertEqual((h["opening_qty"], h["receipts_qty"], h["sales_qty"], h["closing_qty"]), (75.0, 100.0, 98.0, 77.0))
+        self.assertEqual((h["sales_value"], h["closing_value"]), (6015.74, 4296.64))
+        self.assertEqual(h["extra"]["company_group"], "HIMALAYA WELLNESS ZEAL")
+        self.assertEqual(res["totals"]["sales_qty"], 126.0)
+        self.assertEqual(res["totals"]["sales_value"], 9508.17)
+        self.assertEqual(res["period_from"], "2026-10-01")
+        self.assertEqual(res["stockist_name"], "PHARMA AGENCIES")
 
 
 if __name__ == "__main__":

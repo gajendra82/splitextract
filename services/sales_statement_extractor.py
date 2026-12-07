@@ -17451,6 +17451,119 @@ def _parse_pks_company_stock_statement(doc, filename: str) -> Optional[Dict[str,
     return result
 
 
+_SSWA_NUM = r"(-?\d[\d,]*\.\d{2})"
+_SSWA_ROW_RE = re.compile(
+    r"^(?P<sr>\d+)\s+(?P<desc>.+?)\s+(?P<gst>\d{1,2})\s+" + r"\s+".join([_SSWA_NUM] * 9) + r"\s*$"
+)
+
+
+def _parse_stock_statement_with_amount(doc, filename: str) -> Optional[Dict[str, Any]]:
+    """"STOCK STATEMENT WITH AMOUNT" text PDF (PHARMA AGENCIES, BASTI):
+
+    SRNO | PRODUCT NAME | UNIT | COMPANY | GST% | Opening Qty | Amount |
+    Purchase Qty | Amount | Sales Qty | Amount | Closing Qty | Net Avr Rate | Amount
+    Company name wraps onto a second line; groups start "PRODUCT OF : <code> <company>".
+    Generic readers took the amount columns as quantities.
+    """
+    head = "\n".join((p.get_text("text") or "") for p in doc)
+    if not re.search(r"STOCK\s+STATEMENT\s+WITH\s+AMOUNT", head, re.I):
+        return None
+    if not re.search(r"NET\s+AVR\s+RATE", head, re.I):
+        return None
+    # A scan carries a page-sized image under an OCR layer; a small logo is fine.
+    for p in doc:
+        page_area = abs(p.rect) or 1.0
+        for im in p.get_images(full=True):
+            try:
+                rects = p.get_image_rects(im[0])
+            except Exception:
+                rects = []
+            if any(abs(r) > 0.3 * page_area for r in rects):
+                return None
+    lines = _pks_company_stock_lines(doc)
+    result = empty_result(filename, "pdf")
+    result["report_title"] = "STOCK STATEMENT WITH AMOUNT"
+    items: List[Dict[str, Any]] = []
+    group = ""
+    printed: Dict[str, float] = {}
+    for ln in lines:
+        s = ln.strip()
+        m_p = re.search(r"FROM\s+(\d{1,2}[./-]\d{1,2}[./-]\d{2,4})\s+TO\s+(\d{1,2}[./-]\d{1,2}[./-]\d{2,4})", s, re.I)
+        if m_p and not result.get("period_from"):
+            result["period_from"] = _normalize_date(m_p.group(1))
+            result["period_to"] = _normalize_date(m_p.group(2))
+            continue
+        m_g = re.match(r"^PRODUCT\s+OF\s*:\s*\S+\s+(.+)$", s, re.I)
+        if m_g:
+            group = m_g.group(1).strip()
+            continue
+        m_t = re.match(r"^REPORT\s+TOTAL\s+(.+)$", s, re.I)
+        if m_t:
+            nums = [_to_float(x) for x in re.findall(r"-?\d[\d,]*\.\d{2}", m_t.group(1))]
+            if len(nums) >= 4:
+                printed = {
+                    "opening_value": nums[0],
+                    "receipts_value": nums[1],
+                    "sales_value": nums[2],
+                    "closing_value": nums[3],
+                }
+            continue
+        if not result.get("stockist_name") and not items and re.fullmatch(r"[A-Z][A-Z0-9 &.,'()-]{2,}", s) and not re.search(
+            r"STATEMENT|STATION|ROAD|PIN|SRNO|\d{3,}", s, re.I
+        ):
+            result["stockist_name"] = _clean_name(s)
+            continue
+        m = _SSWA_ROW_RE.match(s)
+        if not m:
+            continue
+        toks = m.group("desc").split()
+        co_first = group.split()[0].upper() if group else ""
+        if co_first and len(toks) > 1 and toks[-1].upper() == co_first:
+            toks = toks[:-1]
+        unit = None
+        if len(toks) > 1 and re.search(r"\d|['`]", toks[-1]):
+            unit = toks.pop()
+        name = " ".join(toks)
+        if not name or _is_non_product_line_name(name):
+            continue
+        v = [_to_float(g) for g in m.groups()[3:]]
+        item = empty_line_item()
+        item["product_name"] = _clean_name(name)
+        item["packing"] = unit
+        item["opening_qty"], item["opening_value"] = v[0], v[1]
+        item["receipts_qty"], item["receipts_value"] = v[2], v[3]
+        item["sales_qty"], item["sales_value"] = v[4], v[5]
+        item["closing_qty"], item["closing_value"] = v[6], v[8]
+        ex = item.setdefault("extra", {})
+        ex["net_avg_rate"] = v[7]
+        ex["gst_pct"] = _to_float(m.group("gst"))
+        if group:
+            ex["company_group"] = group
+        items.append(item)
+    if len(items) < 3:
+        return None
+    result["line_items"] = items
+    t = result["totals"]
+    for f in ("opening_value", "receipts_value", "sales_qty", "sales_value", "closing_qty", "closing_value"):
+        t[f] = round(sum(i.get(f) or 0 for i in items), 2)
+    extra = t["extra"]
+    extra["extraction_method"] = "stock_statement_with_amount_text"
+    extra["layout"] = "srno_name_unit_company_gst_open_pur_sales_qty_amt_closing_qty_rate_amt"
+    extra["rows_detected"] = len(items)
+    extra["printed_totals"] = printed
+    if printed:
+        # Printed REPORT TOTAL footer money (Opening/Purchase/Sales/Closing).
+        extra["opening_value"] = printed.get("opening_value")
+        extra["purchase_value"] = printed.get("receipts_value")
+        t["sales_value"] = printed.get("sales_value")
+        t["closing_value"] = printed.get("closing_value")
+        extra["printed_values_authoritative"] = True
+        extra["total_row_source"] = "printed_footer"
+    extra["company_groups"] = sorted({i["extra"].get("company_group") for i in items if i["extra"].get("company_group")})
+    logger.info("STOCK_STATEMENT_WITH_AMOUNT_TEXT file=%s rows=%s", filename, len(items))
+    return result
+
+
 _PRODUCT_WISE_NUM_RE = re.compile(r"^-?[\d,]*\d(?:\.\d+)?$")
 _PRODUCT_WISE_TITLE_RE = re.compile(
     r"STOCK\s+STATEMENT\s+(?:COMPANY\s*&\s*)?PRODUCT\s+WISE", re.I
@@ -62712,6 +62825,14 @@ def _parse_pdf(file_bytes: bytes, filename: str) -> Dict[str, Any]:
         if pks_co and pks_co.get("line_items"):
             pks_co["totals"]["extra"]["statement_count"] = 1
             return pks_co
+        try:
+            sswa = _parse_stock_statement_with_amount(doc, filename)
+        except Exception:
+            logger.exception("STOCK_STATEMENT_WITH_AMOUNT_TEXT failed file=%s", filename)
+            sswa = None
+        if sswa and sswa.get("line_items"):
+            sswa["totals"]["extra"]["statement_count"] = 1
+            return sswa
 
         # Tally Stock Category Summary / Opening Balance|Inwards|Outwards|
         # Closing Balance × Qty/Rate/Value — prefer native group_qty_value
