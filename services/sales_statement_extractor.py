@@ -21028,7 +21028,8 @@ def _parse_sale_closing_only_text_pdf(
             if re.match(r"^STOCK\s*&\s*SALES\s*ANALYSIS\s*$", line, re.I):
                 continue
             total_m = re.match(
-                r"^TOTAL\s+(-?[\d,.]+)\s+(-?[\d,.]+)\s+(-?[\d,.]+)\s+(-?[\d,.]+)\s*$",
+                r"^TOTAL\s+(-?[\d,.]+)\s+(-?[\d,.]+)\s+(-?[\d,.]+)\s+(-?[\d,.]+)"
+                r"(?:\s+(-?[\d,.]+))?\s*$",
                 line,
                 re.I,
             )
@@ -21040,10 +21041,17 @@ def _parse_sale_closing_only_text_pdf(
                     _to_float(total_m.group(4).replace(",", "")),
                 )
                 continue
-            nums: List[float] = []
+            # SALE QTY, SALE VALUE, CLOSING QTY, CLOSING VALUE, then optional
+            # RE-ORDER and M.EXP. A 5th trailing number is reorder, not closing.
             parts = line.split()
             i = len(parts) - 1
-            while i >= 0 and len(nums) < 4:
+            if i >= 0 and re.fullmatch(r"\d{1,2}/\d{2,4}", parts[i]):
+                i -= 1
+            if i >= 0 and re.fullmatch(r"-+", parts[i]):
+                i -= 1
+            nums: List[float] = []
+            reorder = None
+            while i >= 0:
                 raw = parts[i].replace(",", "")
                 if re.fullmatch(r"-?\d+(?:\.\d+)?", raw):
                     nums.append(_to_float(raw))
@@ -21051,6 +21059,12 @@ def _parse_sale_closing_only_text_pdf(
                 else:
                     break
             nums.reverse()
+            has_reorder = bool(re.search(r"RE-?\s*ORDER", blob, re.I))
+            if has_reorder and len(nums) >= 5:
+                reorder = nums[-1]
+                nums = nums[-5:-1]
+            elif len(nums) > 4:
+                nums = nums[-4:]
             if len(nums) < 4:
                 if not items and re.search(r"[A-Za-z]{3,}", line):
                     if not result.get("stockist_name"):
@@ -21070,6 +21084,8 @@ def _parse_sale_closing_only_text_pdf(
             item["opening_qty"] = None
             item["receipts_qty"] = None
             item.setdefault("extra", {})["layout"] = "sale_qty_value_closing_qty_value"
+            if reorder is not None:
+                item["extra"]["reorder_qty"] = reorder
             items.append(item)
 
     if len(items) < 3:
@@ -24749,6 +24765,11 @@ def _find_marg_erp_xls_header(
             lab == "PRODUCT DESCRIPTION"
             or lab.startswith("PRODUCT DESC")
             or lab == "ITEM DESCRIPTION"
+            or (
+                lab == "PRODUCT NAME"
+                and any("ISSUE" in other or "RECEIPT" in other for other in labels)
+                and not any(other in {"SALE", "SALES", "SALE QTY", "SALES QTY"} for other in labels)
+            )
             for lab in labels
         ):
             continue
@@ -24799,6 +24820,18 @@ def _find_marg_erp_xls_header(
                 lab == "PRODUCT DESCRIPTION"
                 or lab.startswith("PRODUCT DESC")
                 or lab == "ITEM DESCRIPTION"
+                or (
+                    lab == "PRODUCT NAME"
+                    and any(
+                        "ISSUE" in _norm_xls_header_label(c)
+                        or "RECEIPT" in _norm_xls_header_label(c)
+                        for c in row
+                    )
+                    and not any(
+                        _norm_xls_header_label(c) in {"SALE", "SALES", "SALE QTY", "SALES QTY"}
+                        for c in row
+                    )
+                )
             ):
                 roles["product_name"] = ci
             elif lab in {"OPENING STOCK", "OPENING"}:
@@ -24849,10 +24882,13 @@ def _find_marg_erp_xls_header(
                 "PR",
             }:
                 roles["pr_qty"] = ci
-            elif lab in {"ISSUE QUANTITY", "ISSUE QTY"}:
-                roles["issue_qty"] = ci
             elif lab == "ISSUE VALUE":
                 roles["issue_value"] = ci
+            elif lab.startswith("ISSUE") and "VALUE" not in lab:
+                # Bare ISSUE and ISSUE (SALE). ISSUE VALUE is the branch above.
+                roles["issue_qty"] = ci
+            elif lab.startswith("RECEIPT") and "VALUE" not in lab:
+                roles["receive_qty"] = ci
             elif lab in {"CLOSING STOCK", "CLOSING"}:
                 roles.setdefault("closing_qty", ci)
             elif lab == "CLOSING VALUE":
@@ -25018,11 +25054,15 @@ def _parse_marg_erp_xls(
             str(c).strip() for c in row[: name_ci + 1] if c is not None and str(c).strip()
         )
         if re.search(
-            r"^TOTAL(?:\s+(QUANTITY|VALUE|QTY))?\b|^(?:QUANTITY|VALUE\s+IN\s+RS\.?)$",
+            r"^TOTAL(?:\s+(QUANTITY|VALUE|QTY))?\b|^(?:QUANTITY|VALUE\s+IN\s+(?:RS\.?|RUPEES?))$",
             product_name,
             re.I,
-        ) or re.search(r"^(?:TOTAL\s+QUANTITY|VALUE\s+IN\s+RS\.?)$", footer_label, re.I):
-            if re.search(r"VALUE\s+IN\s+RS", footer_label, re.I):
+        ) or re.search(
+            r"^(?:TOTAL\s+QUANTITY|VALUE\s+IN\s+(?:RS\.?|RUPEES?))$",
+            footer_label,
+            re.I,
+        ):
+            if re.search(r"VALUE\s+IN\s+(?:RS|RUPEES?)", footer_label, re.I):
                 product_name = "VALUE IN RS."
             nums_by_role = {
                 role: _to_float(_row_cell_at(row, idx))
@@ -25674,6 +25714,9 @@ _XLS_HEADER_ALIASES = {
     "purchases": "pur",
     "purchase1": "pur",
     "purchaseqty": "pur",
+    # "Purchase Qty w/o Ret and Free" — qty, not the value columns beside it.
+    "purchaseqtyworetandfree": "pur",
+    "totpurqty": "pur",
     # Stock and Sales Detail Report Excel: P.Qty / P Qty (not Op.Qty).
     "pqty": "pur",
     "p.qty": "pur",
@@ -25740,6 +25783,12 @@ _XLS_HEADER_ALIASES = {
     "repsalesqty": "repsale",
     "saleqty": "sale",
     "salesqty": "sale",
+    # TotSalQty and "Total Sales w/o free" are printed sale qty, not sale value.
+    "totsalqty": "sale",
+    "totalsaleswofree": "sale",
+    # Two-row SalesBill / Qty. The Value sibling stays salesbillvalue.
+    "salesbillqty": "sale",
+    "salesbillvalue": "sval",
     "soldqty": "sale",
     # Stock and Sales Detail Report Excel: S.Qty / S Qty.
     "sqty": "sale",
@@ -25753,6 +25802,9 @@ _XLS_HEADER_ALIASES = {
     "secondaryqty": "sale",
     "secondaryquantity": "sale",
     "secondarysales": "sale",
+    # OPENING / PRIMARY SALE / SECONDARY SALE / CLOSING. Primary is receipts.
+    "secondarysale": "sale",
+    "primarysale": "pur",
     "issue": "sale",
     "issueqty": "sale",
     "issqty": "sale",
@@ -26477,6 +26529,9 @@ _XLS_MOVEMENT_HEADER_PARENTS = {
     "issue",
     "open",
     "clsg",
+    # SalesBill over Qty / Value. Bare SalesBill is not a movement word, so the
+    # child Qty would otherwise replace the parent and the qty column is lost.
+    "salesbill",
 }
 
 _XLS_QTY_VALUE_HEADER_CHILDREN = {
@@ -32761,9 +32816,48 @@ def _parse_xls(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
         return _xls_maybe_native_resolver(result, file_bytes, filename, ext)
 
     parts = sorted(parts, key=lambda part: len(part.get("line_items") or []), reverse=True)
+    # Same product catalogue repeated once per stockist. The first sheet would
+    # otherwise win the subset drop. The workbook's active sheet is the block
+    # that was saved for this statement.
+    active_title = ""
+    if ext != ".xls" and len(parts) > 1:
+        try:
+            active_wb = _load_ooxml_workbook(file_bytes, data_only=True, read_only=True)
+            try:
+                active_title = str(getattr(active_wb.active, "title", "") or "")
+            finally:
+                active_wb.close()
+        except Exception:
+            active_title = ""
+
+    def _sheet_title(part: Dict[str, Any]) -> str:
+        return str(((part.get("totals") or {}).get("extra") or {}).get("sheet") or "")
+
     detailed: List[Dict[str, Any]] = []
     for part in parts:
         names = _product_names(part)
+        def _same_catalogue(left: set, right: set) -> bool:
+            if not left or not right:
+                return False
+            shared = len(left & right)
+            return shared / min(len(left), len(right)) >= 0.8 and shared / max(
+                len(left), len(right)
+            ) >= 0.5
+
+        if (
+            active_title
+            and _sheet_title(part) == active_title
+            and names
+            and any(_same_catalogue(names, _product_names(other)) for other in detailed)
+        ):
+            detailed = [
+                other
+                for other in detailed
+                if not _same_catalogue(names, _product_names(other))
+            ]
+            detailed.append(part)
+            logger.info("XLS_ACTIVE_SHEET_PREFERRED sheet=%s", active_title)
+            continue
         if any(names and names <= _product_names(other) for other in detailed):
             continue
         detailed.append(part)
@@ -36031,6 +36125,11 @@ def _xls_fill_from_rows(
             continue
         if re.fullmatch(r"[-_=.*\s]+", product_name or ""):
             continue
+        # A money footer parked in the product column (Goods Value / OpStockValue)
+        # is a number, not a SKU. Leave it out of line items.
+        if re.fullmatch(r"-?\d[\d,]*(?:\.\d+)?", product_name.strip()):
+            logger.info("XLS_NUMERIC_NAME_SKIP name=%r", product_name)
+            continue
         if re.search(r"^(Sales|Opening Val|Closing Val|Purchase|Credit|Branch|Adj)\b", product_name, re.I):
             continue
         if re.search(
@@ -38657,6 +38756,24 @@ def _headers_look_like_barcode_op_sale_value(hdrs: Any) -> bool:
     return bool(has_code and has_sale_qty and has_sale_val and has_open and has_money)
 
 
+def _headers_look_like_swil_receipt_issue_value(hdrs: Any) -> bool:
+    """Sales & Stock Code/PACKING grid: Receipt/Pur + Issue/Sales + Shortage/Expiry.
+
+    Not an SSA TOTAL STOCK purchase grid. SSA_PHYSICAL_REMAP must not re-slot
+    1X packing digits into opening or receipt qty.
+    """
+    if not isinstance(hdrs, (list, tuple)) or len(hdrs) < 8:
+        return False
+    blob = " ".join(str(h or "") for h in hdrs)
+    if not re.search(r"Receipt\s*/\s*Pur", blob, re.I):
+        return False
+    if not re.search(r"Issue\s*/\s*Sales", blob, re.I):
+        return False
+    if not re.search(r"Shortage|Expiry|Breakage", blob, re.I):
+        return False
+    return True
+
+
 def _headers_look_like_oric_qty_value_pairs(hdrs: Any) -> bool:
     """OPENING|OPENING VALUE|RECEIVE|…|ISSUE VALUE|CLOSING VALUE (+ optional EXPIRY).
 
@@ -38759,6 +38876,10 @@ def _result_looks_like_ssa_analysis(result: Dict[str, Any]) -> bool:
             if _headers_look_like_oric_qty_value_pairs(hdrs):
                 return False
             if _headers_look_like_opening_stk_pur_free(hdrs):
+                return False
+            # Receipt/Pur + Issue/Sales + Shortage/Expiry is Swil qty/value,
+            # not SSA TOTAL STOCK. "Opening Bal" must not select the purchase remap.
+            if _headers_look_like_swil_receipt_issue_value(hdrs):
                 return False
             # PRODUCT DESCRIPTION + OPENING/RECEIVE/ISSUE qty|value STATEMENT
             # is main_stock ORIC — purchase-grid remap parks VALUE into qty.
@@ -39345,6 +39466,16 @@ def _repair_ssa_analysis_result_from_physical_cells(
         if isinstance(it, dict)
     ):
         logger.info("SSA_PHYSICAL_REMAP_SKIP reason=opening_stk_pur_free_grid")
+        return
+    if any(
+        _headers_look_like_swil_receipt_issue_value(
+            (it.get("extra") or {}).get("vision_column_headers")
+            if isinstance(it, dict)
+            else None
+        )
+        for it in items[:8]
+    ):
+        logger.info("SSA_PHYSICAL_REMAP_SKIP reason=swil_receipt_issue_value_grid")
         return
     qty_value_dump = sum(
         1
@@ -62926,6 +63057,7 @@ def _medica_opstk_header(
             if label in {"INOT", "INIOT"}:
                 label = "IN/OT"
             right = float(word[2])
+            kind = _medica_header_token_kind(label)
             if label == "PACKING":
                 pack_x0 = float(word[0])
             elif label == "DESCRIPTION":
@@ -62989,6 +63121,7 @@ def _medica_opstk_header(
             "pack_x0": pack_x0,
             "max_dist": max(8.0, min_gap * 0.45),
             "row_tol": row_tol,
+            "y": float(row["y"]),
         }
     return None
 
@@ -63005,7 +63138,9 @@ def _medica_opstk_items_from_words(
     anchors: Dict[str, float] = header["anchors"]
     max_dist = header["max_dist"]
     pack_x0 = header["pack_x0"]
-    band_tol = float(header.get("row_tol") or row_tol)
+    intervals, pack_right = _medica_anchor_intervals(anchors, pack_x0)
+    y_tol = float(header.get("row_tol") or row_tol)
+    band_tol = y_tol
     rows: List[Dict[str, Any]] = []
     for word in sorted(words or [], key=lambda w: (round(float(w[1]), 1), float(w[0]))):
         if not isinstance(word, (list, tuple)) or len(word) < 5:
@@ -69181,7 +69316,12 @@ def _is_product_wise_stock_statement_photo_text(text: str) -> bool:
         and re.search(r"\bClosing\b", text, re.I)
         and re.search(r"\bReceipt\b", text, re.I)
         # OCR noise: "__Issues" has no word-boundary before I.
-        and re.search(r"(?<![A-Za-z])Issues?(?![A-Za-z])", text, re.I)
+        # Phone photos also read the Issues header as "Tssues" / "Issuse".
+        and re.search(
+            r"(?<![A-Za-z])(?:Issues?|Tssues|Issuse)(?![A-Za-z])",
+            text,
+            re.I,
+        )
     )
     if not has_cols:
         return False

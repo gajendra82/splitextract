@@ -1,0 +1,52 @@
+{
+  "n_items": 62,
+  "stockist": "VARDHMAN MEDISALES PRIVATE LIMITED",
+  "company": "HIMALAYA WELLNESS-2",
+  "totals": {
+    "sales_value": 22542.6,
+    "closing_value": 31993.62,
+    "opening_value": 39704.16,
+    "purchase_value": 0.0
+  },
+  "expected": {
+    "opening_value": 39704.16,
+    "purchase_value": 0.0,
+    "sales_value": 22542.6,
+    "closing_value": 31993.62
+  },
+  "match": {
+    "sales": true,
+    "closing": true,
+    "opening": true,
+    "purchase": true
+  },
+  "sources": {
+    "total_row_source": "consolidated_op_qty_val_total_ocr",
+    "sales_value_source": "consolidated_op_qty_val_total_ocr",
+    "closing_value_source": "consolidated_op_qty_val_total_ocr",
+    "extraction_method": "vision_table",
+    "layout": "op_stk_rcpts_sales_closing"
+  },
+  "line_sums": {
+    "sales_value": 21929.38,
+    "closing_value": 31797.82
+  },
+  "per_page": {
+    "1": 40,
+    "2": 26
+  },
+  "names_head": [
+    "AACTARIL SOAP",
+    "ABANA TAB",
+    "AMALAKI TAB-",
+    "ARJUNA TAB",
+    "BLEMINOR CREAM"
+  ],
+  "names_tail": [
+    "TAGARA TAB",
+    "TENTEX FORTE TAB",
+    "TENTEX ROYAL CAPS",
+    "TULASI TAB",
+    "V GEL"
+  ]
+}

@@ -1,0 +1,400 @@
+{
+  "company_name": null,
+  "stockist_name": null,
+  "period_from": null,
+  "period_to": null,
+  "report_title": "Stock and Sale Statement",
+  "line_items": [
+    {
+      "product_code": null,
+      "product_name": "ARJUNA TAB 60S",
+      "packing": null,
+      "opening_qty": 24.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 14.0,
+      "sales_value": 3466.68,
+      "closing_qty": 10.0,
+      "closing_value": 2476.2,
+      "extra": {
+        "purchase_scheme_qty": 0,
+        "purchase_value": 0.0,
+        "sales_scheme_qty": 0,
+        "sp_qty": 0,
+        "receipts_value": 0.0,
+        "layout": "pack_op_pur_bal_stock_sale"
+      },
+      "receipts_value": 0.0,
+      "opening_value": null
+    },
+    {
+      "product_code": null,
+      "product_name": "BONNISAN DROPS",
+      "packing": null,
+      "opening_qty": 119.0,
+      "receipts_qty": 95.0,
+      "sales_qty": 121.0,
+      "sales_value": 9033.86,
+      "closing_qty": 78.0,
+      "closing_value": 5823.48,
+      "extra": {
+        "purchase_scheme_qty": 5,
+        "purchase_value": 6288.05,
+        "sales_scheme_qty": 0,
+        "sp_qty": 0,
+        "receipts_value": 6288.05,
+        "layout": "pack_op_pur_bal_stock_sale"
+      },
+      "receipts_value": 6288.05,
+      "opening_value": null
+    },
+    {
+      "product_code": null,
+      "product_name": "BONNISAN LIQ",
+      "packing": null,
+      "opening_qty": 157.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 131.0,
+      "sales_value": 8881.8,
+      "closing_qty": 26.0,
+      "closing_value": 1762.8,
+      "extra": {
+        "purchase_scheme_qty": 0,
+        "purchase_value": 0.0,
+        "sales_scheme_qty": 0,
+        "sp_qty": 35,
+        "receipts_value": 0.0,
+        "layout": "pack_op_pur_bal_stock_sale"
+      },
+      "receipts_value": 0.0,
+      "opening_value": null
+    },
+    {
+      "product_code": null,
+      "product_name": "BONNISAN LIQUID",
+      "packing": null,
+      "opening_qty": 35.0,
+      "receipts_qty": 84.0,
+      "sales_qty": 52.0,
+      "sales_value": 5931.86,
+      "closing_qty": 68.0,
+      "closing_value": 7771.04,
+      "extra": {
+        "purchase_scheme_qty": 0,
+        "purchase_value": 3999.8,
+        "sales_scheme_qty": 0,
+        "sp_qty": 0,
+        "receipts_value": 3999.8,
+        "layout": "pack_op_pur_bal_stock_sale"
+      },
+      "receipts_value": 3999.8,
+      "opening_value": null
+    },
+    {
+      "product_code": null,
+      "product_name": "BONNISPAZ DROPS",
+      "packing": null,
+      "opening_qty": 52.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 17.0,
+      "sales_value": 1088.0,
+      "closing_qty": 35.0,
+      "closing_value": 2240.0,
+      "extra": {
+        "purchase_scheme_qty": 0,
+        "purchase_value": 3328.0,
+        "sales_scheme_qty": 0,
+        "sp_qty": 0,
+        "receipts_value": 3328.0,
+        "layout": "pack_op_pur_bal_stock_sale"
+      },
+      "receipts_value": 3328.0,
+      "opening_value": null
+    },
+    {
+      "product_code": null,
+      "product_name": "BRESOL NS SALINE NASAL SOLUTION",
+      "packing": null,
+      "opening_qty": 33.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 10.0,
+      "sales_value": 571.4,
+      "closing_qty": 23.0,
+      "closing_value": 1314.22,
+      "extra": {
+        "purchase_scheme_qty": 0,
+        "purchase_value": 1885.62,
+        "sales_scheme_qty": 0,
+        "sp_qty": 0,
+        "receipts_value": 1885.62,
+        "layout": "pack_op_pur_bal_stock_sale"
+      },
+      "receipts_value": 1885.62,
+      "opening_value": null
+    },
+    {
+      "product_code": null,
+      "product_name": "BRESOL SYP",
+      "packing": null,
+      "opening_qty": 36.0,
+      "receipts_qty": 28.0,
+      "sales_qty": 29.0,
+      "sales_value": 4750.2,
+      "closing_qty": 29.0,
+      "closing_value": 4750.2,
+      "extra": {
+        "purchase_scheme_qty": 0,
+        "purchase_value": 5896.8,
+        "sales_scheme_qty": 0,
+        "sp_qty": 0,
+        "receipts_value": 5896.8,
+        "layout": "pack_op_pur_bal_stock_sale"
+      },
+      "receipts_value": 5896.8,
+      "opening_value": null
+    },
+    {
+      "product_code": null,
+      "product_name": "BRESOL TAB 60S",
+      "packing": null,
+      "opening_qty": 16.0,
+      "receipts_qty": 50.0,
+      "sales_qty": 20.0,
+      "sales_value": 3779.2,
+      "closing_qty": 46.0,
+      "closing_value": 8692.16,
+      "extra": {
+        "purchase_scheme_qty": 0,
+        "purchase_value": 3023.36,
+        "sales_scheme_qty": 0,
+        "sp_qty": 0,
+        "receipts_value": 3023.36,
+        "layout": "pack_op_pur_bal_stock_sale"
+      },
+      "receipts_value": 3023.36,
+      "opening_value": null
+    },
+    {
+      "product_code": null,
+      "product_name": "CYSTONE FORTE TAB 30S",
+      "packing": null,
+      "opening_qty": 16.0,
+      "receipts_qty": 56.0,
+      "sales_qty": 41.0,
+      "sales_value": 4966.74,
+      "closing_qty": 31.0,
+      "closing_value": 3755.34,
+      "extra": {
+        "purchase_scheme_qty": 0,
+        "purchase_value": 1938.24,
+        "sales_scheme_qty": 0,
+        "sp_qty": 0,
+        "receipts_value": 1938.24,
+        "layout": "pack_op_pur_bal_stock_sale"
+      },
+      "receipts_value": 1938.24,
+      "opening_value": null
+    },
+    {
+      "product_code": null,
+      "product_name": "CYSTONE SYP",
+      "packing": null,
+      "opening_qty": 70.0,
+      "receipts_qty": 28.0,
+      "sales_qty": 45.0,
+      "sales_value": 9291.6,
+      "closing_qty": 53.0,
+      "closing_value": 10943.44,
+      "extra": {
+        "purchase_scheme_qty": 0,
+        "purchase_value": 14453.6,
+        "sales_scheme_qty": 0,
+        "sp_qty": 0,
+        "receipts_value": 14453.6,
+        "layout": "pack_op_pur_bal_stock_sale",
+        "receipts_qty_repaired": true
+      },
+      "receipts_value": 14453.6,
+      "opening_value": null
+    },
+    {
+      "product_code": null,
+      "product_name": "CYSTONE TABS",
+      "packing": null,
+      "opening_qty": 210.0,
+      "receipts_qty": 297.0,
+      "sales_qty": 268.0,
+      "sales_value": 49582.72,
+      "closing_qty": 206.0,
+      "closing_value": 38138.84,
+      "extra": {
+        "purchase_scheme_qty": 3,
+        "purchase_value": 48746.61,
+        "sales_scheme_qty": 0,
+        "sp_qty": 0,
+        "receipts_value": 48746.61,
+        "layout": "pack_op_pur_bal_stock_sale"
+      },
+      "receipts_value": 48746.61,
+      "opening_value": null
+    },
+    {
+      "product_code": null,
+      "product_name": "EVECARE CAPS 30S",
+      "packing": null,
+      "opening_qty": 96.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 36.0,
+      "sales_value": 6665.04,
+      "closing_qty": 62.0,
+      "closing_value": 11478.68,
+      "extra": {
+        "purchase_scheme_qty": 0,
+        "purchase_value": 17773.44,
+        "sales_scheme_qty": 0,
+        "sp_qty": 0,
+        "receipts_value": 17773.44,
+        "layout": "pack_op_pur_bal_stock_sale"
+      },
+      "receipts_value": 17773.44,
+      "opening_value": null
+    },
+    {
+      "product_code": null,
+      "product_name": "EVECARE FORTE SYR",
+      "packing": null,
+      "opening_qty": 0.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "sales_value": 0.0,
+      "closing_qty": 0.0,
+      "closing_value": 0.0,
+      "extra": {
+        "purchase_scheme_qty": 0,
+        "purchase_value": 0.0,
+        "sales_scheme_qty": 0,
+        "sp_qty": 0,
+        "receipts_value": 0.0,
+        "layout": "pack_op_pur_bal_stock_sale"
+      },
+      "receipts_value": 0.0,
+      "opening_value": null
+    },
+    {
+      "product_code": null,
+      "product_name": "EVECARE FORTE TAB 10S",
+      "packing": null,
+      "opening_qty": 58.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 58.0,
+      "sales_value": 4242.12,
+      "closing_qty": 0.0,
+      "closing_value": 0.0,
+      "extra": {
+        "purchase_scheme_qty": 0,
+        "purchase_value": 4242.12,
+        "sales_scheme_qty": 0,
+        "sp_qty": 0,
+        "receipts_value": 4242.12,
+        "layout": "pack_op_pur_bal_stock_sale"
+      },
+      "receipts_value": 4242.12,
+      "opening_value": null
+    },
+    {
+      "product_code": null,
+      "product_name": "EVECARE SYP",
+      "packing": null,
+      "opening_qty": 13.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 13.0,
+      "sales_value": 3248.7,
+      "closing_qty": 0.0,
+      "closing_value": 0.0,
+      "extra": {
+        "purchase_scheme_qty": 0,
+        "purchase_value": 3248.7,
+        "sales_scheme_qty": 0,
+        "sp_qty": 0,
+        "receipts_value": 3248.7,
+        "layout": "pack_op_pur_bal_stock_sale"
+      },
+      "receipts_value": 3248.7,
+      "opening_value": null
+    },
+    {
+      "product_code": null,
+      "product_name": "EVECARE SYRUP",
+      "packing": null,
+      "opening_qty": 128.0,
+      "receipts_qty": 84.0,
+      "sales_qty": 130.0,
+      "sales_value": 21294.0,
+      "closing_qty": 56.0,
+      "closing_value": 9172.8,
+      "extra": {
+        "purchase_scheme_qty": 0,
+        "purchase_value": 11587.76,
+        "sales_scheme_qty": 0,
+        "sp_qty": 0,
+        "receipts_value": 11587.76,
+        "layout": "pack_op_pur_bal_stock_sale"
+      },
+      "receipts_value": 11587.76,
+      "opening_value": null
+    },
+    {
+      "product_code": null,
+      "product_name": "EYECARE",
+      "packing": null,
+      "opening_qty": 96.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 36.0,
+      "sales_value": 6665.04,
+      "closing_qty": 62.0,
+      "closing_value": 11478.68,
+      "extra": {
+        "purchase_scheme_qty": 0,
+        "purchase_value": 0.0,
+        "sales_scheme_qty": 0,
+        "sp_qty": 2,
+        "receipts_value": 0.0,
+        "layout": "pack_op_pur_bal_stock_sale"
+      },
+      "receipts_value": 0.0,
+      "opening_value": null
+    },
+    {
+      "product_code": null,
+      "product_name": "BONNISAI LIQ",
+      "packing": null,
+      "opening_qty": 157.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 131.0,
+      "sales_value": 8881.8,
+      "closing_qty": 26.0,
+      "closing_value": 1762.8,
+      "extra": {
+        "purchase_scheme_qty": 0,
+        "purchase_value": 0.0,
+        "sales_scheme_qty": 0,
+        "sp_qty": 0,
+        "receipts_value": 0.0,
+        "layout": "pack_op_pur_bal_stock_sale"
+      },
+      "receipts_value": 0.0,
+      "opening_value": null
+    }
+  ],
+  "totals": {
+    "sales_value": 209502.0,
+    "closing_value": 278899.0,
+    "extra": {
+      "purchase_value": 126412.1,
+      "closing_qty": 2035.0,
+      "extraction_method": "pack_op_pur_bal_stock_sale_vision",
+      "layout": "pack_op_pur_bal_stock_sale",
+      "opening_value": null
+    },
+    "opening_value": null
+  }
+}

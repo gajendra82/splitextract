@@ -16587,6 +16587,98 @@ def _is_items_count_footer_name(name: Any) -> bool:
     return bool(_ITEMS_COUNT_FOOTER_NAME.match(str(name or "").strip()))
 
 
+def _value_total_one_digit_deletion(short_text: str, long_text: str) -> bool:
+    """True when short_text is long_text with one integer digit removed."""
+
+    def _parts(raw: str):
+        text = str(raw or "").strip().replace(",", "")
+        if not re.fullmatch(r"\d+\.\d{2}", text):
+            return None
+        whole, frac = text.split(".", 1)
+        return whole, frac
+
+    short = _parts(short_text)
+    long = _parts(long_text)
+    if not short or not long or short[1] != long[1]:
+        return False
+    if len(long[0]) != len(short[0]) + 1:
+        return False
+    return any(
+        long[0][:idx] + long[0][idx + 1 :] == short[0] for idx in range(len(long[0]))
+    )
+
+
+def _adopt_longer_printed_value_total(items: Sequence[Dict[str, Any]], raw: Any) -> bool:
+    """Keep a fuller TOTAL (Value IN Rs.) opening when a split read dropped one digit.
+
+    Receipt and sales amounts must already match, so this only replaces a
+    shorter read of the same printed footer. It does not calculate a total.
+    """
+    if not isinstance(raw, dict):
+        return False
+    longer: Optional[List[str]] = None
+    for table in raw.get("tables") or []:
+        if not isinstance(table, dict):
+            continue
+        for row in table.get("rows") or []:
+            if not isinstance(row, dict):
+                continue
+            cells = row.get("cells") or []
+            texts = ["" if cell is None else str(cell) for cell in cells]
+            if not any(re.search(r"TOTAL\s*\(\s*Value", text, re.I) for text in texts):
+                continue
+            money = [
+                text.replace(",", "")
+                for text in texts
+                if re.fullmatch(r"\d+\.\d{2}", text.replace(",", "").strip())
+            ]
+            if len(money) >= 3:
+                longer = money
+    if not longer:
+        return False
+    long_open, long_rec, long_sale = longer[0], longer[1], longer[2]
+
+    def _money(value: Any) -> str:
+        try:
+            return f"{float(value):.2f}"
+        except (TypeError, ValueError):
+            return ""
+
+    changed = False
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        if not re.search(r"TOTAL\s*\(\s*Value", str(item.get("product_name") or ""), re.I):
+            continue
+        extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+        cur_open = item.get("opening_value")
+        cur_rec = item.get("receipts_value", item.get("purchase_value"))
+        cur_sale = item.get("sales_value")
+        if isinstance(extra, dict):
+            if cur_open in (None, ""):
+                cur_open = extra.get("opening_value")
+            if cur_rec in (None, ""):
+                cur_rec = extra.get("receipts_value", extra.get("purchase_value"))
+            if cur_sale in (None, ""):
+                cur_sale = extra.get("sales_value")
+        if _money(cur_rec) != long_rec or _money(cur_sale) != long_sale:
+            continue
+        if not _value_total_one_digit_deletion(_money(cur_open), long_open):
+            continue
+        restored = float(long_open)
+        item["opening_value"] = restored
+        if isinstance(extra, dict):
+            extra["opening_value"] = restored
+            extra["value_total_digit_restored"] = long_open
+        logger.info(
+            "VISION_TABLE VALUE_TOTAL_DIGIT_RESTORED opening %s -> %s",
+            _money(cur_open),
+            long_open,
+        )
+        changed = True
+    return changed
+
+
 def _is_vision_total_row_name(name: Any) -> bool:
     """True for TOTAL / GRAND TOTAL / Amount: / Items: N footer labels, not SKUs."""
     text = str(name or "").strip()
@@ -19279,7 +19371,72 @@ def dedupe_crop_overlap_rows(
         if name_key and key != name_key:
             by_key.setdefault(name_key, []).append(len(out))
         out.append(item)
+    out = _drop_swil_truncated_crop_twins(out)
     return out, errors
+
+
+def _item_has_swil_receipt_issue_headers(item: Dict[str, Any]) -> bool:
+    extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+    hdrs = extra.get("vision_column_headers") if isinstance(extra, dict) else None
+    if not isinstance(hdrs, (list, tuple)):
+        return False
+    blob = " ".join(str(h or "") for h in hdrs)
+    return bool(
+        re.search(r"Receipt\s*/\s*Pur", blob, re.I)
+        and re.search(r"Issue\s*/\s*Sales", blob, re.I)
+    )
+
+
+def _drop_swil_truncated_crop_twins(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Drop a vertical-split twin whose name glued a pack digit and lost closing.
+
+    Only when one side already has Receipt/Pur + Issue/Sales headers, the names
+    share a long prefix, and opening and sales qty match. The row that still
+    has a closing qty is kept.
+    """
+    kept: List[Dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            kept.append(item)
+            continue
+        name = _normalize_product_key(item.get("product_name"))
+        drop = False
+        for prev in kept:
+            if not (
+                _item_has_swil_receipt_issue_headers(item)
+                or _item_has_swil_receipt_issue_headers(prev)
+            ):
+                continue
+            prev_name = _normalize_product_key(prev.get("product_name"))
+            if not name or not prev_name or name == prev_name:
+                continue
+            short, long = (
+                (name, prev_name) if len(name) <= len(prev_name) else (prev_name, name)
+            )
+            if len(short) < 12 or not long.startswith(short):
+                continue
+            try:
+                same_move = (
+                    abs(float(item.get("opening_qty") or 0) - float(prev.get("opening_qty") or 0))
+                    <= 0.01
+                    and abs(float(item.get("sales_qty") or 0) - float(prev.get("sales_qty") or 0))
+                    <= 0.01
+                )
+            except (TypeError, ValueError):
+                continue
+            if not same_move:
+                continue
+            if item.get("closing_qty") is None and prev.get("closing_qty") is not None:
+                logger.info(
+                    "VISION_TABLE CROP_OVERLAP_SWIL_TRUNCATED_NAME drop=%s keep=%s",
+                    str(item.get("product_name") or "")[:60],
+                    str(prev.get("product_name") or "")[:60],
+                )
+                drop = True
+                break
+        if not drop:
+            kept.append(item)
+    return kept
 
 
 def _ssa_simple_identity_error(item: Dict[str, Any]) -> Optional[float]:
@@ -22612,6 +22769,7 @@ def run_vision_table_path(
                             calls,
                             request_id,
                         )
+                        _adopt_longer_printed_value_total(all_items, raw)
                         errors.append("STRUCTURAL_ERROR")
                         continue
                     _log("status=fallback", reason="STRUCTURAL_ERROR", gemini_calls=calls)

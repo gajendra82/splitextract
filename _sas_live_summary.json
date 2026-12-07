@@ -1,0 +1,28 @@
+{
+  "n": 38,
+  "method": "op_stock_pur_sales_cl_vision",
+  "layout": "op_stock_pur_sales_cl",
+  "early": "op_stock_pur_sales_cl_vision",
+  "closing_value": 137631.16,
+  "sales_value": 515860.19,
+  "opening_value": 613405.35,
+  "purchase_value": 53183.69,
+  "goods_value": 137631.16,
+  "goods_closing_value": 137631.16,
+  "amount_sales_value": 487415.43,
+  "amount_closing_value": 144512.74,
+  "sales_repaired": null,
+  "stock_validation": {
+    "opening_plus_purchase": 4511.0,
+    "expected_total": 4511.0,
+    "calculated_closing": 1080.0,
+    "extracted_closing": 1076.0,
+    "credit_qty": 0.0,
+    "adj_qty": 0.0,
+    "is_valid": false
+  },
+  "extra_sales_qty": 3431.0,
+  "extra_opening_qty": null,
+  "extra_receipts_qty": null,
+  "extra_closing_qty": 1076.0
+}
