@@ -21516,6 +21516,16 @@ def _zl_secondary_derive_sales_enabled() -> bool:
     return True
 
 
+def _zl_secondary_write_derived_sales_enabled() -> bool:
+    """Write Opening + Primary − Closing into sales_qty on the ZL secondary
+    template (Opening_bal_qty | Primary_qty | Closing_bal_qty). Default ON.
+    Kill switch: STOCK_ZL_SECONDARY_WRITE_DERIVED_SALES=false.
+    """
+    return os.getenv("STOCK_ZL_SECONDARY_WRITE_DERIVED_SALES", "true").strip().lower() not in {
+        "0", "false", "no", "off"
+    }
+
+
 def _apply_opening_bal_mrp_sales_value(item: Dict[str, Any]) -> None:
     """Record (opening_qty − closing_qty) × MRP as a candidate.
 
@@ -21766,13 +21776,27 @@ def _parse_zl_secondary_xlsx(
                     "zl_opening_primary_missing_sales",
                     "opening_plus_primary_minus_closing",
                 )
-                item["sales_qty"] = None
-                item["sales_value"] = None
-                fs["sales_qty"] = "missing"
-                fs["sales_value"] = "missing"
+                if _zl_secondary_write_derived_sales_enabled():
+                    # Business decision (2026-12): this company template defines
+                    # secondary sale as Opening + Primary − Closing. Written as
+                    # derived; value at the printed Secondaryrate.
+                    item["sales_qty"] = sales_qty
+                    fs["sales_qty"] = "derived"
+                    if rate is not None:
+                        item["sales_value"] = round(sales_qty * float(rate), 2)
+                        fs["sales_value"] = "derived"
+                    else:
+                        item["sales_value"] = None
+                        fs["sales_value"] = "missing"
+                else:
+                    item["sales_qty"] = None
+                    item["sales_value"] = None
+                    fs["sales_qty"] = "missing"
+                    fs["sales_value"] = "missing"
                 derived_sales_rows += 1
 
-        _apply_opening_bal_mrp_sales_value(item)
+        if fs.get("sales_qty") != "derived":
+            _apply_opening_bal_mrp_sales_value(item)
         items.append(item)
 
     result["line_items"] = items
@@ -21780,11 +21804,14 @@ def _parse_zl_secondary_xlsx(
         sum(_to_float(i.get("closing_value")) for i in items if i.get("closing_value")),
         2,
     )
-    result["totals"]["sales_value"] = None
+    derived_sv = [i.get("sales_value") for i in items if i.get("sales_value") is not None]
+    result["totals"]["sales_value"] = round(sum(derived_sv), 2) if derived_sv else None
     result["totals"]["closing_value"] = closing_sum or None
     result["totals"]["extra"]["layout"] = "zl_opening_primary_closing"
     result["totals"]["extra"]["qty_only"] = False
-    result["totals"]["extra"]["no_sales_value"] = True
+    result["totals"]["extra"]["no_sales_value"] = not derived_sv
+    if derived_sv:
+        result["totals"]["extra"]["sales_derived"] = "opening_plus_primary_minus_closing"
     logger.info(
         "STOCK_ZL_OPENING_PRIMARY_CLOSING items=%s open_col=%s primary_col=%s "
         "close_col=%s rate_col=%s file=%s",
