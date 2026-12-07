@@ -1268,6 +1268,13 @@ def build_line_items_from_tokens(
         if re.match(r"^\s*(?:VALUE|AMOUNT|AMT)\s*[:=]?\s*-?[\d,]+(?:\.\d+)?\s*$", blob, re.I):
             logger.info("STOCK_PDF_WORDS_TOTAL_SKIP money_label blob=%s", blob[:60])
             continue
+        # PharmAssist report footer: "Sales : 468958.62 Sales (Sep): 444677.91
+        # Sales (Aug): ..." / "For Manufacturer" / "Printed Using PharmAssist" /
+        # "Order Val :". Labels with a colon, never a SKU; the prior-month figure
+        # was being booked as this month's sales value.
+        if _PDF_WORDS_FOOTER_LABEL_RE.match(blob):
+            logger.info("STOCK_PDF_WORDS_FOOTER_LABEL_SKIP blob=%s", blob[:80])
+            continue
         structural = any(
             isinstance(t, dict) and t.get("_structural") for t in tokens
         )
@@ -1716,6 +1723,14 @@ def _pdf_words_split_particular_enabled() -> bool:
         "STOCK_PDF_WORDS_SPLIT_PARTICULAR", "true"
     ).strip().lower() in {"1", "true", "yes", "on"}
 
+
+# PharmAssist footer labels skipped by the PDF-words row builder. Colon
+# labels, never SKUs.
+_PDF_WORDS_FOOTER_LABEL_RE = re.compile(
+    r"^\s*(?:Sales\s*(?:\(\s*[A-Za-z]{3,9}\s*\))?\s*:|For\s+Manufacturer\b|"
+    r"Printed\s+(?:Using|By)\b|Order\s+Val\s*:|Report\s+Date\s*:)",
+    re.I,
+)
 
 _LOT_SKIP_ALPHA = re.compile(
     r"(?i)^(?:total|company|grand|sub|page|value|qnt|ob|pur|sale|closing|"

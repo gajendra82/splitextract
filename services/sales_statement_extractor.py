@@ -45204,7 +45204,13 @@ def _saleable_apply_blank_bal_derive(
         open_v = _num("opening_value")
         rec_v = _num("receipts_value")
         sale_v = _num("sales_value")
-        if None not in (open_v, rec_v, sale_v) and float(receipt) == 0 and float(sales) == 0:
+        cq_now = item.get("closing_qty")
+        if cq_now is not None and abs(float(cq_now)) < 1e-9:
+            # Nothing left in stock: blank Bal Amt is a printed zero. Opn Amt
+            # (cost) minus Issue Amt (sale price) would invent a negative.
+            item["closing_value"] = 0.0
+            fs["closing_value"] = "derived"
+        elif None not in (open_v, rec_v, sale_v) and float(receipt) == 0 and float(sales) == 0:
             # No money movement printed — carry opening amount as closing amount.
             item["closing_value"] = open_v
             fs["closing_value"] = "derived"
@@ -45284,6 +45290,10 @@ def _saleable_leading_pack_cell(cell: str) -> bool:
         re.I,
     ):
         logger.info("SALEABLE_PACK_UNIT_PEEL cell=%r", tok[:40])
+        return True
+    # Word-only pack units (BOTT / 1PEC / 30GR / TUBE / BOX): an Opn qty cell
+    # never carries letters, so a lettered first cell is the Packing column.
+    if re.fullmatch(r"\d{0,4}\s*[A-Za-z][A-Za-z.'\s]{1,10}", tok):
         return True
     return False
 
@@ -47185,6 +47195,10 @@ def _parse_ssa_opening_receipt_issue_value(
                 total_candidates.append((is_grand, nums))
             continue
 
+        # Fixed-width print with no gap before the last column glues two
+        # 2-decimal cells ("33889.63239.00" = closing value 33889.63 + dump
+        # qty 239.00). One number never holds two decimal points.
+        stripped = re.sub(r"(\d\.\d{2})(?=-?\d+\.\d{2}(?:\s|$))", r"\1 ", stripped)
         tokens = stripped.split()
         if len(tokens) < 10:
             if (

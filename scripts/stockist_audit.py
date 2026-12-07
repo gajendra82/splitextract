@@ -572,11 +572,17 @@ def cmd_sweep(a):
     from audit.sweep import sweep
     run = _open_run(a.run)
     if not a.no_gap:
-        _apply_gap(run)
+        try:
+            _apply_gap(run)
+        except Exception as exc:  # slow/broken insights host: keep stored gaps
+            print(f"gap refresh unavailable, using stored gaps: {exc!r}"[:200])
     q = a.zm.upper()
     targets = [e for e in run.ordered() if e["status"] == "PENDING" and q in str(e.get("zm", "")).upper()]
     if a.rm:
         targets = [e for e in targets if a.rm.upper() in str(e.get("rm", "")).upper()]
+    if a.teams:
+        want = [t.strip().upper() for t in a.teams.split(",") if t.strip()]
+        targets = [e for e in targets if any(w in str(e.get("team", "")).upper() for w in want)]
     tg = {}
     if not a.no_gap:
         from audit.sweep import team_gaps
@@ -914,6 +920,7 @@ def main(argv=None):
     s.add_argument("--no-gap", action="store_true")
     s.add_argument("--top-teams", type=int, default=0,
                    help="only the N teams with the largest primary-secondary gap")
+    s.add_argument("--teams", default="", help="comma list of team name parts (works without the gap cube)")
     s.add_argument("--yes", action="store_true")
     s.set_defaults(fn=cmd_sweep)
 

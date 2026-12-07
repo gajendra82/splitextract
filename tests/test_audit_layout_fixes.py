@@ -376,5 +376,62 @@ class TestStockStatementProductWise(unittest.TestCase):
         self.assertEqual(len(items), 3)
 
 
+class TestSsaOriGluedLastColumn(unittest.TestCase):
+    """Closing value glued to DUMP qty ("33889.63239.00") must split, not drop the row."""
+
+    TEXT = "\n".join([
+        "VAISHNO PHARMA",
+        "STOCK & SALES ANALYSIS  (HIMALAYA WELLNESS COMPANY ZANDRA) 01/10/2026 - 31/10/2026",
+        "ITEM DESCRIPTION                                     OPENING              RECEIPT              ISSUE              CLOSING       DUMP",
+        "                                                 QTY.       VALUE     QTY.       VALUE    QTY.       VALUE    QTY.       VALUE  QTY.",
+        "HIMALAYA WELLNESS COMPANY ZANDRA",
+        "BONNISAN DROP                 30 ML             90.00     5942.20        -        0.00   40.00     2540.47   50.00     3301.22     -",
+        "EVECARE 200ML SRP             200ML            357.00    50621.74        -        0.00  118.00    16435.56  239.00    33889.63239.00",
+        "  TOTAL                                          447    56563.94        0        0.00     158    18976.03     289    37190.85     0",
+    ])
+
+    def test_glued_row_kept(self):
+        from services.sales_statement_extractor import _parse_ssa_opening_receipt_issue_value
+        res = _parse_ssa_opening_receipt_issue_value(self.TEXT, "x.pdf")
+        self.assertIsNotNone(res)
+        items = {i["product_name"]: i for i in res["line_items"]}
+        ev = next(v for k, v in items.items() if k.startswith("EVECARE"))
+        self.assertEqual((ev["opening_qty"], ev["sales_qty"], ev["closing_qty"], ev["closing_value"]),
+                         (357.0, 118.0, 239.0, 33889.63))
+        self.assertEqual(len(items), 2)
+
+
+class TestSaleableWordPackAndBlankBal(unittest.TestCase):
+    """Packing BOTT/1PEC must not shift pairs; blank Bal Amt with Bal 0 is 0, not negative."""
+
+    def test_pairs(self):
+        from services.sales_statement_extractor import _saleable_pair_item
+        fields = ["opening_qty", "opening_value", "receipts_qty", "receipts_value",
+                  "sales_qty", "sales_value", "closing_qty", "closing_value"]
+        b = "——"
+        row = "DIABECON DS |BOTT |26.00|1051.10|%s|%s|%s|%s|26.00|4900.89" % (b, b, b, b)
+        it = _saleable_pair_item(row, fields)
+        self.assertEqual((it["opening_qty"], it["sales_qty"], it["closing_qty"], it["closing_value"]),
+                         (26.0, 0.0, 26.0, 4900.89))
+        row = "LIV-52-TAB |100TAB |165.00|%s|%s|%s|165.00|24032.66|%s|%s" % (b, b, b, b, b)
+        it = _saleable_pair_item(row, fields)
+        self.assertEqual((it["opening_qty"], it["sales_qty"], it["sales_value"], it["closing_qty"]),
+                         (165.0, 165.0, 24032.66, 0.0))
+        self.assertEqual(it["closing_value"], 0.0)
+
+
+class TestPharmAssistSalesFooterNotARow(unittest.TestCase):
+    """'Sales : 468958.62 Sales (Sep): 444677.91' footer must not become a product row."""
+
+    def test_footer_labels(self):
+        from services.stock_native_resolver import _PDF_WORDS_FOOTER_LABEL_RE as rx
+        for blob in ("Sales : 468958.62 Sales (Sep): 444677.91 Sales (Aug): 489473.96",
+                     "Sales (Sep): 444677.91", "For Manufacturer", "Printed Using PharmAssist From C-Square.",
+                     "Printed By:HIMANSHU Page 1 of 2", "Order Val : 0.00", "Report Date : 03-Nov-26"):
+            self.assertTrue(rx.match(blob), blob)
+        for blob in ("SALES PROMO KIT 1PC 5 3", "BONNISAN DROP 30ML 46 13 33 2464 971", "SEPTILIN TAB 60 10 50"):
+            self.assertFalse(rx.match(blob), blob)
+
+
 if __name__ == "__main__":
     unittest.main()
