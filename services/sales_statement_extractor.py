@@ -17304,6 +17304,153 @@ def _parse_pipe_qnty_amt_statement_text(
     return result
 
 
+_PKS_CO_NUM = r"(-?\d[\d,]*(?:\.\d+)?|--)"
+_PKS_CO_ROW_RE = re.compile(
+    r"^(?P<name>.+?)\s+(?P<unit>\S+)\s+" + r"\s+".join([_PKS_CO_NUM] * 9) + r"\s*$"
+)
+_PKS_CO_FIELDS = (
+    "opening_qty",
+    "receipts_qty",
+    "sale_return",
+    "total_receipt",
+    "sales_qty",
+    "purchase_return",
+    "closing_qty",
+    "purchase_cost",
+    "stock_value",
+)
+
+
+def _pks_company_stock_lines(doc) -> List[str]:
+    """Rebuild printed lines from word positions (plain text order is scrambled)."""
+    out: List[str] = []
+    for page in doc:
+        words = sorted(page.get_text("words") or [], key=lambda w: (round(w[3]), w[0]))
+        row: List[Any] = []
+        for w in words:
+            if row and abs(w[3] - row[0][3]) > 2.5:
+                out.append(" ".join(str(x[4]) for x in sorted(row, key=lambda x: x[0])))
+                row = []
+            row.append(w)
+        if row:
+            out.append(" ".join(str(x[4]) for x in sorted(row, key=lambda x: x[0])))
+    return out
+
+
+def _parse_pks_company_stock_statement(doc, filename: str) -> Optional[Dict[str, Any]]:
+    """PKS Data "Stock Statement for Company: X" text PDF.
+
+    Product Name | unit | Opening Stock | Purchase Quantity | Sale Return |
+    Total Receipt | Sale Quantity | Purchase Return | Closing Stock |
+    Purchase Cost | Stock Value.  Every cell prints a number or "--" (= 0).
+    No sales value per row: the footer "Total Amount" sale figure is
+    Sale Quantity x Purchase Cost, so sales_value is derived the same way.
+    """
+    head = "\n".join((p.get_text("text") or "") for p in doc)
+    if not re.search(r"Stock\s+Statement\s+for\s+Company\s*:", head, re.I):
+        return None
+    if any(p.get_images() for p in doc):
+        return None
+    lines = _pks_company_stock_lines(doc)
+    # Two-line header: "Product Name unit Opening Purchase Sale Total Sale
+    # Purchase Closing Purchase Stock" / "Stock Quantity Return Receipt
+    # Quantity Return Stock Cost Value".
+    hdr = any(
+        re.match(r"^Product\s+Name\s+unit\s+Opening\s+Purchase\s+Sale\s+Total\s+Sale\s+Purchase\s+Closing\s+Purchase\s+Stock\b", a, re.I)
+        and re.match(r"^Stock\s+Quantity\s+Return\s+Receipt\s+Quantity\s+Return\s+Stock\s+Cost\s+Value\b", b, re.I)
+        for a, b in zip(lines, lines[1:])
+    )
+    if not hdr:
+        return None
+    # Merged multi-division PDFs (several companies) stay on the existing path.
+    companies = {
+        re.sub(r"\s+", " ", m.group(1).strip().upper())
+        for ln in lines
+        for m in [re.search(r"Stock\s+Statement\s+for\s+Company\s*:\s*(.+)$", ln, re.I)]
+        if m
+    }
+    if len(companies) > 1:
+        return None
+    result = empty_result(filename, "pdf")
+    result["report_title"] = "STOCK STATEMENT FOR COMPANY"
+    items: List[Dict[str, Any]] = []
+    printed: Dict[str, float] = {}
+    for ln in lines:
+        s = ln.strip()
+        if not s:
+            continue
+        m_p = re.search(r"From\s+(\d{1,2}[./-]\d{1,2}[./-]\d{2,4})\s+to\s+(\d{1,2}[./-]\d{1,2}[./-]\d{2,4})", s, re.I)
+        if m_p and not result.get("period_from"):
+            result["period_from"] = _normalize_date(m_p.group(1))
+            result["period_to"] = _normalize_date(m_p.group(2))
+            continue
+        m_co = re.search(r"Stock\s+Statement\s+for\s+Company\s*:\s*(.+)$", s, re.I)
+        if m_co:
+            result["company_name"] = _clean_name(m_co.group(1))
+            continue
+        m_tq = re.match(r"^Total\s+Quantity\s*:\s*(.+)$", s, re.I)
+        if m_tq:
+            nums = re.findall(r"-?\d[\d,]*(?:\.\d+)?", m_tq.group(1))
+            if len(nums) >= 7:
+                printed["sales_qty"] = _to_float(nums[4])
+                printed["closing_qty"] = _to_float(nums[6])
+            continue
+        m_ta = re.match(r"^Total\s+Amount\s*:\s*(.+)$", s, re.I)
+        if m_ta:
+            nums = re.findall(r"-?\d[\d,]*(?:\.\d+)?", m_ta.group(1))
+            if len(nums) >= 5:
+                printed["sales_value"] = _to_float(nums[4])
+            if len(nums) >= 7:
+                printed["closing_value"] = _to_float(nums[6])
+            continue
+        if not result.get("stockist_name") and not items and re.fullmatch(r"[A-Z][A-Z0-9 &.,'()-]{2,}", s) and not re.search(
+            r"GSTIN|STATEMENT|PAGE|ITEM\s+TYPE|\(U\.?P\)|\d{4,}", s, re.I
+        ):
+            result["stockist_name"] = _clean_name(s)
+            continue
+        m = _PKS_CO_ROW_RE.match(s)
+        if not m:
+            continue
+        name = m.group("name").strip()
+        if re.match(r"^(?:Product\s+Name|Total|Grand\s+Total|page)\b", name, re.I) or _is_non_product_line_name(name):
+            continue
+        vals = {
+            f: (0.0 if g == "--" else _to_float(g))
+            for f, g in zip(_PKS_CO_FIELDS, m.groups()[2:])
+        }
+        item = empty_line_item()
+        item["product_name"] = _clean_name(name)
+        item["packing"] = m.group("unit")
+        item["opening_qty"] = vals["opening_qty"]
+        item["receipts_qty"] = vals["receipts_qty"]
+        item["sales_qty"] = vals["sales_qty"]
+        item["closing_qty"] = vals["closing_qty"]
+        item["closing_value"] = vals["stock_value"]
+        rate = vals["purchase_cost"]
+        item["sales_value"] = round(vals["sales_qty"] * rate, 2) if rate else None
+        ex = item.setdefault("extra", {})
+        ex["purchase_cost"] = rate
+        ex["sale_return_qty"] = vals["sale_return"]
+        ex["purchase_return_qty"] = vals["purchase_return"]
+        ex["field_source"] = {"sales_value": "derived"}
+        items.append(item)
+    if len(items) < 3:
+        return None
+    result["line_items"] = items
+    t = result["totals"]
+    t["sales_qty"] = round(sum(i["sales_qty"] or 0 for i in items), 2)
+    t["closing_qty"] = round(sum(i["closing_qty"] or 0 for i in items), 2)
+    t["sales_value"] = round(sum(i["sales_value"] or 0 for i in items), 2)
+    t["closing_value"] = round(sum(i["closing_value"] or 0 for i in items), 2)
+    extra = t["extra"]
+    extra["extraction_method"] = "pks_company_stock_statement"
+    extra["layout"] = "product_unit_open_pur_sret_totrec_sale_pret_close_cost_value"
+    extra["rows_detected"] = len(items)
+    extra["printed_totals"] = printed
+    logger.info("PKS_COMPANY_STOCK_STATEMENT file=%s rows=%s", filename, len(items))
+    return result
+
+
 _PRODUCT_WISE_NUM_RE = re.compile(r"^-?[\d,]*\d(?:\.\d+)?$")
 _PRODUCT_WISE_TITLE_RE = re.compile(
     r"STOCK\s+STATEMENT\s+(?:COMPANY\s*&\s*)?PRODUCT\s+WISE", re.I
@@ -62553,6 +62700,18 @@ def _parse_pdf(file_bytes: bytes, filename: str) -> Dict[str, Any]:
         if marg_analysis and marg_analysis.get("line_items"):
             marg_analysis["totals"]["extra"]["statement_count"] = 1
             return marg_analysis
+
+        # PKS Data "Stock Statement for Company: X" (Opening|Purchase|Sale
+        # Return|Total Receipt|Sale Qty|Purchase Return|Closing|Cost|Value).
+        # Free-column words reader misreads its footer ("Stock Qt.") as money.
+        try:
+            pks_co = _parse_pks_company_stock_statement(doc, filename)
+        except Exception:
+            logger.exception("PKS_COMPANY_STOCK_STATEMENT failed file=%s", filename)
+            pks_co = None
+        if pks_co and pks_co.get("line_items"):
+            pks_co["totals"]["extra"]["statement_count"] = 1
+            return pks_co
 
         # Tally Stock Category Summary / Opening Balance|Inwards|Outwards|
         # Closing Balance × Qty/Rate/Value — prefer native group_qty_value

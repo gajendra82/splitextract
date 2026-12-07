@@ -492,5 +492,61 @@ class TestPipeQntyAmtCompanyStatement(unittest.TestCase):
         self.assertEqual(round(sum(i["sales_value"] for i in res["line_items"]), 1), 1248.1)
 
 
+class TestPksCompanyStockStatement(unittest.TestCase):
+    """PKS Data "Stock Statement for Company" (LAXMI AGENCY, ZENITH)."""
+
+    LINES = [
+        "LAXMI AGENCY",
+        "Stock Statement for Company: ZENITH",
+        "( From 01/10/26 to 31/10/26 )",
+        "page: 1 of 1",
+        "Product Name unit Opening Purchase Sale Total Sale Purchase Closing Purchase Stock",
+        "Stock Quantity Return Receipt Quantity Return Stock Cost Value",
+        "ARJUNA TAB 1PH 22 -- -- 22 6 -- 16.00 215.45 3447.20",
+        "BONNISAN SYP 100ML 1PH -3 5 -- 2 5 -- -3.00 64.45 0.00",
+        "CYSTONE FORTE TAB 1X30 17 -- -- 17 22 -- -5.00 104.87 0.00",
+        "LIV.52 DS SYP 100ML 1PH -- 70 -- 70 3 -- 67.00 154.77 10369.59",
+        "Total Amount : 0 0 0 0 2251 0 Stock Value:Rs. 13816.79",
+        "Total Quantity : 36.00 75.00 0.00 111.00 36.00 0.00 Stock Qt.: 75.00",
+    ]
+
+    def _doc(self):
+        import fitz
+
+        doc = fitz.open()
+        page = doc.new_page(width=900, height=600)
+        for n, ln in enumerate(self.LINES):
+            page.insert_text((20, 30 + n * 14), ln, fontsize=8)
+        return doc
+
+    def test_rows_and_totals(self):
+        from services.sales_statement_extractor import _parse_pks_company_stock_statement
+
+        res = _parse_pks_company_stock_statement(self._doc(), "laxmi.pdf")
+        items = {i["product_name"]: i for i in res["line_items"]}
+        self.assertEqual(len(items), 4)
+        a = items["ARJUNA TAB"]
+        self.assertEqual(a["packing"], "1PH")
+        self.assertEqual((a["opening_qty"], a["receipts_qty"], a["sales_qty"], a["closing_qty"]), (22.0, 0.0, 6.0, 16.0))
+        self.assertEqual(a["sales_value"], round(6 * 215.45, 2))
+        self.assertEqual(a["closing_value"], 3447.2)
+        c = items["CYSTONE FORTE TAB"]
+        self.assertEqual((c["packing"], c["sales_qty"], c["closing_qty"]), ("1X30", 22.0, -5.0))
+        self.assertEqual(res["totals"]["sales_qty"], 36.0)
+        self.assertEqual(res["totals"]["closing_value"], 13816.79)
+        self.assertEqual(res["totals"]["extra"]["printed_totals"]["sales_qty"], 36.0)
+        self.assertEqual(res["stockist_name"], "LAXMI AGENCY")
+        self.assertEqual((res["period_from"], res["period_to"]), ("2026-10-01", "2026-10-31"))
+        self.assertEqual(res["company_name"], "ZENITH")
+
+    def test_other_layout_ignored(self):
+        import fitz
+        from services.sales_statement_extractor import _parse_pks_company_stock_statement
+
+        doc = fitz.open()
+        doc.new_page().insert_text((20, 30), "Stock Statement for Company: ZENITH", fontsize=8)
+        self.assertIsNone(_parse_pks_company_stock_statement(doc, "x.pdf"))
+
+
 if __name__ == "__main__":
     unittest.main()
