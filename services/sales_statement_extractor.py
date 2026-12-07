@@ -14051,9 +14051,17 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
     except Exception:
         pass
     try:
-        from services.stock_native_resolver import repair_zero_sales_from_stock_identity
+        from services.stock_native_resolver import (
+            repair_zero_sales_from_stock_identity,
+            repair_missing_closing_from_identity,
+            repair_sales_column_mismatch,
+            repair_totals_from_line_items,
+        )
 
         result = repair_zero_sales_from_stock_identity(result)
+        result = repair_missing_closing_from_identity(result)
+        result = repair_sales_column_mismatch(result)
+        result = repair_totals_from_line_items(result)
     except Exception:
         pass
     result = _product_wise_drop_banner_items(result)
