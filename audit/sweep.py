@@ -36,11 +36,43 @@ def say(msg: str) -> None:
         print(msg, flush=True)
 
 
+_CUBE_CACHE = "audit_runs/_gap_cube_cache.js"
+
+
+def _load_cube(gap_explorer_url: str) -> dict:
+    """Fetch the insights cube (large; the host is slow) with retries.
+
+    The last good copy is cached locally and used if every fetch times out.
+    """
+    import os
+    text, last_exc = None, None
+    for attempt in range(3):
+        try:
+            r = requests.get(f"{gap_explorer_url}/cube.js", params={"v": str(int(time.time()))},
+                             timeout=(30, 600))
+            r.raise_for_status()
+            text = r.text
+            break
+        except requests.RequestException as exc:
+            last_exc = exc
+            say(f"[gap] cube fetch attempt {attempt + 1} failed: {exc!r}"[:200])
+    if text is not None:
+        try:
+            with open(_CUBE_CACHE, "w", encoding="utf-8") as fh:
+                fh.write(text)
+        except OSError:
+            pass
+    elif os.path.exists(_CUBE_CACHE):
+        say(f"[gap] using cached cube {_CUBE_CACHE}")
+        with open(_CUBE_CACHE, encoding="utf-8") as fh:
+            text = fh.read()
+    else:
+        raise last_exc
+    return json.loads(text[text.index("{"): text.rindex("}") + 1])
+
+
 def gap_by_statement(gap_explorer_url: str) -> Dict[int, dict]:
-    r = requests.get(f"{gap_explorer_url}/cube.js", params={"v": str(int(time.time()))}, timeout=180)
-    r.raise_for_status()
-    text = r.text
-    cube = json.loads(text[text.index("{"): text.rindex("}") + 1])
+    cube = _load_cube(gap_explorer_url)
     stmts, f = cube["statements"], cube["f"]
     # Primary rows never carry a statement, so the gap is per STOCKIST:
     # all primary vs all secondary of that stockist, attached to each of its statements.
@@ -61,6 +93,28 @@ def gap_by_statement(gap_explorer_url: str) -> Dict[int, dict]:
         prim, sec = per_stk[si]
         out[sid] = {"primary_value": round(prim, 2), "secondary_value": round(sec, 2),
                     "gap": round(prim - sec, 2)}
+    return out
+
+
+def team_gaps(gap_explorer_url: str) -> Dict[str, dict]:
+    """Primary is booked at TEAM level (rows with s<0), so the real gap is per team.
+
+    Key = the run's team label, e.g. "AMROHA (ZL-8196)".
+    """
+    cube = _load_cube(gap_explorer_url)
+    teams, f = cube["teams"], cube["f"]
+    acc: Dict[int, list] = {}
+    for i in range(len(f["t"])):
+        a = acc.setdefault(f["t"][i], [0.0, 0.0])
+        a[0] += f["pv"][i] or 0
+        a[1] += f["sv"][i] or 0
+    out: Dict[str, dict] = {}
+    for ti, (prim, sec) in acc.items():
+        if ti is None or ti < 0 or ti >= len(teams):
+            continue
+        t = teams[ti]
+        out[f"{t[2]} ({t[0]}-{t[1]})"] = {"team_primary": round(prim, 2), "team_secondary": round(sec, 2),
+                                          "team_gap": round(prim - sec, 2), "zm": t[4]}
     return out
 
 

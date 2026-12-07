@@ -252,5 +252,186 @@ class TestSsaMexpTextOverBuckets(unittest.TestCase):
         self.assertIs(out, bucket)
 
 
+class TestMargAnalysisNumericPack(unittest.TestCase):
+    def test_bare_number_pack_is_not_opening(self):
+        from services.sales_statement_extractor import _marg_analysis_split_name_qty
+
+        line = ("SPEMAN TABLETS 60              60                 63        0        0"
+                "        0       63       44        0        0       19  167.09")
+        name, qty = _marg_analysis_split_name_qty(line)
+        self.assertTrue(name.endswith("60"))
+        self.assertEqual(qty[:9], ["63", "0", "0", "0", "63", "44", "0", "0", "19"])
+
+    def test_numeric_first_cell_kept_when_identity_holds(self):
+        from services.sales_statement_extractor import _marg_analysis_split_name_qty
+
+        line = ("LIV 52 TAB                     100        0        0        0"
+                "      100       60        0        0       40       20")
+        name, qty = _marg_analysis_split_name_qty(line)
+        self.assertEqual(name, "LIV 52 TAB")
+        self.assertEqual(qty[0], "100")
+
+
+_SALE_CLOSING_SEP = """                         MANISH PHARMACEUTICALS AGENCIES
+           STOCK & SALES ANALYSIS  (HIMALAYA) 01-10-2026 - 31-10-2026
+--------------------------------------------------------------------------------
+                                                  <===SALE===>   <==CLOSING==>
+ITEM DESCRIPTION                                  QTY.   VALUE    QTY.   VALUE   SEP N/EXP
+--------------------------------------------------------------------------------
+AACTARIL SOAP                  75GM.                 0       0       0       0     0     0
+ABANA TAB.                     60'S                  0       0      22    3311     0     0
+BONNISAN DROPS                 30ML.                 3     198     117    7725     5     0
+Continued ..2
+  Total                                              3     198     139   11036
+"""
+
+
+class TestSaleClosingOnlyTrailingColumns(unittest.TestCase):
+    def test_sep_nexp_columns_are_not_closing(self):
+        from services.sales_statement_extractor import _parse_sale_closing_only_text_pdf
+
+        r = _parse_sale_closing_only_text_pdf(_SALE_CLOSING_SEP, "x.pdf")
+        items = {i["product_name"].split("  ")[0].rsplit(" ", 1)[0]: i for i in r["line_items"]}
+        self.assertEqual(set(items), {"AACTARIL SOAP", "ABANA TAB.", "BONNISAN DROPS"})
+        self.assertEqual(items["ABANA TAB."]["closing_qty"], 22.0)
+        self.assertEqual(items["ABANA TAB."]["closing_value"], 3311.0)
+        self.assertEqual(items["BONNISAN DROPS"]["sales_qty"], 3.0)
+        self.assertEqual(items["BONNISAN DROPS"]["closing_qty"], 117.0)
+        self.assertIsNone(items["ABANA TAB."]["opening_qty"])
+        self.assertEqual(r["totals"]["sales_value"], 198.0)
+
+    def test_plain_sale_closing_without_trailing(self):
+        from services.sales_statement_extractor import _parse_sale_closing_only_text_pdf
+
+        text = _SALE_CLOSING_SEP.replace("   SEP N/EXP", "").replace("     0     0\n", "\n")
+        text = text.replace("     5     0\n", "\n")
+        r = _parse_sale_closing_only_text_pdf(text, "x.pdf")
+        items = {i["product_name"].rsplit(" ", 1)[0]: i for i in r["line_items"]}
+        self.assertEqual(items["BONNISAN DROPS"]["closing_qty"], 117.0)
+        self.assertEqual(items["ABANA TAB."]["closing_value"], 3311.0)
+
+
+_PIPE_SSA = """                                JAI DISTRIBUTORS
+   STOCK & SALES ANALYSIS  (HIMALAYA WELLNESS COMPANY) 01-10-2026 - 31-10-2026
+--------------------------------------------------------------------------------
+ITEM DISCRIPTION           | PACK |OPENING|RECEIPT| ISSUE  |CLOSING|
+--------------------------------------------------------------------------------
+HIMALAYA WELLNESS COMPANY
+|ABANA TAB 1X100                   |1X100 |   40.00 |    0.00  |  32.00 |4945.7 |    8.00 |  1248.24 |
+|ASHVAGANDHA TAB 1X60              |1X60  |   64.00 |  120.00  |  57.00 |9229.0 |  130.00 | 19097.38 |
+|SPEMAN TAB 1X60                   |1X60  |    2.00 |    0.00  |   0.00 |  0.00 |    2.00 |   316.58 |
+                GROSS TOTAL :           |1162350.1 |162845.15|3368.960 |503004 |  6316.00| 847785.15|
+"""
+
+
+class TestPipeStockSalesAnalysis(unittest.TestCase):
+    def test_closing_value_is_not_sales_qty(self):
+        from services.sales_statement_extractor import _parse_pipe_stock_sales_analysis_text
+
+        r = _parse_pipe_stock_sales_analysis_text(_PIPE_SSA, "x.pdf")
+        items = {i["product_name"]: i for i in r["line_items"]}
+        self.assertEqual(len(items), 3)
+        sp = items["SPEMAN TAB 1X60"]
+        self.assertEqual((sp["sales_qty"], sp["closing_qty"], sp["closing_value"]), (0.0, 2.0, 316.58))
+        ash = items["ASHVAGANDHA TAB 1X60"]
+        self.assertEqual((ash["receipts_qty"], ash["sales_qty"], ash["sales_value"]), (120.0, 57.0, 9229.0))
+        self.assertNotIn("GROSS", " ".join(items))
+
+
+class TestStockStatementProductWise(unittest.TestCase):
+    """Blank zero cells placed by right edge; wrapped names keep their cells."""
+
+    def _doc(self):
+        import fitz
+        doc = fitz.open()
+        pg = doc.new_page(width=600, height=400)
+        put = lambda x, y, t: pg.insert_text((x, y), t, fontsize=8)
+        right = lambda xr, y, t: put(xr - fitz.get_text_length(t, fontsize=8), y, t)
+        put(200, 30, "STOCK STATEMENT PRODUCT WISE")
+        for x, t in ((30, "PRODUCT"), (200, "OPENING"), (260, "QTY"), (320, "QTY"), (380, "CLOSING"), (460, "VALUE")):
+            put(x, 60, t)
+        # name, y, {right_edge: number}
+        put(30, 80, "ALPHA TAB")
+        right(255, 80, "10.00"); right(315, 80, "5.00"); right(375, 80, "3.00")
+        right(455, 80, "12.00"); right(540, 80, "120.00")
+        put(30, 95, "BETA SYP")  # only closing printed, opening/in/out blank
+        right(455, 95, "4.00"); right(540, 95, "80.00")
+        put(30, 110, "GAMMA SYP (GINGER LEMON")  # wrapped: numbers between lines
+        right(255, 115, "-15.00"); right(455, 115, "-15.00"); right(540, 115, "-1436.10")
+        put(30, 120, "FLAV)")
+        return doc
+
+    def test_cells_and_wrap(self):
+        from services.sales_statement_extractor import _parse_stock_statement_product_wise_doc
+        res = _parse_stock_statement_product_wise_doc(self._doc(), "x.pdf")
+        items = {i["product_name"]: i for i in res["line_items"]}
+        a = items["ALPHA TAB"]
+        self.assertEqual((a["opening_qty"], a["receipts_qty"], a["sales_qty"], a["closing_qty"], a["closing_value"]),
+                         (10.0, 5.0, 3.0, 12.0, 120.0))
+        self.assertIsNone(a["sales_value"])
+        b = items["BETA SYP"]
+        self.assertEqual((b["opening_qty"], b["sales_qty"], b["closing_qty"]), (0.0, 0.0, 4.0))
+        g = items["GAMMA SYP (GINGER LEMON FLAV)"]
+        self.assertEqual((g["opening_qty"], g["closing_qty"], g["closing_value"]), (-15.0, -15.0, -1436.1))
+        self.assertEqual(len(items), 3)
+
+
+class TestSsaOriGluedLastColumn(unittest.TestCase):
+    """Closing value glued to DUMP qty ("33889.63239.00") must split, not drop the row."""
+
+    TEXT = "\n".join([
+        "VAISHNO PHARMA",
+        "STOCK & SALES ANALYSIS  (HIMALAYA WELLNESS COMPANY ZANDRA) 01/10/2026 - 31/10/2026",
+        "ITEM DESCRIPTION                                     OPENING              RECEIPT              ISSUE              CLOSING       DUMP",
+        "                                                 QTY.       VALUE     QTY.       VALUE    QTY.       VALUE    QTY.       VALUE  QTY.",
+        "HIMALAYA WELLNESS COMPANY ZANDRA",
+        "BONNISAN DROP                 30 ML             90.00     5942.20        -        0.00   40.00     2540.47   50.00     3301.22     -",
+        "EVECARE 200ML SRP             200ML            357.00    50621.74        -        0.00  118.00    16435.56  239.00    33889.63239.00",
+        "  TOTAL                                          447    56563.94        0        0.00     158    18976.03     289    37190.85     0",
+    ])
+
+    def test_glued_row_kept(self):
+        from services.sales_statement_extractor import _parse_ssa_opening_receipt_issue_value
+        res = _parse_ssa_opening_receipt_issue_value(self.TEXT, "x.pdf")
+        self.assertIsNotNone(res)
+        items = {i["product_name"]: i for i in res["line_items"]}
+        ev = next(v for k, v in items.items() if k.startswith("EVECARE"))
+        self.assertEqual((ev["opening_qty"], ev["sales_qty"], ev["closing_qty"], ev["closing_value"]),
+                         (357.0, 118.0, 239.0, 33889.63))
+        self.assertEqual(len(items), 2)
+
+
+class TestSaleableWordPackAndBlankBal(unittest.TestCase):
+    """Packing BOTT/1PEC must not shift pairs; blank Bal Amt with Bal 0 is 0, not negative."""
+
+    def test_pairs(self):
+        from services.sales_statement_extractor import _saleable_pair_item
+        fields = ["opening_qty", "opening_value", "receipts_qty", "receipts_value",
+                  "sales_qty", "sales_value", "closing_qty", "closing_value"]
+        b = "——"
+        row = "DIABECON DS |BOTT |26.00|1051.10|%s|%s|%s|%s|26.00|4900.89" % (b, b, b, b)
+        it = _saleable_pair_item(row, fields)
+        self.assertEqual((it["opening_qty"], it["sales_qty"], it["closing_qty"], it["closing_value"]),
+                         (26.0, 0.0, 26.0, 4900.89))
+        row = "LIV-52-TAB |100TAB |165.00|%s|%s|%s|165.00|24032.66|%s|%s" % (b, b, b, b, b)
+        it = _saleable_pair_item(row, fields)
+        self.assertEqual((it["opening_qty"], it["sales_qty"], it["sales_value"], it["closing_qty"]),
+                         (165.0, 165.0, 24032.66, 0.0))
+        self.assertEqual(it["closing_value"], 0.0)
+
+
+class TestPharmAssistSalesFooterNotARow(unittest.TestCase):
+    """'Sales : 468958.62 Sales (Sep): 444677.91' footer must not become a product row."""
+
+    def test_footer_labels(self):
+        from services.stock_native_resolver import _PDF_WORDS_FOOTER_LABEL_RE as rx
+        for blob in ("Sales : 468958.62 Sales (Sep): 444677.91 Sales (Aug): 489473.96",
+                     "Sales (Sep): 444677.91", "For Manufacturer", "Printed Using PharmAssist From C-Square.",
+                     "Printed By:HIMANSHU Page 1 of 2", "Order Val : 0.00", "Report Date : 03-Nov-26"):
+            self.assertTrue(rx.match(blob), blob)
+        for blob in ("SALES PROMO KIT 1PC 5 3", "BONNISAN DROP 30ML 46 13 33 2464 971", "SEPTILIN TAB 60 10 50"):
+            self.assertFalse(rx.match(blob), blob)
+
+
 if __name__ == "__main__":
     unittest.main()
