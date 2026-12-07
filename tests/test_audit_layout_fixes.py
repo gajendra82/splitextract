@@ -433,5 +433,171 @@ class TestPharmAssistSalesFooterNotARow(unittest.TestCase):
             self.assertFalse(rx.match(blob), blob)
 
 
+class TestSaleClosingUnlabelledTrailingColumn(unittest.TestCase):
+    """Unlabelled number printed right of CLOSING VALUE is not a SALE/CLOSING cell."""
+
+    TEXT = "\n".join([
+        "                            NEW OM SAI MEDICAL STORE",
+        "         STOCK & SALES ANALYSIS  (HIMALAYA ZEL) 01-10-2026 - 31-10-2026",
+        "--------------------------------------------------------------------------------",
+        "                                            <===SALE===>   <==CLOSING==>",
+        "ITEM DESCRIPTION                            QTY.   VALUE    QTY.   VALUE",
+        "--------------------------------------------------------------------------------",
+        "HIMALAYA ZEL",
+        "AACTARIL SOAP                   75GM           0       0      25    1748     0",
+        "CONFIDO TAB                     1X30TAB        0       0      78   11522     2",
+        "GALACTOSURE GRANULES 200GM      200GM          2     571      10    2661     0",
+        "LIV 52 SYP 200ML                200ML         95   15630      53    8125    90",
+        "  Total                                       97   16201     166   24056    92",
+    ])
+
+    def test_first_four_numbers(self):
+        from services.sales_statement_extractor import _parse_sale_closing_only_text_pdf
+        res = _parse_sale_closing_only_text_pdf(self.TEXT, "x.pdf")
+        items = {i["product_name"].split()[0]: i for i in res["line_items"]}
+        liv = items["LIV"]
+        self.assertEqual((liv["sales_qty"], liv["sales_value"], liv["closing_qty"], liv["closing_value"]),
+                         (95.0, 15630.0, 53.0, 8125.0))
+        self.assertEqual(sum(i["sales_qty"] for i in res["line_items"]), 97.0)
+
+
+class TestPipeQntyAmtCompanyStatement(unittest.TestCase):
+    """PRODUCT|UNIT|OP_QNTY|OP-AMT|PUR-QNTY|PUR-AMT|SALE-QNT|SALE-AMT|BAL-QNTY|BAL-AMT by header label."""
+
+    TEXT = "\n".join([
+        "                                                 SAGAR PHARMA",
+        "                                           COMPANY STOCK STATEMENT",
+        "                                         FROM 01/10/2026 TO 31/10/2026",
+        "Company : HIMLAYA WELLNESS COMPANY",
+        "PRODUCT             |UNIT  | OP_QNTY|    OP-AMT|PUR-QNTY|   PUR-AMT|SALE-QNT|  SALE-AMT|BAL-QNTY|    BAL-AMT",
+        "ASHVAGANDHA TABS.   |1*60  |       1|     171.4|       0|       0.0|       0|       0.0|       1|     171.4",
+        "GASEX SYRUP ELAICHI |200ML |       0|       0.0|       0|       0.0|       0|       0.0|       0|       0.0",
+        "KOFLET LOZENGES     |JAR.  |       6|    1600.2|       0|       0.0|       3|     800.1|       3|     800.1",
+        "KOFLET SYRUP 100ML  |100ML |      45|    3360.3|       0|       0.0|       6|     448.0|      39|    2912.3",
+        "HIMLAYA WELLNESS COM|TOTAL |        |    5131.9|        |       0.0|        |    1248.1|        |    3883.8",
+    ])
+
+    def test_header_mapped(self):
+        from services.sales_statement_extractor import _parse_pipe_qnty_amt_statement_text
+        res = _parse_pipe_qnty_amt_statement_text(self.TEXT, "x.pdf")
+        items = {i["product_name"]: i for i in res["line_items"]}
+        self.assertEqual(len(items), 4)  # company TOTAL row skipped
+        a = items["ASHVAGANDHA TABS."]
+        self.assertEqual(a["packing"], "1*60")
+        self.assertEqual((a["opening_qty"], a["receipts_qty"], a["sales_qty"], a["closing_qty"]), (1.0, 0.0, 0.0, 1.0))
+        k = items["KOFLET SYRUP 100ML"]
+        self.assertEqual((k["opening_qty"], k["sales_qty"], k["sales_value"], k["closing_qty"], k["closing_value"]),
+                         (45.0, 6.0, 448.0, 39.0, 2912.3))
+        self.assertEqual(res["period_from"], "2026-10-01")
+        self.assertEqual(round(sum(i["sales_value"] for i in res["line_items"]), 1), 1248.1)
+
+
+class TestPksCompanyStockStatement(unittest.TestCase):
+    """PKS Data "Stock Statement for Company" (LAXMI AGENCY, ZENITH)."""
+
+    LINES = [
+        "LAXMI AGENCY",
+        "Stock Statement for Company: ZENITH",
+        "( From 01/10/26 to 31/10/26 )",
+        "page: 1 of 1",
+        "Product Name unit Opening Purchase Sale Total Sale Purchase Closing Purchase Stock",
+        "Stock Quantity Return Receipt Quantity Return Stock Cost Value",
+        "ARJUNA TAB 1PH 22 -- -- 22 6 -- 16.00 215.45 3447.20",
+        "BONNISAN SYP 100ML 1PH -3 5 -- 2 5 -- -3.00 64.45 0.00",
+        "CYSTONE FORTE TAB 1X30 17 -- -- 17 22 -- -5.00 104.87 0.00",
+        "LIV.52 DS SYP 100ML 1PH -- 70 -- 70 3 -- 67.00 154.77 10369.59",
+        "Total Amount : 0 0 0 0 2251 0 Stock Value:Rs. 13816.79",
+        "Total Quantity : 36.00 75.00 0.00 111.00 36.00 0.00 Stock Qt.: 75.00",
+    ]
+
+    def _doc(self):
+        import fitz
+
+        doc = fitz.open()
+        page = doc.new_page(width=900, height=600)
+        for n, ln in enumerate(self.LINES):
+            page.insert_text((20, 30 + n * 14), ln, fontsize=8)
+        return doc
+
+    def test_rows_and_totals(self):
+        from services.sales_statement_extractor import _parse_pks_company_stock_statement
+
+        res = _parse_pks_company_stock_statement(self._doc(), "laxmi.pdf")
+        items = {i["product_name"]: i for i in res["line_items"]}
+        self.assertEqual(len(items), 4)
+        a = items["ARJUNA TAB"]
+        self.assertEqual(a["packing"], "1PH")
+        self.assertEqual((a["opening_qty"], a["receipts_qty"], a["sales_qty"], a["closing_qty"]), (22.0, 0.0, 6.0, 16.0))
+        self.assertEqual(a["sales_value"], round(6 * 215.45, 2))
+        self.assertEqual(a["closing_value"], 3447.2)
+        c = items["CYSTONE FORTE TAB"]
+        self.assertEqual((c["packing"], c["sales_qty"], c["closing_qty"]), ("1X30", 22.0, -5.0))
+        self.assertEqual(res["totals"]["sales_qty"], 36.0)
+        self.assertEqual(res["totals"]["closing_value"], 13816.79)
+        self.assertEqual(res["totals"]["extra"]["printed_totals"]["sales_qty"], 36.0)
+        self.assertEqual(res["stockist_name"], "LAXMI AGENCY")
+        self.assertEqual((res["period_from"], res["period_to"]), ("2026-10-01", "2026-10-31"))
+        self.assertEqual(res["company_name"], "ZENITH")
+
+    def test_merged_multi_company_skipped(self):
+        import fitz
+        from services.sales_statement_extractor import _parse_pks_company_stock_statement
+
+        doc = self._doc()
+        page = doc.new_page(width=900, height=600)
+        for n, ln in enumerate(l.replace("ZENITH", "ZANDRA") for l in self.LINES):
+            page.insert_text((20, 30 + n * 14), ln, fontsize=8)
+        self.assertIsNone(_parse_pks_company_stock_statement(doc, "merged.pdf"))
+
+    def test_other_layout_ignored(self):
+        import fitz
+        from services.sales_statement_extractor import _parse_pks_company_stock_statement
+
+        doc = fitz.open()
+        doc.new_page().insert_text((20, 30), "Stock Statement for Company: ZENITH", fontsize=8)
+        self.assertIsNone(_parse_pks_company_stock_statement(doc, "x.pdf"))
+
+
+class TestStockStatementWithAmount(unittest.TestCase):
+    """STOCK STATEMENT WITH AMOUNT (PHARMA AGENCIES, BASTI): amounts not qty."""
+
+    LINES = [
+        "PHARMA AGENCIES",
+        "STOCK STATEMENT WITH AMOUNT FROM 01-10-2026 TO 31-10-2026",
+        "SRNO PRODUCT NAME UNIT COMPANY GST <--OPENING--> <--PURCHASE--> <--SALES--> <--CLOSING-->",
+        "Qunatity AMOUNT Qunatity AMOUNT Qunatity AMOUNT Qunatity NET AVR RATE AMOUNT",
+        "PRODUCT OF : HIM3 HIMALAYA WELLNESS ZEAL",
+        "40 ABANA TAB. 60TAB. HIMALAYA 0 87.00 12895.89 0.00 0.00 11.00 1760.02 76.00 148.23 11265.37",
+        "WELLNESS ZEAL",
+        "48 HERBOLAX CAP. 10CAP. HIMALAYA 0 75.00 4105.26 100.00 5659.82 98.00 6015.74 77.00 55.80 4296.64",
+        "WELLNESS ZEAL",
+        "66 TENTEX FORTE TAB. 10' HIMALAYA 0 36.00 3276.01 0.00 0.00 17.00 1732.41 19.00 91.00 1729.01",
+        "WELLNESS ZEAL",
+        "HIMALAYA WELLNESS ZEAL TOTAL 20277.16 5659.82 9508.17 17291.02",
+        "REPORT TOTAL 20277.16 5659.82 9508.17 17291.02",
+    ]
+
+    def test_qty_and_amount_columns(self):
+        import fitz
+        from services.sales_statement_extractor import _parse_stock_statement_with_amount
+
+        doc = fitz.open()
+        page = doc.new_page(width=842, height=595)
+        for n, ln in enumerate(self.LINES):
+            page.insert_text((10, 30 + n * 14), ln, fontsize=7)
+        res = _parse_stock_statement_with_amount(doc, "stock.pdf")
+        items = {i["product_name"]: i for i in res["line_items"]}
+        self.assertEqual(len(items), 3)
+        h = items["HERBOLAX CAP."]
+        self.assertEqual(h["packing"], "10CAP.")
+        self.assertEqual((h["opening_qty"], h["receipts_qty"], h["sales_qty"], h["closing_qty"]), (75.0, 100.0, 98.0, 77.0))
+        self.assertEqual((h["sales_value"], h["closing_value"]), (6015.74, 4296.64))
+        self.assertEqual(h["extra"]["company_group"], "HIMALAYA WELLNESS ZEAL")
+        self.assertEqual(res["totals"]["sales_qty"], 126.0)
+        self.assertEqual(res["totals"]["sales_value"], 9508.17)
+        self.assertEqual(res["period_from"], "2026-10-01")
+        self.assertEqual(res["stockist_name"], "PHARMA AGENCIES")
+
+
 if __name__ == "__main__":
     unittest.main()
