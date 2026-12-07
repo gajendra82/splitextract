@@ -290,6 +290,9 @@ ALIASES: Dict[str, List[str]] = {
         "hsn",
         "dump",
         "dump qty",
+        "dump stock",
+        "dump stk",
+        "dumpstk",
         "scrap",
         "scrap qty",
         "box",  # case size beside Pack / before OPSTK
@@ -345,6 +348,11 @@ ALIASES: Dict[str, List[str]] = {
         "o/b",
         "opbal",
         "op bal",
+        "op bal qty",
+        "opbal qty",
+        "op.bal. qty",
+        "op. bal. qty",
+        "op bal. qty",
         # OpenBalQty — must beat closing "bal qty" infix inside openbalqty.
         "openbalqty",
         "open bal qty",
