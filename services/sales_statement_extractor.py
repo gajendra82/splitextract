@@ -17199,6 +17199,111 @@ def _parse_pipe_stock_sales_analysis_text(
     return result
 
 
+_PIPE_QA_FIELDS = (
+    (re.compile(r"^OP\w*[-_ ]?(?:QNTY|QTY|QNT)$"), "opening_qty"),
+    (re.compile(r"^OP\w*[-_ ]?(?:AMT|AMOUNT|VAL\w*)$"), "opening_value"),
+    (re.compile(r"^(?:PUR|REC)\w*[-_ ]?(?:QNTY|QTY|QNT)$"), "receipts_qty"),
+    (re.compile(r"^(?:PUR|REC)\w*[-_ ]?(?:AMT|AMOUNT|VAL\w*)$"), "receipts_value"),
+    (re.compile(r"^(?:SALE|SAL|ISS)\w*[-_ ]?(?:QNTY|QTY|QNT)$"), "sales_qty"),
+    (re.compile(r"^(?:SALE|SAL|ISS)\w*[-_ ]?(?:AMT|AMOUNT|VAL\w*)$"), "sales_value"),
+    (re.compile(r"^(?:BAL|CL\w*)[-_ ]?(?:QNTY|QTY|QNT)$"), "closing_qty"),
+    (re.compile(r"^(?:BAL|CL\w*)[-_ ]?(?:AMT|AMOUNT|VAL\w*)$"), "closing_value"),
+)
+
+
+def _parse_pipe_qnty_amt_statement_text(
+    text: str, filename: str
+) -> Optional[Dict[str, Any]]:
+    """Pipe text PDF with one labelled cell per column:
+    PRODUCT |UNIT | OP_QNTY| OP-AMT|PUR-QNTY| PUR-AMT|SALE-QNT| SALE-AMT|BAL-QNTY| BAL-AMT
+
+    Columns are mapped by their printed header label (never by position), so
+    the UNIT/pack cell can never land in a quantity. Reads printed cells only.
+    """
+    if not text or "|" not in text:
+        return None
+    lines = [ln.replace("\x1a", "") for ln in str(text).splitlines()]
+    colmap: Dict[int, str] = {}
+    pack_i: Optional[int] = None
+    ncols = 0
+    for ln in lines:
+        if ln.count("|") < 6:
+            continue
+        labels = [c.strip().upper() for c in ln.split("|")]
+        if not re.match(r"^(?:PRODUCT|ITEM|PARTICULARS?)\b", labels[0]):
+            continue
+        cmap: Dict[int, str] = {}
+        for i, lab in enumerate(labels[1:], 1):
+            if lab in {"UNIT", "PACK", "PACKING"}:
+                pack_i = i
+                continue
+            for rx, field in _PIPE_QA_FIELDS:
+                if rx.match(lab):
+                    cmap[i] = field
+                    break
+        need = {"opening_qty", "sales_qty", "closing_qty"}
+        if need <= set(cmap.values()):
+            colmap, ncols = cmap, len(labels)
+            break
+    if not colmap:
+        return None
+    result = empty_result(filename, "pdf")
+    result["report_title"] = "COMPANY STOCK STATEMENT"
+    items: List[Dict[str, Any]] = []
+    for ln in lines:
+        stripped = ln.strip()
+        if not stripped:
+            continue
+        m_period = re.search(
+            r"FROM\s+(\d{1,2}[./-]\d{1,2}[./-]\d{2,4})\s+TO\s+(\d{1,2}[./-]\d{1,2}[./-]\d{2,4})",
+            stripped,
+            re.I,
+        )
+        if m_period and not result.get("period_from"):
+            result["period_from"] = _normalize_date(m_period.group(1))
+            result["period_to"] = _normalize_date(m_period.group(2))
+            continue
+        m_co = re.match(r"^Company\s*:\s*(.+)$", stripped, re.I)
+        if m_co:
+            result["company_name"] = _clean_name(m_co.group(1))
+            continue
+        if "|" not in stripped:
+            if not result.get("stockist_name") and re.search(r"[A-Za-z]{3}", stripped) and not re.search(
+                r"STATEMENT|FROM|^-+$|\d{3,}", stripped, re.I
+            ):
+                result["stockist_name"] = _clean_name(stripped)
+            continue
+        cells = [c.strip() for c in ln.split("|")]
+        if len(cells) != ncols:
+            continue
+        name = cells[0]
+        if not name or re.match(r"^(?:PRODUCT|ITEM|PARTICULARS?)\b", name, re.I):
+            continue
+        if re.match(r"^(?:GRAND\s+)?TOTAL\b", name, re.I) or _is_non_product_line_name(name):
+            continue
+        # Company total rows print "TOTAL" in the UNIT cell with amounts only.
+        if pack_i is not None and re.match(r"^TOTAL\b", cells[pack_i], re.I):
+            continue
+        vals = {f: cells[i] for i, f in colmap.items()}
+        if not all(_PIPE_SSA_NUM_RE.match(v) for v in vals.values() if v):
+            continue
+        item = empty_line_item()
+        item["product_name"] = _clean_name(name)
+        item["packing"] = (cells[pack_i] or None) if pack_i is not None else None
+        for f, v in vals.items():
+            item[f] = _to_float(v) if v else 0.0
+        items.append(item)
+    if len(items) < 3:
+        return None
+    result["line_items"] = items
+    extra = result["totals"]["extra"]
+    extra["extraction_method"] = "pipe_qnty_amt_statement_text"
+    extra["layout"] = "product_unit_op_pur_sale_bal_qnty_amt"
+    extra["rows_detected"] = len(items)
+    logger.info("PIPE_QNTY_AMT_STATEMENT_TEXT file=%s rows=%s", filename, len(items))
+    return result
+
+
 _PRODUCT_WISE_NUM_RE = re.compile(r"^-?[\d,]*\d(?:\.\d+)?$")
 _PRODUCT_WISE_TITLE_RE = re.compile(
     r"STOCK\s+STATEMENT\s+(?:COMPANY\s*&\s*)?PRODUCT\s+WISE", re.I
@@ -63440,6 +63545,13 @@ def _parse_pdf(file_bytes: bytes, filename: str) -> Dict[str, Any]:
         if pipe_ssa and pipe_ssa.get("line_items"):
             pipe_ssa["totals"]["extra"]["statement_count"] = 1
             return pipe_ssa
+        try:
+            pipe_qa = _parse_pipe_qnty_amt_statement_text(_sc_text, filename)
+        except Exception:
+            pipe_qa = None
+        if pipe_qa and pipe_qa.get("line_items"):
+            pipe_qa["totals"]["extra"]["statement_count"] = 1
+            return pipe_qa
         try:
             product_wise = _parse_stock_statement_product_wise_doc(doc, filename)
         except Exception:

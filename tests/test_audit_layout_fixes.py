@@ -461,5 +461,36 @@ class TestSaleClosingUnlabelledTrailingColumn(unittest.TestCase):
         self.assertEqual(sum(i["sales_qty"] for i in res["line_items"]), 97.0)
 
 
+class TestPipeQntyAmtCompanyStatement(unittest.TestCase):
+    """PRODUCT|UNIT|OP_QNTY|OP-AMT|PUR-QNTY|PUR-AMT|SALE-QNT|SALE-AMT|BAL-QNTY|BAL-AMT by header label."""
+
+    TEXT = "\n".join([
+        "                                                 SAGAR PHARMA",
+        "                                           COMPANY STOCK STATEMENT",
+        "                                         FROM 01/10/2026 TO 31/10/2026",
+        "Company : HIMLAYA WELLNESS COMPANY",
+        "PRODUCT             |UNIT  | OP_QNTY|    OP-AMT|PUR-QNTY|   PUR-AMT|SALE-QNT|  SALE-AMT|BAL-QNTY|    BAL-AMT",
+        "ASHVAGANDHA TABS.   |1*60  |       1|     171.4|       0|       0.0|       0|       0.0|       1|     171.4",
+        "GASEX SYRUP ELAICHI |200ML |       0|       0.0|       0|       0.0|       0|       0.0|       0|       0.0",
+        "KOFLET LOZENGES     |JAR.  |       6|    1600.2|       0|       0.0|       3|     800.1|       3|     800.1",
+        "KOFLET SYRUP 100ML  |100ML |      45|    3360.3|       0|       0.0|       6|     448.0|      39|    2912.3",
+        "HIMLAYA WELLNESS COM|TOTAL |        |    5131.9|        |       0.0|        |    1248.1|        |    3883.8",
+    ])
+
+    def test_header_mapped(self):
+        from services.sales_statement_extractor import _parse_pipe_qnty_amt_statement_text
+        res = _parse_pipe_qnty_amt_statement_text(self.TEXT, "x.pdf")
+        items = {i["product_name"]: i for i in res["line_items"]}
+        self.assertEqual(len(items), 4)  # company TOTAL row skipped
+        a = items["ASHVAGANDHA TABS."]
+        self.assertEqual(a["packing"], "1*60")
+        self.assertEqual((a["opening_qty"], a["receipts_qty"], a["sales_qty"], a["closing_qty"]), (1.0, 0.0, 0.0, 1.0))
+        k = items["KOFLET SYRUP 100ML"]
+        self.assertEqual((k["opening_qty"], k["sales_qty"], k["sales_value"], k["closing_qty"], k["closing_value"]),
+                         (45.0, 6.0, 448.0, 39.0, 2912.3))
+        self.assertEqual(res["period_from"], "2026-10-01")
+        self.assertEqual(round(sum(i["sales_value"] for i in res["line_items"]), 1), 1248.1)
+
+
 if __name__ == "__main__":
     unittest.main()
