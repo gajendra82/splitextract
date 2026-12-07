@@ -20480,8 +20480,22 @@ def _parse_sale_closing_only_text_pdf(
     blob = "\n".join(page_texts)
     if not _is_sale_closing_only_header(blob):
         return None
-    trailing_labels = _sale_closing_header_trailing_labels(blob)
-    use_trailing = bool(trailing_labels)
+    trailing_labels = _sale_closing_header_trailing_labels(blob) or []
+    # M.EXP is a date. SEP / N.EXP are extra qty columns and must not slide
+    # into closing. RE-ORDER without those qty columns stays on the reader
+    # below: a printed dash is not a required trailing number.
+    numeric_labels = [
+        lb
+        for lb in trailing_labels
+        if not re.fullmatch(r"M\.?\s*EXP|MEXP|EXPIRY|EXP\.?\s*DATE", lb, re.I)
+    ]
+    use_trailing = any(
+        re.search(r"SEP|N[./]?EXP|NEAR", lb, re.I) for lb in numeric_labels
+    )
+    if use_trailing:
+        trailing_labels = numeric_labels
+    else:
+        trailing_labels = []
 
     result = empty_result(filename, "pdf")
     result["report_title"] = "STOCK & SALES ANALYSIS"
