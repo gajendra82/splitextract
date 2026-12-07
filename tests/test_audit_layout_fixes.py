@@ -558,6 +558,68 @@ class TestPksCompanyStockStatement(unittest.TestCase):
         self.assertIsNone(_parse_pks_company_stock_statement(doc, "x.pdf"))
 
 
+class TestPksCompanyStockShortVariant(unittest.TestCase):
+    """PKS 5-column print: money only on the 'Total Amount' footer (#29583)."""
+
+    LINES = [
+        "PRADEEP PHARMA AGENCIES",
+        "Stock Statement for Company: himalaya",
+        "( From 01/10/26 to 31/10/26 )",
+        "Opening Purchase Total Sale Closing",
+        "Product Name unit Stock Qty. Rect. Qty. Qty.",
+        "BONNISAN SYR 100ML -- 56 56 -- 56",
+        "CLARINA ANTI ACNE CREAM 30GM 20 -- 20 5 15",
+        "LIV52 SYR 100ML -4 1050 1046 120 926",
+        "TOTAL TONIC 60S 10 -- 10 2 8",
+        "Total Amount : 843550 207255 1050805 202501 856696.01",
+        "Total Quantity : 26 1106 1132 127 1005",
+    ]
+
+    def test_rows_and_footer_money(self):
+        import fitz
+        from services.sales_statement_extractor import _parse_pks_company_stock_statement
+
+        doc = fitz.open()
+        page = doc.new_page(width=700, height=500)
+        for n, ln in enumerate(self.LINES):
+            page.insert_text((20, 30 + n * 14), ln, fontsize=8)
+        res = _parse_pks_company_stock_statement(doc, "pradeep.pdf")
+        items = {i["product_name"]: i for i in res["line_items"]}
+        self.assertEqual(len(items), 4)
+        liv = items["LIV52 SYR"]
+        self.assertEqual((liv["packing"], liv["opening_qty"], liv["receipts_qty"], liv["sales_qty"], liv["closing_qty"]),
+                         ("100ML", -4.0, 1050.0, 120.0, 926.0))
+        self.assertIsNone(liv["sales_value"])
+        self.assertIn("TOTAL TONIC", items)
+        self.assertEqual(res["totals"]["sales_qty"], 127.0)
+        self.assertEqual(res["totals"]["sales_value"], 202501.0)
+        self.assertEqual(res["totals"]["closing_value"], 856696.01)
+
+
+class TestMoneyFooterReadAsQty(unittest.TestCase):
+    """Marg qty-only SSA: bare TOTAL row is rupees (PANDIT BROTHERS #33942)."""
+
+    def test_rupee_footer_moves_to_values(self):
+        from services.stock_native_resolver import _remap_money_footer_read_as_qty
+
+        items = [
+            {"opening_qty": 3000, "receipts_qty": 1300, "sales_qty": 1200, "closing_qty": 3100},
+            {"opening_qty": 2864, "receipts_qty": 1321, "sales_qty": 1251, "closing_qty": 2934},
+        ]
+        footer = {"opening_qty": 779687.0, "receipts_qty": 352368.0, "sales_qty": 346361.0, "closing_qty": 793474.0}
+        out = _remap_money_footer_read_as_qty(footer, items)
+        self.assertEqual(out["sales_value"], 346361.0)
+        self.assertEqual(out["closing_value"], 793474.0)
+        self.assertNotIn("sales_qty", out)
+
+    def test_real_qty_footer_kept(self):
+        from services.stock_native_resolver import _remap_money_footer_read_as_qty
+
+        items = [{"opening_qty": 600, "receipts_qty": 200, "sales_qty": 300, "closing_qty": 500}] * 3
+        footer = {"opening_qty": 1800.0, "receipts_qty": 600.0, "sales_qty": 900.0, "closing_qty": 1500.0}
+        self.assertIs(_remap_money_footer_read_as_qty(footer, items), footer)
+
+
 class TestStockStatementWithAmount(unittest.TestCase):
     """STOCK STATEMENT WITH AMOUNT (PHARMA AGENCIES, BASTI): amounts not qty."""
 

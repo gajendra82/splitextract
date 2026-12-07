@@ -17308,6 +17308,9 @@ _PKS_CO_NUM = r"(-?\d[\d,]*(?:\.\d+)?|--)"
 _PKS_CO_ROW_RE = re.compile(
     r"^(?P<name>.+?)\s+(?P<unit>\S+)\s+" + r"\s+".join([_PKS_CO_NUM] * 9) + r"\s*$"
 )
+_PKS_CO_SHORT_ROW_RE = re.compile(
+    r"^(?P<name>.+?)\s+(?P<unit>\S+)\s+" + r"\s+".join([_PKS_CO_NUM] * 5) + r"\s*$"
+)
 _PKS_CO_FIELDS = (
     "opening_qty",
     "receipts_qty",
@@ -17360,7 +17363,15 @@ def _parse_pks_company_stock_statement(doc, filename: str) -> Optional[Dict[str,
         and re.match(r"^Stock\s+Quantity\s+Return\s+Receipt\s+Quantity\s+Return\s+Stock\s+Cost\s+Value\b", b, re.I)
         for a, b in zip(lines, lines[1:])
     )
-    if not hdr:
+    # Short variant: "Opening Purchase Total Sale Closing" / "Product Name unit
+    # Stock Qty. Rect. Qty. Qty." — five qty columns, money only on the footer
+    # "Total Amount :" line (Opening / Purchase / Total Rect / Sale / Closing).
+    short = not hdr and any(
+        re.match(r"^Opening\s+Purchase\s+Total\s+Sale\s+Closing\s*$", a, re.I)
+        and re.match(r"^Product\s+Name\s+unit\s+Stock\s+Qty\.?\s+Rect\.?\s+Qty\.?\s+Qty\.?\s*$", b, re.I)
+        for a, b in zip(lines, lines[1:])
+    )
+    if not hdr and not short:
         return None
     # Merged multi-division PDFs (several companies) stay on the existing path.
     companies = {
@@ -17391,14 +17402,24 @@ def _parse_pks_company_stock_statement(doc, filename: str) -> Optional[Dict[str,
         m_tq = re.match(r"^Total\s+Quantity\s*:\s*(.+)$", s, re.I)
         if m_tq:
             nums = re.findall(r"-?\d[\d,]*(?:\.\d+)?", m_tq.group(1))
-            if len(nums) >= 7:
+            if short and len(nums) >= 5:
+                printed["opening_qty"] = _to_float(nums[0])
+                printed["receipts_qty"] = _to_float(nums[1])
+                printed["sales_qty"] = _to_float(nums[3])
+                printed["closing_qty"] = _to_float(nums[4])
+            elif len(nums) >= 7:
                 printed["sales_qty"] = _to_float(nums[4])
                 printed["closing_qty"] = _to_float(nums[6])
             continue
         m_ta = re.match(r"^Total\s+Amount\s*:\s*(.+)$", s, re.I)
         if m_ta:
             nums = re.findall(r"-?\d[\d,]*(?:\.\d+)?", m_ta.group(1))
-            if len(nums) >= 5:
+            if short and len(nums) >= 5:
+                printed["opening_value"] = _to_float(nums[0])
+                printed["receipts_value"] = _to_float(nums[1])
+                printed["sales_value"] = _to_float(nums[3])
+                printed["closing_value"] = _to_float(nums[4])
+            elif len(nums) >= 5:
                 printed["sales_value"] = _to_float(nums[4])
             if len(nums) >= 7:
                 printed["closing_value"] = _to_float(nums[6])
@@ -17407,6 +17428,25 @@ def _parse_pks_company_stock_statement(doc, filename: str) -> Optional[Dict[str,
             r"GSTIN|STATEMENT|PAGE|ITEM\s+TYPE|\(U\.?P\)|\d{4,}", s, re.I
         ):
             result["stockist_name"] = _clean_name(s)
+            continue
+        if short:
+            m5 = _PKS_CO_SHORT_ROW_RE.match(s)
+            if not m5:
+                continue
+            name5 = m5.group("name").strip()
+            if re.match(r"^(?:Product\s+Name|Total\s*:|Grand\s+Total|page)", name5, re.I) or _is_non_product_line_name(name5):
+                continue
+            v5 = [0.0 if g == "--" else _to_float(g) for g in m5.groups()[2:]]
+            item = empty_line_item()
+            item["product_name"] = _clean_name(name5)
+            item["packing"] = m5.group("unit")
+            item["opening_qty"], item["receipts_qty"] = v5[0], v5[1]
+            item["sales_qty"], item["closing_qty"] = v5[3], v5[4]
+            # Per-row money is not printed on this variant.
+            for _money in ("opening_value", "receipts_value", "sales_value", "closing_value"):
+                item[_money] = None
+            item.setdefault("extra", {})["total_receipt_qty"] = v5[2]
+            items.append(item)
             continue
         m = _PKS_CO_ROW_RE.match(s)
         if not m:
@@ -17443,8 +17483,24 @@ def _parse_pks_company_stock_statement(doc, filename: str) -> Optional[Dict[str,
     t["sales_value"] = round(sum(i["sales_value"] or 0 for i in items), 2)
     t["closing_value"] = round(sum(i["closing_value"] or 0 for i in items), 2)
     extra = t["extra"]
+    if short:
+        # No per-row money: statement money is the printed Total Amount line.
+        t["sales_value"] = printed.get("sales_value")
+        t["closing_value"] = printed.get("closing_value")
+        if printed.get("sales_value") is not None:
+            extra["opening_value"] = printed.get("opening_value")
+            extra["purchase_value"] = printed.get("receipts_value")
+            extra["printed_sales_value"] = printed.get("sales_value")
+            extra["has_printed_sales_value"] = True
+            extra["printed_values_authoritative"] = True
+            extra["total_row_source"] = "printed_footer"
+        extra["qty_only"] = True
     extra["extraction_method"] = "pks_company_stock_statement"
-    extra["layout"] = "product_unit_open_pur_sret_totrec_sale_pret_close_cost_value"
+    extra["layout"] = (
+        "product_unit_open_pur_totrec_sale_close_footer_amount"
+        if short
+        else "product_unit_open_pur_sret_totrec_sale_pret_close_cost_value"
+    )
     extra["rows_detected"] = len(items)
     extra["printed_totals"] = printed
     logger.info("PKS_COMPANY_STOCK_STATEMENT file=%s rows=%s", filename, len(items))
@@ -45673,8 +45729,9 @@ def _saleable_leading_pack_cell(cell: str) -> bool:
     ):
         logger.info("SALEABLE_COMBO_PACK_PEEL cell=%r", tok[:40])
         return True
+    # "200M" is a Packing cell cut to 4 chars (200ML) — never Opn qty.
     if re.fullmatch(
-        r"\d+(?:\.\d+)?\s*(?:ML|MG|GM|GR|G|TAB|TABS|CAPS?|SYP|SYR|INJ|S)\b.*",
+        r"\d+(?:\.\d+)?\s*(?:ML|M|MG|GM|GR|G|TAB|TABS|CAPS?|SYP|SYR|INJ|S)\b.*",
         tok,
         re.I,
     ):
