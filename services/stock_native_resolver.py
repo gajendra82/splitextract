@@ -9795,7 +9795,7 @@ def repair_totals_from_line_items(result: Dict[str, Any]) -> Dict[str, Any]:
 
     total_sv = _fl(totals.get("sales_value"))
     line_sv = sum(_fl(it.get("sales_value")) for it in items if isinstance(it, dict))
-    if total_sv > 0 and line_sv > 0 and total_sv > line_sv * 10:
+    if total_sv > 0 and line_sv > 0 and total_sv > line_sv * 10 and line_sv > 10000:
         totals["sales_value"] = line_sv
         ex = totals.setdefault("extra", {})
         if isinstance(ex, dict):
@@ -9885,11 +9885,11 @@ def repair_estimate_sales_value(result: Dict[str, Any]) -> Dict[str, Any]:
             return 0.0
 
     total_sv = _fl(totals.get("sales_value"))
-    if total_sv > 0:
+    if total_sv > 10000:
         return result
 
     line_sv = sum(_fl(it.get("sales_value")) for it in items if isinstance(it, dict))
-    if line_sv > 0:
+    if line_sv > 10000:
         return result
 
     items_with_sales = 0
