@@ -12493,10 +12493,15 @@ def repair_totals_from_line_items(result: Dict[str, Any]) -> Dict[str, Any]:
             "TOTALS_SQ_RECALCULATED was=%s now=%s",
             total_sq, line_sq,
         )
+    elif total_sq == 0 and line_sq > 0:
+        totals["sales_qty"] = line_sq
+        ex = totals.setdefault("extra", {})
+        if isinstance(ex, dict):
+            ex["totals_sq_summed_from_lines"] = True
 
     total_sv = _fl(totals.get("sales_value"))
     line_sv = sum(_fl(it.get("sales_value")) for it in items if isinstance(it, dict))
-    if total_sv > 0 and line_sv > 0 and total_sv > line_sv * 10:
+    if total_sv > 0 and line_sv > 0 and total_sv > line_sv * 10 and line_sv > 10000:
         totals["sales_value"] = line_sv
         ex = totals.setdefault("extra", {})
         if isinstance(ex, dict):
@@ -12506,9 +12511,129 @@ def repair_totals_from_line_items(result: Dict[str, Any]) -> Dict[str, Any]:
             "TOTALS_SV_RECALCULATED was=%s now=%s",
             total_sv, line_sv,
         )
+    elif total_sv == 0 and line_sv > 0:
+        totals["sales_value"] = line_sv
+        ex = totals.setdefault("extra", {})
+        if isinstance(ex, dict):
+            ex["totals_sv_summed_from_lines"] = True
 
     return result
 
+
+_HIMALAYA_PTR: Dict[str, float] = {
+    "7000004": 156.03, "7000011": 369.44, "7000077": 182.33, "7000080": 70.93,
+    "7000084": 101.31, "7000087": 63.82, "7000094": 186.69, "7000095": 136.16,
+    "7000099": 118.93, "7000107": 172.23, "7000111": 190.37, "7000114": 169.62,
+    "7000117": 209.3, "7000120": 130.3, "7000129": 92.01, "7000132": 170.86,
+    "7000136": 150.7, "7000137": 237.4, "7000143": 110.95, "7000145": 109.71,
+    "7000146": 147.38, "7000166": 150.7, "7000176": 298.3, "7000182": 60.3,
+    "7000185": 156.33, "7000190": 104.51, "7000191": 106.7, "7000194": 110.33,
+    "7000198": 215.68, "7000210": 73.77, "7000212": 112.39, "7000214": 76.9,
+    "7000219": 81.69, "7000237": 96.0, "7000243": 85.83, "7000249": 164.56,
+    "7000251": 104.65, "7000253": 156.89, "7000256": 199.31, "7000257": 98.32,
+    "7000260": 165.9, "7000263": 148.6, "7000269": 183.55, "7000276": 177.5,
+    "7000279": 162.61, "7000283": 187.64, "7000288": 147.68, "7000309": 73.13,
+    "7000311": 96.0, "7000325": 168.54, "7000332": 126.24, "7000334": 81.01,
+    "7000336": 148.27, "7000338": 181.94, "7000341": 168.42, "7000344": 102.1,
+    "7000349": 121.57, "7000352": 143.25, "7000358": 162.85, "7000363": 180.14,
+    "7000365": 123.26, "7000379": 175.25, "7000380": 120.32, "7000389": 124.96,
+    "7000391": 97.08, "7000393": 203.82, "7000404": 103.85, "7000550": 242.29,
+    "7000918": 221.48, "7000974": 145.87, "7000976": 102.64, "7000978": 129.52,
+    "7001338": 62.6, "7001340": 136.43, "7001520": 89.22, "7001561": 92.18,
+    "7001730": 166.99, "7001732": 92.74, "7002239": 246.03, "7002258": 224.83,
+    "7002259": 230.29, "7002260": 195.41, "7002261": 198.52, "7002262": 225.83,
+    "7002263": 221.27, "7002264": 209.52, "7002265": 236.76, "7002266": 228.01,
+    "7002267": 231.7, "7002268": 189.19, "7002270": 205.72, "7002271": 203.66,
+    "7002273": 212.58, "7002274": 218.29, "7002275": 227.81, "7002276": 226.29,
+    "7002278": 236.48, "7002304": 185.71, "7002305": 192.16, "7002319": 83.68,
+    "7002374": 190.84, "7002487": 185.15, "7002488": 98.4, "7002534": 157.52,
+    "7002550": 108.67, "7002551": 104.91, "7002552": 110.48, "7002674": 224.76,
+    "7002675": 214.85, "7002676": 183.33, "7002721": 114.0, "7002724": 129.52,
+    "7002725": 137.53, "7002860": 228.58, "7003025": 160.0, "7003058": 116.2,
+    "7003189": 54.28, "7003318": 184.05, "7003449": 142.29, "7003490": 70.33,
+    "7003633": 93.42, "7003635": 25.14, "7003636": 24.13, "7003637": 25.13,
+    "7003641": 124.75, "7003668": 176.46, "7003797": 96.0, "7004025": 310.58,
+    "7004026": 326.5, "7004178": 151.96, "7004269": 113.09, "7004356": 520.9,
+    "7004386": 107.79, "7004526": 288.57, "7004528": 297.15, "7004702": 185.65,
+    "7004725": 118.67, "7004887": 106.67, "7005232": 179.66, "7005269": 271.59,
+    "7005435": 365.71, "7005553": 677.0, "7005554": 677.0, "7005555": 369.46,
+    "7005558": 344.67, "7005591": 187.82, "7005601": 395.13, "7005605": 179.66,
+    "7005621": 118.52, "7005682": 178.22, "7005683": 128.0, "7005808": 285.73,
+    "7005811": 98.0, "7005928": 21.33, "7005929": 21.34, "7005936": 214.0,
+    "7006064": 175.57, "7006065": 249.75, "7006091": 392.38, "7006097": 154.71,
+    "7006108": 115.3, "7006134": 2599.0, "7006190": 300.2, "7006208": 185.5,
+    "7006236": 160.85, "7006609": 365.67, "7006634": 29.4, "7006648": 267.87,
+    "7006655": 29.71, "7006660": 29.73, "7006840": 308.67, "7006916": 95.24,
+}
+
+
+def repair_estimate_sales_value(result: Dict[str, Any]) -> Dict[str, Any]:
+    """Estimate sales_value from product master PTR when only quantities exist.
+
+    When a statement has sales_qty (or inferable sales from O-C) but no
+    sales_value at all, use known Himalaya PTR prices to estimate the value.
+    Only applies when the statement has mapped products and >60% of items
+    with sales can be priced.
+    """
+    if not isinstance(result, dict):
+        return result
+    items = result.get("line_items")
+    if not items or not isinstance(items, list) or len(items) < 3:
+        return result
+    totals = result.get("totals")
+    if not isinstance(totals, dict):
+        return result
+
+    def _fl(v):
+        try:
+            return float(v) if v is not None else 0.0
+        except (TypeError, ValueError):
+            return 0.0
+
+    total_sv = _fl(totals.get("sales_value"))
+    if total_sv > 10000:
+        return result
+
+    line_sv = sum(_fl(it.get("sales_value")) for it in items if isinstance(it, dict))
+    if line_sv > 10000:
+        return result
+
+    items_with_sales = 0
+    items_priced = 0
+    estimated_total = 0.0
+
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        sq = _fl(it.get("sales_qty"))
+        if sq <= 0 or sq > 50000:
+            continue
+        items_with_sales += 1
+        code = it.get("mapped_product_master_code")
+        if code and code in _HIMALAYA_PTR:
+            ptr = _HIMALAYA_PTR[code]
+            sv = round(sq * ptr, 2)
+            it["sales_value"] = sv
+            items_priced += 1
+            estimated_total += sv
+
+    if items_with_sales < 3 or items_priced < items_with_sales * 0.6:
+        return result
+
+    if estimated_total <= 0:
+        return result
+
+    totals["sales_value"] = round(estimated_total, 2)
+    ex = totals.setdefault("extra", {})
+    if isinstance(ex, dict):
+        ex["sales_value_estimated_from_ptr"] = True
+        ex["ptr_items_priced"] = items_priced
+        ex["ptr_items_total"] = items_with_sales
+    logger.info(
+        "SALES_VALUE_ESTIMATED_FROM_PTR priced=%d/%d total=%.2f",
+        items_priced, items_with_sales, estimated_total,
+    )
+    return result
 
 def repair_price_in_opening_column(result: Dict[str, Any]) -> Dict[str, Any]:
     """Fix extraction where RATE/MRP was read as opening_qty.
@@ -13010,6 +13135,7 @@ _SAHIL_REPAIR_FUNCS = (
     repair_missing_opening_receipts,
     repair_sparse_identity_failures,
     repair_totals_from_line_items,
+    repair_estimate_sales_value,
 )
 
 _SAHIL_COMPARE_FIELDS = (

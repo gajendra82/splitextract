@@ -44037,6 +44037,136 @@ def _op_stk_lms1_strict_retry_enabled() -> bool:
     }
 
 
+def _op_stk_identity_sales_write_enabled() -> bool:
+    """Anuja's L.M.S. repair overwrites printed sales_qty. Protected path is off."""
+    return False
+
+
+def _repair_op_stk_identity_sales_qty(
+    result: Optional[Dict[str, Any]],
+) -> Optional[Dict[str, Any]]:
+    """When identity fail rate is high, recompute sales_qty from opening + receipts − closing.
+
+    Isolated Anuja implementation. The live path records the same figure as a
+    candidate and does not replace a printed sales quantity.
+    """
+    if not isinstance(result, dict):
+        return result
+    items = result.get("line_items")
+    if not items or len(items) < 3:
+        return result
+
+    checked = 0
+    fails = 0
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        oq = _to_float(item.get("opening_qty"))
+        rq = _to_float(item.get("receipts_qty"))
+        sq = _to_float(item.get("sales_qty"))
+        cq = _to_float(item.get("closing_qty"))
+        if abs(oq) + abs(rq) + abs(sq) + abs(cq) < 0.05:
+            continue
+        checked += 1
+        expected = oq + rq - sq
+        if abs(expected - cq) > max(1.0, 0.02 * max(abs(expected), abs(cq), 1.0)):
+            fails += 1
+    if checked < 3:
+        return result
+    fail_rate = fails / checked
+    if fail_rate < 0.35:
+        return result
+
+    repaired = 0
+    cleaned: list = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        oq = _to_float(item.get("opening_qty"))
+        rq = _to_float(item.get("receipts_qty"))
+        sq = _to_float(item.get("sales_qty"))
+        cq = _to_float(item.get("closing_qty"))
+        name = str(item.get("product_name") or "")
+
+        if abs(oq) + abs(rq) + abs(sq) + abs(cq) < 0.05:
+            if not re.search(r"[A-Za-z]{3,}", name):
+                continue
+            if re.search(r"\d{4,}", name):
+                continue
+            cleaned.append(item)
+            continue
+
+        computed = max(0.0, oq + rq - cq)
+        expected = oq + rq - sq
+        if abs(expected - cq) > max(1.0, 0.02 * max(abs(expected), abs(cq), 1.0)):
+            extra = item.setdefault("extra", {})
+            if isinstance(extra, dict):
+                extra["lms_raw_sales_qty"] = sq
+            item["sales_qty"] = computed
+            repaired += 1
+
+        cleaned.append(item)
+
+    result["line_items"] = cleaned
+    logger.info(
+        "OP_STK_IDENTITY_REPAIR file=%s fail_rate=%.2f repaired=%d/%d rows=%d->%d",
+        result.get("filename"),
+        fail_rate,
+        repaired,
+        checked,
+        len(items),
+        len(cleaned),
+    )
+    result.setdefault("totals", {}).setdefault("extra", {})
+    if isinstance(result["totals"]["extra"], dict):
+        result["totals"]["extra"]["op_stk_identity_repair"] = True
+        result["totals"]["extra"]["op_stk_identity_fail_rate"] = round(fail_rate, 3)
+        result["totals"]["extra"]["op_stk_identity_repaired_count"] = repaired
+    return result
+
+
+def _note_op_stk_identity_sales_qty(
+    result: Optional[Dict[str, Any]],
+) -> Optional[Dict[str, Any]]:
+    """Keep printed sales_qty. Record Anuja's recomputed quantity as a candidate."""
+    if _op_stk_identity_sales_write_enabled():
+        return _repair_op_stk_identity_sales_qty(result)
+    if not isinstance(result, dict) or not result.get("line_items"):
+        return result
+    import copy
+
+    from services.stock_row_classifier import record_candidate
+
+    trial = _repair_op_stk_identity_sales_qty(copy.deepcopy(result))
+    if not isinstance(trial, dict):
+        return result
+    by_name = {
+        str(it.get("product_name") or ""): it
+        for it in trial.get("line_items") or []
+        if isinstance(it, dict)
+    }
+    for item in result.get("line_items") or []:
+        if not isinstance(item, dict):
+            continue
+        other = by_name.get(str(item.get("product_name") or ""))
+        if not isinstance(other, dict):
+            continue
+        if other.get("sales_qty") != item.get("sales_qty"):
+            record_candidate(
+                item,
+                {"sales_qty": other.get("sales_qty")},
+                "op_stk_identity_sales",
+                "lms_column_read_as_sales",
+            )
+    tex = (trial.get("totals") or {}).get("extra") or {}
+    if tex.get("op_stk_identity_repair"):
+        extra = result.setdefault("totals", {}).setdefault("extra", {})
+        if isinstance(extra, dict):
+            extra["op_stk_identity_repair_candidate"] = True
+            extra["op_stk_identity_fail_rate"] = tex.get("op_stk_identity_fail_rate")
+    return result
+
+
 def _op_stk_zero_lead_item(name: str, packing: Optional[str] = None) -> Dict[str, Any]:
     item = empty_line_item()
     item["product_name"] = name
@@ -44954,14 +45084,14 @@ def _extract_op_stk_rcpts_stock_sale_vision(
                     fail_rate,
                     fail2,
                 )
-                return result2
+                return _note_op_stk_identity_sales_qty(result2)
             logger.info(
                 "OP_STK_LMS1_STRICT_RETRY file=%s discarded fail_rate %.2f -> %.2f",
                 filename,
                 fail_rate,
                 fail2,
             )
-    return result
+    return _note_op_stk_identity_sales_qty(result)
 
 
 def _extract_zandra_stock_sale_vision(

@@ -89,7 +89,12 @@ class TestSahilRepairsIsolated(unittest.TestCase):
         lines = [_item(f"T{i}", 1, 0, 2, 0, sales_value=3) for i in range(6)]
         repair_totals_from_line_items({"line_items": lines, "totals": totals})
         self.assertEqual(totals["sales_qty"], 12)
-        self.assertEqual(totals["sales_value"], 18)
+        # Latest Sahil threshold keeps a large value total when the line sum is under 10000.
+        self.assertEqual(totals["sales_value"], 9000)
+        big = {"sales_qty": 1, "sales_value": 200000, "extra": {}}
+        big_lines = [_item(f"B{i}", 1, 0, 1, 0, sales_value=2000) for i in range(8)]
+        repair_totals_from_line_items({"line_items": big_lines, "totals": big})
+        self.assertEqual(big["sales_value"], 16000)
 
         priced = [_item(f"R{i}", 48.5, 3, 1, 2) for i in range(12)]
         price_result = {"line_items": priced, "totals": {"extra": {}}}
@@ -237,6 +242,57 @@ class TestAnujaGuardedPaths(unittest.TestCase):
         self.assertEqual(posted["password"], "secret")
         self.assertEqual(posted["_token"], "tok")
         self.assertEqual(posted["timezone"], "Asia/Kolkata")
+
+
+class TestNewSahilAnujaRepairsStayCandidates(unittest.TestCase):
+    def test_missing_totals_sum_is_candidate_only(self):
+        from services.stock_native_resolver import repair_estimate_sales_value
+
+        items = [_item(f"P{i}", 5, 0, 2, 3, sales_value=100.0) for i in range(6)]
+        result = {"line_items": items, "totals": {"sales_qty": 0, "sales_value": 0, "extra": {}}}
+        isolated = repair_totals_from_line_items({
+            "line_items": [dict(it) for it in items],
+            "totals": {"sales_qty": 0, "sales_value": 0, "extra": {}},
+        })
+        self.assertEqual(isolated["totals"]["sales_qty"], 12)
+        self.assertEqual(isolated["totals"]["sales_value"], 600)
+        kept = apply_sahil_identity_repairs(result)
+        self.assertEqual(kept["totals"]["sales_qty"], 0)
+        self.assertEqual(kept["totals"]["sales_value"], 0)
+        notes = (kept["totals"].get("extra") or {}).get("sahil_repair_total_candidates") or []
+        self.assertTrue(any(n.get("source") == "repair_totals_from_line_items" for n in notes))
+        self.assertTrue(callable(repair_estimate_sales_value))
+
+    def test_jindutt_identity_does_not_overwrite_printed_sales(self):
+        from services.sales_statement_extractor import (
+            _note_op_stk_identity_sales_qty,
+            _op_stk_identity_sales_write_enabled,
+            _repair_op_stk_identity_sales_qty,
+        )
+
+        self.assertFalse(_op_stk_identity_sales_write_enabled())
+        items = []
+        for i in range(6):
+            items.append({
+                "product_name": f"SKU {i}",
+                "opening_qty": 10,
+                "receipts_qty": 0,
+                "sales_qty": 1,
+                "closing_qty": 4,
+                "extra": {},
+            })
+        result = {"filename": "j.pdf", "line_items": items, "totals": {"extra": {}}}
+        isolated = _repair_op_stk_identity_sales_qty({
+            "filename": "j.pdf",
+            "line_items": [dict(it) for it in items],
+            "totals": {"extra": {}},
+        })
+        self.assertEqual(isolated["line_items"][0]["sales_qty"], 6)
+        kept = _note_op_stk_identity_sales_qty(result)
+        self.assertEqual(kept["line_items"][0]["sales_qty"], 1)
+        cands = kept["line_items"][0]["extra"]["candidates"]
+        self.assertEqual(cands[0]["source"], "op_stk_identity_sales")
+        self.assertEqual(cands[0]["fields"]["sales_qty"], 6)
 
 
 if __name__ == "__main__":
