@@ -291,12 +291,16 @@ class TestSaleClosingOnlyTrailingColumns(unittest.TestCase):
         from services.sales_statement_extractor import _parse_sale_closing_only_text_pdf
 
         r = _parse_sale_closing_only_text_pdf(_SALE_CLOSING_SEP, "x.pdf")
-        items = {i["product_name"].split("  ")[0].rsplit(" ", 1)[0]: i for i in r["line_items"]}
-        self.assertEqual(set(items), {"AACTARIL SOAP", "ABANA TAB.", "BONNISAN DROPS"})
+        items = {i["product_name"]: i for i in r["line_items"]}
+        self.assertEqual(
+            set(items),
+            {"AACTARIL SOAP 75GM.", "ABANA TAB.", "BONNISAN DROPS 30ML."},
+        )
+        self.assertEqual(items["ABANA TAB."]["packing"], "60'S")
         self.assertEqual(items["ABANA TAB."]["closing_qty"], 22.0)
         self.assertEqual(items["ABANA TAB."]["closing_value"], 3311.0)
-        self.assertEqual(items["BONNISAN DROPS"]["sales_qty"], 3.0)
-        self.assertEqual(items["BONNISAN DROPS"]["closing_qty"], 117.0)
+        self.assertEqual(items["BONNISAN DROPS 30ML."]["sales_qty"], 3.0)
+        self.assertEqual(items["BONNISAN DROPS 30ML."]["closing_qty"], 117.0)
         self.assertIsNone(items["ABANA TAB."]["opening_qty"])
         self.assertEqual(r["totals"]["sales_value"], 198.0)
 
