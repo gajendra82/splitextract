@@ -532,7 +532,16 @@ def build_line_items_from_tokens(
             )
             continue
         if not name or not re.search(r"[A-Za-z]", str(name)):
-            continue
+            code = item.get("product_code")
+            has_nums = any(
+                item.get(k) not in (None, "", 0, 0.0)
+                for k in ("opening_qty", "sales_qty", "closing_qty")
+            )
+            if code and has_nums:
+                item["product_name"] = str(code)
+                name = item["product_name"]
+            else:
+                continue
         if re.match(r"^(TOTAL|GRAND|SUB\s*TOTAL)\b", str(name), re.I):
             continue
         # Wrapped product-name fragment with no movement numbers → append.
@@ -2498,9 +2507,13 @@ def _items_from_resolved_word_columns(
             continue
         from services.stock_native_tables import is_software_price_ad_name
 
+        _has_movement = any(
+            item.get(k) not in (None, "")
+            for k in ("opening_qty", "sales_qty", "closing_qty")
+        )
         if name.startswith("[") or is_software_price_ad_name(name) or re.search(
             r"software by|end of report|stock qt|total amount|total quantity|"
-            r"^himalaya\b|company\s*total|value\s*->|qnt\s*->|"
+            r"company\s*total|value\s*->|qnt\s*->|"
             r"prepared\s+by|computer\s+generated|does\s+not\s+require\s+stamp|"
             r"\bDSTK\b|days\s+stock\s+on|\bCIN\s*No\b|\bPAN\s*No\b|\bGSTIN\b|"
             r"UAM/UDYAM|UDYAM-|\bARKAY\s+MEDICOS\b",
@@ -2508,10 +2521,14 @@ def _items_from_resolved_word_columns(
             re.I,
         ):
             continue
-        # Bare company banner (HIMALAYA / ZEAL) — not "HIMALAYA- 60306 AACTARIL…".
-        if re.match(r"^(?:himalaya|zeal)\s*-?\s*$", name, re.I):
+        if not _has_movement and re.search(
+            r"^himalaya\b|^zeal\b", name, re.I,
+        ):
             continue
-        if re.fullmatch(r"[\d][\d,.\s]*", name):
+        # Bare company banner (HIMALAYA / ZEAL) — not "HIMALAYA- 60306 AACTARIL…".
+        if not _has_movement and re.match(r"^(?:himalaya|zeal)\s*-?\s*$", name, re.I):
+            continue
+        if re.fullmatch(r"[\d][\d,.\s]*", name) and not _has_movement:
             logger.info("STOCK_PDF_WORDS_AMOUNT_NAME_SKIP name=%s", name[:40])
             continue
         if _is_section_banner_item(item):
