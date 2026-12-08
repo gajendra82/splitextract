@@ -729,14 +729,6 @@ class ResolveColumnsUnitTests(unittest.TestCase):
             self.assertEqual(off_by[7], "sales_qty")  # first Sales kept
             self.assertEqual(off_by[9], "ignore")
 
-    def test_exactly_three_sales_headers_map_qty_free_value(self):
-        """RioSaathi Sales|Sales|Sales is qty, free, value. A fourth Sales is not."""
-        out = resolve_columns(_cells("Product", "Sales", "Sales", "Sales", "Closing"))
-        by = {c["col_index"]: c["canonical"] for c in out["columns"]}
-        self.assertEqual(by[1], "sales_qty")
-        self.assertEqual(by[2], "free_out_qty")
-        self.assertEqual(by[3], "sales_value")
-
         with patch.dict(
             "os.environ", {"STOCK_HEADER_GROUP_WISE_SEQUENCE": "true"}, clear=False
         ):
@@ -780,6 +772,14 @@ class ResolveColumnsUnitTests(unittest.TestCase):
             self.assertEqual(hair["sales_qty"], "3")
             self.assertEqual(hair["closing_qty"], "50")
             self.assertEqual(hair["pack"], "60'S")
+
+    def test_exactly_three_sales_headers_map_qty_free_value(self):
+        """RioSaathi Sales|Sales|Sales is qty, free, value. A fourth Sales is not."""
+        out = resolve_columns(_cells("Product", "Sales", "Sales", "Sales", "Closing"))
+        by = {c["col_index"]: c["canonical"] for c in out["columns"]}
+        self.assertEqual(by[1], "sales_qty")
+        self.assertEqual(by[2], "free_out_qty")
+        self.assertEqual(by[3], "sales_value")
 
 
 class AssignCellsTests(unittest.TestCase):
