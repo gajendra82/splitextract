@@ -13146,6 +13146,14 @@ def _repair_collapsed_sale_into_closing(item: Dict[str, Any]) -> bool:
     rate = float(ov) / float(oq)
     if rate <= 0.001:
         return False
+    # #29557: with receipts printed, O + R == C means the row already balances
+    # with zero sales — a rate gap there is an old opening price, not a
+    # collapsed sale (CYSTONE 1 + 28 = 29, LUKOL 1 + 56 = 57).
+    rq = _printed_float(item, "receipts_qty")
+    if rq is None:
+        rq = _printed_float(item, "purchase_qty")
+    if rq is not None and rq > 0.001 and abs(float(oq) + float(rq) - float(cq)) <= 0.001:
+        return False
     implied = float(cv) / float(cq)
     # STOCKV disagrees with opening unit rate → it is sale money, not closing.
     if abs(implied - rate) / rate <= 0.05:
