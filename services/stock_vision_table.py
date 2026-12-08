@@ -7576,6 +7576,84 @@ def _rate_pack_peel_enabled() -> bool:
     }
 
 
+def _columns_look_like_opening_primary_closing(
+    columns: Sequence[Dict[str, Any]],
+) -> bool:
+    """Mrp|Secondaryrate|Opening|Primary|Closing with no sales column."""
+    canons = {
+        str(c.get("canonical") or "")
+        for c in columns
+        if isinstance(c, dict)
+    }
+    if "opening_qty" not in canons or "closing_qty" not in canons:
+        return False
+    if "purchase_qty" not in canons and "receipts_qty" not in canons:
+        return False
+    if "sales_qty" in canons or "sales_value" in canons or "closing_value" in canons:
+        return False
+    has_rate = "rate" in canons
+    has_band = any(
+        "secondary" in normalize_header(c.get("header_text") or "")
+        or "primary" in normalize_header(c.get("header_text") or "")
+        for c in columns
+        if isinstance(c, dict)
+    )
+    return has_rate or has_band
+
+
+def _canon_index(columns: Sequence[Dict[str, Any]], name: str) -> Optional[int]:
+    for col in columns:
+        if isinstance(col, dict) and col.get("canonical") == name:
+            try:
+                return int(col.get("col_index"))
+            except (TypeError, ValueError):
+                return None
+    return None
+
+
+def _whole_qty_token(raw: Any) -> bool:
+    return bool(re.fullmatch(r"-?\d+", str(raw or "").strip()))
+
+
+def _primary_decimal_token(raw: Any) -> bool:
+    s = str(raw or "").strip()
+    return bool(re.fullmatch(r"-?\d+\.\d+", s) or re.fullmatch(r"-?\d+\s+\d{2}", s))
+
+
+def _repair_cells_primary_closing_decimal_swap(
+    cells: List[Any],
+    columns: Sequence[Dict[str, Any]],
+    column_count: int,
+) -> Tuple[List[Any], int]:
+    """Exchange printed Primary and Closing cells when Vision swapped them.
+
+    Only exchanges two printed tokens. A blank closing cell is left blank.
+    """
+    if not _columns_look_like_opening_primary_closing(columns):
+        return cells, column_count
+    pq_idx = _canon_index(columns, "purchase_qty")
+    if pq_idx is None:
+        pq_idx = _canon_index(columns, "receipts_qty")
+    cq_idx = _canon_index(columns, "closing_qty")
+    if pq_idx is None or cq_idx is None:
+        return cells, column_count
+    out = list(cells)
+    if len(out) < column_count:
+        out = out + [None] * (column_count - len(out))
+    if pq_idx >= len(out) or cq_idx >= len(out):
+        return cells, column_count
+    primary_cell = out[pq_idx]
+    closing_cell = out[cq_idx]
+    if _whole_qty_token(primary_cell) and _primary_decimal_token(closing_cell):
+        out[pq_idx], out[cq_idx] = closing_cell, primary_cell
+        logger.info(
+            "VISION_TABLE PRIMARY_CLOSING_DECIMAL_SWAP primary_was=%r closing_was=%r",
+            primary_cell,
+            closing_cell,
+        )
+    return out, column_count
+
+
 def _rate_opening_glue_enabled() -> bool:
     """STOCK_VISION_RATE_OPENING_GLUE — peel Opening glued onto Secondaryrate/rate.
 
@@ -7678,6 +7756,32 @@ def _repair_cells_rate_opening_glue(
         return cells, column_count
     rate_txt, open_txt = split
     open_cell = out[oq_idx]
+
+    def _slot_num(raw: Any) -> Optional[float]:
+        try:
+            return float(str(raw).replace(",", "").strip())
+        except (TypeError, ValueError):
+            return None
+
+    open_from_glue = _slot_num(open_txt)
+    open_in_slot = _slot_num(open_cell)
+    # Opening already holds the glued opening — only peel the rate cell.
+    if (
+        open_in_slot is not None
+        and open_from_glue is not None
+        and abs(open_in_slot - open_from_glue) < 0.001
+    ):
+        out[left_idx] = rate_txt
+        logger.info(
+            "VISION_TABLE RATE_OPENING_GLUE rate_only=%s opening_kept=%s "
+            "col_left=%s oq=%s",
+            rate_txt,
+            open_txt,
+            left_idx,
+            oq_idx,
+        )
+        return out, column_count
+
     if not _looks_like_primary_qty_token(open_cell):
         # Blank opening slot with glued open still counts as a shift.
         if open_cell is not None and str(open_cell).strip() not in {"", "-", "--"}:
@@ -18439,6 +18543,9 @@ def _map_single_table(
             peeled_pack=bool(unlabeled_pack) and not use_carry,
         )
         cells, column_count = _repair_cells_rate_opening_glue(
+            cells, columns, column_count
+        )
+        cells, column_count = _repair_cells_primary_closing_decimal_swap(
             cells, columns, column_count
         )
         cells, column_count = _align_oric_qv_blank_opening_qty(

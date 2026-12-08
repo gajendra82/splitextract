@@ -294,6 +294,27 @@ class TestNewSahilAnujaRepairsStayCandidates(unittest.TestCase):
         self.assertEqual(cands[0]["source"], "op_stk_identity_sales")
         self.assertEqual(cands[0]["fields"]["sales_qty"], 6)
 
+    def test_primary_closing_decimal_swap_exchanges_printed_tokens(self):
+        from services.stock_vision_table import (
+            _repair_cells_primary_closing_decimal_swap,
+        )
+
+        columns = [
+            {"col_index": 0, "canonical": "opening_qty", "header_text": "Opening"},
+            {"col_index": 1, "canonical": "purchase_qty", "header_text": "Primary"},
+            {"col_index": 2, "canonical": "closing_qty", "header_text": "Closing"},
+            {"col_index": 3, "canonical": "rate", "header_text": "Secondaryrate"},
+        ]
+        out, _width = _repair_cells_primary_closing_decimal_swap(
+            ["38", "30", "0.00", "176.51"], columns, 4
+        )
+        self.assertEqual(out[:3], ["38", "0.00", "30"])
+        blank, _width = _repair_cells_primary_closing_decimal_swap(
+            ["38", "30", None, "176.51"], columns, 4
+        )
+        self.assertEqual(blank[1], "30")
+        self.assertIsNone(blank[2])
+
 
 if __name__ == "__main__":
     unittest.main()

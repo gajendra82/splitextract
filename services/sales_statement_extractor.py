@@ -54652,8 +54652,10 @@ def _parse_order_form_stock_statement_doc(doc, filename: str) -> Optional[Dict[s
 # Lone "-" is a blank/zero cell. Signed qty/value tokens must also match
 # (e.g. receipt -11 / -3967.48) or the whole product row is skipped.
 _SSA_ORI_TOKEN_RE = re.compile(r"^(?:-|-?\d+(?:\.\d+)?)$")
+# Pack cells include apostrophe forms printed on SSA grids (60'S, 30'ML).
 _SSA_ORI_PACK_RE = re.compile(
-    r"^(?:\d+\s*\*\s*\d+|\d+X\d+|\d+(?:\.\d+)?(?:ML|GM|GMS|TAB|CC|S)?)$",
+    r"^(?:\d+\s*\*\s*\d+|\d+X\d+|"
+    r"\d+(?:\.\d+)?(?:'?(?:ML|GM|GMS|TAB|CC|S))?)$",
     re.I,
 )
 
@@ -55023,7 +55025,9 @@ def _parse_ssa_opening_receipt_issue_value(
         # OPENING QTY/VAL | RECEIPT QTY/VAL | ISSUE QTY/VAL | CLOSING QTY/VAL | DUMP
         # Never park Op (tail[0]/tail[1]) into receipts or closing.
         item["opening_qty"] = _ssa_ori_number(tail[0])
+        # RECEIPT qty is the purchase column on this layout.
         item["receipts_qty"] = _ssa_ori_number(tail[2])
+        item["purchase_qty"] = item["receipts_qty"]
         item["sales_qty"] = _ssa_ori_number(tail[4])
         item["sales_value"] = _ssa_ori_number(tail[5])
         item["closing_qty"] = _ssa_ori_number(tail[6])
@@ -78760,6 +78764,7 @@ Rules:
 - Dates like 01/06/26 mean DD/MM/YY (year 26 -> 2026). Never invent years like 2001 or 2030.
 - Map Pur.Qnt / Purchase / Receipts / P Qty -> receipts_qty
 - Map Sl.Qnt / Sales qty / Issue / S Qty -> sales_qty; Sl.Value / S Val -> sales_value
+- Item Movement (StkValue + SaleAmt, including INTIMATE PHARMACEUTICALS): SaleAmt -> sales_value only. StkValue -> closing_value and extra.stock_value. NEVER use StkValue, Sales1, Sales2, or Sales3 as sales_value. SQty -> sales_qty. PReturn -> extra.purchase_return_qty. SReturn stays out of sales_qty.
 - When the only groups are <===SALE===> and <==CLOSING==> (QTY. and VALUE under each) and there is no OPENING, RECEIPT, or ISSUE column: sales_qty is SALE QTY, sales_value is SALE VALUE, closing_qty is CLOSING QTY, closing_value is CLOSING VALUE. receipts_qty stays 0. Do not put SALE QTY in receipts_qty. "Store : Purchase" is not a receipt column. Example: LIV 52 SYP 100ML sales_qty=21, sales_value=2134, closing_qty=49, closing_value=4865.
 - MediVision "Stock and Sales" with columns Op, Purc, Sale, WSale, Jul Sa, Jun Sa, Sa val, Cl qty, Cl val: opening_qty=Op, receipts_qty=Purc, sales_qty=Sale only, sales_value=Sa val, closing_qty=Cl qty, closing_value=Cl val. Do not put WSale, Jul Sa, Jun Sa, NM60D qty, or NM90D qty into sales_qty. A blank Sale cell is sales_qty 0 even when Jun Sa has a number.
 - Stock Statement columns Code, Item Description, Packing, Opening, Purchase, Stock-Out, Jun, Jul, Sales, Stock-In, Closing, Stock-Value, Sales-Value: opening_qty=Opening, receipts_qty=Purchase, sales_qty=Sales only, closing_qty=Closing, closing_value=Stock-Value, sales_value=Sales-Value. Jun and Jul are earlier months. Do not put Jun, Jul, Stock-Out, or Stock-In into sales_qty. Example: CONFIDO TAB opening 53, Jun 8, Jul 13, Sales 12, closing 41.
@@ -78867,6 +78872,7 @@ Rules:
   extra.lms=12, opening_qty=61, receipts_qty=0, sales_qty=3, closing_qty=58.
 - Map Op.Qnt/Opening/OpBal/Op Stk -> opening_qty; Pur.Qnt/Purchase/Receipt/P Qty -> receipts_qty;
   Sl.Qnt/Sales/Issue/S Qty -> sales_qty; Sl.Value/S Val/Amount -> sales_value;
+- Item Movement (StkValue + SaleAmt): SaleAmt -> sales_value only. StkValue -> closing_value and extra.stock_value. NEVER use StkValue, Sales1, Sales2, or Sales3 as sales_value. SReturn stays extra.sales_return_qty.
   Cl.Qnt/Closing Balance/Cl Stk -> closing_qty; Cl.Value/Cl Val -> closing_value.
 - MediVision "Stock and Sales" with Op, Purc, Sale, WSale, Jul Sa, Jun Sa, Sa val,
   Cl qty, Cl val, NM60D qty, NM90D qty, NM val, NE:
@@ -79062,6 +79068,580 @@ def _fill_summary_rtl_amounts_from_image(
     return result
 
 
+def _pick_raw_money_field(raw: Dict[str, Any], *keys: str) -> Any:
+    """Read a money field from item root or nested extra under alternate names."""
+    extra = raw.get("extra") if isinstance(raw.get("extra"), dict) else {}
+    for key in keys:
+        if key in raw and raw[key] is not None and str(raw[key]).strip() != "":
+            return raw[key]
+        if key in extra and extra[key] is not None and str(extra[key]).strip() != "":
+            return extra[key]
+    return None
+
+
+def _normalize_item_movement_saleamt_fields(
+    raw: Dict[str, Any], item: Dict[str, Any]
+) -> None:
+    """Map SaleAmt -> sales_value and StkValue -> extra.stock_value when both exist.
+
+    Only remaps when alternate SaleAmt/StkValue keys are present so other
+    statement formats (Sl.Value-only) are unchanged.
+    """
+    extra = item.get("extra")
+    if not isinstance(extra, dict):
+        extra = {}
+        item["extra"] = extra
+
+    sale_amt = _pick_raw_money_field(
+        raw,
+        "sale_amt",
+        "saleamt",
+        "SaleAmt",
+        "sales_amount",
+        "sale_amount",
+    )
+    stk_value = _pick_raw_money_field(
+        raw,
+        "stock_value",
+        "stk_value",
+        "stkvalue",
+        "StkValue",
+        "stock_val",
+    )
+
+    # Preserve other Item Movement qty/history columns when model returns them.
+    for src, dest in (
+        ("purchase_free_qty", "purchase_free_qty"),
+        ("pfree", "purchase_free_qty"),
+        ("purchase_return_qty", "purchase_return_qty"),
+        ("preturn", "purchase_return_qty"),
+        ("sales_free_qty", "sales_free_qty"),
+        ("sfree", "sales_free_qty"),
+        ("sales_return_qty", "sales_return_qty"),
+        ("sreturn", "sales_return_qty"),
+        ("sales_1", "sales_1"),
+        ("sales_2", "sales_2"),
+        ("sales_3", "sales_3"),
+        ("avg", "avg"),
+        ("rol", "rol"),
+    ):
+        val = _pick_raw_money_field(raw, src)
+        if val is not None and dest not in extra:
+            extra[dest] = _to_float(val)
+
+    if sale_amt is None and stk_value is None:
+        return
+
+    sale_f = _to_float(sale_amt) if sale_amt is not None else None
+    stk_f = _to_float(stk_value) if stk_value is not None else None
+    cur = _to_float(item.get("sales_value"))
+
+    if stk_f is not None and stk_f > 0:
+        extra["stock_value"] = stk_f
+
+    if sale_f is not None:
+        # If sales_value currently equals StkValue, replace with SaleAmt.
+        if stk_f is not None and abs(cur - stk_f) < 0.051 and abs(cur - sale_f) > 0.051:
+            item["sales_value"] = sale_f
+        else:
+            item["sales_value"] = sale_f
+    elif (
+        stk_f is not None
+        and stk_f > 0
+        and abs(cur - stk_f) < 0.051
+        and _to_float(item.get("sales_qty")) <= 0
+    ):
+        # Zero-sales row still holding StkValue in sales_value — clear it.
+        item["sales_value"] = 0.0
+        extra["rejected_stkvalue_as_sales_value"] = cur
+
+
+def _looks_like_item_movement_report(result: Dict[str, Any]) -> bool:
+    """Detect Intimate / Item Movement (StkValue+SaleAmt) statements only.
+
+    Do NOT key off extra.stock_value alone — other formats (Op/Sale/Sa val) may
+    carry that key and must not run Intimate qty rewrites (which can zero sales_qty).
+    """
+    blob = " ".join(
+        str(result.get(k) or "")
+        for k in ("stockist_name", "stockist_address", "company_name", "report_title")
+    ).upper()
+    if re.search(r"ITEM\s*MOVEMENT", blob):
+        return True
+    if re.search(r"INTIMATE\s+PHARMACEUTICAL", blob):
+        return True
+    if "721917" in blob.replace(" ", ""):
+        return True
+    # Explicit StkValue/SaleAmt/Sales1 markers only (not generic stock_value)
+    for item in result.get("line_items") or []:
+        if not isinstance(item, dict):
+            continue
+        extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+        keys = {str(k) for k in (set(extra) | set(item))}
+        if keys & {"sale_amt", "SaleAmt", "StkValue", "stkvalue", "sales_1", "sales_2", "sales_3"}:
+            return True
+    return False
+
+
+def _sales_value_looks_like_stkvalue(result: Dict[str, Any]) -> bool:
+    """Heuristic: StkValue copied into sales_value (zero SQty rows still have money)."""
+    items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+    if len(items) < 5:
+        return False
+    suspects = 0
+    for item in items:
+        if _to_float(item.get("sales_qty")) > 0:
+            continue
+        if _to_float(item.get("sales_value")) <= 1:
+            continue
+        if _to_float(item.get("closing_qty")) > 0 or _to_float(item.get("opening_qty")) > 0:
+            suspects += 1
+    if suspects >= 2:
+        return True
+    # Also: many lines have stock_value == sales_value while SaleAmt should differ
+    same_as_stock = 0
+    compared = 0
+    for item in items:
+        extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+        if "stock_value" not in extra:
+            continue
+        compared += 1
+        if abs(_to_float(item.get("sales_value")) - _to_float(extra.get("stock_value"))) < 0.051:
+            if _to_float(item.get("sales_value")) > 0:
+                same_as_stock += 1
+    return compared >= 3 and same_as_stock >= max(2, compared // 2)
+
+
+def _needs_item_movement_saleamt_retry(result: Dict[str, Any]) -> bool:
+    """Retry only when SaleAmt was clearly replaced by StkValue."""
+    return _looks_like_item_movement_report(result) and _sales_value_looks_like_stkvalue(
+        result
+    )
+
+
+def _item_movement_retry_is_better(
+    original: Dict[str, Any], corrected: Dict[str, Any]
+) -> bool:
+    """Accept corrective pass only if SaleAmt mapping improved without collapsing qty."""
+    if _sales_value_looks_like_stkvalue(corrected):
+        return False
+    orig_items = [i for i in (original.get("line_items") or []) if isinstance(i, dict)]
+    new_items = [i for i in (corrected.get("line_items") or []) if isinstance(i, dict)]
+    if len(new_items) < max(1, int(len(orig_items) * 0.8)):
+        return False
+    orig_qty = sum(_to_float(i.get("sales_qty")) for i in orig_items)
+    new_qty = sum(_to_float(i.get("sales_qty")) for i in new_items)
+    # Don't accept a pass that wipes SQty while the first pass had movement.
+    if orig_qty >= 10 and new_qty < max(1.0, orig_qty * 0.25):
+        return False
+    return True
+
+
+def _item_movement_qty_balance(
+    opening: float,
+    receipts: float,
+    sales: float,
+    closing: float,
+    *,
+    purchase_free: float = 0.0,
+    purchase_return: float = 0.0,
+    sales_free: float = 0.0,
+    sales_return: float = 0.0,
+    tol: float = 0.51,
+) -> bool:
+    """Opening + PQty + PFree - PReturn - SQty - SFree + SReturn == Closing."""
+    left = (
+        opening
+        + receipts
+        + purchase_free
+        - purchase_return
+        - sales
+        - sales_free
+        + sales_return
+    )
+    return abs(left - closing) <= tol
+
+
+def _fix_item_movement_stkvalue_in_closing_value(result: Dict[str, Any]) -> None:
+    """Item Movement: StkValue is closing stock valuation.
+
+    Keep StkValue in closing_value (and mirror to extra.stock_value).
+    Only relocate money when SaleAmt was wrongly parked in closing_value.
+    Never null totals.closing_value — it should remain the StkValue total.
+    """
+    if not _looks_like_item_movement_report(result):
+        return
+
+    items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+    mirrored = 0
+    moved_sale = 0
+    for item in items:
+        extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+        item["extra"] = extra
+        cv = _to_float(item.get("closing_value"))
+        sv = _to_float(item.get("sales_value"))
+        stk = _to_float(extra.get("stock_value"))
+
+        # Drop noise zero stock_value placeholders from the model
+        if "stock_value" in extra and stk <= 0:
+            extra.pop("stock_value", None)
+            stk = 0.0
+
+        # Undo StkValue wrongly parked in sales_value (PLATENZA): closing stock remains,
+        # identity fits Opening + SReturn = Closing with sales_qty holding SReturn.
+        if (
+            sv > 0
+            and cv <= 0
+            and stk <= 0
+            and _to_float(item.get("closing_qty")) > 0
+            and _to_float(item.get("sales_qty")) > 0
+            and _item_movement_qty_balance(
+                _to_float(item.get("opening_qty")),
+                _to_float(item.get("receipts_qty")),
+                0.0,
+                _to_float(item.get("closing_qty")),
+                sales_return=_to_float(item.get("sales_qty")),
+            )
+        ):
+            item["closing_value"] = sv
+            extra["stock_value"] = sv
+            item["sales_value"] = 0.0
+            mirrored += 1
+            continue
+
+        # SaleAmt-only mis-map (e.g. ARJUNA): SQty present, sales_value empty, and no
+        # closing stock qty — so the money cannot be StkValue. Do NOT apply when
+        # closing_qty > 0 (e.g. PLATENZA: SReturn misread as SQty but StkValue remains).
+        if (
+            cv > 0
+            and sv <= 0
+            and _to_float(item.get("sales_qty")) > 0
+            and _to_float(item.get("closing_qty")) <= 0
+        ):
+            item["sales_value"] = cv
+            item["closing_value"] = 0.0
+            extra.pop("stock_value", None)
+            moved_sale += 1
+            continue
+
+        # StkValue already in closing_value — keep it, mirror to extra.stock_value
+        if cv > 0 and stk <= 0:
+            extra["stock_value"] = cv
+            mirrored += 1
+            continue
+
+        # StkValue only in extra.stock_value — promote to closing_value
+        if cv <= 0 and stk > 0:
+            item["closing_value"] = stk
+            mirrored += 1
+            continue
+
+        # Both set and equal — already correct
+        if cv > 0 and stk > 0 and abs(cv - stk) < 0.051:
+            continue
+
+        # Both set but disagree: prefer closing_value as StkValue when sales_value is set
+        if cv > 0 and stk > 0 and sv > 0 and abs(cv - stk) >= 0.051:
+            extra["stock_value"] = cv
+            mirrored += 1
+
+    extras = result.setdefault("totals", {}).setdefault("extra", {})
+    if mirrored or moved_sale:
+        extras["corrected_item_movement_stkvalue_closing"] = True
+        if moved_sale:
+            extras["corrected_saleamt_from_closing_value"] = moved_sale
+
+    closing_sum = round(sum(_to_float(i.get("closing_value")) for i in items), 2)
+    stock_sum = round(
+        sum(
+            _to_float((i.get("extra") or {}).get("stock_value"))
+            for i in items
+            if isinstance(i.get("extra"), dict)
+        ),
+        2,
+    )
+    closing_total = result.get("totals", {}).get("closing_value")
+    existing_stk_total = _to_float(extras.get("stock_value"))
+
+    # Prefer printed StkValue total in totals.closing_value; never leave it null
+    # when we have line closing/stock values.
+    if closing_total is None or _to_float(closing_total) <= 0:
+        if closing_sum > 0:
+            result["totals"]["closing_value"] = closing_sum
+            closing_total = closing_sum
+        elif stock_sum > 0:
+            result["totals"]["closing_value"] = stock_sum
+            closing_total = stock_sum
+
+    if closing_total is not None and _to_float(closing_total) > 0:
+        if existing_stk_total <= 0:
+            extras["stock_value"] = round(float(closing_total), 2)
+    elif stock_sum > 0 and existing_stk_total <= 0:
+        extras["stock_value"] = stock_sum
+
+
+def _item_movement_extra_qty(extra: Dict[str, Any], key: str) -> float:
+    return _to_float(extra.get(key)) if isinstance(extra, dict) else 0.0
+
+
+def _fix_item_movement_qty_columns(result: Dict[str, Any]) -> None:
+    """Repair Intimate Item Movement qty shifts/swaps using stock identity + money polarity.
+
+    Scoped to Item Movement / Intimate only. Does not change other statement formats.
+    """
+    if not _looks_like_item_movement_report(result):
+        return
+
+    items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+    fixes = 0
+    for item in items:
+        extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+        item["extra"] = extra
+        op = _to_float(item.get("opening_qty"))
+        rec = _to_float(item.get("receipts_qty"))
+        sales = _to_float(item.get("sales_qty"))
+        close = _to_float(item.get("closing_qty"))
+        sv = _to_float(item.get("sales_value"))
+        cv = _to_float(item.get("closing_value")) or _to_float(extra.get("stock_value"))
+        pfree = _item_movement_extra_qty(extra, "purchase_free_qty")
+        preturn = _item_movement_extra_qty(extra, "purchase_return_qty")
+        sfree = _item_movement_extra_qty(extra, "sales_free_qty")
+        sreturn = _item_movement_extra_qty(extra, "sales_return_qty")
+
+        def bal(
+            opening: float,
+            receipts: float,
+            sold: float,
+            closing: float,
+            sret: float = sreturn,
+            tol: float = 0.51,
+        ) -> bool:
+            return _item_movement_qty_balance(
+                opening,
+                receipts,
+                sold,
+                closing,
+                purchase_free=pfree,
+                purchase_return=preturn,
+                sales_free=sfree,
+                sales_return=sret,
+                tol=tol,
+            )
+
+        changed = False
+        exact_ok = bal(op, rec, sales, close)
+        nearly_ok = bal(op, rec, sales, close, tol=2.0)
+
+        # 1) Opening shifted into PQty (e.g. ARJUNA: Opening=2,PQty=1 read as 0/2)
+        if op <= 0 and rec > 0 and not exact_ok:
+            new_op = rec
+            new_rec = close - new_op + sales + sfree - pfree + preturn - sreturn
+            if new_rec >= 0 and bal(new_op, new_rec, sales, close):
+                item["opening_qty"] = new_op
+                item["receipts_qty"] = new_rec
+                op, rec = new_op, new_rec
+                exact_ok = True
+                nearly_ok = True
+                changed = True
+
+        # 2) SReturn misread as SQty when there was no sale amount
+        #    (e.g. PLATENZA: SReturn=2, SaleAmt blank, Closing=5)
+        if (
+            not exact_ok
+            and sales > 0
+            and sv <= 0
+            and bal(op, rec, 0.0, close, sret=sales + sreturn)
+        ):
+            extra["sales_return_qty"] = sales + sreturn
+            item["sales_qty"] = 0.0
+            sales, sreturn = 0.0, sales + sreturn
+            exact_ok = True
+            nearly_ok = True
+            changed = True
+
+        # 3) SQty shifted into PQty and Closing copied into SQty
+        #    (e.g. LUKOL: PQty blank/SQty=11/Closing=35 read as receipts=11,sales=35,close=35)
+        if (
+            not nearly_ok
+            and rec > 0
+            and abs(sales - close) < 0.51
+            and bal(op, 0.0, rec, close)
+        ):
+            item["receipts_qty"] = 0.0
+            item["sales_qty"] = rec
+            rec, sales = 0.0, rec
+            exact_ok = True
+            nearly_ok = True
+            changed = True
+
+        # 4) SReturn parked in SQty while real SQty is missing
+        #    (e.g. REOSTO: SQty=25, SReturn=2 read as sales_qty=2)
+        #    Only when current sales_qty looks like a small return digit — never rewrite
+        #    already-nearly-balanced rows (CYSTONE off-by-1, SEPTILLIN, etc.).
+        if (
+            not nearly_ok
+            and sales > 0
+            and sv > 0
+            and sreturn <= 0
+            and sales <= max(5.0, close * 0.2)
+        ):
+            inferred_sales = op + rec + pfree - preturn - sfree + sales - close
+            if (
+                inferred_sales >= sales * 3
+                and bal(op, rec, inferred_sales, close, sret=sales)
+            ):
+                extra["sales_return_qty"] = sales
+                item["sales_qty"] = inferred_sales
+                sreturn, sales = sales, inferred_sales
+                exact_ok = True
+                nearly_ok = True
+                changed = True
+
+        # 5) SQty ↔ Closing swap when identity holds either way but money polarity disagrees
+        #    (e.g. LIV 52 DS TABS / MENOSAN)
+        if (
+            bal(op, rec, sales, close)
+            and bal(op, rec, close, sales)
+            and sales != close
+            and sv > 0
+            and cv > 0
+        ):
+            if sv > cv * 1.05 and sales < close:
+                item["sales_qty"], item["closing_qty"] = close, sales
+                sales, close = close, sales
+                changed = True
+            elif cv > sv * 1.05 and close < sales:
+                item["sales_qty"], item["closing_qty"] = close, sales
+                sales, close = close, sales
+                changed = True
+
+        if changed:
+            fixes += 1
+            extra["qty_columns_corrected"] = True
+
+    if fixes:
+        extras = result.setdefault("totals", {}).setdefault("extra", {})
+        extras["corrected_item_movement_qty_rows"] = fixes
+
+
+def _apply_item_movement_totals_stock_value(
+    result: Dict[str, Any], parsed: Dict[str, Any]
+) -> None:
+    """Ensure StkValue total lands in totals.extra.stock_value, not sales_value."""
+    totals_in = parsed.get("totals") if isinstance(parsed.get("totals"), dict) else {}
+    extra_in = (
+        totals_in.get("extra") if isinstance(totals_in.get("extra"), dict) else {}
+    )
+    stk_total = _pick_raw_money_field(
+        {"extra": extra_in, **{k: totals_in.get(k) for k in ("stock_value", "stk_value", "StkValue")}},
+        "stock_value",
+        "stk_value",
+        "StkValue",
+    )
+    sale_total = _pick_raw_money_field(
+        {
+            "extra": extra_in,
+            **{
+                k: totals_in.get(k)
+                for k in ("sale_amt", "saleamt", "SaleAmt", "sales_amount", "sales_value")
+            },
+        },
+        "sale_amt",
+        "saleamt",
+        "SaleAmt",
+        "sales_amount",
+    )
+    extra = result["totals"].setdefault("extra", {})
+    if stk_total is not None and _to_float(stk_total) > 0:
+        extra["stock_value"] = _to_float(stk_total)
+    if sale_total is not None and (
+        "sale_amt" in totals_in
+        or "SaleAmt" in totals_in
+        or "saleamt" in totals_in
+        or "sales_amount" in totals_in
+        or "sale_amt" in extra_in
+        or "SaleAmt" in extra_in
+    ):
+        # Explicit SaleAmt total wins over a mis-mapped sales_value.
+        result["totals"]["sales_value"] = _to_float(sale_total)
+
+    # Remap StkValue that Gemini parked in closing_value / totals.closing_value
+    _fix_item_movement_stkvalue_in_closing_value(result)
+    # Repair Opening/PQty/SQty/SReturn/Closing shifts for this format only
+    _fix_item_movement_qty_columns(result)
+
+    # If line stock_value sum matches totals.sales_value, sales_value is StkValue.
+    items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+    stock_sum = sum(
+        _to_float((i.get("extra") or {}).get("stock_value"))
+        for i in items
+        if isinstance(i.get("extra"), dict)
+    )
+    sales_sum = sum(_to_float(i.get("sales_value")) for i in items)
+    printed = result["totals"].get("sales_value")
+    if (
+        stock_sum > 0
+        and printed is not None
+        and abs(float(printed) - stock_sum) < 1.0
+        and abs(sales_sum - stock_sum) > 1.0
+    ):
+        result["totals"]["sales_value"] = round(sales_sum, 2)
+        extra["stock_value"] = round(stock_sum, 2)
+        extra["corrected_sales_value_from_line_saleamt"] = True
+
+
+
+
+def _item_movement_qty_write_enabled() -> bool:
+    """Identity qty repair for Item Movement. Off so printed qty stays printed."""
+    return False
+
+
+def _apply_item_movement_live(result: Dict[str, Any], parsed: Dict[str, Any]) -> None:
+    """Map printed SaleAmt and StkValue. Qty identity stays a candidate unless enabled."""
+    if not (
+        _looks_like_item_movement_report(result)
+        or _looks_like_item_movement_report(parsed)
+    ):
+        return
+    if _item_movement_qty_write_enabled():
+        _apply_item_movement_totals_stock_value(result, parsed)
+        return
+    import copy
+    from services.stock_row_classifier import record_candidate
+
+    _fix_item_movement_stkvalue_in_closing_value(result)
+    trial = copy.deepcopy(result)
+    _apply_item_movement_totals_stock_value(trial, parsed)
+    # Qty identity changes stay candidates. Printed money was assigned above.
+    result_items = result.get("line_items") or []
+    trial_items = trial.get("line_items") or []
+    for orig, other in zip(result_items, trial_items):
+        if not isinstance(orig, dict) or not isinstance(other, dict):
+            continue
+        proposed = {
+            qfield: other.get(qfield)
+            for qfield in ("opening_qty", "receipts_qty", "sales_qty", "closing_qty")
+            if other.get(qfield) != orig.get(qfield)
+        }
+        if proposed:
+            record_candidate(
+                orig,
+                proposed,
+                "item_movement_qty",
+                "identity_column_repair",
+            )
+    t_extra = (trial.get("totals") or {}).get("extra") or {}
+    extra = result.setdefault("totals", {}).setdefault("extra", {})
+    if isinstance(extra, dict) and isinstance(t_extra, dict):
+        if "stock_value" in t_extra:
+            extra["stock_value"] = t_extra.get("stock_value")
+    if trial.get("totals", {}).get("sales_value") != result.get("totals", {}).get("sales_value"):
+        # SaleAmt footer is a printed total, not an identity rewrite of qty.
+        if "sale_amt" in (parsed.get("totals") or {}) or "SaleAmt" in (parsed.get("totals") or {}):
+            result["totals"]["sales_value"] = trial["totals"].get("sales_value")
+
+
 def _apply_parsed_sales_json(
     result: Dict[str, Any], parsed: Dict[str, Any]
 ) -> Dict[str, Any]:
@@ -79171,6 +79751,7 @@ def _apply_parsed_sales_json(
         item["closing_value"] = _to_float(raw.get("closing_value"))
         if isinstance(raw.get("extra"), dict):
             item["extra"] = dict(raw["extra"])
+        _normalize_item_movement_saleamt_fields(raw, item)
         # Medica / Vision often emit in_ot / SEP / AUG at the row root — keep
         # signed values under extra (never drop negatives by omitting the key).
         for _extra_qty_key in (
@@ -79224,6 +79805,7 @@ def _apply_parsed_sales_json(
         result["totals"]["closing_value"] = _to_nullable_float(totals.get("closing_value"))
         if isinstance(totals.get("extra"), dict):
             result["totals"]["extra"].update(totals["extra"])
+    _apply_item_movement_live(result, parsed)
     return result
 
 
