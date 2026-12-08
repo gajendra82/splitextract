@@ -14056,6 +14056,7 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
             repair_missing_closing_from_identity,
             repair_sales_column_mismatch,
             repair_totals_from_line_items,
+            repair_estimate_sales_value,
             repair_price_in_opening_column,
             repair_phantom_receipts,
             repair_opening_leaked_into_name,
@@ -14072,6 +14073,7 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
         result = repair_missing_opening_receipts(result)
         result = repair_sparse_identity_failures(result)
         result = repair_totals_from_line_items(result)
+        result = repair_estimate_sales_value(result)
     except Exception:
         pass
     result = _product_wise_drop_banner_items(result)
