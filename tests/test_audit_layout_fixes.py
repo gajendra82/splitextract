@@ -747,3 +747,177 @@ class TestZandraOrderFormRealThousand(unittest.TestCase):
         ]
         out = _zandra_order_side_items(rows)
         self.assertEqual(out[1]["sales_qty"], 150)
+
+
+class TestProductWiseQtyFreeSaleAmount(unittest.TestCase):
+    """#28482: Receipt/Issues have Qty+Free sub-columns; Sale amount on right."""
+
+    def _doc(self):
+        import pymupdf
+        doc = pymupdf.open()
+        for rows, footer in (
+            ([("ARJUNA TAB", "60'S", "54", "", "", "26", "1", "27", "6,349.24"),
+              ("BONNISAN DROP", "30ML", "97", "100", "", "176", "8", "13", "12,939.54")], False),
+            ([("SEPTILIN SYP", "200ML", "15", "196", "", "156", "6", "49", "26,100.40")], True),
+        ):
+            p = doc.new_page(width=600, height=800)
+            p.insert_text((0, 20), "MODI PHARMACEUTICALS, BALANGIR", fontsize=8)
+            p.insert_text((0, 32), "Product wise stock statement from 01/10/2026 to 31/10/2026", fontsize=8)
+            p.insert_text((186, 45), "Receipt", fontsize=7)
+            p.insert_text((258, 45), "Issues", fontsize=7)
+            hdr = [(0, "Product"), (27, "Name"), (113, "Packing"), (146, "Opening"), (186, "Qty"),
+                   (205, "Free"), (246, "Qty"), (264, "Free"), (303, "Issue"), (327, "Closing"),
+                   (358, "Sh.Exp"), (388, "Liqudation"), (472, "Sale"), (488, "amount")]
+            for x, t in hdr:
+                p.insert_text((x, 57), t, fontsize=7)
+            y = 72
+            # right edges: open 176, rq 198, rf 220, iq 258, if 280, close 358, amt 511
+            for name, pack, op, rq, rf, iq, iff, cl, amt in rows:
+                p.insert_text((0, y), name, fontsize=7)
+                p.insert_text((113, y), pack, fontsize=7)
+                for val, right in ((op, 176), (rq, 198), (rf, 220), (iq, 258), (iff, 280), (cl, 358), (amt, 511)):
+                    if val:
+                        w = pymupdf.get_text_length(val, fontsize=7)
+                        p.insert_text((right - w, y), val, fontsize=7)
+                p.insert_text((398, y), "5", fontsize=7)
+                p.insert_text((407, y), "Days", fontsize=7)
+                y += 14
+            if footer:
+                p.insert_text((0, 170), "Total sales in this period : 45,389.18", fontsize=7)
+                p.insert_text((0, 183), "Total closing stock (Sales value) : 6,49,409.00", fontsize=7)
+        return doc
+
+    def test_issue_qty_and_sale_amount(self):
+        from services.sales_statement_extractor import _parse_product_wise_qty_only_stock_statement
+        r = _parse_product_wise_qty_only_stock_statement(self._doc(), "x.pdf")
+        self.assertIsNotNone(r)
+        it = r["line_items"]
+        self.assertEqual([i["product_name"] for i in it], ["ARJUNA TAB", "BONNISAN DROP", "SEPTILIN SYP"])
+        self.assertEqual([i["sales_qty"] for i in it], [26, 176, 156])
+        self.assertEqual([i["closing_qty"] for i in it], [27, 13, 49])
+        self.assertEqual(it[0]["extra"]["sales_free"], 1)
+        self.assertAlmostEqual(r["totals"]["sales_value"], 45389.18, places=2)
+
+
+class TestCompanySummaryNoCodeColumn(unittest.TestCase):
+    """#26956: Company [Summary] PDF without NO/code column."""
+
+    def test_rows_parsed_without_code(self):
+        import pymupdf
+        from services.sales_statement_extractor import _parse_saha_in_out_stock_doc
+        doc = pymupdf.open()
+        p = doc.new_page(width=600, height=800)
+        lines = [
+            "NATIONAL MEDICAL AGENCY",
+            "Sales & Stock Statement Company [Summary] From : 01/10/26 To 31/10/26",
+            "PRODUCT / COMPANY   OP QTY  OP AMT  IN QTY  IN AMT  OUT QTY  OUT AMT  CL QTY  CL AMT",
+            "HIMALAYA OTX [534]",
+            "ASHVAGANDHA TAB 84.0 14826.84 0.0 0.00 5.0 990.50 79.0 13944.29",
+            "GASEX SYP 200 ML 33.0 3343.23 420.0 42550.20 453.0 49370.64 0.0 0.00",
+            "GALACTOSURE GRANULES 20 24.0 6387.12 0.0 0.00 0.0 0.00 24.0 6387.12",
+            "BRAHMI SYP 28.0 2946.44 0.0 0.00 22.0 2598.20 6.0 631.38",
+            "GOKSHURA CAP 38.0 6449.36 0.0 0.00 1.0 209.52 37.0 6279.64",
+            "NEEM TAB 44.0 7766.44 0.0 0.00 3.0 594.30 41.0 7236.91",
+            "GRAND TOTAL : 6 41719.43 42550.20 53763.16 34479.34",
+        ]
+        for n, ln in enumerate(lines):
+            p.insert_text((20, 30 + n * 14), ln, fontsize=7)
+        r = _parse_saha_in_out_stock_doc(doc, "x.pdf")
+        self.assertIsNotNone(r)
+        it = r["line_items"]
+        self.assertEqual(len(it), 6)
+        self.assertEqual(it[1]["product_name"], "GASEX SYP 200 ML")
+        self.assertEqual(it[1]["sales_qty"], 453.0)
+        self.assertEqual(it[2]["product_name"], "GALACTOSURE GRANULES 20")
+        self.assertAlmostEqual(r["totals"]["sales_value"], 53763.16, places=2)
+
+
+class TestSwilQtyRateValueHeader(unittest.TestCase):
+    """#27348: SwilERP Qty / Rate / Value triples under each group."""
+
+    def test_buckets_follow_qty(self):
+        from services.sales_statement_extractor import _swil_land_build_buckets
+        def row(words):
+            return {"y": 0, "words": [(x0, x1, (x0 + x1) / 2.0, t) for x0, x1, t in words]}
+        header = row([(10, 52, "PRODUCT"), (55, 81, "NAME"), (100, 140, "PACKING"), (165, 178, "Op."),
+                      (196, 227, "Opening"), (229, 258, "Balance"), (282, 310, "Receipt"),
+                      (329, 391, "Receipt/Purchase"), (427, 446, "Total"), (462, 480, "Issue"),
+                      (509, 549, "Issue/Sales"), (584, 612, "Closing"), (634, 662, "Closing"),
+                      (664, 693, "Balance")])
+        sub = row([(162, 178, "Qty."), (208, 225, "Rate"), (254, 276, "Value"), (294, 310, "Qty."),
+                   (340, 357, "Rate"), (386, 408, "Value"), (430, 446, "Qty."), (464, 480, "Qty."),
+                   (510, 527, "Rate"), (556, 578, "Value"), (596, 612, "Qty."), (642, 659, "Rate"),
+                   (692, 714, "Value")])
+        b = _swil_land_build_buckets(header, sub)
+        def at(x):
+            return next(n for n, lo, hi in b if lo <= x < hi)
+        self.assertEqual(at(478), "sales_qty")
+        self.assertEqual(at(565), "sales_value")
+        self.assertEqual(at(514), "issue_group_rate")
+        self.assertEqual(at(607), "closing_qty")
+        self.assertEqual(at(699), "closing_value")
+        self.assertEqual(at(441), "total_qty")
+        self.assertEqual(at(262), "opening_value")
+
+
+class TestOpPurSlValueClStockReport(unittest.TestCase):
+    """#33086: STOCK REPORT with Op/Pur/Sl.Value/Cl only - sales qty derived."""
+
+    def test_sales_qty_derived(self):
+        import pymupdf
+        from services.sales_statement_extractor import _parse_op_pur_slvalue_cl_stock_report
+        doc = pymupdf.open()
+        p = doc.new_page(width=700, height=800)
+        lines = [
+            "SHRI JAI GURU DEW PHARMA",
+            "STOCK REPORT",
+            "01/10/26  To :31/10/26",
+            " Particular                     Packing       Op.Qnt.   Pur.Qnt.   Sl.Value    Cl.Qnt.   Cl.Value",
+            " BONISON SYP 200ML             |200ML     |     23.00|          |          |     23.00|   2324.30",
+            " BONNISAN DROP                 |30ML      |     13.00|          |    417.00|      7.00|    486.50",
+            " CYSTONE SYP                   |200ML     |    356.00|          |  54582.54|     56.00|  10224.61",
+            " SPEMAN TAB                    |60TAB     |     37.00|     10.00|    327.15|     35.00|   5725.07",
+            "      COMPANY Total :                         429.00    10.00  55326.69    121.00  18760.48",
+            "Qnt-> OB 429.000   Pur 10.000   Sale 318.000  Closing 121.000",
+        ]
+        for n, ln in enumerate(lines):
+            p.insert_text((10, 30 + n * 12), ln, fontsize=6, fontname="cour")
+        r = _parse_op_pur_slvalue_cl_stock_report(doc, "x.pdf")
+        self.assertIsNotNone(r)
+        self.assertEqual([i["sales_qty"] for i in r["line_items"]], [0, 6, 300, 12])
+        self.assertEqual(r["totals"]["sales_qty"], 318)
+        self.assertEqual(r["totals"]["extra"]["printed_sales_qty_total"], 318)
+        self.assertAlmostEqual(r["totals"]["sales_value"], 55326.69, places=2)
+
+
+class TestSwilRetrn8Expiry(unittest.TestCase):
+    """#33319: Op.Bal|Receipt|Retrn|Total|Issue|Retrn|Expiry Breakage|Closing Balance."""
+
+    def test_schema_and_mapping(self):
+        from services.sales_statement_extractor import _swil_retrn_qty_schema, _swil_retrn_map_qty_row
+        hdr = ("Sales & Stock Statement(From 01/10/2026 Upto 31/10/2026)\nPRODUCT NAME      PACKING\n"
+               " Op.Bal. \n Receipt \n Retrn \n   Total \n   Issue \n Retrn \n   Expiry \n Closing \n"
+               "    Qty. \n Breakage \n Balance \n")
+        self.assertEqual(_swil_retrn_qty_schema(hdr), "retrn8_expiry")
+        m = _swil_retrn_map_qty_row([54, 0, 3, 57, 6, 0, 0, 51], schema="retrn8_expiry")
+        self.assertEqual((m["sales_qty"], m["closing_qty"], m["expiry_damage_qty"]), (6, 51, 0))
+        classic = hdr.replace(" Expiry \n", "").replace(" Breakage \n", "")
+        self.assertEqual(_swil_retrn_qty_schema(classic), "retrn7")
+
+
+class TestCollapsedSaleGuardBalancedRow(unittest.TestCase):
+    """#29557: O + R == C with zero sale is not a collapsed sale."""
+
+    def test_guard(self):
+        from services.stock_vision_table import _repair_collapsed_sale_into_closing as repair
+        printed = {k: "printed" for k in ("opening_qty", "opening_value", "receipts_qty", "sales_qty",
+                                          "sales_value", "closing_qty", "closing_value")}
+        row = {"opening_qty": 1, "opening_value": 122.12, "receipts_qty": 28, "sales_qty": 0,
+               "sales_value": 0, "closing_qty": 29, "closing_value": 5234.41,
+               "extra": {"field_source": dict(printed)}}
+        self.assertFalse(repair(row))
+        self.assertEqual(row["sales_value"], 0)
+        collapsed = {"opening_qty": 10, "opening_value": 1000.50, "sales_qty": 0, "sales_value": 0,
+                     "closing_qty": 4, "closing_value": 800.25, "extra": {"field_source": dict(printed)}}
+        self.assertTrue(repair(collapsed))
+        self.assertEqual(collapsed["sales_qty"], 4.0)

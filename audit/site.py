@@ -131,7 +131,7 @@ class SiteClient:
     def batch_files(self, batch_id: int) -> List[dict]:
         page = self._get(f"/secondary-sales/batches/{batch_id}/files").text
         files = []
-        for row in re.findall(r"<tr>(.*?)</tr>", page, re.S):
+        for row in re.findall(r"<tr\b[^>]*>(.*?)</tr>", page, re.S):
             dl = re.search(r'href="([^"]*/secondary-sales/files/([0-9a-f-]+)/download)"', row)
             if not dl:
                 continue
