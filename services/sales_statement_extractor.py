@@ -4385,7 +4385,8 @@ Rules:
   Never put ISSUE digits into sales_value.
 - Packing stays in packing — never use 60, 200, 30, 100 from packing as opening.
 - Preserve printed quantities. Do not recalculate opening/closing from identity.
-- Skip division banner rows (HIMALAYA ZANDRA alone) as products.
+- Skip division banner rows (HIMALAYA ZANDRA, HIMALYA ZEAL, HIMALAYA-ZEAL,
+  068 HIMALAYA ZEAL DIV alone) as products.
 - totals.opening/receipts/sales/closing_qty = the LAST printed stock TOTAL or
   GRAND TOTAL row under OPENING|RECEIPT|ISSUE|CLOSING BEFORE any
   PURCHASE DETAIL / SUPPLIER NAME section. Do not use purchase invoice TOTAL : amounts.
@@ -15305,6 +15306,20 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
         result = _peel_name_merged_packing(result)
     except Exception:
         logger.exception("PEEL_NAME_MERGED_PACKING failed file=%s", name)
+    try:
+        from services.stock_native_resolver import apply_sahil_identity_repairs
+
+        result = apply_sahil_identity_repairs(result)
+    except Exception:
+        logger.exception("SAHIL_IDENTITY_REPAIRS_CANDIDATES failed file=%s", name)
+    try:
+        from services.stock_reconciliation import note_sales_qty_value_leak
+
+        note_sales_qty_value_leak(
+            result.get("totals") or {}, result.get("line_items") or []
+        )
+    except Exception:
+        logger.exception("SALES_QTY_VALUE_LEAK_NOTE failed file=%s", name)
     final = _group_statements_by_stockist_month(result)
     _store_cached_extraction(file_bytes, name, ext, final)
     return final
@@ -18299,6 +18314,124 @@ def _map_livem_numbers(nums: List[float]) -> Dict[str, Any]:
     return item
 
 
+_HTM_HEADER_SALE_RE = re.compile(r"^(?:Sale|Sales?)$", re.I)
+_HTM_HEADER_SAVAL_RE = re.compile(
+    r"^(?:Sa\s*val|Sale?\s*val(?:ue)?|Sales?\s*val(?:ue)?)$", re.I
+)
+_HTM_HEADER_OP_RE = re.compile(r"^(?:Op|Open(?:ing)?)$", re.I)
+_HTM_HEADER_PURC_RE = re.compile(r"^(?:Purc|Purchase|Recv|Receipt)$", re.I)
+_HTM_HEADER_CLQTY_RE = re.compile(
+    r"^(?:Cl\s*qty|Close?\s*qty|Closing?\s*(?:qty)?)$", re.I
+)
+_HTM_HEADER_CLVAL_RE = re.compile(r"^(?:Cl\s*val|Close?\s*val(?:ue)?)$", re.I)
+
+
+def _try_parse_htm_by_headers(
+    soup,
+    result: Dict[str, Any],
+    filename: str,
+) -> Optional[Dict[str, Any]]:
+    """Header-aware HTM parse for Sale / Sale value tables.
+
+    Keeps empty cells so column indexes match the header. Returns None when
+    the table is not that layout, and the Livem reader continues.
+    """
+    all_rows: List[List[str]] = []
+    for tr in soup.find_all("tr"):
+        cells = [c.get_text(" ", strip=True) for c in tr.find_all(["td", "th"])]
+        all_rows.append(cells)
+
+    header_row = None
+    header_idx = -1
+    for idx, cells in enumerate(all_rows):
+        if cells and re.search(r"^Product", cells[0], re.I):
+            header_row = cells
+            header_idx = idx
+            break
+    if header_row is None:
+        return None
+
+    sale_col = saval_col = op_col = purc_col = clqty_col = clval_col = -1
+    for ci, hdr in enumerate(header_row):
+        hdr_s = hdr.strip()
+        if _HTM_HEADER_SALE_RE.match(hdr_s):
+            sale_col = ci
+        elif _HTM_HEADER_SAVAL_RE.match(hdr_s):
+            saval_col = ci
+        elif _HTM_HEADER_OP_RE.match(hdr_s):
+            op_col = ci
+        elif _HTM_HEADER_PURC_RE.match(hdr_s):
+            purc_col = ci
+        elif _HTM_HEADER_CLQTY_RE.match(hdr_s):
+            clqty_col = ci
+        elif _HTM_HEADER_CLVAL_RE.match(hdr_s):
+            clval_col = ci
+    if sale_col < 0 or saval_col < 0:
+        return None
+
+    items: List[Dict[str, Any]] = []
+    sales_qty_sum = 0.0
+    sales_val_sum = 0.0
+    for cells in all_rows[header_idx + 1 :]:
+        if len(cells) < 3:
+            continue
+        name = cells[0].strip()
+        if not name or name == "\xa0":
+            if any(re.search(r"Totals?\s*:?", c, re.I) for c in cells):
+                if saval_col < len(cells):
+                    tv = _to_float(cells[saval_col])
+                    if tv is not None:
+                        result["totals"]["sales_value"] = tv
+                if clval_col >= 0 and clval_col < len(cells):
+                    cv = _to_float(cells[clval_col])
+                    if cv is not None:
+                        result["totals"]["closing_value"] = cv
+            continue
+        if re.search(
+            r"^(Product|Opening|Purchase|Sale|Closing|Company|SUB|Total|_+|LIVEM)",
+            name,
+            re.I,
+        ):
+            continue
+        item = empty_line_item()
+        item["product_name"] = _clean_name(name)
+        if len(cells) > 1 and not re.fullmatch(r"-?\d[\d,.]*", cells[1].replace(",", "")):
+            item["packing"] = cells[1].strip() or None
+
+        def _cell_val(col_idx: int):
+            if col_idx < 0 or col_idx >= len(cells):
+                return None
+            return _to_float(cells[col_idx])
+
+        item["opening_qty"] = _cell_val(op_col)
+        item["receipts_qty"] = _cell_val(purc_col)
+        item["sales_qty"] = _cell_val(sale_col)
+        item["sales_value"] = _cell_val(saval_col)
+        item["closing_qty"] = _cell_val(clqty_col)
+        item["closing_value"] = _cell_val(clval_col)
+        if item["sales_qty"] is not None:
+            sales_qty_sum += float(item["sales_qty"])
+        if item["sales_value"] is not None:
+            sales_val_sum += float(item["sales_value"])
+        items.append(item)
+    if not items:
+        return None
+    result["line_items"] = items
+    result["totals"]["sales_qty"] = sales_qty_sum
+    if result["totals"].get("sales_value") is None:
+        result["totals"]["sales_value"] = sales_val_sum
+    result["totals"]["extra"] = result["totals"].get("extra") or {}
+    result["totals"]["extra"]["htm_header_aware"] = True
+    logger.info(
+        "HTM_HEADER_AWARE_PARSE items=%s sales_qty_sum=%s sales_val_sum=%s file=%s",
+        len(items),
+        sales_qty_sum,
+        sales_val_sum,
+        filename,
+    )
+    return result
+
+
 def _parse_htm(file_bytes: bytes, filename: str) -> Dict[str, Any]:
     from bs4 import BeautifulSoup
 
@@ -18320,6 +18453,10 @@ def _parse_htm(file_bytes: bytes, filename: str) -> Dict[str, Any]:
         )
         if psr and psr.get("line_items"):
             return psr
+
+    _hdr_result = _try_parse_htm_by_headers(soup, result, filename)
+    if _hdr_result is not None:
+        return _hdr_result
 
     for cells in rows:
         joined = " ".join(cells)

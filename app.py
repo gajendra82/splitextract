@@ -65,6 +65,7 @@ import logging
 from urllib.parse import urlparse, unquote
 
 from fastapi import FastAPI, File, UploadFile, Form, HTTPException, BackgroundTasks
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.requests import Request
@@ -166,6 +167,115 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+def statement_url_login_credentials(url: str) -> Optional[dict]:
+    """Credentials for Anuja's portal login before a statement URL download.
+
+    The original branch posted login_name and password to the site login form.
+    Those secrets are not stored in this file. Returns None, and the download
+    continues without a login. Tests pass a dict to run the same form.
+    """
+    return None
+
+
+async def download_statement_url(url: str, credentials: Optional[dict] = None):
+    """Download a statement from a URL and wrap the bytes as an upload.
+
+    When credentials are supplied for a Globalspace host, the login form is
+    the same sequence Anuja used: CSRF token, login_name, password, timezone.
+    """
+    import io
+    import re
+
+    import httpx
+
+    target = (url or "").strip()
+    if not target.startswith("http"):
+        raise HTTPException(status_code=400, detail="file_url must be an http(s) URL.")
+    logger.info("SALES_EXTRACT_URL downloading %s", target)
+    if credentials is None:
+        credentials = statement_url_login_credentials(target)
+    client = httpx.AsyncClient(follow_redirects=True, timeout=120)
+    async with client:
+        host_match = "himalaya.globalspace.in" in target or "globalspace" in target
+        if credentials and host_match:
+            login_url = "https://himalaya.globalspace.in/login"
+            login_page = await client.get(login_url)
+            token = re.search(r'name="_token"\s+value="([^"]+)"', login_page.text)
+            if token:
+                await client.post(
+                    login_url,
+                    data={
+                        "_token": token.group(1),
+                        "login_name": credentials.get("login_name") or "",
+                        "password": credentials.get("password") or "",
+                        "timezone": credentials.get("timezone") or "Asia/Kolkata",
+                    },
+                )
+        response = await client.get(target)
+        response.raise_for_status()
+    content_type = (response.headers.get("content-type") or "").split(";")[0].strip()
+    if "text/html" in content_type:
+        snippet = response.text[:2000].lower()
+        if "<title>login" in snippet or 'name="password"' in snippet:
+            raise HTTPException(
+                status_code=400,
+                detail="URL requires authentication and login failed. Upload the file directly instead.",
+            )
+    filename = os.path.basename(target.split("?")[0]) or "download"
+    if "." not in filename:
+        filename += {
+            "image/jpeg": ".jpg",
+            "image/png": ".png",
+            "application/pdf": ".pdf",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
+        }.get(content_type, "")
+    return UploadFile(
+        filename=filename,
+        file=io.BytesIO(response.content),
+        headers={"content-type": content_type},
+    )
+
+
+@app.exception_handler(RequestValidationError)
+async def _sales_url_validation_fallback(request: Request, exc: RequestValidationError):
+    """Accept a URL string in the file field of /extract-sales-statement."""
+    path = request.url.path.rstrip("/")
+    if path == "/extract-sales-statement":
+        found = None
+        for err in exc.errors():
+            loc = [str(part) for part in (err.get("loc") or ())]
+            incoming = err.get("input", "")
+            if "file" in loc and isinstance(incoming, str) and incoming.strip().startswith("http"):
+                found = incoming.strip()
+                break
+        if found:
+            try:
+                upload = await download_statement_url(found)
+                return await extract_sales_statement_endpoint(
+                    request=request,
+                    file=upload,
+                    batch_id=None,
+                    use_blob_storage=False,
+                    blob_container=None,
+                    target_invoices_blob_folder=None,
+                    split_id=None,
+                    file_name=None,
+                    file_url=None,
+                )
+            except HTTPException as http_exc:
+                return JSONResponse(
+                    status_code=http_exc.status_code,
+                    content={"detail": http_exc.detail},
+                )
+            except Exception as exc_download:
+                logger.exception("SALES_EXTRACT_URL_FALLBACK failed")
+                return JSONResponse(
+                    status_code=400,
+                    content={"detail": f"URL download failed: {exc_download}"},
+                )
+    return JSONResponse(status_code=422, content={"detail": exc.errors()})
 
 
 @app.middleware("http")
@@ -44248,13 +44358,14 @@ async def extract_sales_statement_submit(
 @app.post("/extract-sales-statement")
 async def extract_sales_statement_endpoint(
     request: Request,
-    file: UploadFile = File(...),
+    file: Optional[UploadFile] = File(None),
     batch_id: Optional[str] = Form(None),
     use_blob_storage: bool = Form(False),
     blob_container: Optional[str] = Form(None),
     target_invoices_blob_folder: Optional[str] = Form(None),
     split_id: Optional[str] = Form(None),
     file_name: Optional[str] = Form(None),
+    file_url: Optional[str] = Form(None),
 ):
     """Extract stock/sales statement data.
 
@@ -44263,7 +44374,18 @@ async def extract_sales_statement_endpoint(
     period_to, totals, optional statements[].
 
     POD hospital-sales workbooks still return the /split-and-extract wrapper.
+
+    A multipart file upload remains the normal path. file_url downloads the
+    document first. A URL string posted in the file field is handled by
+    _sales_url_validation_fallback.
     """
+    if file is None and file_url:
+        file = await download_statement_url(file_url)
+    if file is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Provide either a file upload or file_url.",
+        )
     from services.sales_extraction_runtime import (
         SALES_EXTRACTION_MAX_EXECUTION_SECONDS,
         SalesExtractionBusy,

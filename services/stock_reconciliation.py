@@ -1982,6 +1982,65 @@ def sync_br_trf_other_outward_for_identity(item: Dict[str, Any]) -> None:
     )
 
 
+def sales_qty_total_looks_like_money(total_qty: Any, line_sum: Any) -> bool:
+    """Anuja's test: a qty total far above the line sum looks like money."""
+    try:
+        total_f = float(total_qty)
+        line_f = float(line_sum)
+    except (TypeError, ValueError):
+        return False
+    if line_f <= 0 or total_f <= 0:
+        return False
+    ratio = total_f / line_f
+    has_decimals = abs(total_f - round(total_f)) > 0.01
+    return ratio > 20 and (has_decimals or ratio > 50)
+
+
+def legacy_replace_sales_qty_with_line_sum(totals: Dict[str, Any], line_sum: float) -> None:
+    """Anuja's original write of the line sum over totals.sales_qty.
+
+    Isolated from the protected path, which keeps the printed total.
+    """
+    if not isinstance(totals, dict):
+        return
+    totals["sales_qty"] = line_sum
+    extra = totals.get("extra")
+    if isinstance(extra, dict):
+        extra["sales_qty"] = line_sum
+        extra["final_sales_qty_value_guard"] = True
+
+
+def note_sales_qty_value_leak(totals: Dict[str, Any], line_items: Any) -> bool:
+    """Record Anuja's value-leak finding without replacing the printed total."""
+    if not isinstance(totals, dict):
+        return False
+    line_sum = 0.0
+    for it in line_items or []:
+        if not isinstance(it, dict) or it.get("sales_qty") in (None, ""):
+            continue
+        try:
+            line_sum += float(it.get("sales_qty"))
+        except (TypeError, ValueError):
+            continue
+    printed = totals.get("sales_qty")
+    if not sales_qty_total_looks_like_money(printed, line_sum):
+        return False
+    extra = totals.setdefault("extra", {})
+    if not isinstance(extra, dict):
+        return False
+    extra["sales_qty_value_leak_candidate"] = {
+        "printed_sales_qty": printed,
+        "line_sum": line_sum,
+        "would_replace": True,
+    }
+    logger.info(
+        "SALES_QTY_VALUE_LEAK_CANDIDATE printed=%s line_sum=%s",
+        printed,
+        line_sum,
+    )
+    return True
+
+
 def apply_stock_reconciliation(
     result: Dict[str, Any],
     *,

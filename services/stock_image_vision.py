@@ -1628,6 +1628,112 @@ def _fail_closed_untrusted(
     return result
 
 
+def oric_cell_counts_as_absent_legacy(qty: Any) -> bool:
+    """Anuja's original absence test. A printed zero counts as absent."""
+    return not (qty or 0)
+
+
+def oric_cell_is_missing(qty: Any) -> bool:
+    """Protected path. Printed zero and negative quantities stay present."""
+    return qty is None
+
+
+def _maybe_oric_vision_fallback(
+    selected: Dict[str, Any],
+    *,
+    parsed: Any,
+    raw: Any,
+    result: Dict[str, Any],
+    file_bytes: bytes,
+    filename: str,
+    ext: str,
+    decision: Any,
+    image_meta: Any,
+) -> Dict[str, Any]:
+    """Re-read an OPENING/RECEIPT/ISSUE/CLOSING photo when qty cells are missing.
+
+    The live gate uses oric_cell_is_missing, so a printed 0 does not trigger a
+    replacement. oric_cell_counts_as_absent_legacy keeps Anuja's original test
+    for direct tests and is not used here.
+    """
+    try:
+        det_cols = raw.get("detected_columns") or [] if isinstance(raw, dict) else []
+        headers = {
+            (c.get("header") or "").upper().strip()
+            for c in det_cols
+            if isinstance(c, dict)
+        }
+        is_oric = (
+            "OPENING" in headers
+            and "CLOSING" in headers
+            and ("RECEIPT" in headers or "ISSUE" in headers)
+        )
+        if not is_oric:
+            return selected
+        items = selected.get("line_items") or []
+        count = len(items)
+        if count < 3:
+            return selected
+        null_open = sum(1 for it in items if oric_cell_is_missing(it.get("opening_qty")))
+        null_issue = sum(1 for it in items if oric_cell_is_missing(it.get("sales_qty")))
+        has_close = sum(
+            1 for it in items if (it.get("closing_qty") or 0) > 0
+        )
+        if not (
+            (null_open / count >= 0.7 or null_issue / count >= 0.7)
+            and has_close / count >= 0.3
+        ):
+            return selected
+        from services.sales_statement_extractor import (
+            _extract_ssa_oric_qty_only_vision,
+            _ssa_oric_vision_result_usable,
+        )
+        from services.stock_row_classifier import gemini_call_budget, get_gemini_calls
+
+        if get_gemini_calls(result) >= gemini_call_budget(result):
+            return selected
+        logger.info(
+            "STOCK_IMAGE_GEMINI file=%s status=oric_fallback_attempt "
+            "opening_missing=%s/%s issue_missing=%s/%s",
+            filename,
+            null_open,
+            count,
+            null_issue,
+            count,
+        )
+        fallback = _extract_ssa_oric_qty_only_vision(
+            file_bytes, filename, ext, ocr_items=None
+        )
+        if not (
+            fallback
+            and fallback.get("line_items")
+            and _ssa_oric_vision_result_usable(fallback)
+        ):
+            return selected
+        extra = fallback.setdefault("totals", {}).setdefault("extra", {})
+        selected_extra = (selected.get("totals") or {}).get("extra") or {}
+        extra["quality_decision"] = decision
+        extra["structured_extraction"] = selected_extra.get("structured_extraction")
+        extra["GEMINI_RAW_EXTRACTION"] = parsed
+        extra["final_selected_extraction"] = "gemini"
+        extra["stock_image_vision_decided"] = True
+        extra["stock_image_gemini_status"] = "oric_vision_fallback"
+        extra["gemini_input"] = image_meta
+        logger.info(
+            "STOCK_IMAGE_GEMINI file=%s status=oric_vision_fallback rows=%s",
+            filename,
+            len(fallback.get("line_items") or []),
+        )
+        return fallback
+    except Exception as exc:
+        logger.info(
+            "STOCK_IMAGE_GEMINI file=%s oric_fallback failed: %s",
+            filename,
+            type(exc).__name__,
+        )
+        return selected
+
+
 def apply_direct_stock_image_gemini(
     result: Dict[str, Any],
     file_bytes: bytes,
@@ -2749,4 +2855,15 @@ def apply_direct_stock_image_gemini(
             selected_extra.pop("stock_image_vision_decided", None)
     except Exception:
         pass
+    selected = _maybe_oric_vision_fallback(
+        selected,
+        parsed=parsed,
+        raw=raw,
+        result=result,
+        file_bytes=file_bytes,
+        filename=filename,
+        ext=ext,
+        decision=decision,
+        image_meta=image_meta,
+    )
     return selected
