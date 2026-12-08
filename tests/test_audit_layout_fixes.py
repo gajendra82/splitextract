@@ -890,6 +890,37 @@ class TestOpPurSlValueClStockReport(unittest.TestCase):
         self.assertAlmostEqual(r["totals"]["sales_value"], 55326.69, places=2)
 
 
+class TestSaleClosingOnlyAnalysis(unittest.TestCase):
+    """#26071: STOCK & SALES ANALYSIS with only SALE and CLOSING qty/value."""
+
+    def test_rows_and_running_total(self):
+        import pymupdf
+        from services.sales_statement_extractor import _parse_sale_closing_only_analysis
+        doc = pymupdf.open()
+        p = doc.new_page(width=700, height=800)
+        lines = [
+            "                                 MAN ENTERPRISES",
+            "                 STOCK & SALES ANALYSIS 01/10/2026 - 31/10/2026",
+            "                                                  <===SALE===>   <==CLOSING==>",
+            "CODE       ITEM DESCRIPTION                       QTY.   VALUE    QTY.   VALUE",
+            "]DF MB2861      ABANA TAB           1X1              6     936      13    2028",
+            "0000050509      ALTHEA LOTION       1X100ML          0       0       0       0",
+            "]DF MB1124      LIV 52  TAB         1X100           57    9029       4     634",
+            "]DF MB1130      LIV 52 DS SYP       1X100ML          2     296      -1    -148",
+            "TOTAL                                               65   10261      16    2514",
+        ]
+        for n, ln in enumerate(lines):
+            p.insert_text((10, 30 + n * 12), ln, fontsize=6, fontname="cour")
+        r = _parse_sale_closing_only_analysis(doc, "x.pdf")
+        self.assertIsNotNone(r)
+        self.assertEqual([i["sales_qty"] for i in r["line_items"]], [6, 0, 57, 2])
+        self.assertEqual(r["line_items"][2]["packing"], "1X100")
+        self.assertEqual(r["totals"]["sales_qty"], 65)
+        self.assertEqual(r["totals"]["sales_value"], 10261)
+        self.assertEqual(r["totals"]["closing_qty"], 16)
+        self.assertEqual(r["totals"]["extra"]["printed_sales_qty_total"], 65)
+
+
 class TestSwilRetrn8Expiry(unittest.TestCase):
     """#33319: Op.Bal|Receipt|Retrn|Total|Issue|Retrn|Expiry Breakage|Closing Balance."""
 

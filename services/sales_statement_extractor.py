@@ -43243,6 +43243,82 @@ def _parse_op_pur_slvalue_cl_stock_report(doc, filename: str) -> Optional[Dict[s
     return result
 
 
+_SALE_CLOSING_ONLY_ROW_RE = re.compile(
+    r"^(?P<code>\S+)\s+(?P<desc>.*?[A-Za-z].*?)\s+"
+    r"(?P<sq>-?\d+)\s+(?P<sv>-?\d+(?:\.\d+)?)\s+(?P<cq>-?\d+)\s+(?P<cv>-?\d+(?:\.\d+)?)\s*$"
+)
+
+
+def _parse_sale_closing_only_analysis(doc, filename: str) -> Optional[Dict[str, Any]]:
+    """STOCK & SALES ANALYSIS with only <===SALE===> and <==CLOSING==> qty/value.
+
+    #26071 MAN ENTERPRISES: CODE | ITEM DESCRIPTION | PACK | SALE QTY VALUE |
+    CLOSING QTY VALUE. No opening/receipt columns; per-page TOTAL lines are
+    running (cumulative) totals, so the last one is the grand total.
+    """
+    text = "\n".join((page.get_text("text") or "") for page in doc)
+    if not (re.search(r"<=+\s*SALE\s*=+>", text, re.I) and re.search(r"<=+\s*CLOSING\s*=+>", text, re.I)):
+        return None
+    if re.search(r"OPENING|RECEIPT|PURCHASE", text, re.I):
+        return None
+    items: List[Dict[str, Any]] = []
+    printed = None
+    for line in text.splitlines():
+        s = line.strip()
+        if not s or set(s) <= set("-= "):
+            continue
+        tm = re.match(r"^TOTAL\s+(-?\d+)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+)\s+(-?\d+(?:\.\d+)?)\s*$", s, re.I)
+        if tm:
+            printed = tuple(_to_float(g) for g in tm.groups())
+            continue
+        m = _SALE_CLOSING_ONLY_ROW_RE.match(s)
+        if not m or re.search(r"\bTOTAL\b|ITEM\s+DESCRIPTION", s, re.I):
+            continue
+        desc = re.sub(r"\s{2,}", "  ", m.group("desc")).strip()
+        parts = re.split(r"\s{2,}", desc)
+        packing = None
+        if len(parts) > 1 and re.search(r"\d", parts[-1]) and len(parts[-1]) <= 12:
+            packing = parts[-1]
+            parts = parts[:-1]
+        item = empty_line_item()
+        item["product_name"] = _clean_name(" ".join(parts))
+        item["packing"] = packing
+        item["product_code"] = m.group("code").lstrip("]")
+        item["sales_qty"] = _to_float(m.group("sq"))
+        item["sales_value"] = _to_float(m.group("sv"))
+        item["closing_qty"] = _to_float(m.group("cq"))
+        item["closing_value"] = _to_float(m.group("cv"))
+        item["extra"] = {"layout": "sale_closing_only_analysis", "qty_only": False}
+        items.append(item)
+    if len(items) < 3:
+        return None
+    result = empty_result(filename, "pdf")
+    result["report_title"] = "STOCK & SALES ANALYSIS"
+    first = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
+    if first:
+        result["stockist_name"] = _clean_name(first)
+    pm = re.search(r"(\d{1,2}/\d{1,2}/\d{2,4})\s*-\s*(\d{1,2}/\d{1,2}/\d{2,4})", text)
+    if pm:
+        result["period_from"] = _normalize_date(pm.group(1))
+        result["period_to"] = _normalize_date(pm.group(2))
+    result["line_items"] = items
+    t = result["totals"]
+    for k in ("sales_qty", "closing_qty"):
+        t[k] = round(sum(_to_float(i.get(k)) for i in items), 3)
+    t["sales_value"] = round(sum(_to_float(i.get("sales_value")) for i in items), 2)
+    t["closing_value"] = round(sum(_to_float(i.get("closing_value")) for i in items), 2)
+    t["extra"]["extraction_method"] = "sale_closing_only_analysis"
+    t["extra"]["layout"] = "sale_closing_only_analysis"
+    if printed:
+        t["extra"]["printed_sales_qty_total"] = printed[0]
+        t["extra"]["printed_sales_value_total"] = printed[1]
+    logger.info(
+        "SALE_CLOSING_ONLY rows=%d sales_qty=%s sales_value=%s printed=%s",
+        len(items), t["sales_qty"], t["sales_value"], printed,
+    )
+    return result
+
+
 def _parse_product_wise_qty_free_sale_amount(
     doc, filename: str, page_texts: List[str]
 ) -> Optional[Dict[str, Any]]:
@@ -64098,6 +64174,11 @@ def _parse_pdf(file_bytes: bytes, filename: str) -> Dict[str, Any]:
             op_pur_slval["totals"]["extra"]["statement_count"] = 1
             return op_pur_slval
 
+        sale_cl_only = _parse_sale_closing_only_analysis(doc, filename)
+        if sale_cl_only and sale_cl_only.get("line_items"):
+            sale_cl_only["totals"]["extra"]["statement_count"] = 1
+            return sale_cl_only
+
         openi_recev = _parse_openi_recev_expai_stacked(doc, filename)
         if openi_recev and openi_recev.get("line_items"):
             openi_recev["totals"]["extra"]["statement_count"] = 1
@@ -64227,6 +64308,11 @@ def _parse_pdf(file_bytes: bytes, filename: str) -> Dict[str, Any]:
         if op_pur_slval and op_pur_slval.get("line_items"):
             op_pur_slval["totals"]["extra"]["statement_count"] = 1
             return op_pur_slval
+
+        sale_cl_only = _parse_sale_closing_only_analysis(doc, filename)
+        if sale_cl_only and sale_cl_only.get("line_items"):
+            sale_cl_only["totals"]["extra"]["statement_count"] = 1
+            return sale_cl_only
 
         openi_recev = _parse_openi_recev_expai_stacked(doc, filename)
         if openi_recev and openi_recev.get("line_items"):
