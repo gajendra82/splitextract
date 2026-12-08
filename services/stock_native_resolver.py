@@ -9787,6 +9787,11 @@ def repair_totals_from_line_items(result: Dict[str, Any]) -> Dict[str, Any]:
             "TOTALS_SQ_RECALCULATED was=%s now=%s",
             total_sq, line_sq,
         )
+    elif total_sq == 0 and line_sq > 0:
+        totals["sales_qty"] = line_sq
+        ex = totals.setdefault("extra", {})
+        if isinstance(ex, dict):
+            ex["totals_sq_summed_from_lines"] = True
 
     total_sv = _fl(totals.get("sales_value"))
     line_sv = sum(_fl(it.get("sales_value")) for it in items if isinstance(it, dict))
@@ -9800,6 +9805,11 @@ def repair_totals_from_line_items(result: Dict[str, Any]) -> Dict[str, Any]:
             "TOTALS_SV_RECALCULATED was=%s now=%s",
             total_sv, line_sv,
         )
+    elif total_sv == 0 and line_sv > 0:
+        totals["sales_value"] = line_sv
+        ex = totals.setdefault("extra", {})
+        if isinstance(ex, dict):
+            ex["totals_sv_summed_from_lines"] = True
 
     return result
 
