@@ -2047,9 +2047,24 @@ def _promote_adjacent_same_group_qty_to_value(
             third = prelim[i + 1]
             if isinstance(third, dict):
                 norm_third = normalize_header(third.get("header_text"))
-                if norm_third == norm_left and str(
-                    third.get("group") or ""
-                ) == "sales":
+                fourth = prelim[i + 2] if i + 2 < len(prelim) else None
+                prev = prelim[i - 2] if i > 1 else None
+
+                def _same_sales(col: Any) -> bool:
+                    return (
+                        isinstance(col, dict)
+                        and normalize_header(col.get("header_text")) == norm_left
+                        and str(col.get("group") or "") == "sales"
+                    )
+
+                # Exactly three adjacent Sales. A longer run stays on the
+                # group-wise rule (extra Sales columns are ignore).
+                if (
+                    norm_third == norm_left
+                    and str(third.get("group") or "") == "sales"
+                    and not _same_sales(fourth)
+                    and not _same_sales(prev)
+                ):
                     right["canonical"] = "free_out_qty"
                     right["group"] = "free"
                     right["is_value"] = False
