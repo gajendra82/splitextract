@@ -59709,6 +59709,9 @@ def _pharma_hub_jun_jul_needs_reread(result: Dict[str, Any]) -> bool:
     stockist = str(result.get("stockist_name") or "")
     if re.search(r"\bJ\.?\s*R\.?\s*SHAH\b", stockist, re.I):
         return False
+    # Zandra Opening/Purchase/Sales Return sheets are not the Jun/Jul grid.
+    if re.search(r"ZANDRA", company, re.I) and not re.search(r"PHARMA\s+HUB", stockist, re.I):
+        return False
     if not (
         re.search(r"Stock\s+Stat(?:e)?ment", title, re.I)
         or re.search(r"HIMALAYA", company, re.I)
@@ -59864,6 +59867,8 @@ def _pharma_hub_party(result: Optional[Dict[str, Any]]) -> bool:
         for key in ("stockist_name", "company_name", "report_title")
     )
     if re.search(r"Date\s*wise|Order\s*Form|ANALYSIS|Sales\s*&\s*Stock", blob, re.I):
+        return False
+    if re.search(r"ZANDRA", blob, re.I) and not re.search(r"PHARMA\s+HUB", blob, re.I):
         return False
     return bool(re.search(r"PHARMA\s+HUB|HIMALAYA\s+DRUGS", blob, re.I))
 
