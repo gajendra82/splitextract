@@ -1752,9 +1752,26 @@ def build_line_items_from_tokens(
                 str(item.get("packing") or "")[:20],
             )
         if not frag and not has_code:
-            continue
+            code = item.get("product_code")
+            has_nums = any(
+                item.get(k) not in (None, "", 0, 0.0)
+                for k in ("opening_qty", "sales_qty", "closing_qty")
+            )
+            if code and has_nums:
+                item["product_name"] = str(code)
+                name = item["product_name"]
+                frag = str(name or "").strip()
+            else:
+                continue
         if frag and not re.search(r"[A-Za-z]", frag) and not has_code:
-            continue
+            has_nums = any(
+                item.get(k) not in (None, "", 0, 0.0)
+                for k in ("opening_qty", "sales_qty", "closing_qty")
+            )
+            if has_nums:
+                pass
+            else:
+                continue
         if not frag and has_code:
             item["product_name"] = str(item.get("product_code") or "").strip()
         _recover_pack_from_row_tokens(item, tokens, columns)
@@ -5111,6 +5128,10 @@ def _items_from_resolved_word_columns(
             continue
         from services.stock_native_tables import is_software_price_ad_name
 
+        _has_movement = any(
+            item.get(k) not in (None, "")
+            for k in ("opening_qty", "sales_qty", "closing_qty")
+        )
         if name.startswith("[") or is_software_price_ad_name(name) or re.search(
             r"software by|end of report|stock qt|total amount|total quantity|"
             r"company\s*total|value\s*->|qnt\s*->|"
@@ -5125,9 +5146,9 @@ def _items_from_resolved_word_columns(
         ):
             continue
         # Bare company banner (HIMALAYA / ZEAL) — not "HIMALAYA- 60306 AACTARIL…".
-        if re.match(r"^(?:himalaya|zeal)\s*-?\s*$", name, re.I):
+        if not _has_movement and re.match(r"^(?:himalaya|zeal)\s*-?\s*$", name, re.I):
             continue
-        if re.fullmatch(r"[\d][\d,.\s]*", name):
+        if re.fullmatch(r"[\d][\d,.\s]*", name) and not _has_movement:
             logger.info("STOCK_PDF_WORDS_AMOUNT_NAME_SKIP name=%s", name[:40])
             continue
         if _is_section_banner_item(item):

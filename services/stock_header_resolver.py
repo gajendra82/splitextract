@@ -2041,6 +2041,38 @@ def _promote_adjacent_same_group_qty_to_value(
                     )
                     changed = True
                     continue
+        # Sales|Sales|Sales (Qty|Free|Value): middle is free_out, third is value.
+        # Only when all three share the same normalized header text (true triplet).
+        if bare_same_band and group == "sales" and i + 1 < len(prelim):
+            third = prelim[i + 1]
+            if isinstance(third, dict):
+                norm_third = normalize_header(third.get("header_text"))
+                if norm_third == norm_left and str(
+                    third.get("group") or ""
+                ) == "sales":
+                    right["canonical"] = "free_out_qty"
+                    right["group"] = "free"
+                    right["is_value"] = False
+                    right["confidence"] = max(
+                        float(right.get("confidence") or 0.0), 0.9
+                    )
+                    right["reason"] = "sales_qty_free_value_triplet"
+                    third["canonical"] = "sales_value"
+                    third["group"] = "sales"
+                    third["is_value"] = True
+                    third["confidence"] = max(
+                        float(third.get("confidence") or 0.0), 0.9
+                    )
+                    third["reason"] = "sales_qty_free_value_triplet"
+                    logger.info(
+                        "STOCK_HEADER_SALES_QTY_FREE_VALUE col=%s/%s "
+                        "free_out + sales_value (left=%r)",
+                        right.get("col_index"),
+                        third.get("col_index"),
+                        left.get("header_text"),
+                    )
+                    changed = True
+                    continue
         right["canonical"] = val_field
         right["is_value"] = True
         right["confidence"] = max(float(right.get("confidence") or 0.0), 0.9)
@@ -2414,6 +2446,39 @@ def _apply_item_code_before_name(
         changed = True
         break
     return changed
+
+
+def _apply_product_before_product_name_as_code(
+    prelim: List[Dict[str, Any]],
+    errors: List[Dict[str, Any]],
+) -> bool:
+    """When 'Product' (bare) sits left of 'Product Name', promote it to product_code."""
+    if len(prelim) < 2:
+        return False
+    for i in range(len(prelim) - 1):
+        left = prelim[i]
+        right = prelim[i + 1]
+        if not isinstance(left, dict) or not isinstance(right, dict):
+            continue
+        left_canon = str(left.get("canonical") or "")
+        right_canon = str(right.get("canonical") or "")
+        if left_canon != "product_name" or right_canon != "product_name":
+            continue
+        left_norm = normalize_header(left.get("header_text"))
+        right_norm = normalize_header(right.get("header_text"))
+        if left_norm == "product" and right_norm in {"product name", "product names"}:
+            left["canonical"] = "product_code"
+            left["group"] = "product_code"
+            left["confidence"] = max(float(left.get("confidence") or 0.0), 0.95)
+            left["reason"] = "product_before_product_name_is_code"
+            logger.info(
+                "STOCK_HEADER_PRODUCT_CODE_NAME col_index=%s 'Product' -> product_code "
+                "(right col=%s is 'Product Name')",
+                left.get("col_index"),
+                right.get("col_index"),
+            )
+            return True
+    return False
 
 
 def _medica_in_ot_as_free_in_enabled() -> bool:
@@ -5562,6 +5627,8 @@ def resolve_columns(
     _apply_prefer_product_over_name(prelim, errors)
     # Item | Item Name → product_code | product_name (Months SS Report family).
     _apply_item_code_before_name(prelim, errors)
+    # Product | Product Name adjacent → left is product_code, right stays product_name.
+    _apply_product_before_product_name_as_code(prelim, errors)
 
     # Sales|Sales|Sales Value → free_out between sales_qty and sales_value.
     _promote_sales_free_before_value(prelim)
