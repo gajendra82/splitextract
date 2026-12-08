@@ -94813,6 +94813,16 @@ def _main_stock_receive_value_missing(result: Optional[Dict[str, Any]]) -> bool:
     stock_title = bool(re.search(r"STOCK\s*&\s*SALES\s+STATEMENT", title, re.I))
     if not (main_title or stock_title):
         return False
+    method = str(
+        ((result.get("totals") or {}).get("extra") or {}).get("extraction_method") or ""
+    )
+    if method in {
+        "main_stock_sales_statement",
+        "main_stock_sales_statement_sheets",
+        "opening_receive_issue_closing",
+        "opening_receive_issue_closing_ocr",
+    }:
+        return False
     items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
     if len(items) < 5:
         return False
@@ -94827,6 +94837,21 @@ def _main_stock_receive_value_missing(result: Optional[Dict[str, Any]]) -> bool:
         ):
             skewed += 1
     if skewed >= 5:
+        return True
+    # Generic early dropped ISSUE QUANTITY (all sales_qty=0) while closings move.
+    sales_pos = sum(1 for i in items if abs(_to_float(i.get("sales_qty"))) > 0)
+    open_pos = sum(1 for i in items if abs(_to_float(i.get("opening_qty"))) > 0)
+    close_pos = sum(1 for i in items if abs(_to_float(i.get("closing_qty"))) > 0)
+    fail = 0
+    reported = ((result.get("totals") or {}).get("extra") or {}).get(
+        "stock_identity_fail_count"
+    )
+    if reported is not None:
+        try:
+            fail = int(reported)
+        except (TypeError, ValueError):
+            fail = 0
+    if sales_pos == 0 and open_pos >= 5 and close_pos >= 5 and fail >= 5:
         return True
     for item in items:
         if _to_float(item.get("receipts_qty")) <= 0:

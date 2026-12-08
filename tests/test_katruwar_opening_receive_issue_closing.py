@@ -12,6 +12,7 @@ from services.sales_statement_extractor import (
     _is_opening_receive_issue_closing_stock_text,
     _main_stock_parse_ocr_line,
     _main_stock_product_key,
+    _main_stock_receive_value_missing,
     _main_stock_sales_strips,
     _apply_stock_identity_validation,
     extract_sales_statement,
@@ -216,6 +217,81 @@ class TestKatruwarOpeningReceiveIssueClosing(unittest.TestCase):
         self.assertIsNotNone(syrup)
         self.assertEqual(syrup["sales_qty"], 4.0)
         self.assertEqual(syrup["sales_value"], 757.12)
+
+    def test_early_gemini_misread_triggers_main_stock_reread(self):
+        """Generic early Vision zeros ISSUE qty / shifts rows on this layout."""
+        bad = {
+            "report_title": "STOCK & SALES STATEMENT",
+            "line_items": [
+                {
+                    "product_name": "BONNISAN DROP 30ML",
+                    "opening_qty": 155.0,
+                    "receipts_qty": 0.0,
+                    "sales_qty": 0.0,
+                    "closing_qty": 155.0,
+                },
+                {
+                    "product_name": "BONNISAN LIQ 200ML",
+                    "opening_qty": 77.0,
+                    "receipts_qty": 32.0,
+                    "sales_qty": 0.0,
+                    "closing_qty": 45.0,
+                },
+                {
+                    "product_name": "BONNISPAZ DROP 15ML",
+                    "opening_qty": 65.0,
+                    "receipts_qty": 0.0,
+                    "sales_qty": 0.0,
+                    "closing_qty": 59.0,
+                },
+                {
+                    "product_name": "BRESOL NS",
+                    "opening_qty": 40.0,
+                    "receipts_qty": 0.0,
+                    "sales_qty": 0.0,
+                    "closing_qty": 72.0,
+                },
+                {
+                    "product_name": "CYSTONE FORTE",
+                    "opening_qty": 130.0,
+                    "receipts_qty": 0.0,
+                    "sales_qty": 0.0,
+                    "closing_qty": 123.0,
+                },
+                {
+                    "product_name": "EVECARE CAP",
+                    "opening_qty": 35.0,
+                    "receipts_qty": 0.0,
+                    "sales_qty": 0.0,
+                    "closing_qty": 51.0,
+                },
+                {
+                    "product_name": "HIORA DIABETICS",
+                    "opening_qty": 0.0,
+                    "receipts_qty": 0.0,
+                    "sales_qty": 0.0,
+                    "closing_qty": 68.0,
+                },
+            ],
+            "totals": {
+                "extra": {
+                    "extraction_method": "gemini_extraction_fallback",
+                    "stock_identity_fail_count": 21,
+                }
+            },
+        }
+        self.assertTrue(_main_stock_receive_value_missing(bad))
+        good = {
+            "report_title": "STOCK & SALES STATEMENT",
+            "line_items": bad["line_items"],
+            "totals": {
+                "extra": {
+                    "extraction_method": "main_stock_sales_statement",
+                    "layout": "opening_receive_issue_closing",
+                }
+            },
+        }
+        self.assertFalse(_main_stock_receive_value_missing(good))
 
     def test_product_key_collapses_ocr_variants(self):
         self.assertEqual(
