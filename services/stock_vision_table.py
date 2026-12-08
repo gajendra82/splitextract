@@ -24048,3 +24048,275 @@ def run_vision_table_path(
             "gemini_calls": int(ctx.get("gemini_calls") or 0),
             "gemini_budget": 2,
         }
+
+
+# ab78706 printed-cell repairs. Derived sales stay off.
+def _zl_opening_primary_closing_rate_value_enabled() -> bool:
+    """STOCK_VISION_ZL_OPENING_PRIMARY_CLOSING_RATE_VALUE — default ON.
+
+    No sales column on Opening_bal|Primary|Closing grids. Derive:
+    sales_qty = opening + Primary − closing (printed movement only);
+    sales_value / closing_value = qty × Secondaryrate when rate is printed.
+    """
+    return False
+
+def _repair_zl_item_primary_holds_closing(item: Dict[str, Any]) -> bool:
+    """When Closing is 0 and Primary holds a whole qty ≤ Opening, restore Closing.
+
+    Vision often parks Closing under Primary and leaves Closing as 0 (integer),
+    which then inflates derived sales to opening+Primary. Re-slot printed digits
+    only — Primary becomes 0.
+    """
+    if not isinstance(item, dict):
+        return False
+    extra = item.setdefault("extra", {})
+    if str(extra.get("layout") or "") not in {"", "zl_opening_primary_closing"}:
+        # Still allow when layout not stamped yet.
+        headers = extra.get("vision_column_headers") or []
+        blob = " ".join(str(h or "") for h in headers).lower()
+        if not (
+            "primary" in blob
+            and ("opening" in blob or "opening_bal" in blob.replace(" ", ""))
+            and ("closing" in blob or "closing_bal" in blob.replace(" ", ""))
+        ):
+            return False
+    fs = extra.setdefault("field_source", {})
+    if not isinstance(fs, dict):
+        return False
+    try:
+        oq = float(item.get("opening_qty")) if item.get("opening_qty") not in (None, "") else None
+        pq = float(item.get("receipts_qty")) if item.get("receipts_qty") not in (None, "") else None
+        if pq is None and item.get("purchase_qty") not in (None, ""):
+            pq = float(item.get("purchase_qty"))
+        cq = float(item.get("closing_qty")) if item.get("closing_qty") not in (None, "") else None
+    except (TypeError, ValueError):
+        return False
+    if oq is None or pq is None:
+        return False
+    if pq <= 0.001:
+        return False
+    if cq is not None and abs(cq) > 0.001:
+        return False
+    if oq + 0.001 < pq:
+        return False
+    # Primary should look like a whole closing qty, not money.
+    if abs(pq - round(pq)) > 0.001:
+        return False
+    item["receipts_qty"] = 0.0
+    if "purchase_qty" in item:
+        item["purchase_qty"] = 0.0
+    item["closing_qty"] = float(pq)
+    fs["purchase_qty"] = "printed"
+    fs["closing_qty"] = "printed"
+    logger.info(
+        "VISION_TABLE ZL_PRIMARY_HOLDS_CLOSING product=%s opening=%s "
+        "primary_was=%s closing_now=%s",
+        str(item.get("product_name") or "")[:60],
+        oq,
+        pq,
+        item["closing_qty"],
+    )
+    return True
+
+def _apply_zl_opening_primary_closing_rate_value_pass(
+    items: Sequence[Dict[str, Any]],
+    column_map: Sequence[Dict[str, Any]],
+) -> None:
+    """Derive sales + money from printed Opening/Primary/Closing/rate."""
+    if not _zl_opening_primary_closing_rate_value_enabled():
+        return
+    if not _columns_look_like_zl_opening_primary_closing(column_map):
+        return
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        extra = item.setdefault("extra", {})
+        fs = extra.setdefault("field_source", {})
+        if not isinstance(fs, dict):
+            continue
+        extra["layout"] = "zl_opening_primary_closing"
+        if _repair_zl_item_primary_holds_closing(item):
+            # Closing was restored — drop stale 0 closing_value so rate×qty runs.
+            item["closing_value"] = None
+            fs["closing_value"] = "missing"
+        rate = extra.get("unit_rate")
+        if rate is None:
+            rate = extra.get("secondary_rate")
+        try:
+            rate_f = float(rate) if rate not in (None, "") else None
+        except (TypeError, ValueError):
+            rate_f = None
+        if rate_f is not None and rate_f > 0:
+            extra["unit_rate"] = rate_f
+            extra["secondary_rate"] = rate_f
+
+        def _f(key: str) -> Optional[float]:
+            raw = item.get(key)
+            if raw is None and key == "receipts_qty":
+                raw = item.get("purchase_qty")
+            try:
+                return float(raw) if raw not in (None, "") else None
+            except (TypeError, ValueError):
+                return None
+
+        oq_f = _f("opening_qty")
+        pq_f = _f("receipts_qty")
+        if pq_f is None:
+            pq_f = _f("purchase_qty")
+        cq_f = _f("closing_qty")
+
+        # sales = opening + Primary − closing (Primary=0 when absent).
+        # Never invent when opening or closing were not read.
+        if oq_f is not None and cq_f is not None:
+            primary = 0.0 if pq_f is None else pq_f
+            sales_q = round(oq_f + primary - cq_f, 6)
+            if sales_q < -0.001:
+                item["sales_qty"] = None
+                item["sales_value"] = None
+                fs["sales_qty"] = "missing"
+                fs["sales_value"] = "missing"
+            else:
+                if sales_q < 0:
+                    sales_q = 0.0
+                item["sales_qty"] = float(sales_q)
+                fs["sales_qty"] = "derived"
+                if rate_f is not None and rate_f > 0:
+                    item["sales_value"] = round(float(sales_q) * rate_f, 2)
+                    fs["sales_value"] = "derived"
+                else:
+                    item["sales_value"] = None
+                    fs["sales_value"] = "missing"
+                logger.info(
+                    "VISION_TABLE ZL_OPENING_PRIMARY_CLOSING_DERIVED_SALES "
+                    "product=%s opening=%s primary=%s closing=%s "
+                    "sales_qty=%s sales_value=%s",
+                    str(item.get("product_name") or "")[:60],
+                    oq_f,
+                    primary,
+                    cq_f,
+                    item.get("sales_qty"),
+                    item.get("sales_value"),
+                )
+        else:
+            item["sales_qty"] = None
+            item["sales_value"] = None
+            fs["sales_qty"] = "missing"
+            fs["sales_value"] = "missing"
+
+        if (
+            rate_f is not None
+            and rate_f > 0
+            and cq_f is not None
+            and abs(cq_f) > 0.001
+            and _closing_value_missing(item)
+        ):
+            item["closing_value"] = round(cq_f * rate_f, 2)
+            fs["closing_value"] = "derived"
+            logger.info(
+                "VISION_TABLE ZL_OPENING_PRIMARY_CLOSING_RATE_VALUE "
+                "product=%s closing_qty=%s rate=%s closing_value=%s",
+                str(item.get("product_name") or "")[:60],
+                cq_f,
+                rate_f,
+                item["closing_value"],
+            )
+
+def _prefer_customer_name_stockist(
+    result: Dict[str, Any],
+    column_map: Sequence[Dict[str, Any]],
+    products: Sequence[Dict[str, Any]],
+) -> bool:
+    """Prefer Customer_name cell when Vision stockist_name is OCR garbage.
+
+    Opening_bal|Primary|Closing grids print the agency in Customer_name on
+    every row. Use that when the header stockist looks contaminated (SKU codes,
+    long digit runs, glued product text).
+    """
+    if not isinstance(result, dict):
+        return False
+    if not _columns_look_like_zl_opening_primary_closing(column_map):
+        return False
+    cust_idx = None
+    for col in column_map or []:
+        if not isinstance(col, dict):
+            continue
+        ht = normalize_header(col.get("header_text") or "")
+        if "customer" in ht and "code" not in ht and "name" in ht.replace(" ", ""):
+            try:
+                cust_idx = int(col.get("col_index"))
+            except (TypeError, ValueError):
+                cust_idx = None
+            break
+        if ht in {"customer name", "customer_name", "customername"}:
+            try:
+                cust_idx = int(col.get("col_index"))
+            except (TypeError, ValueError):
+                cust_idx = None
+            break
+    if cust_idx is None:
+        # Fall back: first ignore column labeled customer, or physical cell 0.
+        for col in column_map or []:
+            if not isinstance(col, dict):
+                continue
+            ht = normalize_header(col.get("header_text") or "")
+            if "customer" in ht and "code" not in ht:
+                try:
+                    cust_idx = int(col.get("col_index"))
+                except (TypeError, ValueError):
+                    cust_idx = None
+                break
+    if cust_idx is None:
+        cust_idx = 0
+
+    candidate = None
+    for item in products or []:
+        if not isinstance(item, dict):
+            continue
+        extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+        cells = extra.get("vision_raw_cells") or extra.get("physical_cells")
+        text = None
+        if isinstance(cells, (list, tuple)) and cust_idx < len(cells):
+            text = cells[cust_idx]
+        elif isinstance(cells, dict):
+            text = cells.get(str(cust_idx), cells.get(cust_idx))
+        if text is None:
+            continue
+        name = str(text).strip()
+        if not name or len(name) < 4:
+            continue
+        # Reject material codes / pure digits.
+        if re.fullmatch(r"\d{5,}", name):
+            continue
+        if re.search(r"(?i)\b(?:tablets?|syrup|capsules?|gel|lozenges?)\b", name):
+            continue
+        candidate = name
+        break
+    if not candidate:
+        return False
+
+    current = str(result.get("stockist_name") or "").strip()
+    contaminated = False
+    if not current:
+        contaminated = True
+    elif len(current) > 60:
+        contaminated = True
+    elif re.search(r"\d{6,}", current):
+        contaminated = True
+    elif re.search(
+        r"(?i)\b(?:tablets?|syrup|capsules?|gel|lozenges?|gasex|ashwagandha)\b",
+        current,
+    ):
+        contaminated = True
+    elif candidate.lower() not in current.lower() and current.lower() not in candidate.lower():
+        # Header OCR drifted entirely away from the Customer_name cell.
+        if re.search(r"\d", current) and not re.search(r"\d", candidate):
+            contaminated = True
+    if not contaminated:
+        return False
+    result["stockist_name"] = candidate
+    logger.info(
+        "VISION_TABLE CUSTOMER_NAME_STOCKIST was=%r now=%r",
+        current[:80] if current else None,
+        candidate[:80],
+    )
+    return True

@@ -315,6 +315,23 @@ class TestNewSahilAnujaRepairsStayCandidates(unittest.TestCase):
         self.assertEqual(blank[1], "30")
         self.assertIsNone(blank[2])
 
+    def test_zl_derived_sales_writer_stays_off(self):
+        from services.stock_vision_table import (
+            _repair_zl_item_primary_holds_closing,
+            _zl_opening_primary_closing_rate_value_enabled,
+        )
+
+        self.assertFalse(_zl_opening_primary_closing_rate_value_enabled())
+        item = {
+            "opening_qty": 38,
+            "receipts_qty": 30,
+            "closing_qty": 0,
+            "extra": {},
+        }
+        self.assertTrue(_repair_zl_item_primary_holds_closing(item))
+        self.assertEqual(item["closing_qty"], 30)
+        self.assertEqual(item["receipts_qty"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()
