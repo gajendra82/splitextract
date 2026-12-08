@@ -661,5 +661,44 @@ class TestStockStatementWithAmount(unittest.TestCase):
         self.assertEqual(res["stockist_name"], "PHARMA AGENCIES")
 
 
+class TestOricPhotoBigSkuAndMoneyAsQty(unittest.TestCase):
+    """#28155 ARYA: a big SKU row is not a TOTAL; OCR money-as-qty never wins."""
+
+    @staticmethod
+    def _row(name, oq, ov, rq, sq, sv, cq, cv):
+        return {"product_name": name, "opening_qty": oq, "receipts_qty": rq, "sales_qty": sq,
+                "sales_value": sv, "closing_qty": cq, "closing_value": cv,
+                "extra": {"opening_value": ov, "receipts_value": 0.0}}
+
+    def test_big_sku_row_kept(self):
+        from services.sales_statement_extractor import _main_stock_peel_oric_total_contamination
+
+        rows = [self._row("PILEX TAB 1X100", 690, 114177.75, 0, 74, 12245.15, 616, 101932.6)]
+        rows += [self._row(f"SKU {i}", 300, 30000.0, 0, 20, 2000.0, 280, 28000.0) for i in range(14)]
+        res = {"line_items": rows, "totals": {"extra": {}}}
+        _main_stock_peel_oric_total_contamination(res)
+        names = [i["product_name"] for i in res["line_items"]]
+        self.assertIn("PILEX TAB 1X100", names)
+
+    def test_statement_scale_total_row_still_peeled(self):
+        from services.sales_statement_extractor import _main_stock_peel_oric_total_contamination
+
+        rows = [self._row(f"SKU {i}", 100, 10000.0, 0, 10, 1000.0, 90, 9000.0) for i in range(5)]
+        rows.append(self._row("ZZ SUMMARY", 500, 50000.0, 0, 50, 5000.0, 450, 45000.0))
+        res = {"line_items": rows, "totals": {"extra": {}}}
+        _main_stock_peel_oric_total_contamination(res)
+        names = [i["product_name"] for i in res["line_items"]]
+        self.assertNotIn("ZZ SUMMARY", names)
+
+    def test_ocr_money_as_qty_not_merged(self):
+        from services.sales_statement_extractor import _main_stock_merge_balanced_ocr_rows
+
+        vision = {"line_items": [self._row("SEPTILIN SYRP 200ML", 56, 8509.76, 0, 0, 0.0, 56, 8509.76)]}
+        ocr = {"line_items": [self._row("SEPTILIN SYRP 200ML", 8509, 76.0, 0, 8453, 0.0, 56, 8509.0)]}
+        _main_stock_merge_balanced_ocr_rows(vision, ocr)
+        v = vision["line_items"][0]
+        self.assertEqual((v["opening_qty"], v["sales_qty"], v["closing_qty"]), (56, 0, 56))
+
+
 if __name__ == "__main__":
     unittest.main()

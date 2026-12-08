@@ -85228,7 +85228,19 @@ def _main_stock_peel_oric_total_contamination(result: Dict[str, Any]) -> int:
                 )
                 continue
         # Full TOTAL mislabeled as a SKU (opening already statement-scale).
-        if oq >= 500 and ov >= 20000 and (sv >= 5000 or cv >= 20000):
+        # A real TOTAL row is about the sum of the other rows; a big single SKU
+        # (#28155 PILEX TAB 690 of ~4959) must stay a product row.
+        others_oq = sum(
+            max(0.0, _to_float(o.get("opening_qty")))
+            for o in items
+            if o is not item
+        )
+        if (
+            oq >= 500
+            and ov >= 20000
+            and (sv >= 5000 or cv >= 20000)
+            and (others_oq <= 0 or oq >= 0.6 * others_oq)
+        ):
             vals = [oq, ov, rq, rv, sq, sv, cq, cv]
             if _main_stock_apply_totals_values(
                 result, vals, source="main_stock_total_row_item"
@@ -86743,6 +86755,21 @@ def _main_stock_apply_printed_totals_footer(
             len(footer),
         )
         return
+    # Identity-window fallback can land on a SKU row (#28155 PILEX TAB
+    # 690/74/616) when TOTAL is unreadable — never adopt a product row.
+    for _it in result.get("line_items") or []:
+        if not isinstance(_it, dict):
+            continue
+        if (
+            abs(_to_float(_it.get("opening_qty")) - float(vals[0])) <= 0.05
+            and abs(_to_float(_it.get("sales_qty")) - float(vals[4])) <= 0.05
+            and abs(_to_float(_it.get("closing_qty")) - float(vals[6])) <= 0.05
+        ):
+            logger.info(
+                "MAIN_STOCK_PRINTED_TOTALS status=reject_product_row name=%s",
+                str(_it.get("product_name") or "")[:40],
+            )
+            return
     # Vision TOTALS already matched qty; OCR often flips one money digit
     # (61888.31 → 61548.31). Keep the Vision money when qty agrees.
     if src_now == "main_stock_vision_totals" and _main_stock_ocr_totals_money_digit_flip(
@@ -86916,6 +86943,14 @@ def _main_stock_merge_balanced_ocr_rows(
         )
         if not take_ocr:
             continue
+        if vision_ok and _main_stock_ocr_qty_is_vision_money(item, src):
+            # #28155: OCR split "56 | 8509.76" into opening qty 8509 — never
+            # replace a balanced Vision row with money read as quantity.
+            logger.info(
+                "MAIN_STOCK_OCR_MERGE skip=ocr_qty_is_money name=%s",
+                str(item.get("product_name") or "")[:40],
+            )
+            continue
         for field in (
             "opening_qty",
             "receipts_qty",
@@ -86943,6 +86978,36 @@ def _main_stock_merge_balanced_ocr_rows(
     if patched:
         logger.info("MAIN_STOCK_OCR_MERGE patched_rows=%s", patched)
     return patched
+
+
+def _main_stock_ocr_qty_is_vision_money(
+    vision_item: Dict[str, Any], ocr_item: Dict[str, Any]
+) -> bool:
+    """True when an OCR qty cell equals a Vision money cell (value read as qty)."""
+    v_extra = (
+        vision_item.get("extra") if isinstance(vision_item.get("extra"), dict) else {}
+    )
+    money: List[float] = []
+    for key in ("opening_value", "receipts_value", "sales_value", "closing_value"):
+        raw = vision_item.get(key)
+        if raw in (None, ""):
+            raw = v_extra.get(key)
+        val = abs(_to_float(raw))
+        if val >= 100.0:
+            money.append(val)
+    if not money:
+        return False
+    v_qty = max(
+        abs(_to_float(vision_item.get(k)))
+        for k in ("opening_qty", "receipts_qty", "sales_qty", "closing_qty")
+    )
+    for key in ("opening_qty", "receipts_qty", "sales_qty", "closing_qty"):
+        o_q = abs(_to_float(ocr_item.get(key)))
+        if o_q < 100.0 or o_q <= v_qty * 5:
+            continue
+        if any(abs(o_q - m) < 1.0 for m in money):
+            return True
+    return False
 
 
 def _main_stock_oric_qty_balances(
