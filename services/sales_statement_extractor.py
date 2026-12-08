@@ -21610,6 +21610,91 @@ def _op_stk_lms1_strict_retry_enabled() -> bool:
     }
 
 
+def _repair_op_stk_identity_sales_qty(
+    result: Optional[Dict[str, Any]],
+) -> Optional[Dict[str, Any]]:
+    """Add-on: when identity fail rate is high, recompute sales_qty from oq+rq-cq.
+
+    Some documents have an L.M.S. column that Gemini misreads as SALES QTY.
+    When >=35% of rows fail oq+rq-sq==cq, overwrite sales_qty with the
+    identity-derived value and stash the raw value in extra.lms_raw_sales_qty.
+    Also drops all-zero garbage rows and company-banner totals rows.
+    """
+    if not isinstance(result, dict):
+        return result
+    items = result.get("line_items")
+    if not items or len(items) < 3:
+        return result
+
+    checked = 0
+    fails = 0
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        oq = _to_float(item.get("opening_qty"))
+        rq = _to_float(item.get("receipts_qty"))
+        sq = _to_float(item.get("sales_qty"))
+        cq = _to_float(item.get("closing_qty"))
+        if abs(oq) + abs(rq) + abs(sq) + abs(cq) < 0.05:
+            continue
+        checked += 1
+        expected = oq + rq - sq
+        if abs(expected - cq) > max(1.0, 0.02 * max(abs(expected), abs(cq), 1.0)):
+            fails += 1
+    if checked < 3:
+        return result
+    fail_rate = fails / checked
+    if fail_rate < 0.35:
+        return result
+
+    repaired = 0
+    cleaned: list = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        oq = _to_float(item.get("opening_qty"))
+        rq = _to_float(item.get("receipts_qty"))
+        sq = _to_float(item.get("sales_qty"))
+        cq = _to_float(item.get("closing_qty"))
+        name = str(item.get("product_name") or "")
+
+        if abs(oq) + abs(rq) + abs(sq) + abs(cq) < 0.05:
+            if not re.search(r"[A-Za-z]{3,}", name):
+                continue
+            if re.search(r"\d{4,}", name):
+                continue
+            cleaned.append(item)
+            continue
+
+        computed = max(0.0, oq + rq - cq)
+        expected = oq + rq - sq
+        if abs(expected - cq) > max(1.0, 0.02 * max(abs(expected), abs(cq), 1.0)):
+            extra = item.setdefault("extra", {})
+            if isinstance(extra, dict):
+                extra["lms_raw_sales_qty"] = sq
+            item["sales_qty"] = computed
+            repaired += 1
+
+        cleaned.append(item)
+
+    result["line_items"] = cleaned
+    logger.info(
+        "OP_STK_IDENTITY_REPAIR file=%s fail_rate=%.2f repaired=%d/%d rows=%d->%d",
+        result.get("filename"),
+        fail_rate,
+        repaired,
+        checked,
+        len(items),
+        len(cleaned),
+    )
+    result.setdefault("totals", {}).setdefault("extra", {})
+    if isinstance(result["totals"]["extra"], dict):
+        result["totals"]["extra"]["op_stk_identity_repair"] = True
+        result["totals"]["extra"]["op_stk_identity_fail_rate"] = round(fail_rate, 3)
+        result["totals"]["extra"]["op_stk_identity_repaired_count"] = repaired
+    return result
+
+
 def _op_stk_zero_lead_item(name: str, packing: Optional[str] = None) -> Dict[str, Any]:
     item = empty_line_item()
     item["product_name"] = name
@@ -22027,6 +22112,7 @@ def _extract_op_stk_rcpts_stock_sale_vision(
                     fail_rate,
                     fail2,
                 )
+                result2 = _repair_op_stk_identity_sales_qty(result2)
                 return result2
             logger.info(
                 "OP_STK_LMS1_STRICT_RETRY file=%s discarded fail_rate %.2f -> %.2f",
@@ -22034,6 +22120,7 @@ def _extract_op_stk_rcpts_stock_sale_vision(
                 fail_rate,
                 fail2,
             )
+    result = _repair_op_stk_identity_sales_qty(result)
     return result
 
 
