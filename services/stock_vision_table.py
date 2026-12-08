@@ -15824,9 +15824,13 @@ def _compare_line_sums_to_printed_total(
     ):
         line_value_status = "missing_on_qty_only_lines"
         source_footer_notes.append("line_values_missing_qty_only_grid")
-    # Unread value columns are not numeric discrepancies. Printed money that
-    # the product rows do not carry still fails the check.
-    if line_value_status == "missing_on_qty_only_lines":
+    # Unread value columns are not numeric discrepancies. A qty-only grid
+    # whose rows carry no printed value column still fails against a money
+    # footer. A printed value column that matches is left as a pass.
+    if line_value_status == "missing_on_qty_only_lines" and not any(
+        _has_printed_value_col(vk)
+        for vk in ("opening_value", "receipts_value", "sales_value", "closing_value")
+    ):
         ok = False
     if qty_diffs:
         source_footer_notes.append("qty_sum_discrepancy")
