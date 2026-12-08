@@ -558,6 +558,68 @@ class TestPksCompanyStockStatement(unittest.TestCase):
         self.assertIsNone(_parse_pks_company_stock_statement(doc, "x.pdf"))
 
 
+class TestPksCompanyStockShortVariant(unittest.TestCase):
+    """PKS 5-column print: money only on the 'Total Amount' footer (#29583)."""
+
+    LINES = [
+        "PRADEEP PHARMA AGENCIES",
+        "Stock Statement for Company: himalaya",
+        "( From 01/10/26 to 31/10/26 )",
+        "Opening Purchase Total Sale Closing",
+        "Product Name unit Stock Qty. Rect. Qty. Qty.",
+        "BONNISAN SYR 100ML -- 56 56 -- 56",
+        "CLARINA ANTI ACNE CREAM 30GM 20 -- 20 5 15",
+        "LIV52 SYR 100ML -4 1050 1046 120 926",
+        "TOTAL TONIC 60S 10 -- 10 2 8",
+        "Total Amount : 843550 207255 1050805 202501 856696.01",
+        "Total Quantity : 26 1106 1132 127 1005",
+    ]
+
+    def test_rows_and_footer_money(self):
+        import fitz
+        from services.sales_statement_extractor import _parse_pks_company_stock_statement
+
+        doc = fitz.open()
+        page = doc.new_page(width=700, height=500)
+        for n, ln in enumerate(self.LINES):
+            page.insert_text((20, 30 + n * 14), ln, fontsize=8)
+        res = _parse_pks_company_stock_statement(doc, "pradeep.pdf")
+        items = {i["product_name"]: i for i in res["line_items"]}
+        self.assertEqual(len(items), 4)
+        liv = items["LIV52 SYR"]
+        self.assertEqual((liv["packing"], liv["opening_qty"], liv["receipts_qty"], liv["sales_qty"], liv["closing_qty"]),
+                         ("100ML", -4.0, 1050.0, 120.0, 926.0))
+        self.assertIsNone(liv["sales_value"])
+        self.assertIn("TOTAL TONIC", items)
+        self.assertEqual(res["totals"]["sales_qty"], 127.0)
+        self.assertEqual(res["totals"]["sales_value"], 202501.0)
+        self.assertEqual(res["totals"]["closing_value"], 856696.01)
+
+
+class TestMoneyFooterReadAsQty(unittest.TestCase):
+    """Marg qty-only SSA: bare TOTAL row is rupees (PANDIT BROTHERS #33942)."""
+
+    def test_rupee_footer_moves_to_values(self):
+        from services.stock_native_resolver import _remap_money_footer_read_as_qty
+
+        items = [
+            {"opening_qty": 3000, "receipts_qty": 1300, "sales_qty": 1200, "closing_qty": 3100},
+            {"opening_qty": 2864, "receipts_qty": 1321, "sales_qty": 1251, "closing_qty": 2934},
+        ]
+        footer = {"opening_qty": 779687.0, "receipts_qty": 352368.0, "sales_qty": 346361.0, "closing_qty": 793474.0}
+        out = _remap_money_footer_read_as_qty(footer, items)
+        self.assertEqual(out["sales_value"], 346361.0)
+        self.assertEqual(out["closing_value"], 793474.0)
+        self.assertNotIn("sales_qty", out)
+
+    def test_real_qty_footer_kept(self):
+        from services.stock_native_resolver import _remap_money_footer_read_as_qty
+
+        items = [{"opening_qty": 600, "receipts_qty": 200, "sales_qty": 300, "closing_qty": 500}] * 3
+        footer = {"opening_qty": 1800.0, "receipts_qty": 600.0, "sales_qty": 900.0, "closing_qty": 1500.0}
+        self.assertIs(_remap_money_footer_read_as_qty(footer, items), footer)
+
+
 class TestStockStatementWithAmount(unittest.TestCase):
     """STOCK STATEMENT WITH AMOUNT (PHARMA AGENCIES, BASTI): amounts not qty."""
 
@@ -599,5 +661,89 @@ class TestStockStatementWithAmount(unittest.TestCase):
         self.assertEqual(res["stockist_name"], "PHARMA AGENCIES")
 
 
+class TestOricPhotoBigSkuAndMoneyAsQty(unittest.TestCase):
+    """#28155 ARYA: a big SKU row is not a TOTAL; OCR money-as-qty never wins."""
+
+    @staticmethod
+    def _row(name, oq, ov, rq, sq, sv, cq, cv):
+        return {"product_name": name, "opening_qty": oq, "receipts_qty": rq, "sales_qty": sq,
+                "sales_value": sv, "closing_qty": cq, "closing_value": cv,
+                "extra": {"opening_value": ov, "receipts_value": 0.0}}
+
+    def test_big_sku_row_kept(self):
+        from services.sales_statement_extractor import _main_stock_peel_oric_total_contamination
+
+        rows = [self._row("PILEX TAB 1X100", 690, 114177.75, 0, 74, 12245.15, 616, 101932.6)]
+        rows += [self._row(f"SKU {i}", 300, 30000.0, 0, 20, 2000.0, 280, 28000.0) for i in range(14)]
+        res = {"line_items": rows, "totals": {"extra": {}}}
+        _main_stock_peel_oric_total_contamination(res)
+        names = [i["product_name"] for i in res["line_items"]]
+        self.assertIn("PILEX TAB 1X100", names)
+
+    def test_statement_scale_total_row_still_peeled(self):
+        from services.sales_statement_extractor import _main_stock_peel_oric_total_contamination
+
+        rows = [self._row(f"SKU {i}", 100, 10000.0, 0, 10, 1000.0, 90, 9000.0) for i in range(5)]
+        rows.append(self._row("ZZ SUMMARY", 500, 50000.0, 0, 50, 5000.0, 450, 45000.0))
+        res = {"line_items": rows, "totals": {"extra": {}}}
+        _main_stock_peel_oric_total_contamination(res)
+        names = [i["product_name"] for i in res["line_items"]]
+        self.assertNotIn("ZZ SUMMARY", names)
+
+    def test_ocr_money_as_qty_not_merged(self):
+        from services.sales_statement_extractor import _main_stock_merge_balanced_ocr_rows
+
+        vision = {"line_items": [self._row("SEPTILIN SYRP 200ML", 56, 8509.76, 0, 0, 0.0, 56, 8509.76)]}
+        ocr = {"line_items": [self._row("SEPTILIN SYRP 200ML", 8509, 76.0, 0, 8453, 0.0, 56, 8509.0)]}
+        _main_stock_merge_balanced_ocr_rows(vision, ocr)
+        v = vision["line_items"][0]
+        self.assertEqual((v["opening_qty"], v["sales_qty"], v["closing_qty"]), (56, 0, 56))
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestOricBandPrefixTwins(unittest.TestCase):
+    def test_short_name_twin_dropped(self):
+        from services.sales_statement_extractor import _ssa_oric_drop_band_prefix_twins
+        rows = [
+            {"product_name": "LIV 52 DS 200ML SYP.", "opening_qty": 272, "receipts_qty": 140, "sales_qty": 73, "closing_qty": 339},
+            {"product_name": "LIV 52 DS", "opening_qty": 272, "receipts_qty": 140, "sales_qty": 73, "closing_qty": 339},
+            {"product_name": "LUKOL SYP", "opening_qty": 5, "receipts_qty": 0, "sales_qty": 5, "closing_qty": 0},
+            {"product_name": "LUKOL SYP 200ML", "opening_qty": 5, "receipts_qty": 0, "sales_qty": 5, "closing_qty": 0},
+            {"product_name": "LIV 52 TAB", "opening_qty": 10, "receipts_qty": 0, "sales_qty": 2, "closing_qty": 8},
+        ]
+        out = _ssa_oric_drop_band_prefix_twins(rows)
+        names = [r["product_name"] for r in out]
+        self.assertEqual(names, ["LIV 52 DS 200ML SYP.", "LUKOL SYP 200ML", "LIV 52 TAB"])
+
+    def test_different_qtys_kept(self):
+        from services.sales_statement_extractor import _ssa_oric_drop_band_prefix_twins
+        rows = [
+            {"product_name": "LIV 52 DS", "opening_qty": 1, "receipts_qty": 0, "sales_qty": 1, "closing_qty": 0},
+            {"product_name": "LIV 52 DS SYP", "opening_qty": 0, "receipts_qty": 910, "sales_qty": 186, "closing_qty": 724},
+        ]
+        self.assertEqual(len(_ssa_oric_drop_band_prefix_twins(rows)), 2)
+
+
+class TestZandraOrderFormRealThousand(unittest.TestCase):
+    def test_real_1000_kept_next_to_other_qtys(self):
+        from services.sales_statement_extractor import _zandra_order_side_items
+        rows = [
+            {"product_name": "Liv.52 drops", "packing": "60 ml", "qty": 200},
+            {"product_name": "Liv.52 DS syrup", "packing": "100 ml", "qty": 1000},
+            {"product_name": "Liv.52 DS syrup", "packing": "200 ml", "qty": 350},
+        ]
+        out = _zandra_order_side_items(rows)
+        self.assertEqual([i["sales_qty"] for i in out], [200, 1000, 350])
+
+    def test_outlier_extra_zero_still_trimmed(self):
+        from services.sales_statement_extractor import _zandra_order_side_items
+        rows = [
+            {"product_name": "Bresol syrup", "packing": "200 ml", "qty": 20},
+            {"product_name": "Cystone syrup", "packing": "200 ml", "qty": 1500},
+            {"product_name": "Lukol syrup", "packing": "200 ml", "qty": 30},
+        ]
+        out = _zandra_order_side_items(rows)
+        self.assertEqual(out[1]["sales_qty"], 150)

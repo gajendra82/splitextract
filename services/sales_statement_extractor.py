@@ -4218,6 +4218,47 @@ def _ssa_oric_clean_product_fields(item: Dict[str, Any]) -> None:
         item["packing"] = peeled_pack
 
 
+def _ssa_oric_drop_band_prefix_twins(
+    items: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Drop overlapping-band twins: same O/R/S/C, name is a word-prefix of another.
+
+    #32580: bands re-read "LIV 52 DS" / "LUKOL SYP" with the exact qtys of
+    "LIV 52 DS 200ML SYP." / "LUKOL SYP 200ML" — keep only the fuller name.
+    """
+
+    def _qkey(it: Dict[str, Any]) -> Tuple[float, float, float, float]:
+        return tuple(
+            round(_to_float(it.get(k)), 3)
+            for k in ("opening_qty", "receipts_qty", "sales_qty", "closing_qty")
+        )  # type: ignore[return-value]
+
+    def _words(it: Dict[str, Any]) -> List[str]:
+        return re.findall(r"[A-Z0-9]+", str(it.get("product_name") or "").upper())
+
+    drop: set = set()
+    for i, a in enumerate(items):
+        qa = _qkey(a)
+        if not (qa[1] or qa[2]):  # need real movement (receipt or sale)
+            continue
+        wa = _words(a)
+        if not wa:
+            continue
+        for j, b in enumerate(items):
+            if i == j or j in drop or _qkey(b) != qa:
+                continue
+            wb = _words(b)
+            if len(wb) > len(wa) and wb[: len(wa)] == wa:
+                drop.add(i)
+                break
+    if drop:
+        logger.info(
+            "SSA_ORIC_BAND_PREFIX_TWINS dropped=%s",
+            [str(items[i].get("product_name") or "")[:30] for i in sorted(drop)],
+        )
+    return [it for n, it in enumerate(items) if n not in drop]
+
+
 def _ssa_oric_dedupe_prefer_packed(
     merged: Dict[str, Dict[str, Any]],
 ) -> Dict[str, Dict[str, Any]]:
@@ -6417,6 +6458,7 @@ def _extract_ssa_oric_qty_only_vision(
         for item in early_items:
             _ssa_oric_repair_row_qtys(item)
         _ssa_oric_realign_neighbor_qty_steals(early_items)
+        result["line_items"] = _ssa_oric_drop_band_prefix_twins(early_items)
     ocr_shell = (
         {"line_items": list(ocr_items)}
         if ocr_items
@@ -20102,6 +20144,9 @@ _PKS_CO_NUM = r"(-?\d[\d,]*(?:\.\d+)?|--)"
 _PKS_CO_ROW_RE = re.compile(
     r"^(?P<name>.+?)\s+(?P<unit>\S+)\s+" + r"\s+".join([_PKS_CO_NUM] * 9) + r"\s*$"
 )
+_PKS_CO_SHORT_ROW_RE = re.compile(
+    r"^(?P<name>.+?)\s+(?P<unit>\S+)\s+" + r"\s+".join([_PKS_CO_NUM] * 5) + r"\s*$"
+)
 _PKS_CO_FIELDS = (
     "opening_qty",
     "receipts_qty",
@@ -20154,7 +20199,15 @@ def _parse_pks_company_stock_statement(doc, filename: str) -> Optional[Dict[str,
         and re.match(r"^Stock\s+Quantity\s+Return\s+Receipt\s+Quantity\s+Return\s+Stock\s+Cost\s+Value\b", b, re.I)
         for a, b in zip(lines, lines[1:])
     )
-    if not hdr:
+    # Short variant: "Opening Purchase Total Sale Closing" / "Product Name unit
+    # Stock Qty. Rect. Qty. Qty." — five qty columns, money only on the footer
+    # "Total Amount :" line (Opening / Purchase / Total Rect / Sale / Closing).
+    short = not hdr and any(
+        re.match(r"^Opening\s+Purchase\s+Total\s+Sale\s+Closing\s*$", a, re.I)
+        and re.match(r"^Product\s+Name\s+unit\s+Stock\s+Qty\.?\s+Rect\.?\s+Qty\.?\s+Qty\.?\s*$", b, re.I)
+        for a, b in zip(lines, lines[1:])
+    )
+    if not hdr and not short:
         return None
     # Merged multi-division PDFs (several companies) stay on the existing path.
     companies = {
@@ -20185,14 +20238,24 @@ def _parse_pks_company_stock_statement(doc, filename: str) -> Optional[Dict[str,
         m_tq = re.match(r"^Total\s+Quantity\s*:\s*(.+)$", s, re.I)
         if m_tq:
             nums = re.findall(r"-?\d[\d,]*(?:\.\d+)?", m_tq.group(1))
-            if len(nums) >= 7:
+            if short and len(nums) >= 5:
+                printed["opening_qty"] = _to_float(nums[0])
+                printed["receipts_qty"] = _to_float(nums[1])
+                printed["sales_qty"] = _to_float(nums[3])
+                printed["closing_qty"] = _to_float(nums[4])
+            elif len(nums) >= 7:
                 printed["sales_qty"] = _to_float(nums[4])
                 printed["closing_qty"] = _to_float(nums[6])
             continue
         m_ta = re.match(r"^Total\s+Amount\s*:\s*(.+)$", s, re.I)
         if m_ta:
             nums = re.findall(r"-?\d[\d,]*(?:\.\d+)?", m_ta.group(1))
-            if len(nums) >= 5:
+            if short and len(nums) >= 5:
+                printed["opening_value"] = _to_float(nums[0])
+                printed["receipts_value"] = _to_float(nums[1])
+                printed["sales_value"] = _to_float(nums[3])
+                printed["closing_value"] = _to_float(nums[4])
+            elif len(nums) >= 5:
                 printed["sales_value"] = _to_float(nums[4])
             if len(nums) >= 7:
                 printed["closing_value"] = _to_float(nums[6])
@@ -20201,6 +20264,25 @@ def _parse_pks_company_stock_statement(doc, filename: str) -> Optional[Dict[str,
             r"GSTIN|STATEMENT|PAGE|ITEM\s+TYPE|\(U\.?P\)|\d{4,}", s, re.I
         ):
             result["stockist_name"] = _clean_name(s)
+            continue
+        if short:
+            m5 = _PKS_CO_SHORT_ROW_RE.match(s)
+            if not m5:
+                continue
+            name5 = m5.group("name").strip()
+            if re.match(r"^(?:Product\s+Name|Total\s*:|Grand\s+Total|page)", name5, re.I) or _is_non_product_line_name(name5):
+                continue
+            v5 = [0.0 if g == "--" else _to_float(g) for g in m5.groups()[2:]]
+            item = empty_line_item()
+            item["product_name"] = _clean_name(name5)
+            item["packing"] = m5.group("unit")
+            item["opening_qty"], item["receipts_qty"] = v5[0], v5[1]
+            item["sales_qty"], item["closing_qty"] = v5[3], v5[4]
+            # Per-row money is not printed on this variant.
+            for _money in ("opening_value", "receipts_value", "sales_value", "closing_value"):
+                item[_money] = None
+            item.setdefault("extra", {})["total_receipt_qty"] = v5[2]
+            items.append(item)
             continue
         m = _PKS_CO_ROW_RE.match(s)
         if not m:
@@ -20237,8 +20319,24 @@ def _parse_pks_company_stock_statement(doc, filename: str) -> Optional[Dict[str,
     t["sales_value"] = round(sum(i["sales_value"] or 0 for i in items), 2)
     t["closing_value"] = round(sum(i["closing_value"] or 0 for i in items), 2)
     extra = t["extra"]
+    if short:
+        # No per-row money: statement money is the printed Total Amount line.
+        t["sales_value"] = printed.get("sales_value")
+        t["closing_value"] = printed.get("closing_value")
+        if printed.get("sales_value") is not None:
+            extra["opening_value"] = printed.get("opening_value")
+            extra["purchase_value"] = printed.get("receipts_value")
+            extra["printed_sales_value"] = printed.get("sales_value")
+            extra["has_printed_sales_value"] = True
+            extra["printed_values_authoritative"] = True
+            extra["total_row_source"] = "printed_footer"
+        extra["qty_only"] = True
     extra["extraction_method"] = "pks_company_stock_statement"
-    extra["layout"] = "product_unit_open_pur_sret_totrec_sale_pret_close_cost_value"
+    extra["layout"] = (
+        "product_unit_open_pur_totrec_sale_close_footer_amount"
+        if short
+        else "product_unit_open_pur_sret_totrec_sale_pret_close_cost_value"
+    )
     extra["rows_detected"] = len(items)
     extra["printed_totals"] = printed
     logger.info("PKS_COMPANY_STOCK_STATEMENT file=%s rows=%s", filename, len(items))
@@ -51958,8 +52056,9 @@ def _saleable_leading_pack_cell(cell: str) -> bool:
     ):
         logger.info("SALEABLE_COMBO_PACK_PEEL cell=%r", tok[:40])
         return True
+    # "200M" is a Packing cell cut to 4 chars (200ML) — never Opn qty.
     if re.fullmatch(
-        r"\d+(?:\.\d+)?\s*(?:ML|MG|GM|GR|G|TAB|TABS|CAPS?|SYP|SYR|INJ|S)\b.*",
+        r"\d+(?:\.\d+)?\s*(?:ML|M|MG|GM|GR|G|TAB|TABS|CAPS?|SYP|SYR|INJ|S)\b.*",
         tok,
         re.I,
     ):
@@ -90555,6 +90654,11 @@ def _zandra_order_side_items(
     keep_value: bool = False,
 ) -> List[Dict[str, Any]]:
     items: List[Dict[str, Any]] = []
+    band_qtys = [
+        _to_float(r.get("qty"))
+        for r in rows
+        if isinstance(r, dict) and r.get("qty") not in (None, "")
+    ]
     for raw in rows:
         name = _clean_name(str(raw.get("product_name") or ""))
         if not name or re.search(
@@ -90573,11 +90677,15 @@ def _zandra_order_side_items(
         qty_val = 0.0 if qty in (None, "") else _to_float(qty)
         # A stroke after the last digit is sometimes read as an extra zero.
         # 1700 on the handwritten stock form is the Qty, not a trailing stroke.
+        # #32398: a real 1000 next to 350/200 qtys is kept; only an outlier
+        # (>5x every other qty on the crop) is treated as an extra-zero stroke.
+        others = [q for q in band_qtys if 0 < q != qty_val]
         if (
             not keep_handwritten_qty
             and qty_val >= 1000
             and float(qty_val).is_integer()
             and int(qty_val) % 10 == 0
+            and (not others or qty_val > 5 * max(others))
         ):
             qty_val = qty_val / 10.0
         item["sales_qty"] = qty_val
@@ -90678,7 +90786,8 @@ def _zandra_order_form_items(
     # Title near the top means the product tables continue below the usual bands.
     # Forms whose title sits lower already cover the table and are left as they are.
     if anchor < 0.20:
-        bands.append((anchor + 0.52, min(0.90, anchor + 0.82)))
+        # #32398: last printed row (Liv.52 DS syrup 200 ml) sits below 0.90.
+        bands.append((anchor + 0.52, min(0.98, anchor + 0.82)))
     for top, bottom in bands:
         top = max(0.0, min(0.92, top))
         bottom = max(top + 0.05, min(0.98, bottom))
@@ -95028,7 +95137,19 @@ def _main_stock_peel_oric_total_contamination(result: Dict[str, Any]) -> int:
                 )
                 continue
         # Full TOTAL mislabeled as a SKU (opening already statement-scale).
-        if oq >= 500 and ov >= 20000 and (sv >= 5000 or cv >= 20000):
+        # A real TOTAL row is about the sum of the other rows; a big single SKU
+        # (#28155 PILEX TAB 690 of ~4959) must stay a product row.
+        others_oq = sum(
+            max(0.0, _to_float(o.get("opening_qty")))
+            for o in items
+            if o is not item
+        )
+        if (
+            oq >= 500
+            and ov >= 20000
+            and (sv >= 5000 or cv >= 20000)
+            and (others_oq <= 0 or oq >= 0.6 * others_oq)
+        ):
             vals = [oq, ov, rq, rv, sq, sv, cq, cv]
             if _main_stock_apply_totals_values(
                 result, vals, source="main_stock_total_row_item"
@@ -96543,6 +96664,21 @@ def _main_stock_apply_printed_totals_footer(
             len(footer),
         )
         return
+    # Identity-window fallback can land on a SKU row (#28155 PILEX TAB
+    # 690/74/616) when TOTAL is unreadable — never adopt a product row.
+    for _it in result.get("line_items") or []:
+        if not isinstance(_it, dict):
+            continue
+        if (
+            abs(_to_float(_it.get("opening_qty")) - float(vals[0])) <= 0.05
+            and abs(_to_float(_it.get("sales_qty")) - float(vals[4])) <= 0.05
+            and abs(_to_float(_it.get("closing_qty")) - float(vals[6])) <= 0.05
+        ):
+            logger.info(
+                "MAIN_STOCK_PRINTED_TOTALS status=reject_product_row name=%s",
+                str(_it.get("product_name") or "")[:40],
+            )
+            return
     # Vision TOTALS already matched qty; OCR often flips one money digit
     # (61888.31 → 61548.31). Keep the Vision money when qty agrees.
     if src_now == "main_stock_vision_totals" and _main_stock_ocr_totals_money_digit_flip(
@@ -96716,6 +96852,14 @@ def _main_stock_merge_balanced_ocr_rows(
         )
         if not take_ocr:
             continue
+        if vision_ok and _main_stock_ocr_qty_is_vision_money(item, src):
+            # #28155: OCR split "56 | 8509.76" into opening qty 8509 — never
+            # replace a balanced Vision row with money read as quantity.
+            logger.info(
+                "MAIN_STOCK_OCR_MERGE skip=ocr_qty_is_money name=%s",
+                str(item.get("product_name") or "")[:40],
+            )
+            continue
         for field in (
             "opening_qty",
             "receipts_qty",
@@ -96743,6 +96887,36 @@ def _main_stock_merge_balanced_ocr_rows(
     if patched:
         logger.info("MAIN_STOCK_OCR_MERGE patched_rows=%s", patched)
     return patched
+
+
+def _main_stock_ocr_qty_is_vision_money(
+    vision_item: Dict[str, Any], ocr_item: Dict[str, Any]
+) -> bool:
+    """True when an OCR qty cell equals a Vision money cell (value read as qty)."""
+    v_extra = (
+        vision_item.get("extra") if isinstance(vision_item.get("extra"), dict) else {}
+    )
+    money: List[float] = []
+    for key in ("opening_value", "receipts_value", "sales_value", "closing_value"):
+        raw = vision_item.get(key)
+        if raw in (None, ""):
+            raw = v_extra.get(key)
+        val = abs(_to_float(raw))
+        if val >= 100.0:
+            money.append(val)
+    if not money:
+        return False
+    v_qty = max(
+        abs(_to_float(vision_item.get(k)))
+        for k in ("opening_qty", "receipts_qty", "sales_qty", "closing_qty")
+    )
+    for key in ("opening_qty", "receipts_qty", "sales_qty", "closing_qty"):
+        o_q = abs(_to_float(ocr_item.get(key)))
+        if o_q < 100.0 or o_q <= v_qty * 5:
+            continue
+        if any(abs(o_q - m) < 1.0 for m in money):
+            return True
+    return False
 
 
 def _main_stock_oric_qty_balances(

@@ -630,6 +630,84 @@ def _footer_totals_from_page_results(
     return out
 
 
+def _money_footer_remap_enabled() -> bool:
+    """Move a rupee TOTAL that was read under qty headers. Default ON."""
+    return True
+
+
+def _remap_money_footer_read_as_qty(
+    footer: Optional[Dict[str, Any]], items: List[Dict[str, Any]]
+) -> Optional[Dict[str, Any]]:
+    """Qty-only OPENING|RECEIPT|ISSUE|CLOSING prints (Marg) end with a bare
+    ``TOTAL 779687 352368 346361 793474`` row that is rupees, not qty.
+
+    A real qty footer matches the line qty sums; this one is ~100x larger.
+    When every footer qty is far above its line sum (and no value total was
+    printed), the footer numbers are moved to the *_value totals.
+    """
+    if not footer or not _money_footer_remap_enabled():
+        return footer
+    qty_keys = ("opening_qty", "receipts_qty", "sales_qty", "closing_qty")
+    value_keys = ("opening_value", "receipts_value", "sales_value", "closing_value")
+    if any(footer.get(k) is not None for k in value_keys):
+        return footer
+    present = [k for k in qty_keys if footer.get(k) is not None]
+    if len(present) < 3 or not items:
+        return footer
+    # A sheet that already prints sale or closing money on the product rows
+    # keeps this footer as quantity. The rupee-under-qty case has no row money.
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        for vk in ("sales_value", "closing_value"):
+            raw = it.get(vk)
+            if raw in (None, "", 0, 0.0):
+                continue
+            try:
+                if abs(float(raw)) >= 0.01:
+                    return footer
+            except (TypeError, ValueError):
+                continue
+
+    def _line_sum(key: str) -> float:
+        total = 0.0
+        for it in items:
+            try:
+                total += abs(float(it.get(key) or 0))
+            except (TypeError, ValueError):
+                continue
+        return total
+
+    ratios = []
+    for key in present:
+        try:
+            printed = abs(float(footer[key]))
+        except (TypeError, ValueError):
+            return footer
+        line = _line_sum(key)
+        if printed < 1000:
+            return footer
+        ratios.append(printed / max(line, 1.0))
+    # Every column must be far above its qty sum (Opening/Closing sums are
+    # never 0 on such prints); a genuine qty footer is ~1x.
+    if min(ratios) < 15.0:
+        return footer
+    out = dict(footer)
+    for qk, vk in zip(qty_keys, value_keys):
+        if qk in out:
+            out[vk] = out.pop(qk)
+    logger.info(
+        "STOCK_PDF_WORDS_MONEY_FOOTER_REMAP ratios=%s opening_value=%s "
+        "receipts_value=%s sales_value=%s closing_value=%s",
+        [round(r, 1) for r in ratios],
+        out.get("opening_value"),
+        out.get("receipts_value"),
+        out.get("sales_value"),
+        out.get("closing_value"),
+    )
+    return out
+
+
 def _row_match_key(item: Dict[str, Any]) -> Tuple[str, str, str]:
     extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
     return (
@@ -5884,7 +5962,7 @@ def apply_universal_stock_footer_financials(
             "opbal_issue_closing_photo",
         }
         or str(extra0.get("total_row_format") or "").startswith("opbal_")
-    ) and (
+    ) and not extra0.get("money_footer_remapped") and (
         extra0.get("qty_only")
         or extra0.get("no_sales_value")
         or not extra0.get("has_printed_sales_value")
@@ -11689,6 +11767,12 @@ def parse_pdf_free_column_statement(
     footer = parsed.get("footer_totals")
     if not footer:
         footer = _footer_totals_from_page_results(page_results)
+    _footer_before = footer
+    footer = _remap_money_footer_read_as_qty(footer, result.get("line_items") or [])
+    if footer is not _footer_before and footer and footer.get("sales_value") is not None:
+        # Printed rupee footer under qty headers — keep it as statement money.
+        extra["money_footer_remapped"] = True
+        extra["has_printed_sales_value"] = True
     # Op.Qnt/Op.Value STOCK REPORT prints Value-> / Qnt-> OB footers.
     arrow_footer = _parse_stock_report_arrow_footer(peek)
     if arrow_footer:
