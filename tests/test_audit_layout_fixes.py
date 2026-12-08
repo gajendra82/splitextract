@@ -702,3 +702,48 @@ class TestOricPhotoBigSkuAndMoneyAsQty(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestOricBandPrefixTwins(unittest.TestCase):
+    def test_short_name_twin_dropped(self):
+        from services.sales_statement_extractor import _ssa_oric_drop_band_prefix_twins
+        rows = [
+            {"product_name": "LIV 52 DS 200ML SYP.", "opening_qty": 272, "receipts_qty": 140, "sales_qty": 73, "closing_qty": 339},
+            {"product_name": "LIV 52 DS", "opening_qty": 272, "receipts_qty": 140, "sales_qty": 73, "closing_qty": 339},
+            {"product_name": "LUKOL SYP", "opening_qty": 5, "receipts_qty": 0, "sales_qty": 5, "closing_qty": 0},
+            {"product_name": "LUKOL SYP 200ML", "opening_qty": 5, "receipts_qty": 0, "sales_qty": 5, "closing_qty": 0},
+            {"product_name": "LIV 52 TAB", "opening_qty": 10, "receipts_qty": 0, "sales_qty": 2, "closing_qty": 8},
+        ]
+        out = _ssa_oric_drop_band_prefix_twins(rows)
+        names = [r["product_name"] for r in out]
+        self.assertEqual(names, ["LIV 52 DS 200ML SYP.", "LUKOL SYP 200ML", "LIV 52 TAB"])
+
+    def test_different_qtys_kept(self):
+        from services.sales_statement_extractor import _ssa_oric_drop_band_prefix_twins
+        rows = [
+            {"product_name": "LIV 52 DS", "opening_qty": 1, "receipts_qty": 0, "sales_qty": 1, "closing_qty": 0},
+            {"product_name": "LIV 52 DS SYP", "opening_qty": 0, "receipts_qty": 910, "sales_qty": 186, "closing_qty": 724},
+        ]
+        self.assertEqual(len(_ssa_oric_drop_band_prefix_twins(rows)), 2)
+
+
+class TestZandraOrderFormRealThousand(unittest.TestCase):
+    def test_real_1000_kept_next_to_other_qtys(self):
+        from services.sales_statement_extractor import _zandra_order_side_items
+        rows = [
+            {"product_name": "Liv.52 drops", "packing": "60 ml", "qty": 200},
+            {"product_name": "Liv.52 DS syrup", "packing": "100 ml", "qty": 1000},
+            {"product_name": "Liv.52 DS syrup", "packing": "200 ml", "qty": 350},
+        ]
+        out = _zandra_order_side_items(rows)
+        self.assertEqual([i["sales_qty"] for i in out], [200, 1000, 350])
+
+    def test_outlier_extra_zero_still_trimmed(self):
+        from services.sales_statement_extractor import _zandra_order_side_items
+        rows = [
+            {"product_name": "Bresol syrup", "packing": "200 ml", "qty": 20},
+            {"product_name": "Cystone syrup", "packing": "200 ml", "qty": 1500},
+            {"product_name": "Lukol syrup", "packing": "200 ml", "qty": 30},
+        ]
+        out = _zandra_order_side_items(rows)
+        self.assertEqual(out[1]["sales_qty"], 150)

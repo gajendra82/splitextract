@@ -4021,6 +4021,47 @@ def _ssa_oric_clean_product_fields(item: Dict[str, Any]) -> None:
         item["packing"] = peeled_pack
 
 
+def _ssa_oric_drop_band_prefix_twins(
+    items: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Drop overlapping-band twins: same O/R/S/C, name is a word-prefix of another.
+
+    #32580: bands re-read "LIV 52 DS" / "LUKOL SYP" with the exact qtys of
+    "LIV 52 DS 200ML SYP." / "LUKOL SYP 200ML" — keep only the fuller name.
+    """
+
+    def _qkey(it: Dict[str, Any]) -> Tuple[float, float, float, float]:
+        return tuple(
+            round(_to_float(it.get(k)), 3)
+            for k in ("opening_qty", "receipts_qty", "sales_qty", "closing_qty")
+        )  # type: ignore[return-value]
+
+    def _words(it: Dict[str, Any]) -> List[str]:
+        return re.findall(r"[A-Z0-9]+", str(it.get("product_name") or "").upper())
+
+    drop: set = set()
+    for i, a in enumerate(items):
+        qa = _qkey(a)
+        if not (qa[1] or qa[2]):  # need real movement (receipt or sale)
+            continue
+        wa = _words(a)
+        if not wa:
+            continue
+        for j, b in enumerate(items):
+            if i == j or j in drop or _qkey(b) != qa:
+                continue
+            wb = _words(b)
+            if len(wb) > len(wa) and wb[: len(wa)] == wa:
+                drop.add(i)
+                break
+    if drop:
+        logger.info(
+            "SSA_ORIC_BAND_PREFIX_TWINS dropped=%s",
+            [str(items[i].get("product_name") or "")[:30] for i in sorted(drop)],
+        )
+    return [it for n, it in enumerate(items) if n not in drop]
+
+
 def _ssa_oric_dedupe_prefer_packed(
     merged: Dict[str, Dict[str, Any]],
 ) -> Dict[str, Dict[str, Any]]:
@@ -5451,6 +5492,7 @@ def _extract_ssa_oric_qty_only_vision(
         for item in early_items:
             _ssa_oric_repair_row_qtys(item)
         _ssa_oric_realign_neighbor_qty_steals(early_items)
+        result["line_items"] = _ssa_oric_drop_band_prefix_twins(early_items)
     ocr_shell = (
         {"line_items": list(ocr_items)}
         if ocr_items
@@ -80855,6 +80897,11 @@ def _zandra_order_side_items(
     keep_value: bool = False,
 ) -> List[Dict[str, Any]]:
     items: List[Dict[str, Any]] = []
+    band_qtys = [
+        _to_float(r.get("qty"))
+        for r in rows
+        if isinstance(r, dict) and r.get("qty") not in (None, "")
+    ]
     for raw in rows:
         name = _clean_name(str(raw.get("product_name") or ""))
         if not name or re.search(
@@ -80873,11 +80920,15 @@ def _zandra_order_side_items(
         qty_val = 0.0 if qty in (None, "") else _to_float(qty)
         # A stroke after the last digit is sometimes read as an extra zero.
         # 1700 on the handwritten stock form is the Qty, not a trailing stroke.
+        # #32398: a real 1000 next to 350/200 qtys is kept; only an outlier
+        # (>5x every other qty on the crop) is treated as an extra-zero stroke.
+        others = [q for q in band_qtys if 0 < q != qty_val]
         if (
             not keep_handwritten_qty
             and qty_val >= 1000
             and float(qty_val).is_integer()
             and int(qty_val) % 10 == 0
+            and (not others or qty_val > 5 * max(others))
         ):
             qty_val = qty_val / 10.0
         item["sales_qty"] = qty_val
@@ -80978,7 +81029,8 @@ def _zandra_order_form_items(
     # Title near the top means the product tables continue below the usual bands.
     # Forms whose title sits lower already cover the table and are left as they are.
     if anchor < 0.20:
-        bands.append((anchor + 0.52, min(0.90, anchor + 0.82)))
+        # #32398: last printed row (Liv.52 DS syrup 200 ml) sits below 0.90.
+        bands.append((anchor + 0.52, min(0.98, anchor + 0.82)))
     for top, bottom in bands:
         top = max(0.0, min(0.92, top))
         bottom = max(top + 0.05, min(0.98, bottom))
