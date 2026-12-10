@@ -6,6 +6,7 @@
 credentials/
 *.json.key
 *-a13495addaeb.json
+split-extract-*.json
 
 .venv/
 venv/
