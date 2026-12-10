@@ -151,7 +151,16 @@ class SiteClient:
         return files
 
     def download(self, url: str, dest: Path) -> Path:
-        r = self._get(url, stream=True)
+        try:
+            r = self._get(url, stream=True)
+        except SiteError as exc:
+            # The portal now serves files from Azure blob storage through a
+            # signed (SAS) redirect; follow it without the portal session.
+            loc = str(exc).split(" redirected to ", 1)
+            if len(loc) != 2 or not loc[1].startswith("https://"):
+                raise
+            r = requests.get(loc[1], stream=True, timeout=self.timeout)
+            r.raise_for_status()
         dest.parent.mkdir(parents=True, exist_ok=True)
         with open(dest, "wb") as fh:
             for chunk in r.iter_content(1 << 16):

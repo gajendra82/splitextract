@@ -6729,12 +6729,14 @@ def _extract_ssa_oric_qty_only_photo(
     # previous upload (OCR region_shared_reuse) must not be parsed as this file.
     text = ""
     footer_text = ""
+    all_variant_texts: List[str] = []
     parsed_variants: List[Tuple[str, Dict[str, Any]]] = []
     chrome_fuzzy = False
     if _ssa_oric_ocr_multi_enabled():
         try:
             raw_variants = list(_ssa_oric_ocr_variant_texts(file_bytes))
             for label, variant_text in raw_variants:
+                all_variant_texts.append(variant_text)
                 if _ssa_oric_text_has_money_decimals(variant_text):
                     logger.info(
                         "SSA_ORIC_QTY_ONLY file=%s status=skip reason=money_heavy_variant pass=%s",
@@ -6870,6 +6872,80 @@ def _extract_ssa_oric_qty_only_photo(
             if result and result.get("line_items")
             else None
         )
+
+        def _qv_header(blob: str) -> bool:
+            up = (blob or "").upper()
+            return _is_ssa_opening_receipt_issue_dump_text(blob) or (
+                "ISSUE" in up
+                and ("RECEIPT" in up or "OPENING" in up)
+                and len(re.findall(r"\bVALUE\b", up)) >= 2
+            )
+
+        qv_hit = any(
+            _qv_header(b)
+            for b in (hint, text, footer_text, *all_variant_texts)
+            if b
+        )
+        logger.info(
+            "SSA_ORIC_QTY_ONLY file=%s qty_value_header=%s", filename, qv_hit
+        )
+        if qv_hit:
+            qv_calls = [0]
+            try:
+                qv = _extract_ssa_qty_value_vision(
+                    file_bytes,
+                    filename,
+                    ext,
+                    recon_retries=1,
+                    max_gemini_calls=2,
+                    _call_count=qv_calls,
+                )
+            except Exception as exc:
+                logger.info(
+                    "SSA_ORIC_QTY_ONLY file=%s qty_value_first failed: %s",
+                    filename,
+                    type(exc).__name__,
+                )
+                qv = None
+            if qv and len(qv.get("line_items") or []) >= 3:
+                qv_extra = qv.setdefault("totals", {}).setdefault("extra", {})
+                ratio = float(qv_extra.get("ssa_qty_value_recon_ratio") or 0.0)
+                printed_sv = _to_float((qv.get("totals") or {}).get("sales_value"))
+                line_sv = sum(
+                    _to_float(i.get("sales_value"))
+                    for i in (qv.get("line_items") or [])
+                    if isinstance(i, dict)
+                )
+                total_agrees = printed_sv > 0 and abs(line_sv - printed_sv) <= (
+                    0.03 * printed_sv
+                )
+                if ratio < 0.6 and not total_agrees:
+                    logger.info(
+                        "SSA_ORIC_QTY_ONLY file=%s qty_value_rejected ratio=%.2f "
+                        "line_sv=%.2f printed_sv=%.2f",
+                        filename,
+                        ratio,
+                        line_sv,
+                        printed_sv,
+                    )
+                    qv = None
+            if qv and len(qv.get("line_items") or []) >= 3:
+                qv_extra = qv.setdefault("totals", {}).setdefault("extra", {})
+                qv_extra["extraction_method"] = "ssa_qty_value_vision"
+                qv_extra["early_vision_reason"] = "ssa_qty_value_before_oric_qty_only"
+                logger.info(
+                    "SSA_ORIC_QTY_ONLY file=%s status=qty_value_preferred rows=%s",
+                    filename,
+                    len(qv.get("line_items") or []),
+                )
+                return qv
+            if qv_calls[0] >= 2:
+                logger.info(
+                    "SSA_ORIC_QTY_ONLY file=%s status=skip_oric reason=gemini_budget calls=%s",
+                    filename,
+                    qv_calls[0],
+                )
+                return result
         vision = _extract_ssa_oric_qty_only_vision(
             file_bytes, filename, ext, ocr_items=ocr_rows
         )
@@ -25116,7 +25192,7 @@ def _find_marg_erp_xls_header(
                 roles["sale_return_qty"] = ci
             elif lab in {"TOTAL RECEIVE", "TOTAL RECEIVED"}:
                 roles["total_receive_qty"] = ci
-            elif lab in {"RECEIVE QUANTITY", "RECEIVE QTY"}:
+            elif lab in {"RECEIVE QUANTITY", "RECEIVE QTY", "RECEIPT", "RECEIPTS"}:
                 roles["receive_qty"] = ci
             elif lab == "RECEIVE VALUE":
                 roles["receive_value"] = ci
@@ -25138,6 +25214,8 @@ def _find_marg_erp_xls_header(
                 "PR",
             }:
                 roles["pr_qty"] = ci
+            elif lab in {"ISSUE QUANTITY", "ISSUE QTY", "ISSUE"}:
+                roles["issue_qty"] = ci
             elif lab == "ISSUE VALUE":
                 roles["issue_value"] = ci
             elif lab.startswith("ISSUE") and "VALUE" not in lab:
@@ -65414,6 +65492,93 @@ def _ssa_sc_assign_num_col(
     return min(fields, key=lambda name: abs(center - anchors[name][0]))
 
 
+_SALE_CLOSING_ONLY_ROW_RE = re.compile(
+    r"^(?P<code>\S+)\s+(?P<desc>.*?[A-Za-z].*?)\s+"
+    r"(?P<sq>-?\d+)\s+(?P<sv>-?\d+(?:\.\d+)?)\s+(?P<cq>-?\d+)\s+(?P<cv>-?\d+(?:\.\d+)?)\s*$"
+)
+
+
+def _parse_sale_closing_only_analysis(doc, filename: str) -> Optional[Dict[str, Any]]:
+    """STOCK & SALES ANALYSIS with only <===SALE===> and <==CLOSING==> qty/value.
+
+    CODE | ITEM DESCRIPTION | PACK | SALE QTY VALUE | CLOSING QTY VALUE.
+    No opening/receipt columns. Per-page TOTAL lines are running totals, so
+    the last one is the grand total. The word-column reader runs first; this
+    regex reader is the fallback when that reader returns no rows.
+    """
+    text = "\n".join((page.get_text("text") or "") for page in doc)
+    if not (
+        re.search(r"<=+\s*SALE\s*=+>", text, re.I)
+        and re.search(r"<=+\s*CLOSING\s*=+>", text, re.I)
+    ):
+        return None
+    if re.search(r"OPENING|RECEIPT|PURCHASE", text, re.I):
+        return None
+    items: List[Dict[str, Any]] = []
+    printed = None
+    for line in text.splitlines():
+        s = line.strip()
+        if not s or set(s) <= set("-= "):
+            continue
+        tm = re.match(
+            r"^TOTAL\s+(-?\d+)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+)\s+(-?\d+(?:\.\d+)?)\s*$",
+            s,
+            re.I,
+        )
+        if tm:
+            printed = tuple(_to_float(g) for g in tm.groups())
+            continue
+        m = _SALE_CLOSING_ONLY_ROW_RE.match(s)
+        if not m or re.search(r"\bTOTAL\b|ITEM\s+DESCRIPTION", s, re.I):
+            continue
+        desc = re.sub(r"\s{2,}", "  ", m.group("desc")).strip()
+        parts = re.split(r"\s{2,}", desc)
+        packing = None
+        if len(parts) > 1 and re.search(r"\d", parts[-1]) and len(parts[-1]) <= 12:
+            packing = parts[-1]
+            parts = parts[:-1]
+        item = empty_line_item()
+        item["product_name"] = _clean_name(" ".join(parts))
+        item["packing"] = packing
+        item["product_code"] = m.group("code").lstrip("]")
+        item["sales_qty"] = _to_float(m.group("sq"))
+        item["sales_value"] = _to_float(m.group("sv"))
+        item["closing_qty"] = _to_float(m.group("cq"))
+        item["closing_value"] = _to_float(m.group("cv"))
+        item["extra"] = {"layout": "sale_closing_only_analysis", "qty_only": False}
+        items.append(item)
+    if len(items) < 3:
+        return None
+    result = empty_result(filename, "pdf")
+    result["report_title"] = "STOCK & SALES ANALYSIS"
+    first = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
+    if first:
+        result["stockist_name"] = _clean_name(first)
+    pm = re.search(r"(\d{1,2}/\d{1,2}/\d{2,4})\s*-\s*(\d{1,2}/\d{1,2}/\d{2,4})", text)
+    if pm:
+        result["period_from"] = _normalize_date(pm.group(1))
+        result["period_to"] = _normalize_date(pm.group(2))
+    result["line_items"] = items
+    t = result["totals"]
+    for k in ("sales_qty", "closing_qty"):
+        t[k] = round(sum(_to_float(i.get(k)) for i in items), 3)
+    t["sales_value"] = round(sum(_to_float(i.get("sales_value")) for i in items), 2)
+    t["closing_value"] = round(sum(_to_float(i.get("closing_value")) for i in items), 2)
+    t["extra"]["extraction_method"] = "sale_closing_only_analysis"
+    t["extra"]["layout"] = "sale_closing_only_analysis"
+    if printed:
+        t["extra"]["printed_sales_qty_total"] = printed[0]
+        t["extra"]["printed_sales_value_total"] = printed[1]
+    logger.info(
+        "SALE_CLOSING_ONLY rows=%d sales_qty=%s sales_value=%s printed=%s",
+        len(items),
+        t["sales_qty"],
+        t["sales_value"],
+        printed,
+    )
+    return result
+
+
 def _parse_ssa_sale_closing_analysis(
     doc, filename: str
 ) -> Optional[Dict[str, Any]]:
@@ -72841,6 +73006,11 @@ def _parse_pdf(file_bytes: bytes, filename: str) -> Dict[str, Any]:
             sale_closing_pdf["totals"]["extra"]["statement_count"] = 1
             return sale_closing_pdf
 
+        sale_cl_only = _parse_sale_closing_only_analysis(doc, filename)
+        if sale_cl_only and sale_cl_only.get("line_items"):
+            sale_cl_only["totals"]["extra"]["statement_count"] = 1
+            return sale_cl_only
+
         # ZL Opening_bal_qty / Primary_qty / Closing_bal_qty PDF text dump.
         # First header line is the stockist (e.g. VERMA MEDICAL STORE).
         # Must run before Gemini fallback (that path puts stockist into company).
@@ -73124,6 +73294,13 @@ def _parse_pdf(file_bytes: bytes, filename: str) -> Dict[str, Any]:
         if sale_closing and sale_closing.get("line_items"):
             sale_closing["totals"]["extra"]["statement_count"] = 1
             return sale_closing
+        try:
+            sale_cl_only = _parse_sale_closing_only_analysis(doc, filename)
+        except Exception:
+            sale_cl_only = None
+        if sale_cl_only and sale_cl_only.get("line_items"):
+            sale_cl_only["totals"]["extra"]["statement_count"] = 1
+            return sale_cl_only
         try:
             pipe_ssa = _parse_pipe_stock_sales_analysis_text(_sc_text, filename)
         except Exception:
@@ -82007,12 +82184,33 @@ def _phone_document_viewer_content_jpeg(file_bytes: bytes) -> Optional[bytes]:
     return buf.getvalue()
 
 
+def _exif_upright_jpeg(file_bytes: bytes) -> Optional[bytes]:
+    """Re-encode a phone photo stored sideways (EXIF Orientation != 1).
+
+    Vision gets raw bytes; a landscape-stored portrait sheet came back with
+    only its last few rows. None when already upright, so upright bytes stay
+    as printed.
+    """
+    try:
+        from PIL import Image, ImageOps
+
+        img = Image.open(io.BytesIO(file_bytes))
+        if int(img.getexif().get(274) or 1) == 1:
+            return None
+        img = ImageOps.exif_transpose(img).convert("RGB")
+        out = io.BytesIO()
+        img.save(out, format="JPEG", quality=92)
+        return out.getvalue()
+    except Exception:
+        return None
+
+
 def _ssa_qty_value_vision_bytes(file_bytes: bytes) -> bytes:
     """Prefer a letterboxed or toolbar-stripped crop for phone SSA screenshots."""
     cropped = _phone_pdf_viewer_statement_jpeg(file_bytes)
     if not cropped:
         cropped = _phone_document_viewer_content_jpeg(file_bytes)
-    return cropped or file_bytes
+    return cropped or _exif_upright_jpeg(file_bytes) or file_bytes
 
 
 def _ssa_peek_exclude_sale_period_enabled() -> bool:
@@ -82200,8 +82398,16 @@ def _extract_ssa_qty_value_vision(
     file_bytes: bytes,
     filename: str,
     ext: str = ".jpg",
+    *,
+    recon_retries: int = 0,
+    max_gemini_calls: int = 3,
+    _call_count: Optional[List[int]] = None,
 ) -> Optional[Dict[str, Any]]:
-    """Read STOCK & SALES ANALYSIS QTY/VALUE printouts. Other layouts return None."""
+    """Read STOCK & SALES ANALYSIS QTY/VALUE printouts. Other layouts return None.
+
+    recon_retries re-asks only to choose a better-balanced read. It does not
+    rewrite a printed cell. Live callers pass max_gemini_calls=2.
+    """
     import os
 
     from services.sales_extraction_runtime import sales_generate_content_via_vertex as generate_content_via_vertex
@@ -82220,11 +82426,31 @@ def _extract_ssa_qty_value_vision(
                 ],
             }
         ],
-        "generationConfig": {"temperature": 0.1, "maxOutputTokens": 8192},
+        # ~66-row two-section prints (qty+value per column) overran 8192
+        # tokens (finishReason MAX_TOKENS) and only the last section's
+        # rows survived, dropping the sheet to qty-only Vision.
+        "generationConfig": {"temperature": 0.1, "maxOutputTokens": 32768},
     }
     parsed = None
     last_err: Optional[Exception] = None
+    calls = 0
+    call_cap = max(1, int(max_gemini_calls))
+
+    def _note_call() -> bool:
+        nonlocal calls
+        if calls >= call_cap:
+            return False
+        calls += 1
+        if _call_count is not None:
+            if _call_count:
+                _call_count[0] = calls
+            else:
+                _call_count.append(calls)
+        return True
+
     for attempt in range(3):
+        if not _note_call():
+            break
         try:
             response = generate_content_via_vertex(
                 model=model, payload=payload, timeout=120
@@ -82242,12 +82468,65 @@ def _extract_ssa_qty_value_vision(
         return None
     result = empty_result(filename, ext.lstrip(".") or "jpg")
     result = _apply_ssa_qty_value_fields(result, parsed)
+    # Dense phone prints sometimes come back with a one-row slip between
+    # OPENING and ISSUE. Optional re-asks keep the best-balanced read.
+    best_ratio = _ssa_qty_value_recon_ratio(result)
+    for _ in range(max(0, int(recon_retries))):
+        if best_ratio >= 0.8 or not _note_call():
+            break
+        try:
+            response = generate_content_via_vertex(
+                model=model, payload=payload, timeout=120
+            )
+            retry_parsed = _extract_json_object(_gemini_response_text(response))
+        except Exception:
+            retry_parsed = None
+        if not retry_parsed or not retry_parsed.get("line_items"):
+            continue
+        cand = _apply_ssa_qty_value_fields(
+            empty_result(filename, ext.lstrip(".") or "jpg"), retry_parsed
+        )
+        ratio = _ssa_qty_value_recon_ratio(cand)
+        logger.info(
+            "SSA_QTY_VALUE_RECON_RETRY file=%s ratio=%.2f best=%.2f",
+            filename,
+            ratio,
+            best_ratio,
+        )
+        if ratio > best_ratio:
+            result, best_ratio = cand, ratio
     if _ssa_qty_value_opening_count(result) == 0:
         return None
     # Op→P/Cl / Sl.No / Total mismatch: not a usable SSA qty/value lock.
     if not _ssa_qty_value_result_usable(result):
         return None
+    if recon_retries:
+        result.setdefault("totals", {}).setdefault("extra", {})[
+            "ssa_qty_value_recon_ratio"
+        ] = round(best_ratio, 3)
     return result
+
+
+def _ssa_qty_value_recon_ratio(result: Optional[Dict[str, Any]]) -> float:
+    """Share of data rows where opening + receipts - sales ≈ closing.
+
+    Used only to choose between vision reads. It does not write a quantity.
+    """
+    items = [
+        i for i in ((result or {}).get("line_items") or []) if isinstance(i, dict)
+    ]
+    total = ok = 0
+    for it in items:
+        op = _to_float(it.get("opening_qty"))
+        rec = _to_float(it.get("receipts_qty"))
+        sl = _to_float(it.get("sales_qty"))
+        cl = _to_float(it.get("closing_qty"))
+        if abs(op) + abs(rec) + abs(sl) + abs(cl) < 0.01:
+            continue
+        total += 1
+        if abs(op + rec - sl - cl) < 2.0:
+            ok += 1
+    return (ok / total) if total else 0.0
 
 
 def _is_ssa_opening_receipt_issue_dump_text(text: str) -> bool:

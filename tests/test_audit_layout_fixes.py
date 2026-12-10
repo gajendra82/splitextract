@@ -166,6 +166,33 @@ class TestMargTwoRowStockSalesAnalysis(unittest.TestCase):
         self.assertEqual(hdr, 0)
         self.assertEqual(roles["sales_qty"], 3)
 
+    def test_bare_receipt_issue_header_maps_issue_to_sales(self):
+        # OPENING|RECEIPT|ISSUE|CLOSING. ISSUE is the sale qty column.
+        from services.sales_statement_extractor import (
+            _find_marg_erp_xls_header,
+            _parse_marg_erp_xls,
+        )
+
+        rows = [
+            ["STOCK & SALES ANALYSIS  (HIMALAYA WELLNESS COMPANY) 01-10-2026 - 31-10-2026", "", "", "", ""],
+            ["ITEM DESCRIPTION", "OPENING", "RECEIPT", "ISSUE", "CLOSING"],
+            ["CYSTONE TABLETS 60'S", 300.0, "-", 300.0, "-"],
+            ["MENTAT TAB 60S", 300.0, "-", 100.0, 200.0],
+            ["LIV.52-DS SYP 100ML", "-", -14, "-", -14],
+        ]
+        info = _find_marg_erp_xls_header(rows)
+        self.assertIsNotNone(info)
+        _hdr, roles, variant = info
+        self.assertEqual(variant, "receive_issue_value")
+        self.assertEqual(roles["issue_qty"], 3)
+        self.assertEqual(roles["receive_qty"], 2)
+        r = _parse_marg_erp_xls(rows, "HIMALAYA.xls", "xls", info)
+        by = {i["product_name"]: i for i in r["line_items"]}
+        self.assertEqual(by["CYSTONE TABLETS 60'S"]["sales_qty"], 300.0)
+        self.assertEqual(by["MENTAT TAB 60S"]["sales_qty"], 100.0)
+        self.assertEqual(by["MENTAT TAB 60S"]["closing_qty"], 200.0)
+        self.assertEqual(by["LIV.52-DS SYP 100ML"]["receipts_qty"], -14.0)
+
 
 class TestFooterAdAndRegister(unittest.TestCase):
     def test_website_price_ad_is_software_ad(self):
@@ -899,6 +926,45 @@ class TestOpPurSlValueClStockReport(unittest.TestCase):
         self.assertEqual(r["totals"]["sales_qty"], 318)
         self.assertEqual(r["totals"]["extra"]["printed_sales_qty_total"], 318)
         self.assertAlmostEqual(r["totals"]["sales_value"], 55326.69, places=2)
+
+
+class TestSaleClosingOnlyAnalysis(unittest.TestCase):
+    """STOCK & SALES ANALYSIS with only SALE and CLOSING qty/value."""
+
+    def test_rows_and_running_total(self):
+        import pymupdf
+        from services.sales_statement_extractor import _parse_sale_closing_only_analysis
+        doc = pymupdf.open()
+        p = doc.new_page(width=700, height=800)
+        lines = [
+            "                                 MAN ENTERPRISES",
+            "                 STOCK & SALES ANALYSIS 01/10/2026 - 31/10/2026",
+            "                                                  <===SALE===>   <==CLOSING==>",
+            "CODE       ITEM DESCRIPTION                       QTY.   VALUE    QTY.   VALUE",
+            "]DF MB2861      ABANA TAB           1X1              6     936      13    2028",
+            "0000050509      ALTHEA LOTION       1X100ML          0       0       0       0",
+            "]DF MB1124      LIV 52  TAB         1X100           57    9029       4     634",
+            "]DF MB1130      LIV 52 DS SYP       1X100ML          2     296      -1    -148",
+            "TOTAL                                               65   10261      16    2514",
+        ]
+        for n, ln in enumerate(lines):
+            p.insert_text((10, 30 + n * 12), ln, fontsize=6, fontname="cour")
+        r = _parse_sale_closing_only_analysis(doc, "x.pdf")
+        self.assertIsNotNone(r)
+        self.assertEqual([i["sales_qty"] for i in r["line_items"]], [6, 0, 57, 2])
+        self.assertEqual(r["line_items"][2]["packing"], "1X100")
+        self.assertEqual(r["totals"]["sales_qty"], 65)
+        self.assertEqual(r["totals"]["sales_value"], 10261)
+        self.assertEqual(r["totals"]["closing_qty"], 16)
+        self.assertEqual(r["totals"]["extra"]["printed_sales_qty_total"], 65)
+
+    def test_opening_sheet_stays_on_the_other_reader(self):
+        import pymupdf
+        from services.sales_statement_extractor import _parse_sale_closing_only_analysis
+        doc = pymupdf.open()
+        p = doc.new_page()
+        p.insert_text((10, 40), "OPENING RECEIPT <===SALE===> <==CLOSING==>", fontsize=8)
+        self.assertIsNone(_parse_sale_closing_only_analysis(doc, "x.pdf"))
 
 
 class TestSwilRetrn8Expiry(unittest.TestCase):
