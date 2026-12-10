@@ -7547,6 +7547,7 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
         logger.exception(
             "CLOSING_QTY_PARKED_IN_VALUE late_pass failed file=%s", name
         )
+    result = _repair_cq_is_closing_value(result)
     result = _finalize_statement_period_fields(result)
     return _group_statements_by_stockist_month(result)
 
@@ -27379,6 +27380,95 @@ def _repair_vision_all_zero_sales_closing(
         ci_sq_pos,
     )
     return code_item
+
+
+def _looks_like_cq_is_closing_value(
+    result: Optional[Dict[str, Any]],
+) -> bool:
+    """Detect when closing_qty actually holds closing-VALUE (column shift).
+
+    Some formats (e.g. MEDEECO with Op/Purc/Sale/WSale/SepSale/AugSale/SaVal/ClQty/ClVal)
+    cause the resolver to shift: WSale→SQ, ClQty→SV, ClVal→CQ.
+    Signature: CQ values are orders of magnitude larger than OQ (monetary vs qty),
+    while SV values are small (they hold the real closing qty).
+    """
+    if not isinstance(result, dict):
+        return False
+    items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+    if len(items) < 8:
+        return False
+    checked = 0
+    cq_huge = 0
+    sv_small = 0
+    for item in items:
+        oq = abs(_to_float(item.get("opening_qty")))
+        cq = abs(_to_float(item.get("closing_qty")))
+        sv = abs(_to_float(item.get("sales_value")))
+        if oq + cq < 0.5:
+            continue
+        checked += 1
+        if oq > 0 and cq > oq * 20:
+            cq_huge += 1
+        if sv < 500 and cq > 500:
+            sv_small += 1
+    if checked < 5:
+        return False
+    return cq_huge >= checked * 0.6 and sv_small >= checked * 0.5
+
+
+def _repair_cq_is_closing_value(
+    result: Optional[Dict[str, Any]],
+) -> Optional[Dict[str, Any]]:
+    """Add-on: when closing_qty holds monetary values, recompute SQ via identity.
+
+    When the column resolver shifts by one position in multi-column formats
+    (e.g. Sale/WSale/SepSale/AugSale/SaVal/ClQty/ClVal), the extracted SV
+    actually contains the real closing qty.  Use identity: SQ = OQ + RQ - real_CQ
+    to recompute sales_qty, then fix closing_qty from the SV field.
+    """
+    if not isinstance(result, dict):
+        return result
+    if not _looks_like_cq_is_closing_value(result):
+        return result
+    items = result.get("line_items")
+    if not items:
+        return result
+
+    repaired = 0
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        oq = _to_float(item.get("opening_qty"))
+        rq = _to_float(item.get("receipts_qty"))
+        old_sq = _to_float(item.get("sales_qty"))
+        old_sv = _to_float(item.get("sales_value"))
+        old_cq = _to_float(item.get("closing_qty"))
+        if abs(oq) + abs(old_sq) + abs(old_cq) < 0.5:
+            continue
+        real_cq = old_sv
+        computed_sq = max(0.0, oq + rq - real_cq)
+        extra = item.setdefault("extra", {})
+        if isinstance(extra, dict):
+            extra["cq_val_shift_raw_sq"] = old_sq
+            extra["cq_val_shift_raw_sv"] = old_sv
+            extra["cq_val_shift_raw_cq"] = old_cq
+        item["sales_qty"] = computed_sq
+        item["sales_value"] = 0.0
+        item["closing_qty"] = real_cq
+        item["closing_value"] = old_cq
+        repaired += 1
+
+    logger.info(
+        "CQ_IS_CLOSING_VALUE_REPAIR file=%s repaired=%d/%d",
+        result.get("filename"),
+        repaired,
+        len(items),
+    )
+    result.setdefault("totals", {}).setdefault("extra", {})
+    if isinstance(result["totals"]["extra"], dict):
+        result["totals"]["extra"]["cq_closing_value_repair"] = True
+        result["totals"]["extra"]["cq_closing_value_repaired_count"] = repaired
+    return result
 
 
 _SALEABLE_ROW_RE = re.compile(
