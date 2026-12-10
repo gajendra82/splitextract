@@ -96840,10 +96840,227 @@ def _parse_image_opbal_ocr_only(
     return _finalize_statement_period_fields(opbal, content_text=ocr_text)
 
 
+_ZL_TEMPLATE_PHOTO_PROMPT = """This photo is a printed company secondary-sales template.
+Columns, left to right: Year | Month | Div | Cust Code | Customer Name | Mat Name | Mrp |
+Secondary Rate | Ob (Qty) | Primary (Qty) | Cb (Qty) | Secondary Qty Total | Secondary Value.
+Customer Name is the SAME on every row (the stockist) - never use it as the product.
+Secondary Rate and Ob (Qty) are printed close together, e.g. "66.19 90": the decimal
+number is the rate and the integer after it is Ob. Do not drop Ob.
+Rows where Secondary Qty Total is 0 have a BLANK Secondary Value (return null).
+Read EVERY row, top to bottom, keeping each row's numbers on that row.
+Return ONLY JSON:
+{"customer_name": str, "year": str, "month": str,
+ "rows": [{"mat_name": str, "mrp": number|null, "secondary_rate": number|null,
+           "ob": number|null, "primary": number|null, "cb": number|null,
+           "secondary_qty": number|null, "secondary_value": number|null}]}
+Use null for blank cells. Do not invent rows."""
+
+
+def _zl_template_photo_header(file_bytes: bytes) -> bool:
+    """Top band of a photo shows the company template header
+    (Cust Code / Mat Name / Secondary Rate / Ob / Cb / Secondary Value)."""
+    try:
+        from PIL import Image, ImageOps
+
+        img = ImageOps.exif_transpose(Image.open(io.BytesIO(file_bytes))).convert("RGB")
+        w, h = img.size
+        out = io.BytesIO()
+        img.crop((0, 0, w, max(1, int(h * 0.2)))).save(out, format="JPEG", quality=90)
+        text = _ocr_image_to_text(out.getvalue(), psm=6) or ""
+    except Exception:
+        return False
+    # Header band is often white-on-black and unreadable; the data rows start
+    # with Year | Month | Div | 10-digit Cust Code on every line.
+    row_starts = re.findall(
+        r"(?m)^\s*20\d\d\s+\d{1,2}\s+[Z2][A-Z0-9]\s+[0-9OQ]{8,10}\s", text
+    )
+    if len(row_starts) >= 3:
+        return True
+    blob = re.sub(r"\s+", " ", text).lower()
+    hits = sum(
+        1
+        for pat in (
+            r"secondary\s*rate",
+            r"secondary\s*(?:qty|value)",
+            r"mat\s*name",
+            r"cust(?:omer)?\s*code",
+            r"\bob\s*\(?\s*qty",
+            r"\bcb\s*\(?\s*qty",
+        )
+        if re.search(pat, blob)
+    )
+    return hits >= 3
+
+
+def _extract_zl_template_photo_vision(
+    file_bytes: bytes, filename: str, ext: str
+) -> Optional[Dict[str, Any]]:
+    """Photo of the company Ob/Primary/Cb/Secondary Qty/Secondary Value
+    template (#32729 AGENCY HAMDARD: portal took Customer Name as product)."""
+    import os
+
+    from services.sales_extraction_runtime import (
+        sales_generate_content_via_vertex as generate_content_via_vertex,
+    )
+
+    vision_bytes = _exif_upright_jpeg(file_bytes) or file_bytes
+    mime = _image_mime(".jpg" if vision_bytes is not file_bytes else ext)
+    payload = {
+        "contents": [
+            {
+                "role": "user",
+                "parts": [
+                    {"text": _ZL_TEMPLATE_PHOTO_PROMPT},
+                    {
+                        "inline_data": {
+                            "mime_type": mime,
+                            "data": base64.b64encode(vision_bytes).decode("ascii"),
+                        }
+                    },
+                ],
+            }
+        ],
+        "generationConfig": {"temperature": 0.1, "maxOutputTokens": 32768},
+    }
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
+    best: Optional[Dict[str, Any]] = None
+    best_score = -1.0
+    for _attempt in range(3):
+        try:
+            response = generate_content_via_vertex(model=model, payload=payload, timeout=180)
+            parsed = _extract_json_object(_gemini_response_text(response))
+        except Exception as exc:
+            logger.info("ZL_TEMPLATE_PHOTO file=%s vision_error=%s", filename, exc)
+            continue
+        rows = (parsed or {}).get("rows") or []
+        if len(rows) < 3:
+            continue
+        moving = ok = 0
+        for r in rows:
+            q = r.get("secondary_qty")
+            if q in (None, "") or not _to_float(q):
+                continue
+            moving += 1
+            derived = _to_float(r.get("ob")) + _to_float(r.get("primary")) - _to_float(r.get("cb"))
+            if abs(derived - _to_float(q)) < 0.5:
+                ok += 1
+        score = ok / moving if moving else 0.0
+        if score > best_score:
+            best, best_score = parsed, score
+        if score >= 0.9:
+            break
+    if not best:
+        return None
+
+    # Repair a one-column slide (#32723): Ob lost, Primary read as Ob, Cb as
+    # Primary and Secondary Qty as Cb -> cb == secondary_qty on most rows.
+    rows_best = best.get("rows") or []
+    moving_rows = [r for r in rows_best if _to_float(r.get("secondary_qty"))]
+    valued = [r for r in rows_best if r.get("secondary_value") not in (None, "")]
+    if best_score < 0.5 and moving_rows:
+        same = sum(
+            1 for r in moving_rows
+            if abs(_to_float(r.get("cb")) - _to_float(r.get("secondary_qty"))) < 0.5
+        )
+        if same >= 0.6 * len(moving_rows):
+            for r in rows_best:
+                q = _to_float(r.get("secondary_qty"))
+                true_pr, true_cb = _to_float(r.get("ob")), _to_float(r.get("primary"))
+                r["primary"], r["cb"] = true_pr, true_cb
+                r["ob"] = q + true_cb - true_pr
+            logger.info("ZL_TEMPLATE_PHOTO file=%s repaired_column_slide", filename)
+    # Template prints a value for every selling row; a blank value means qty 0.
+    blank_means_zero = len(valued) >= 0.8 * max(1, len(moving_rows))
+
+    result = empty_result(filename, ext.lstrip(".") or "jpg")
+    result["stockist_name"] = _clean_name(str(best.get("customer_name") or "")) or None
+    result["report_title"] = "Secondary sales template (photo)"
+    try:
+        y, m = int(str(best.get("year") or "")[:4]), int(str(best.get("month") or "0"))
+        if 2000 < y < 2100 and 1 <= m <= 12:
+            import calendar
+
+            result["period_from"] = f"{y:04d}-{m:02d}-01"
+            result["period_to"] = f"{y:04d}-{m:02d}-{calendar.monthrange(y, m)[1]:02d}"
+    except Exception:
+        pass
+    items: List[Dict[str, Any]] = []
+    for r in best.get("rows") or []:
+        name = _clean_name(str(r.get("mat_name") or ""))
+        if not name:
+            continue
+        ob, pr, cb = _to_float(r.get("ob")), _to_float(r.get("primary")), _to_float(r.get("cb"))
+        rate = r.get("secondary_rate")
+        qty = r.get("secondary_qty")
+        qty = _to_float(qty) if qty not in (None, "") else ob + pr - cb
+        val = r.get("secondary_value")
+        if val in (None, "") and blank_means_zero and abs((ob + pr - cb) - qty) >= 0.5:
+            # Value blank and the stock identity does not back the qty: 0.
+            qty, val = 0.0, None
+        elif val in (None, ""):
+            val = round(qty * _to_float(rate), 2) if rate not in (None, "") else None
+        else:
+            val = _to_float(val)
+            # Secondary Value = Secondary Qty x Secondary Rate on this template.
+            # Vision sometimes slides the qty columns by one; the value column
+            # is read reliably, so pin qty to value / rate when it is whole.
+            rt = _to_float(rate) if rate not in (None, "") else 0.0
+            if rt > 0 and val:
+                q_from_v = val / rt
+                if abs(q_from_v - round(q_from_v)) < 0.02 and abs(round(q_from_v) - qty) >= 0.5:
+                    qty = float(round(q_from_v))
+        item = empty_line_item()
+        item.update(
+            product_name=name,
+            opening_qty=ob,
+            receipts_qty=pr,
+            purchase_qty=pr,
+            sales_qty=qty,
+            sales_value=val,
+            closing_qty=cb,
+        )
+        if rate not in (None, ""):
+            item["extra"]["rate"] = _to_float(rate)
+            item["closing_value"] = round(cb * _to_float(rate), 2)
+        if r.get("mrp") not in (None, ""):
+            item["extra"]["mrp"] = _to_float(r.get("mrp"))
+        item["extra"]["layout"] = "zl_template_photo"
+        items.append(item)
+    if len(items) < 3:
+        return None
+    result["line_items"] = items
+    totals = result.setdefault("totals", {})
+    priced = [i["sales_value"] for i in items if i.get("sales_value") is not None]
+    totals["sales_value"] = round(sum(priced), 2) if priced else None
+    totals["sales_qty"] = sum(_to_float(i.get("sales_qty")) for i in items)
+    extra = totals.setdefault("extra", {})
+    extra.update(
+        extraction_method="zl_template_photo_vision",
+        layout="zl_template_photo",
+        zl_template_photo_recon_ratio=round(best_score, 3),
+    )
+    logger.info(
+        "ZL_TEMPLATE_PHOTO file=%s rows=%s sales_qty=%s sales_value=%s recon=%.2f",
+        filename, len(items), totals["sales_qty"], totals["sales_value"], best_score,
+    )
+    return result
+
+
 def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
     """Extract sales statement from image via Gemini Vision, with OCR fallback."""
     import os
     import time
+
+    # Company secondary template photographed (Cust Code / Mat Name / Ob /
+    # Primary / Cb / Secondary Qty / Secondary Value) - dedicated reader (#32729).
+    if _zl_template_photo_header(file_bytes):
+        try:
+            _zl_photo = _extract_zl_template_photo_vision(file_bytes, filename, ext)
+        except Exception:
+            logger.exception("ZL_TEMPLATE_PHOTO file=%s status=error", filename)
+            _zl_photo = None
+        if _zl_photo:
+            return _zl_photo
 
     try:
         from services.vertex_gemini_client import GeminiProviderError, genai as _genai_mod
