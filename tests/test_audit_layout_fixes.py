@@ -166,6 +166,33 @@ class TestMargTwoRowStockSalesAnalysis(unittest.TestCase):
         self.assertEqual(hdr, 0)
         self.assertEqual(roles["sales_qty"], 3)
 
+    def test_bare_receipt_issue_header_maps_issue_to_sales(self):
+        # #27471 P S ENTERPRISES: ITEM DESCRIPTION|OPENING|RECEIPT|ISSUE|CLOSING.
+        from services.sales_statement_extractor import (
+            _find_marg_erp_xls_header,
+            _parse_marg_erp_xls,
+        )
+
+        rows = [
+            ["STOCK & SALES ANALYSIS  (HIMALAYA WELLNESS COMPANY) 01-10-2026 - 31-10-2026", "", "", "", ""],
+            ["ITEM DESCRIPTION", "OPENING", "RECEIPT", "ISSUE", "CLOSING"],
+            ["CYSTONE TABLETS 60'S", 300.0, "-", 300.0, "-"],
+            ["MENTAT TAB 60S", 300.0, "-", 100.0, 200.0],
+            ["LIV.52-DS SYP 100ML", "-", -14, "-", -14],
+        ]
+        info = _find_marg_erp_xls_header(rows)
+        self.assertIsNotNone(info)
+        _hdr, roles, variant = info
+        self.assertEqual(variant, "receive_issue_value")
+        self.assertEqual(roles["issue_qty"], 3)
+        self.assertEqual(roles["receive_qty"], 2)
+        r = _parse_marg_erp_xls(rows, "HIMALAYA.xls", "xls", info)
+        by = {i["product_name"]: i for i in r["line_items"]}
+        self.assertEqual(by["CYSTONE TABLETS 60'S"]["sales_qty"], 300.0)
+        self.assertEqual(by["MENTAT TAB 60S"]["sales_qty"], 100.0)
+        self.assertEqual(by["MENTAT TAB 60S"]["closing_qty"], 200.0)
+        self.assertEqual(by["LIV.52-DS SYP 100ML"]["receipts_qty"], -14.0)
+
 
 class TestFooterAdAndRegister(unittest.TestCase):
     def test_website_price_ad_is_software_ad(self):

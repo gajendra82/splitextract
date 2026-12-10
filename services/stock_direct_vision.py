@@ -3681,7 +3681,10 @@ def _call_handwritten_vision(
                 ],
             }
         ],
-        "generationConfig": {"temperature": 0.0, "maxOutputTokens": 8192},
+        # ZANDRA ORDER FORMs list ~70 printed rows, each with a per-cell
+        # confidence block; 8192 tokens truncated the JSON (finishReason
+        # MAX_TOKENS) so the whole form fell back to generic OCR (#28311).
+        "generationConfig": {"temperature": 0.0, "maxOutputTokens": 32768},
     }
     try:
         response = generate_content_via_vertex(

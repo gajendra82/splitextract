@@ -21542,7 +21542,9 @@ def _find_marg_erp_xls_header(
                 roles["sale_return_qty"] = ci
             elif lab in {"TOTAL RECEIVE", "TOTAL RECEIVED"}:
                 roles["total_receive_qty"] = ci
-            elif lab in {"RECEIVE QUANTITY", "RECEIVE QTY"}:
+            # Bare RECEIPT/ISSUE (single-row OPENING|RECEIPT|ISSUE|CLOSING Marg
+            # export, #27471): ISSUE is the sale qty column.
+            elif lab in {"RECEIVE QUANTITY", "RECEIVE QTY", "RECEIPT", "RECEIPTS"}:
                 roles["receive_qty"] = ci
             elif lab == "RECEIVE VALUE":
                 roles["receive_value"] = ci
@@ -21564,7 +21566,7 @@ def _find_marg_erp_xls_header(
                 "PR",
             }:
                 roles["pr_qty"] = ci
-            elif lab in {"ISSUE QUANTITY", "ISSUE QTY"}:
+            elif lab in {"ISSUE QUANTITY", "ISSUE QTY", "ISSUE"}:
                 roles["issue_qty"] = ci
             elif lab == "ISSUE VALUE":
                 roles["issue_value"] = ci
