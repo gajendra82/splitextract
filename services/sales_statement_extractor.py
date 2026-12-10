@@ -14499,7 +14499,7 @@ def _log_sales_reader(filename: str, ext: str, result: Dict[str, Any]) -> None:
 
 
 # Bump when extract output semantics change so local file-hash cache stays safe.
-_EXTRACTION_RESULT_CACHE_VERSION = "ss-extract-v29"
+_EXTRACTION_RESULT_CACHE_VERSION = "ss-extract-v30"
 
 
 def _extraction_result_cache_active() -> bool:
