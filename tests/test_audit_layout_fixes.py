@@ -979,3 +979,50 @@ class TestCollapsedSaleGuardBalancedRow(unittest.TestCase):
                      "closing_qty": 4, "closing_value": 800.25, "extra": {"field_source": dict(printed)}}
         self.assertTrue(repair(collapsed))
         self.assertEqual(collapsed["sales_qty"], 4.0)
+
+
+_MARG_HDR = (
+    "STOCK & SALES ANALYSIS  (HIMALAYA WELLNESS) 01-10-2026 - 31-10-2026\n"
+    "-------------------------------------------------------------------\n"
+    "ITEM DESCRIPTION                              OPENING               SALE  REPL./    TOTAL          PURCHASE   REPL./  CLOSING\n"
+    "                                               STOCK   PURCHASES  RETURN  OTHERS    STOCK    SALES   RETURN   OTHERS   STOCK    RATE\n"
+    "-------------------------------------------------------------------\n"
+)
+
+
+class MargAnalysisOthersOutAndRateTests(unittest.TestCase):
+    """#31259: SALES 0 on every row, outward REPL./OTHERS carries the movement;
+    child header ends in RATE.  #27767: qty x RATE disagrees with printed Value."""
+
+    def _parse(self, body: str):
+        from services.sales_statement_extractor import _parse_marg_sale_purchase_analysis_text
+        return _parse_marg_sale_purchase_analysis_text(_MARG_HDR + body, "x.pdf", "pdf")
+
+    def test_others_out_used_as_sales_with_rate_value(self):
+        r = self._parse(
+            "ABANA TAB                      60TAB             10        5        0        0       15        0        0        4       11   100.00\n"
+            "BONISAN SYP 200ML 200ML        200ML              6        0        0        0        6        0        0        5        1    50.00\n"
+            "Total Quantity                                   16        5        0        0       21        0        0        9       12\n"
+        )
+        items = r["line_items"]
+        self.assertEqual([i["sales_qty"] for i in items], [4.0, 5.0])
+        self.assertEqual([i["sales_value"] for i in items], [400.0, 250.0])
+        self.assertEqual(r["totals"]["sales_qty"], 9.0)
+        self.assertTrue(r["totals"]["extra"]["sales_from_others_out"])
+
+    def test_real_sales_column_untouched(self):
+        r = self._parse(
+            "ABANA TAB                      60TAB             10        5        0        0       15        3        0        1       11   100.00\n"
+            "Total Quantity                                   10        5        0        0       15        3        0        1       11\n"
+        )
+        self.assertEqual(r["line_items"][0]["sales_qty"], 3.0)
+        self.assertNotIn("sales_from_others_out", r["totals"]["extra"])
+
+    def test_rate_values_dropped_when_printed_value_disagrees(self):
+        r = self._parse(
+            "ABANA TAB                      60TAB             10        5        0        0       15        5        0        0       10   100.00\n"
+            "  Quantity                                       10        5        0        0       15        5        0        0       10\n"
+            "  Value in Rs.                                 1000      500        0        0     1500      400        0        0     1000\n"
+        )
+        self.assertIsNone(r["line_items"][0]["sales_value"])
+        self.assertEqual(r["totals"]["sales_value"], 400.0)

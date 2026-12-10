@@ -24898,12 +24898,26 @@ def _parse_marg_sale_purchase_analysis_xls(
 
     if not items:
         return None
+    _marg_analysis_others_out_as_sales(items, result, filename)
     result["line_items"] = items
     extra = result.setdefault("totals", {}).setdefault("extra", {})
     extra["extraction_method"] = "marg_sale_purchase_analysis"
     extra["layout"] = "marg_sale_purchase_analysis"
     extra["sheet"] = sheet_name
     extra.setdefault("total_row_source", "marg_sale_purchase_value")
+    # Line values come from the RATE column. When the sheet also prints a
+    # "Value in Rs." sales total and qty x RATE disagrees with it (#27767:
+    # 13.39L vs printed 12.62L), RATE is not the selling rate - drop the line
+    # values so the printed total stays authoritative.
+    printed_sv = _to_float(result["totals"].get("sales_value"))
+    priced = [i.get("sales_value") for i in items if i.get("sales_value") is not None]
+    if printed_sv > 0 and priced:
+        line_sv = sum(_to_float(v) for v in priced)
+        if abs(line_sv - printed_sv) > 0.02 * printed_sv:
+            for i in items:
+                i["sales_value"] = None
+                i["closing_value"] = None
+            extra["line_values_dropped_vs_printed"] = round(line_sv, 2)
     if any(
         isinstance(item, dict) and item.get("sales_value") not in (None, "", 0, 0.0)
         for item in items
@@ -24912,6 +24926,60 @@ def _parse_marg_sale_purchase_analysis_xls(
     else:
         extra.setdefault("qty_only", True)
     return result
+
+
+def _marg_analysis_others_out_as_sales(
+    items: List[Dict[str, Any]], result: Dict[str, Any], filename: str
+) -> bool:
+    """Some stockists book every outward movement under REPL./OTHERS (issue
+    side) and leave PURCHASE SALES at 0 on every row (#31259 BABA: SALES 0,
+    OTHERS out 1412, 2363 + 1140 - 1412 = 2091 closing). Treat that outward
+    column as sales only when SALES is 0 on the whole sheet and the stock
+    identity balances with it."""
+    sales_total = sum(_to_float(i.get("sales_qty")) for i in items)
+    out_total = sum(_to_float(i.get("others_out_qty")) for i in items)
+    if sales_total != 0 or out_total <= 0:
+        return False
+    moving = balanced = 0
+    for i in items:
+        out = _to_float(i.get("others_out_qty"))
+        if not out:
+            continue
+        moving += 1
+        expected = (
+            _to_float(i.get("opening_qty"))
+            + _to_float(i.get("purchase_qty"))
+            + _to_float(i.get("sales_return_qty"))
+            + _to_float(i.get("others_in_qty"))
+            - _to_float(i.get("purchase_return_qty"))
+            - out
+        )
+        if abs(expected - _to_float(i.get("closing_qty"))) < 0.5:
+            balanced += 1
+    if not moving or balanced < 0.9 * moving:
+        return False
+    for i in items:
+        out = _to_float(i.get("others_out_qty"))
+        i["sales_qty"] = out
+        i["others_out_qty"] = 0.0
+        i.setdefault("extra", {})["others_out_qty"] = 0.0
+        i["extra"]["sales_from_others_out"] = out
+        rate = i["extra"].get("rate")
+        if rate is not None:
+            i["sales_value"] = round(out * float(rate), 2)
+    totals = result.setdefault("totals", {})
+    totals["sales_qty"] = out_total
+    priced = [i["sales_value"] for i in items if i.get("sales_value") is not None]
+    if priced:
+        totals["sales_value"] = round(sum(priced), 2)
+    tx = totals.setdefault("extra", {})
+    tx["sales_qty"] = out_total
+    tx["sales_from_others_out"] = True
+    logger.info(
+        "MARG_SALE_PURCHASE_ANALYSIS file=%s sales_from_others_out qty=%s rows=%s/%s",
+        filename, out_total, balanced, moving,
+    )
+    return True
 
 
 _MARG_ANALYSIS_TEXT_PARENT = (
@@ -25095,7 +25163,14 @@ def _marg_sale_purchase_analysis_rows_from_text(
         if stripped and not set(stripped) <= {"-"}:
             rows.append([stripped])
     rows.append(list(_MARG_ANALYSIS_TEXT_PARENT))
-    rows.append(list(_MARG_ANALYSIS_TEXT_CHILD))
+    child_row = list(_MARG_ANALYSIS_TEXT_CHILD)
+    # Printed child header ends in RATE (not RE-ORDER): keep it, else the
+    # per-row rate is read as reorder qty and sales_value stays 0 (#31259).
+    if re.search(r"\bRATE\s*$", lines[header_idx + 1].strip(), re.I) and not re.search(
+        r"\bORDER\b", lines[header_idx + 1], re.I
+    ):
+        child_row[-1] = "RATE"
+    rows.append(child_row)
 
     for line in lines[header_idx + 2 :]:
         stripped = line.strip()
