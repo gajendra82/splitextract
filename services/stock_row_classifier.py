@@ -322,8 +322,7 @@ def record_candidate(
 
     # row_status from UNCHANGED printed fields (after optional derived fills).
     try:
-        status, info = classify_row(read_row_fields(line_item))
-        status = _soften_document_qty_gap(line_item, status, info)
+        status, info = classify_line_item(line_item)
         extra["row_status"] = status.value
     except Exception:
         extra["row_status"] = RowStatus.COLUMN_ASSIGNMENT_SUSPECTED.value
@@ -1650,6 +1649,35 @@ def _is_order_form_qty_document(result: Dict[str, Any]) -> bool:
     return False
 
 
+def is_zl_opening_primary_closing_missing_sales(item: Any) -> bool:
+    """True for Opening_bal|Primary|Closing rows where no Sale column exists."""
+    if not isinstance(item, dict):
+        return False
+    extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+    if str(extra.get("layout") or "") != "zl_opening_primary_closing":
+        return False
+    fs = extra.get("field_source") if isinstance(extra.get("field_source"), dict) else {}
+    return (
+        fs.get("sales_qty") == "missing"
+        and item.get("sales_qty") in (None, "")
+        and item.get("closing_qty") not in (None, "")
+    )
+
+
+def classify_line_item(item: Dict[str, Any]) -> Tuple[RowStatus, Dict[str, Any]]:
+    """Classify one line item, honoring layout-level missing-sales rules."""
+    if is_zl_opening_primary_closing_missing_sales(item):
+        return RowStatus.VALID, {
+            "reason": "zl_opening_primary_missing_sales",
+            "diff": None,
+            "candidates": [],
+        }
+    fields = read_row_fields(item)
+    status, info = classify_row(fields)
+    status = _soften_document_qty_gap(item, status, info)
+    return status, info
+
+
 def classify_result(result: Dict[str, Any]) -> Dict[str, Any]:
     """Classify all product rows. Does not mutate ``result`` or its items."""
     counts = {status.value: 0 for status in RowStatus}
@@ -1664,8 +1692,7 @@ def classify_result(result: Dict[str, Any]) -> Dict[str, Any]:
             info = {"reason": "order_form_qty", "diff": None, "candidates": []}
         else:
             fields = read_row_fields(item)
-            status, info = classify_row(fields)
-            status = _soften_document_qty_gap(item, status, info)
+            status, info = classify_line_item(item)
             status = _honor_reconciliation_gate(item, status, info)
             # Qty identity alone accepts Issue↔Closing swaps. When printed
             # money rates prefer the swapped assignment, this is a confirmed

@@ -11,6 +11,7 @@ Does not rewrite quantities. Does not add a per-stockist route.
 
 from __future__ import annotations
 
+import io
 import logging
 import os
 from typing import Optional
@@ -75,18 +76,40 @@ def _table_rule_angle(gray) -> Optional[float]:
     return float(np.median(angles))
 
 
+def _decode_color_image(file_bytes: bytes):
+    """Decode BGR image, preserving raw upright pixels when EXIF swaps sideways."""
+    import cv2
+    import numpy as np
+
+    flags = cv2.IMREAD_COLOR
+    try:
+        from PIL import Image
+
+        with Image.open(io.BytesIO(file_bytes)) as im:
+            ori = int((im.getexif().get(274) if hasattr(im, "getexif") else 1) or 1)
+        if ori in (5, 6, 7, 8):
+            from services.sales_statement_extractor import (
+                exif_transpose_would_flip_upright_bytes,
+            )
+
+            if exif_transpose_would_flip_upright_bytes(file_bytes):
+                flags = cv2.IMREAD_IGNORE_ORIENTATION | cv2.IMREAD_COLOR
+    except Exception:
+        pass
+    arr = np.frombuffer(file_bytes, dtype=np.uint8)
+    return cv2.imdecode(arr, flags)
+
+
 def maybe_deskew_stock_photo(file_bytes: bytes) -> bytes:
     """Return straightened JPEG/PNG bytes, or the original when not tilted."""
     if not file_bytes or not stock_photo_deskew_enabled():
         return file_bytes
     try:
         import cv2
-        import numpy as np
     except Exception:
         logger.info("STOCK_PHOTO_DESKEW status=skipped reason=no_cv2")
         return file_bytes
-    arr = np.frombuffer(file_bytes, dtype=np.uint8)
-    image = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+    image = _decode_color_image(file_bytes)
     if image is None:
         return file_bytes
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
@@ -120,11 +143,9 @@ def measure_table_rule_angle(file_bytes: bytes) -> Optional[float]:
     """Test helper: angle of table rules, or None."""
     try:
         import cv2
-        import numpy as np
     except Exception:
         return None
-    arr = np.frombuffer(file_bytes, dtype=np.uint8)
-    image = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+    image = _decode_color_image(file_bytes)
     if image is None:
         return None
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
