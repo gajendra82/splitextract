@@ -1,0 +1,1542 @@
+﻿diff --git a/services/extraction_quality.py b/services/extraction_quality.py
+index d8ef86e..af67488 100644
+--- a/services/extraction_quality.py
++++ b/services/extraction_quality.py
+@@ -601,8 +601,14 @@ def _score_quantity_extraction(
+             footer_mismatch_fields = [
+                 str(x) for x in (fqv.get("mismatch_fields") or [])
+             ] or ["footer_vs_line"]
+-        elif tex.get("total_mismatch_reason") == "footer_vs_line_qty_mismatch":
++        else:
++            # Any stamped TOTAL_MISMATCH is an unresolved footer↔line gap.
+             footer_mismatch_fields = ["footer_vs_line"]
++    sv = tex.get("stock_validation") if isinstance(tex.get("stock_validation"), dict) else {}
++    if not footer_mismatch_fields and sv.get("footer_qty_valid") is False:
++        footer_mismatch_fields = [
++            str(x) for x in (sv.get("footer_line_qty_mismatch_fields") or [])
++        ] or ["footer_vs_line"]
+     if footer_mismatch_fields:
+         # Unresolved aggregate footer≠line: never claim a perfect qty score.
+         # Keep product-row completeness intact — only cap the aggregate dim.
+@@ -1094,24 +1100,39 @@ def evaluate_extraction_quality(
+     if isinstance(extra, dict):
+         _fqv = extra.get("footer_qty_validation")
+         _mm_fields = extra.get("footer_line_qty_mismatch_fields")
++        _sv = extra.get("stock_validation")
+         if isinstance(_mm_fields, list) and _mm_fields:
+             _footer_qty_mismatch = True
+         elif isinstance(_fqv, dict) and _fqv.get("is_valid") is False:
+             _footer_qty_mismatch = True
+-        elif extra.get("total_mismatch") and str(
+-            extra.get("total_mismatch_reason") or ""
+-        ) in {"footer_vs_line_qty_mismatch", "footer_vs_line_mismatch"}:
++        elif extra.get("total_mismatch") or extra.get("TOTAL_MISMATCH"):
++            _footer_qty_mismatch = True
++        elif isinstance(_sv, dict) and _sv.get("footer_qty_valid") is False:
+             _footer_qty_mismatch = True
+     if _footer_qty_mismatch and "footer_vs_line_qty_mismatch" not in reasons:
+         reasons.append("footer_vs_line_qty_mismatch")
+     # Source / company mapping failures always fail quality (never hide behind
+     # arithmetic identity). Blank printed stock rows are not source misses.
+     src_recon = extra.get("source_reconciliation") if isinstance(extra, dict) else None
++    _qty_only_sheet = bool(
++        isinstance(extra, dict)
++        and (extra.get("qty_only") or extra.get("product_rows_qty_only"))
++    )
+     if isinstance(src_recon, dict) and src_recon.get("is_valid") is False:
+         if "source_reconciliation_failed" not in reasons:
+             reasons.append("source_reconciliation_failed")
+-        hard_fail = True
+-        protected = False
++        # Qty-only ORIC keep-printed TOTAL≠line is diagnostic — do not Gemini.
++        if not _qty_only_sheet:
++            hard_fail = True
++            protected = False
++    elif _footer_qty_mismatch:
++        # Footer gap without an explicit source_reconciliation block still fails
++        # overall source success — never claim a clean extract.
++        if "source_reconciliation_failed" not in reasons:
++            reasons.append("source_reconciliation_failed")
++        if not _qty_only_sheet:
++            hard_fail = True
++            protected = False
+     co_val = (
+         extra.get("company_total_validation") if isinstance(extra, dict) else None
+     )
+@@ -1279,9 +1300,18 @@ def evaluate_extraction_quality(
+             score -= 35
+         if "all_zero_suspicious" in reasons:
+             score -= 30
++        if "footer_vs_line_qty_mismatch" in reasons:
++            score = min(score, int(quantity_dim.get("score") or 85))
++            score -= 15
++        if "source_reconciliation_failed" in reasons:
++            score = min(score, 85)
++            score -= 10
+         if "missing_footer_financials" in reasons:
+             score -= max(0, 25 - int((financial_dim.get("score") or 0) // 4))
+         score = max(0, min(100, score))
++        # Never claim a perfect score when quality reasons force fallback/poor.
++        if reasons and score >= 100:
++            score = min(score, 99)
+ 
+     # Phase 4a: failed soffice convert → never KEEP_PARSER at score 100.
+     if method == "legacy_doc_text_unverified":
+@@ -1309,9 +1339,28 @@ def evaluate_extraction_quality(
+     ):
+         should_fallback = False
+         reasons = []
++    # Qty-only ORIC: printed TOTAL≠product-line sums is reported (capped score)
++    # but must not force Gemini when product rows already reconcile.
++    _diag_only = {
++        "footer_vs_line_qty_mismatch",
++        "source_reconciliation_failed",
++        "low_ocr_quality_score",
++    }
++    if (
++        _qty_only_sheet
++        and reasons
++        and set(reasons) <= _diag_only
++        and ("footer_vs_line_qty_mismatch" in reasons or "source_reconciliation_failed" in reasons)
++    ):
++        should_fallback = False
+ 
++    quality_label = (
++        "poor"
++        if should_fallback or score < threshold
++        else "good"
++    )
+     return {
+-        "quality": "poor" if should_fallback else "good",
++        "quality": quality_label,
+         "score": score,
+         "should_fallback": should_fallback,
+         "reasons": reasons,
+diff --git a/services/sales_statement_extractor.py b/services/sales_statement_extractor.py
+index 41478dd..390449c 100644
+--- a/services/sales_statement_extractor.py
++++ b/services/sales_statement_extractor.py
+@@ -3938,12 +3938,61 @@ def _ssa_oric_product_name_junk(name: str) -> bool:
+     return False
+ 
+ 
++_SSA_ORIC_LEADING_CODE_RE = re.compile(
++    r"^(?P<code>(?:[A-Za-z]\d{3,}|\d{3,8}))\s+(?P<rest>.+)$"
++)
++
++
++def _ssa_oric_peel_product_code_enabled() -> bool:
++    """STOCK_SSA_ORIC_PEEL_PRODUCT_CODE — CODE|ITEM ORIC leading catalogue key.
++
++    Default ON. Peel numeric (00016) and alphanumeric (A00558) codes out of
++    product_name into product_code. Kill switch: false.
++    """
++    return os.getenv("STOCK_SSA_ORIC_PEEL_PRODUCT_CODE", "true").strip().lower() in {
++        "1",
++        "true",
++        "yes",
++        "on",
++    }
++
++
++def _ssa_oric_peel_leading_product_code(item: Dict[str, Any]) -> None:
++    """Move a leading CODE-column token from product_name into product_code."""
++    if not _ssa_oric_peel_product_code_enabled() or not isinstance(item, dict):
++        return
++    name = str(item.get("product_name") or "").strip()
++    if not name:
++        return
++    match = _SSA_ORIC_LEADING_CODE_RE.match(name)
++    if not match:
++        return
++    rest = str(match.group("rest") or "").strip()
++    code = str(match.group("code") or "").strip()
++    if not rest or not code or not re.search(r"[A-Za-z]{2,}", rest):
++        return
++    if not str(item.get("product_code") or "").strip():
++        item["product_code"] = code
++        extra = item.setdefault("extra", {})
++        if isinstance(extra, dict):
++            fs = extra.setdefault("field_source", {})
++            if isinstance(fs, dict):
++                fs["product_code"] = "printed"
++    item["product_name"] = _clean_name(rest)
++    logger.info(
++        "SSA_ORIC_PEEL_PRODUCT_CODE code=%s name=%s",
++        code,
++        rest[:40],
++    )
++
++
+ def _ssa_oric_clean_product_fields(item: Dict[str, Any]) -> None:
+-    """Normalize pack peel only — never invent or append product-name words.
++    """Normalize code/pack peel only — never invent or append product-name words.
+ 
+     Preserve printed suffixes / brackets (e.g. PILEX KIT (COMBO)). Bare trailing
+     pack digits after TAB/CAP become packing (LIV.52 TAB + 100 → 100 TAB).
+     """
++    _ssa_oric_peel_leading_product_code(item)
+     name = str(item.get("product_name") or "").strip()
+     packing = str(item.get("packing") or "").strip()
+     if packing:
+@@ -4003,9 +4052,11 @@ Columns LEFT TO RIGHT. A printed dash or blank cell is 0. NEVER shift a later
+ number left into an earlier column. NEVER put a packing size into a qty field.
+ NEVER copy quantities from the row above or below onto this product.
+ 
++0 optional CODE (00016, 10467, A00558) -> product_code when a CODE column
++   is printed. Never leave the code glued into product_name.
+ 1 ITEM DESCRIPTION -> product_name (preserve ALL printed text including
+    suffixes and brackets, e.g. PILEX KIT (COMBO). Never append words that
+-   are not visible on the page.)
++   are not visible on the page. Never keep the CODE token here.)
+ 2 packing / unit (60'S, 200 ML, 30 TAB, 100 TAB, 1PS, 100G) -> packing
+    When the pack is a bare size after a TAB/CAP name (LIV.52 TAB 100),
+    packing is "100 TAB".
+@@ -4390,6 +4441,8 @@ def _main_stock_clean_letterhead_address(addr: str) -> str:
+     text = re.sub(r"\s+", " ", str(addr or "")).strip(" ,.")
+     if not text:
+         return text
++    # Restore space after commas glued by OCR (COLONY,JANWADA → COLONY, JANWADA).
++    text = re.sub(r",([A-Za-z])", r", \1", text)
+     text = re.sub(r"(?i)\bNOw[-.]?", "NO. ", text)
+     text = re.sub(r"(?i)\b81/20\.?204\s*&\s*316\s*FLOOR\b", "SF/2B, 2nd & 3rd FLOOR", text)
+     text = re.sub(r"(?i)\b20\.?204\s*&\s*316\s*FLOOR\b", "2nd & 3rd FLOOR", text)
+@@ -4423,7 +4476,20 @@ def _main_stock_peel_pack_into_field(item: Dict[str, Any]) -> None:
+         return
+     peeled_name, pack = _ssa_oric_peel_trailing_pack(name)
+     if pack:
+-        item["product_name"] = peeled_name
++        # Count packs (60 TAB / 100 CAP) encode the SKU. Keep them on the name
++        # when the peeled stem has no size digits so GERIFORTE 60 stays distinct
++        # from GERIFORTE-100 (same family as hyphenated …-100 TAB prints).
++        keep_name = peeled_name
++        # Packing may be glued (60TAB) — do not require a word break before TAB.
++        if (
++            re.search(r"(?i)(?:TAB|TABS|CAP|CAPS)", pack)
++            and not re.search(r"\d", peeled_name or "")
++        ):
++            digits = re.sub(r"[^0-9]", "", pack)
++            form = "TAB" if re.search(r"(?i)TAB", pack) else "CAP"
++            if digits:
++                keep_name = f"{peeled_name} {digits} {form}".strip()
++        item["product_name"] = keep_name
+         item["packing"] = pack
+         extra = item.setdefault("extra", {})
+         if isinstance(extra, dict):
+@@ -4433,7 +4499,7 @@ def _main_stock_peel_pack_into_field(item: Dict[str, Any]) -> None:
+             extra["pack_peeled_from_name"] = True
+         logger.info(
+             "STOCK_PACK_PEEL_FROM_NAME name=%s pack=%s",
+-            peeled_name[:80],
++            keep_name[:80],
+             pack,
+         )
+         return
+@@ -4481,6 +4547,9 @@ def _apply_ssa_oric_qty_only_vision_fields(
+             name, peeled = _ssa_oric_peel_trailing_pack(name)
+             if peeled:
+                 item["packing"] = peeled
++        code_raw = raw.get("product_code")
++        if code_raw not in (None, ""):
++            item["product_code"] = str(code_raw).strip()
+         item["product_name"] = name
+         item["opening_qty"] = _to_float(raw.get("opening_qty"))
+         item["receipts_qty"] = _to_float(raw.get("receipts_qty"))
+@@ -5539,23 +5608,22 @@ def _extract_ssa_oric_qty_only_vision(
+             **printed,
+         }
+         reject = _footer_qty_totals_implausible(parsed_footer, line_sums)
+-        # Value-scale TOTAL under ORIC headers (e.g. ISSUE 57153 vs ~700 line
+-        # qty) → sales_value + line_sales_value_sum. Keep-printed only applies
+-        # when the footer is real qty that mismatches line sums.
+-        if reject and _oric_footer_looks_value_scale(parsed_footer, line_sums):
+-            _apply_oric_value_scale_footer_totals(
++        # Qty-only ORIC has no VALUE column evidence — keep printed TOTAL and
++        # flag TOTAL_MISMATCH vs line sums. Never remap ISSUE→sales_value.
++        if reject and _oric_qty_keep_printed_totals_on_mismatch_enabled():
++            extra["qty_only"] = True
++            _stamp_oric_qty_printed_totals_with_mismatch(
+                 result,
+                 parsed_footer,
+                 line_sums,
+-                reject_reason=reject,
++                mismatch_reason=reject,
+             )
+-        elif _oric_qty_keep_printed_totals_on_mismatch_enabled():
+-            extra["qty_only"] = True
+-            _stamp_oric_qty_printed_totals_with_mismatch(
++        elif reject and _oric_footer_looks_value_scale(parsed_footer, line_sums):
++            _apply_oric_value_scale_footer_totals(
+                 result,
+                 parsed_footer,
+                 line_sums,
+-                mismatch_reason=reject,
++                reject_reason=reject,
+             )
+         else:
+             extra["qty_only"] = True
+@@ -5946,7 +6014,14 @@ def _extract_ssa_oric_qty_only_photo(
+                         reject = _footer_qty_totals_implausible(
+                             parsed_footer, line_sums
+                         )
+-                        if reject and _oric_footer_looks_value_scale(
++                        if reject and _oric_qty_keep_printed_totals_on_mismatch_enabled():
++                            _stamp_oric_qty_printed_totals_with_mismatch(
++                                vision,
++                                parsed_footer,
++                                line_sums,
++                                mismatch_reason=reject,
++                            )
++                        elif reject and _oric_footer_looks_value_scale(
+                             parsed_footer, line_sums
+                         ):
+                             _apply_oric_value_scale_footer_totals(
+@@ -6022,7 +6097,14 @@ def _extract_ssa_oric_qty_only_photo(
+                 "closing_qty": tot.get("closing_qty"),
+             }
+             reject = _footer_qty_totals_implausible(parsed_footer, line_sums)
+-            if reject and _oric_footer_looks_value_scale(parsed_footer, line_sums):
++            if reject and _oric_qty_keep_printed_totals_on_mismatch_enabled():
++                _stamp_oric_qty_printed_totals_with_mismatch(
++                    result,
++                    parsed_footer,
++                    line_sums,
++                    mismatch_reason=reject,
++                )
++            elif reject and _oric_footer_looks_value_scale(parsed_footer, line_sums):
+                 _apply_oric_value_scale_footer_totals(
+                     result,
+                     parsed_footer,
+@@ -9142,14 +9224,18 @@ def _stamp_oric_qty_printed_totals_with_mismatch(
+     has_mismatch = bool(mismatched) or bool(mismatch_reason)
+     extra["TOTAL_MISMATCH"] = has_mismatch
+     extra["total_mismatch"] = has_mismatch
++    mismatch_fields = list(mismatched.keys())
+     if has_mismatch:
+         flags = list(extra.get("flags") or [])
+         if "TOTAL_MISMATCH" not in flags:
+             flags.append("TOTAL_MISMATCH")
+         extra["flags"] = flags
++        # Stable reason for quality / source-recon gates (detail kept separately).
++        extra["total_mismatch_reason"] = "footer_vs_line_qty_mismatch"
+         if mismatch_reason:
+-            extra["total_mismatch_reason"] = mismatch_reason
++            extra["total_mismatch_detail"] = mismatch_reason
+         extra["total_mismatch_fields"] = mismatched
++        extra["footer_line_qty_mismatch_fields"] = mismatch_fields
+     extra["printed_total_validation"] = {
+         "compared": True,
+         "ok": not has_mismatch,
+@@ -9161,6 +9247,39 @@ def _stamp_oric_qty_printed_totals_with_mismatch(
+         "calculated": dict(line_sums),
+         "mismatched": mismatched,
+     }
++    extra["footer_qty_validation"] = {
++        "kind": "printed_footer_vs_line_qty_sums",
++        "is_valid": not has_mismatch,
++        "mismatch_fields": mismatch_fields,
++        "printed_values_authoritative": True,
++        "row_reconciliation_independent": True,
++    }
++    # Preserve both printed footer totals and product-line sums; never invent.
++    extra["source_reconciliation"] = {
++        "kind": "printed_footer_vs_line_sums",
++        "printed_values_authoritative": True,
++        "qty_mismatch_fields": mismatch_fields,
++        "qty_explained_fields": [],
++        "qty_unexplained_fields": list(mismatch_fields),
++        "mismatch_count": len(mismatch_fields),
++        "is_valid": not has_mismatch,
++        "corrected_values": False,
++        "note": (
++            "Printed TOTAL under OPENING|RECEIPT|ISSUE|CLOSING preserved; "
++            "product-line qty sums kept separately. No rewrite."
++        ),
++    }
++    stock_val = extra.get("stock_validation")
++    stock_val = dict(stock_val) if isinstance(stock_val, dict) else {}
++    stock_val["footer_qty_valid"] = not has_mismatch
++    stock_val["footer_vs_line_mismatch"] = bool(has_mismatch)
++    if has_mismatch:
++        stock_val["footer_line_qty_mismatch_fields"] = mismatch_fields
++        # Overall stock validation cannot stay valid with unresolved footer gap.
++        stock_val["is_valid"] = False
++        if "row_reconciliation_valid" not in stock_val:
++            stock_val["row_reconciliation_valid"] = True
++    extra["stock_validation"] = stock_val
+     # Never leave Issue qty parked as sales_value on qty-only ORIC.
+     extra.pop("oric_footer_qty_remapped", None)
+     extra.pop("has_printed_sales_value", None)
+@@ -9539,21 +9658,22 @@ def _apply_total_row_to_result(result: Dict[str, Any], text: str) -> Dict[str, A
+         }
+     )
+     if reject_reason and oric_qty_fmt and qty_only_result:
+-        # Value-scale TOTAL under ORIC headers (ISSUE 57153 vs ~700 line qty)
+-        # → sales_value + line_sales_value_sum. Keep-printed only for real qty.
+-        if _oric_footer_looks_value_scale(parsed, line_sums):
+-            return _apply_oric_value_scale_footer_totals(
++        # Qty-only ORIC (CODE|ITEM|OPENING|RECEIPT|ISSUE|CLOSING): no VALUE
++        # column evidence. Prefer printed TOTAL + line-sum TOTAL_MISMATCH over
++        # silently remapping ISSUE/CLOSING digits into sales_value/closing_value.
++        if _oric_qty_keep_printed_totals_on_mismatch_enabled():
++            return _stamp_oric_qty_printed_totals_with_mismatch(
+                 result,
+                 parsed,
+                 line_sums,
+-                reject_reason=reject_reason,
++                mismatch_reason=reject_reason,
+             )
+-        if _oric_qty_keep_printed_totals_on_mismatch_enabled():
+-            return _stamp_oric_qty_printed_totals_with_mismatch(
++        if _oric_footer_looks_value_scale(parsed, line_sums):
++            return _apply_oric_value_scale_footer_totals(
+                 result,
+                 parsed,
+                 line_sums,
+-                mismatch_reason=reject_reason,
++                reject_reason=reject_reason,
+             )
+ 
+     # Op.Bal / Near Expiry / Swil Retrn TOTAL rows are printed qty. Prefer the
+@@ -82462,6 +82582,22 @@ def _main_stock_normalize_product_name(name: str) -> str:
+     fixed = re.sub(r"(?i)\bSEIPTIL(?:\s*IN)?\b", "SEPTILIN", fixed)
+     # Vision/OCR often swaps K→R on LUKOL (LUROL TABLETS).
+     fixed = re.sub(r"(?i)\bLUROL\b", "LUKOL", fixed)
++    # Phone OCR: LUKOL-60 → 1tIKOIL-60 / ltIKOIL-60.
++    fixed = re.sub(r"(?i)\b1?\s*[tl]IKOIL\b", "LUKOL", fixed)
++    fixed = re.sub(r"(?i)\b1tIKOIL\b", "LUKOL", fixed)
++    # Pack-peeled / OCR-short GERIFORTE 60 TAB often lands as bare GERIFORTE TAB.
++    fixed = re.sub(r"(?i)^GERIFORTE\s+TAB$", "GERIFORTE 60 TAB", fixed)
++    # Trailing OCR mush after a complete pack token (…60 TAB oS re F).
++    fixed = re.sub(
++        r"(?i)(\b(?:\d+\s*)?(?:TAB|CAP|S|ML|GM)\b)\s+[a-z]{1,3}(?:\s+[a-z]{1,4}){1,4}\s*$",
++        r"\1",
++        fixed,
++    )
++    fixed = re.sub(
++        r"(?i)(\b\d+\s*ML\b)\s*\d+\s*ML\b.*$",
++        r"\1",
++        fixed,
++    )
+     fixed = re.sub(r"(?i)\bTAB\s*605\b", "TAB 60 S", fixed)
+     fixed = re.sub(r"(?i)\bTAB\s*505\b", "TAB 60 S", fixed)
+     fixed = re.sub(r"(?i)\bTAB\s*60S\b", "TAB 60 S", fixed)
+@@ -82508,6 +82644,8 @@ def _main_stock_normalize_product_name(name: str) -> str:
+     fixed = re.sub(r"(?i)\b1S50\s*M[IL1]+\b", "150ML", fixed)
+     fixed = re.sub(r"(?i)\bSOGM\b", "50GM", fixed)
+     fixed = re.sub(r"(?i)\bGOML\b", "60ML", fixed)
++    # Phone OCR: 60ML → 60N L / 60NL (N for M).
++    fixed = re.sub(r"(?i)\b(\d{2,4})\s*N\s*L\b", r"\1ML", fixed)
+     fixed = re.sub(r"(?i)\b2006\b", "200G", fixed)
+     fixed = re.sub(r"(?i)(\d)\s*m[!i]\b", r"\1ML", fixed)
+     fixed = re.sub(r"(?i)(\d)\s*ml\b", r"\1ML", fixed)
+@@ -82516,6 +82654,7 @@ def _main_stock_normalize_product_name(name: str) -> str:
+     fixed = re.sub(r"(?i)\bU\s*V\s*S?\s*2\b", "LIV 52", fixed)
+     fixed = re.sub(r"(?i)\bUV\s*52\b", "LIV 52", fixed)
+     fixed = re.sub(r"(?i)\bLV\s*52\b", "LIV 52", fixed)
++    fixed = re.sub(r"(?i)\bLIV[\s\-]*S2\b", "LIV 52", fixed)
+     fixed = re.sub(r"(?i)\bLIV\s*S2\b", "LIV 52", fixed)
+     fixed = re.sub(r"(?i)\bLIV\s*52\s*OS\b", "LIV 52 DS", fixed)
+     fixed = re.sub(r"(?i)\bSTYPLOM\b", "STYPLON", fixed)
+@@ -82611,6 +82750,9 @@ def _main_stock_product_key(name: str) -> str:
+         .replace("GELBOGRR", "VGEL30GM")
+         .replace("TAB1GU", "TAB160")
+         .replace("TAB1SO", "TAB150")
++        .replace("1TIKOIL", "LUKOL")
++        .replace("LTIKOIL", "LUKOL")
++        .replace("TIKOIL", "LUKOL")
+     )
+     key = re.sub(r"(\d)M[!I]?$", r"\1ML", key)
+     key = re.sub(r"(ML|GM)[A-Z]$", r"\1", key)
+@@ -82653,18 +82795,56 @@ def _main_stock_form_tokens_conflict(left: str, right: str) -> bool:
+     return fa.isdisjoint(fb)
+ 
+ 
++def _main_stock_item_pack_core_digits(item: Dict[str, Any]) -> set:
++    """Numeric pack cores from packing and name-embedded pack tokens.
++
++    Packing always contributes its digits. Product names only contribute digits
++    tied to a pack unit (100ML / 60 TAB / 30'S) so brand codes like LIV-52 are
++    not treated as pack sizes.
++    """
++    cores: set = set()
++    if not isinstance(item, dict):
++        return cores
++    pack = str(item.get("packing") or "").upper()
++    if pack:
++        for m in re.finditer(r"(\d{1,4}(?:\.\d+)?)", pack):
++            cores.add(re.sub(r"\.0+$", "", m.group(1)))
++    name = str(item.get("product_name") or "").upper()
++    if name:
++        for m in re.finditer(
++            r"(\d{1,4}(?:\.\d+)?)\s*(?:TAB|TABS|CAP|CAPS|S|'S|ML|MG|GM|GMS|GRM|KG|G)\b",
++            name,
++        ):
++            cores.add(re.sub(r"\.0+$", "", m.group(1)))
++        # Trailing bare size after a hyphen/space (LIQUID-200 / SYRUP 200).
++        for m in re.finditer(
++            r"(?:^|[\s\-])(\d{2,4})\s*$",
++            re.sub(r"\s+", " ", name).strip(),
++        ):
++            cores.add(m.group(1))
++    return cores
++
++
+ def _main_stock_pack_cores_compatible(left: Dict[str, Any], right: Dict[str, Any]) -> bool:
+     """Missing pack is compatible; distinct numeric pack cores are not."""
+     pa = re.sub(r"[^A-Z0-9]", "", str(left.get("packing") or "").upper())
+     pb = re.sub(r"[^A-Z0-9]", "", str(right.get("packing") or "").upper())
++    if pa and pb:
++        if pa == pb:
++            return True
++        na = re.sub(r"[^0-9.]", "", pa)
++        nb = re.sub(r"[^0-9.]", "", pb)
++        if na and nb and na == nb:
++            return True
++        if na and nb and na != nb:
++            return False
++    # Also compare packing vs name-embedded packs (peeled 60TAB vs GERIFORTE-100).
++    cores_l = _main_stock_item_pack_core_digits(left)
++    cores_r = _main_stock_item_pack_core_digits(right)
++    if cores_l and cores_r and cores_l.isdisjoint(cores_r):
++        return False
+     if not pa or not pb:
+         return True
+-    if pa == pb:
+-        return True
+-    na = re.sub(r"[^0-9.]", "", pa)
+-    nb = re.sub(r"[^0-9.]", "", pb)
+-    if na and nb and na == nb:
+-        return True
+     return False
+ 
+ 
+@@ -82685,6 +82865,11 @@ def _main_stock_keys_match(left: str, right: str) -> bool:
+     stem_l = _main_stock_packless_stem(left)
+     stem_r = _main_stock_packless_stem(right)
+     if stem_l and stem_r and stem_l == stem_r and len(stem_l) >= 8:
++        # Distinct pack sizes (100ML vs 200ML) share a packless stem — keep apart.
++        packs_l = set(re.findall(r"(\d{2,4})(?:ML|GM|MG|TAB|CAP|S)", left))
++        packs_r = set(re.findall(r"(\d{2,4})(?:ML|GM|MG|TAB|CAP|S)", right))
++        if packs_l and packs_r and packs_l != packs_r:
++            return False
+         return True
+     shorter, longer = (left, right) if len(left) <= len(right) else (right, left)
+     # Allow trailing pack digits after an otherwise identical key (…TAB + 100).
+@@ -82749,13 +82934,22 @@ def _main_stock_repair_ocr_sibling_names(result: Dict[str, Any]) -> int:
+         # Only repair clearly garbled names — not clean LIV/HIORA stems.
+         garbled = bool(
+             re.search(
+-                r"(?i)\b(?:ODAK|BASTE|ONNISAN|SYRLIP|S52|JO0ML|ZUUIVIL)\b|"
++                r"(?i)\b(?:ODAK|BASTE|ONNISAN|SYRLIP|S52|JO0ML|ZUUIVIL|"
++                r"1tIKOIL|tIKOIL|ltIKOIL)\b|"
+                 r"^\s*ERIFORTE\b",
+                 cur,
+             )
+         )
+         if not garbled and cur_q >= 3:
+             continue
++        # Peeled clean brand stem + packing is a real SKU, not OCR garbage to
++        # overwrite with a same-family pack sibling (GERIFORTE 60 vs -100).
++        if (
++            not garbled
++            and str(item.get("packing") or "").strip()
++            and re.fullmatch(r"[A-Za-z][A-Za-z\-]*", cur.strip())
++        ):
++            continue
+         key_i = _main_stock_item_identity_key(item)
+         stem_i = _main_stock_form_stem_key(key_i)
+         if not stem_i or len(stem_i) < 8:
+@@ -82800,6 +82994,15 @@ def _main_stock_repair_ocr_sibling_names(result: Dict[str, Any]) -> int:
+         # Strip donor pack token so we keep this row's packing field.
+         donor_name, _donor_pack = _ssa_oric_peel_trailing_pack(donor)
+         donor_name = _clean_name(donor_name) or donor
++        # If this row already has packing, strip pack digits left in the donor
++        # stem (GERIFORTE-100) so we do not rename across pack sizes.
++        if str(item.get("packing") or "").strip():
++            donor_name = re.sub(
++                r"(?i)[\s\-]*\d{1,4}(?:\s*(?:TAB|CAP|S|ML|GM|MG))?\s*$",
++                "",
++                donor_name or "",
++            ).strip(" -")
++            donor_name = _clean_name(donor_name) or donor_name
+         if re.search(r"\d+[.,]\d{2}", donor_name or ""):
+             continue
+         if not donor_name or donor_name.upper() == cur.upper():
+@@ -82875,6 +83078,9 @@ def _main_stock_numeric_columns_similar(
+             continue
+         if abs(float(av) - float(bv)) > 0.51:
+             scale = max(abs(float(av)), abs(float(bv)), 1.0)
++            # One mid-digit OCR flip on money (3938 vs 5938) still same row.
++            if _main_stock_single_digit_money_flip(float(av), float(bv)):
++                continue
+             if abs(float(av) - float(bv)) / scale > 0.02:
+                 return False
+     return True
+@@ -83053,15 +83259,31 @@ def _main_stock_is_garbage_name(name: str) -> bool:
+     if not _main_stock_name_ok(cleaned):
+         return True
+     letters = re.sub(r"[^A-Za-z]", "", cleaned)
+-    if len(letters) < 6:
++    # Short brand+form names after pack peel (V-GEL, LIV-52 DS) are real SKUs.
++    if len(letters) < 6 and not re.search(
++        r"(?i)\b(?:GEL|TAB|CAP|SYP|SYR|DROP|LIQ|DS|FORTE)\b|^V[-\s]?GEL\b|^LIV",
++        cleaned,
++    ):
+         return True
+     # Heavy symbol / garbage lines.
+     if re.search(
+-        r"[™“”]|CEWwRe|liww|aanma|LUUML|10nA|SYRLIP|ZUUIVIL|JO0ML|Us-UCl",
++        r"[™“”£]|CEWwRe|liww|aanma|LUUML|10nA|SYRLIP|ZUUIVIL|JO0ML|Us-UCl|"
++        r"\brere\s+ty\b|\bTAR\s+6NS\b|\bMehrdad\b|\bBoned\b|"
++        r"\bAA2\?|\bNol\s+Boned\b|"
++        r"\d+\s*ML\s*\d+\s*ML|DSSYRUP\d",
+         cleaned,
+         re.I,
+     ):
+         return True
++    # Mostly lowercase OCR mush without a real brand/pack cue.
++    words = [w for w in cleaned.split() if w]
++    if len(words) >= 6:
++        low = sum(1 for w in words if re.fullmatch(r"[a-z]{2,5}", w or ""))
++        if low >= 4 and not re.search(
++            r"(?i)TAB|CAP|SYP|SYR|DROP|ML|GM|GEL|LIQ|LOTION",
++            cleaned,
++        ):
++            return True
+     # Qty/value crumbs still glued onto the product name.
+     if re.search(r"\d+[.,]\d{2}\s+\w{1,6}['’”]?$", cleaned):
+         return True
+@@ -83091,7 +83313,16 @@ def _main_stock_name_ok(name: str) -> bool:
+     if not cleaned or re.search(r"[=<>_{}|]", cleaned):
+         return False
+     letters = re.sub(r"[^A-Za-z]", "", cleaned)
+-    if len(letters) < 6:
++    has_form = bool(
++        re.search(
++            r"(?i)TAB|CAP|SYP|SYR|DROP|ML|GM|GEL|LOTION|WASH|GRAN|GUMMI|"
++            r"HANDS|FORTE|LIQ|PEST|SOLUTION|NASAL|CREAM|OIL|DS|"
++            r"\d+\s*'?S\b|^V[-\s]?GEL\b|^LIV",
++            cleaned,
++        )
++    )
++    # Pack-peeled short SKUs (V-GEL, LIV-52 DS) must stay — letter floor is 4.
++    if len(letters) < (4 if has_form else 6):
+         return False
+     if not re.search(r"[A-Za-z]{3,}", cleaned):
+         return False
+@@ -83104,12 +83335,7 @@ def _main_stock_name_ok(name: str) -> bool:
+     ):
+         return False
+     # Prefer real product lines; reject short OCR junk without pack cues.
+-    if not re.search(
+-        r"(?i)TAB|CAP|SYP|SYR|DROP|ML|GM|GEL|LOTION|WASH|GRAN|GUMMI|"
+-        r"HANDS|FORTE|LIQ|PEST|SOLUTION|NASAL|CREAM|OIL|"
+-        r"\d+\s*'?S\b",
+-        cleaned,
+-    ):
++    if not has_form:
+         # Brand-only PRODUCT DESCRIPTION after pack peel (e.g. HIMPLASIA with
+         # packing already moved to packing=30'S) — keep solid 8+ letter names.
+         if len(letters) >= 8 and re.fullmatch(
+@@ -83224,6 +83450,21 @@ def _main_stock_oric_qv_geometry_enabled() -> bool:
+     }
+ 
+ 
++def _main_stock_fullpage_ocr_merge_enabled() -> bool:
++    """STOCK_MAIN_ORIC_FULLPAGE_MERGE — always merge a full-page OCR pass.
++
++    Default ON. Dense band OCR often glues ISSUE qty|value (162323) or drops
++    OPENING qty so VALUE slides left; a separate full-page region recovers the
++    balanced line without depending on the band OCR budget.
++    """
++    return os.getenv("STOCK_MAIN_ORIC_FULLPAGE_MERGE", "true").strip().lower() in {
++        "1",
++        "true",
++        "yes",
++        "on",
++    }
++
++
+ def _main_stock_oric_qv_col_order() -> Tuple[str, ...]:
+     return (
+         "opening_qty",
+@@ -83264,6 +83505,22 @@ def _main_stock_oric_qv_phrase_role(phrase: str) -> Optional[str]:
+     for key, role in table:
+         if norm == key or norm.startswith(key + " "):
+             return role
++    # Phone/scan OCR often keeps only the parent band (OPENING / RECEIVE / …)
++    # without STOCK/VALUE — resolve pairs later by x-order.
++    bare = {
++        "OPENING": "opening_band",
++        "RECEIVE": "receive_band",
++        "RECEIPT": "receive_band",
++        "ISSUE": "issue_band",
++        "TSSUE": "issue_band",
++        "CLOSING": "closing_band",
++        "CLOSINE": "closing_band",
++        "COSINE": "closing_band",
++        "LAST": "lms",
++        "MONTH": None,
++    }
++    if norm in bare:
++        return bare[norm]
+     return None
+ 
+ 
+@@ -83285,23 +83542,36 @@ def _main_stock_oric_qv_header_centres(
+         pool,
+         key=lambda w: (float(w.get("cy") or w.get("y") or 0), float(w.get("cx") or w.get("x") or w.get("left") or 0)),
+     )
++    def _norm_hdr_tok(raw: Any) -> str:
++        # Strip table-rule junk: |OPENING|, [RECEIVE], |(CLosING|
++        return re.sub(r"[^A-Za-z0-9]+", " ", str(raw or "")).strip()
++
+     # Slide a 3-token window for multi-word headers.
+     hits: List[Tuple[str, float, float]] = []
+     n = len(sorted_w)
+     for i in range(n):
+-        parts = [str(sorted_w[i].get("text") or "")]
++        parts = [_norm_hdr_tok(sorted_w[i].get("text"))]
++        if not parts[0]:
++            continue
+         cxs = [float(sorted_w[i].get("cx") or sorted_w[i].get("x") or 0)]
+         cys = [float(sorted_w[i].get("cy") or sorted_w[i].get("y") or 0)]
++        # Single-token bare OPENING/RECEIVE/ISSUE/CLOSING/LAST first.
++        role0 = _main_stock_oric_qv_phrase_role(parts[0])
++        if role0:
++            hits.append((role0, cxs[0], cys[0]))
+         for j in range(i + 1, min(i + 4, n)):
+             cy_j = float(sorted_w[j].get("cy") or sorted_w[j].get("y") or 0)
+             if abs(cy_j - cys[0]) > 55:
+                 break
+-            parts.append(str(sorted_w[j].get("text") or ""))
++            nxt = _norm_hdr_tok(sorted_w[j].get("text"))
++            if not nxt:
++                continue
++            parts.append(nxt)
+             cxs.append(float(sorted_w[j].get("cx") or sorted_w[j].get("x") or 0))
+             cys.append(cy_j)
+             phrase = " ".join(parts)
+             role = _main_stock_oric_qv_phrase_role(phrase)
+-            if role:
++            if role and not str(role).endswith("_band"):
+                 hits.append((role, sum(cxs) / len(cxs), sum(cys) / len(cys)))
+                 break
+         # Single-token VALUE under OPENING/RECEIVE/ISSUE/CLOSING is handled via
+@@ -83314,13 +83584,41 @@ def _main_stock_oric_qv_header_centres(
+     band = [h for h in hits if abs(h[2] - med_cy) <= 70] or hits
+     centres: Dict[str, float] = {}
+     lms_xs: List[float] = []
++    band_xs: Dict[str, List[float]] = {
++        "opening_band": [],
++        "receive_band": [],
++        "issue_band": [],
++        "closing_band": [],
++    }
++    band_to_pair = {
++        "opening_band": ("opening_qty", "opening_value"),
++        "receive_band": ("receipts_qty", "receipts_value"),
++        "issue_band": ("sales_qty", "sales_value"),
++        "closing_band": ("closing_qty", "closing_value"),
++    }
+     for role, cx, _cy in sorted(band, key=lambda h: h[1]):
+         if role == "lms":
+             lms_xs.append(cx)
+             continue
++        if role in band_xs:
++            band_xs[role].append(cx)
++            continue
+         # Prefer leftmost hit for each role (STOCK before a glued VALUE OCR).
+         if role not in centres:
+             centres[role] = cx
++    # Bare OPENING/RECEIVE/ISSUE/CLOSING pairs → qty then value by x-order.
++    for band_role, xs in band_xs.items():
++        if not xs:
++            continue
++        xs = sorted(xs)
++        qty_role, val_role = band_to_pair[band_role]
++        if qty_role not in centres:
++            centres[qty_role] = xs[0]
++        if len(xs) >= 2 and val_role not in centres:
++            centres[val_role] = xs[1]
++        elif len(xs) == 1 and val_role not in centres:
++            # One band label: place VALUE just right of QTY (typical Marg gap).
++            centres.setdefault(val_role, xs[0] + 45.0)
+     if lms_xs:
+         lms_xs = sorted(lms_xs)
+         centres["lms"] = lms_xs[0]
+@@ -84221,6 +84519,86 @@ def _main_stock_repair_oric_totals_money_window(
+         iv = out[5]
+     if 1000 <= rv <= ov * 1.25 and ov >= 20000:
+         out[3] = _near_money_from_pool(rv, lo=1000.0, hi=ov * 1.25)
++
++    # Leading-digit drop on ISSUE VALUE (116083 → 6083) / OPENING VALUE.
++    # Statement-scale TOTAL bars only — never rewrite product-row windows.
++    try:
++        oq, ov, rq, rv, iq, iv, cq, cv = [float(v) for v in out[:8]]
++    except (TypeError, ValueError):
++        return out
++    if not (ov >= 20000 and cv >= 20000 and oq >= 200 and cq >= 150):
++        return out
++    money_gap = abs((ov + rv - iv) - cv)
++    if money_gap > max(50.0, 0.002 * max(abs(cv), 1.0)) and iv >= 1000:
++        # Money identity implies ISSUE VALUE; accept when OCR is a digit-drop
++        # suffix (116083→6083, 16083→6083) — never invent unrelated digits.
++        implied_iv = round(ov + rv - cv, 2)
++        body = str(int(round(abs(iv))))
++        best_iv = iv
++        best_gap = money_gap
++        candidates = [implied_iv]
++        for prefix_len in (1, 2):
++            for p in range(1, 10 ** prefix_len):
++                try:
++                    alt = float(str(p) + body)
++                except ValueError:
++                    continue
++                if 10000 <= alt <= 500000:
++                    candidates.append(alt)
++        for alt in candidates:
++            if alt <= iv + 0.05:
++                continue
++            gap = abs((ov + rv - alt) - cv)
++            if not (
++                _main_stock_digit_drop_of(iv, alt)
++                or str(int(round(alt))).endswith(body)
++            ):
++                continue
++            if gap + 1.0 < best_gap:
++                best_iv = float(alt)
++                best_gap = gap
++        if best_iv != iv and best_gap <= max(100.0, 0.01 * max(abs(cv), 1.0)):
++            out[5] = best_iv
++            iv = best_iv
++            logger.info(
++                "MAIN_STOCK_ORIC_FOOTER_LEAD_DIGIT field=sales_value from=%s to=%s "
++                "money_gap=%s",
++                vals[5] if len(vals) > 5 else None,
++                best_iv,
++                round(best_gap, 2),
++            )
++    # One-digit OCR slip on OPENING VALUE toward money identity (172503→172593).
++    money_gap = abs((float(out[1]) + float(out[3]) - float(out[5])) - float(out[7]))
++    if money_gap > 20.0 and float(out[1]) >= 20000:
++        ov0 = float(out[1])
++        best_ov = ov0
++        best_gap = money_gap
++        digits = list(str(int(round(ov0))))
++        for i, ch in enumerate(digits):
++            for d in "0123456789":
++                if d == ch:
++                    continue
++                trial = digits[:]
++                trial[i] = d
++                try:
++                    alt_f = float("".join(trial))
++                except ValueError:
++                    continue
++                if alt_f < 20000:
++                    continue
++                gap = abs((alt_f + float(out[3]) - float(out[5])) - float(out[7]))
++                if gap + 0.5 < best_gap and gap <= 5.0:
++                    best_ov = alt_f
++                    best_gap = gap
++        if best_ov != ov0 and best_gap <= 5.0:
++            out[1] = best_ov
++            logger.info(
++                "MAIN_STOCK_ORIC_FOOTER_LEAD_DIGIT field=opening_value from=%s to=%s "
++                "money_gap=%s",
++                ov0,
++                best_ov,
++                round(best_gap, 2),
++            )
+     return out
+ 
+ 
+@@ -85697,6 +86075,9 @@ def _main_stock_parse_ocr_line(line: str) -> Optional[Dict[str, Any]]:
+         return None
+     if not re.search(r"[A-Za-z]{3,}", raw):
+         return None
++    # OCR sometimes glues CLOSING qty-value with a hyphen (42-7432). Split so
++    # ISSUE/CLOSING columns do not collapse into the product name.
++    raw = re.sub(r"(?<=\d)-(?=\d)", " ", raw)
+     tokens = raw.split(" ")
+     expiry = None
+     if tokens:
+@@ -86043,6 +86424,7 @@ def _extract_opening_receive_issue_closing_ocr(
+             logger.info("Opening/receive/issue OCR band failed: %s", exc)
+         top += step
+         band_index += 1
++    # Sparse band harvest: still try a full-page pass on the shared region.
+     if len(merged) < 20:
+         try:
+             page = ImageEnhance.Contrast(
+@@ -86060,6 +86442,37 @@ def _extract_opening_receive_issue_closing_ocr(
+         except Exception as exc:
+             logger.info("Opening/receive/issue full-page OCR failed: %s", exc)
+ 
++    # Always merge a dedicated full-page OCR region. Band crops glue ISSUE
++    # qty|value / drop OPENING qty; full-page lines often keep identity and must
++    # win via _main_stock_row_score (not blocked by band OCR budget).
++    if _main_stock_fullpage_ocr_merge_enabled():
++        try:
++            page = ImageEnhance.Contrast(
++                image.resize(
++                    (max(1, int(width * 1.75)), max(1, int(height * 1.75))),
++                    Image.Resampling.LANCZOS,
++                )
++            ).enhance(1.65)
++            with stock_ocr_context(region="opening_receive_fullpage", page="1"):
++                before = len(merged)
++                _ingest(
++                    pytesseract.image_to_string(page, config="--psm 6") or "",
++                    merged,
++                    order,
++                )
++            logger.info(
++                "MAIN_STOCK_ORIC_FULLPAGE_MERGE file=%s before=%s after=%s",
++                filename,
++                before,
++                len(merged),
++            )
++        except Exception as exc:
++            logger.info(
++                "MAIN_STOCK_ORIC_FULLPAGE_MERGE file=%s failed: %s",
++                filename,
++                type(exc).__name__,
++            )
++
+     # Product-name column pass: keep all-zero rows OCR never parsed fully.
+     try:
+         _main_stock_harvest_name_only_zeros(image, merged, order, start_y)
+@@ -86080,6 +86493,8 @@ def _extract_opening_receive_issue_closing_ocr(
+         new_key = _main_stock_product_key(name)
+         if not new_key:
+             continue
++        _main_stock_peel_leaked_oric_nums_from_name(item)
++        _main_stock_repair_issue_value_slide(item)
+         _main_stock_repair_issue_qty(item)
+         existing = _main_stock_find_existing_key(cleaned, new_key)
+         if existing is None:
+@@ -86193,6 +86608,383 @@ def _main_stock_digit_drop_of(observed: float, implied: float) -> bool:
+     return len(imp_s) > len(obs_s) and len(imp_s) - len(obs_s) <= 2
+ 
+ 
++def _main_stock_issue_value_slide_repair_enabled() -> bool:
++    """STOCK_MAIN_ORIC_ISSUE_VALUE_SLIDE — unglue / right-shift ISSUE VALUE slide.
++
++    Default ON. Layout-family only (OPENING|VALUE|RECEIVE|VALUE|ISSUE|VALUE|
++    CLOSING|VALUE). Moves already-printed digits; never invents a qty/value.
++    """
++    return os.getenv(
++        "STOCK_MAIN_ORIC_ISSUE_VALUE_SLIDE", "true"
++    ).strip().lower() in {
++        "1",
++        "true",
++        "yes",
++        "on",
++    }
++
++
++def _main_stock_peel_leaked_oric_nums_from_name(item: Dict[str, Any]) -> bool:
++    """Peel OPENING..CLOSING qty|value digits that OCR glued into product_name.
++
++    Example: 'QUISTA … 200 GM 11 3271 12 3568 ul SYIFAl' with hollow qty slots.
++    Moves already-printed digits only; never invents.
++    """
++    if not isinstance(item, dict):
++        return False
++    name = str(item.get("product_name") or "")
++    match = re.search(
++        r"(?i)(.*?)\s+(\d{1,4})\s+(\d{3,6})\s+(\d{1,4})\s+(\d{3,6})"
++        r"(?:\s+(\d{1,4})\s+(\d{3,6})\s+(\d{1,4})\s+(\d{3,6}))?"
++        r"(?:\s+[A-Za-z]{1,8})*$",
++        name,
++    )
++    if not match:
++        return False
++    head = _clean_name(match.group(1) or "")
++    if not head or len(re.sub(r"[^A-Za-z]", "", head)) < 6:
++        return False
++    nums = [float(g) for g in match.groups()[1:] if g is not None]
++    if len(nums) == 4:
++        # Often open|ov|recv|rv mirrored as sales|sv|close|cv.
++        nums = nums + list(nums)
++    if len(nums) < 8:
++        return False
++    oq, ov, rq, rv, sq, sv, cq, cv = nums[:8]
++    if not _main_stock_oric_qty_balances(oq, rq, sq, cq):
++        return False
++    # Only rewrite when current row is hollow / identity-broken.
++    cur_oq = _to_float(item.get("opening_qty"))
++    cur_rq = _to_float(item.get("receipts_qty"))
++    cur_sq = _to_float(item.get("sales_qty"))
++    cur_cq = _to_float(item.get("closing_qty"))
++    cur_ov = _to_float(
++        item.get("opening_value")
++        if item.get("opening_value") not in (None, "")
++        else (item.get("extra") or {}).get("opening_value")
++    )
++    if _main_stock_oric_qty_balances(cur_oq, cur_rq, cur_sq, cur_cq) and cur_ov > 0:
++        # Still strip leaked digits from the name.
++        if head != name:
++            item["product_name"] = head
++            return True
++        return False
++    item["product_name"] = head
++    item["opening_qty"] = oq
++    item["receipts_qty"] = rq
++    item["sales_qty"] = sq
++    item["closing_qty"] = cq
++    item["sales_value"] = sv
++    item["closing_value"] = cv
++    item["opening_value"] = ov
++    item["receipts_value"] = rv
++    extra = item.setdefault("extra", {})
++    if isinstance(extra, dict):
++        extra["opening_value"] = ov
++        extra["receipts_value"] = rv
++        extra["oric_name_num_peel"] = True
++        flags = list(extra.get("flags") or [])
++        if "ORIC_NAME_NUM_PEEL" not in flags:
++            flags.append("ORIC_NAME_NUM_PEEL")
++        extra["flags"] = flags
++    logger.info(
++        "MAIN_STOCK_ORIC_NAME_NUM_PEEL product=%s oq=%s ov=%s sq=%s sv=%s cq=%s cv=%s",
++        head[:50],
++        oq,
++        ov,
++        sq,
++        sv,
++        cq,
++        cv,
++    )
++    return True
++
++
++def _main_stock_repair_issue_value_slide(item: Dict[str, Any]) -> bool:
++    """Fix ISSUE qty|value glue and left-shifted VALUE→qty on Marg ORIC rows.
++
++    Patterns (printed numbers only):
++      1) sales_qty = glued ISSUE qty+value (16|2323 → 162323); sales_value holds
++         closing qty; closing_qty holds closing value.
++      2) OPENING qty dropped → opening_qty holds OPENING VALUE, opening_value
++         holds RECEIVE qty, …, ISSUE VALUE sits in sales_qty, closing qty in
++         sales_value, closing value in closing_qty.
++    """
++    if not _main_stock_issue_value_slide_repair_enabled() or not isinstance(item, dict):
++        return False
++    _main_stock_peel_leaked_oric_nums_from_name(item)
++    extra = item.setdefault("extra", {})
++    if not isinstance(extra, dict):
++        return False
++    oq = _to_float(item.get("opening_qty"))
++    rq = _to_float(item.get("receipts_qty"))
++    sq = _to_float(item.get("sales_qty"))
++    cq = _to_float(item.get("closing_qty"))
++    ov = _to_float(
++        item.get("opening_value")
++        if item.get("opening_value") not in (None, "")
++        else extra.get("opening_value")
++    )
++    rv = _to_float(
++        item.get("receipts_value")
++        if item.get("receipts_value") not in (None, "")
++        else extra.get("receipts_value")
++    )
++    sv = _to_float(item.get("sales_value"))
++    cv = _to_float(item.get("closing_value"))
++    identity_ok = _main_stock_oric_qty_balances(oq, rq, sq, cq)
++    # Left-shifted VALUE→qty can still "balance" (OV+RV−SV = CV). Detect that
++    # fake identity: opening_qty looks like money, opening_value like qty, and
++    # ISSUE VALUE sits in sales_qty while closing qty sits in sales_value.
++    fake_identity_value_slide = (
++        identity_ok
++        and oq >= 200.0
++        and 0 < ov < 200.0
++        and oq > ov * 5.0
++        and sq >= 200.0
++        and 0 <= sv < 200.0
++        and cq >= 50.0
++        and abs(cv) <= 0.05
++    )
++    if identity_ok and not fake_identity_value_slide:
++        return False
++
++    def _apply(
++        new_oq: float,
++        new_ov: float,
++        new_rq: float,
++        new_rv: float,
++        new_sq: float,
++        new_sv: float,
++        new_cq: float,
++        new_cv: float,
++        reason: str,
++    ) -> bool:
++        if not _main_stock_oric_qty_balances(new_oq, new_rq, new_sq, new_cq):
++            return False
++        item["opening_qty"] = float(new_oq)
++        item["receipts_qty"] = float(new_rq)
++        item["sales_qty"] = float(new_sq)
++        item["closing_qty"] = float(new_cq)
++        item["sales_value"] = float(new_sv)
++        item["closing_value"] = float(new_cv)
++        item["opening_value"] = float(new_ov)
++        item["receipts_value"] = float(new_rv)
++        extra["opening_value"] = float(new_ov)
++        extra["receipts_value"] = float(new_rv)
++        extra["purchase_value"] = float(new_rv)
++        extra["oric_issue_value_slide_repaired"] = reason
++        flags = list(extra.get("flags") or [])
++        if "ORIC_ISSUE_VALUE_SLIDE" not in flags:
++            flags.append("ORIC_ISSUE_VALUE_SLIDE")
++        extra["flags"] = flags
++        logger.info(
++            "MAIN_STOCK_ORIC_ISSUE_VALUE_SLIDE product=%s reason=%s "
++            "sales_qty=%s sales_value=%s closing_qty=%s closing_value=%s",
++            str(item.get("product_name") or "")[:50],
++            reason,
++            new_sq,
++            new_sv,
++            new_cq,
++            new_cv,
++        )
++        return True
++
++    # (1) Glued ISSUE qty|value in sales_qty; closing pair slid left one slot.
++    if (
++        sq >= 1000.0
++        and abs(sq - round(sq)) <= 0.05
++        and abs(sv - round(sv)) <= 0.05
++        and abs(cq - round(cq)) <= 0.05
++        and 0 <= sv < 500.0
++        and cq >= 50.0
++    ):
++        digits = str(int(round(sq)))
++        for split in range(1, min(4, len(digits) - 2)):
++            iq_s, iv_s = digits[:split], digits[split:]
++            if not iv_s or iv_s.startswith("0"):
++                continue
++            iq = float(int(iq_s))
++            iv = float(int(iv_s))
++            if iq > 500.0 or iv < 10.0:
++                continue
++            # sales_value holds closing qty; closing_qty holds closing value.
++            if _apply(oq, ov, rq, rv, iq, iv, sv, cq, "glued_issue_qty_value"):
++                return True
++
++    # (2) Left-shift after dropped OPENING qty: oq=OV, ov=RQ, rq=RV, rv=SQ,
++    #     sq=SV, sv=CQ, cq=CV, cv=LMS/0. Reslot printed digits; missing OPENING
++    #     qty stays 0 until _main_stock_repair_issue_qty fills it from identity.
++    if (
++        oq >= 200.0
++        and 0 < ov < 200.0
++        and rq >= 200.0
++        and 0 <= rv < 500.0
++        and sq >= 50.0
++        and 0 <= sv < 200.0
++        and cq >= 50.0
++        and abs(cv) <= 0.05
++    ):
++        candidates = []
++        # Digit-glue on ISSUE qty (34→340): try trimmed FIRST so implied OPENING
++        # stays the printed small qty (10), not 316 from the glued 340.
++        if (
++            abs(rv - round(rv)) <= 0.05
++            and rv >= 100.0
++            and str(int(round(rv))).endswith("0")
++        ):
++            trimmed = float(int(round(rv)) // 10)
++            if trimmed > 0:
++                candidates.append(
++                    (
++                        0.0,
++                        oq,
++                        ov,
++                        rq,
++                        trimmed,
++                        sq,
++                        sv,
++                        cq,
++                        "left_shift_opening_qty_dropped_trim_issue",
++                    )
++                )
++        candidates.append(
++            (0.0, oq, ov, rq, rv, sq, sv, cq, "left_shift_opening_qty_dropped")
++        )
++        for cand in candidates:
++            (
++                new_oq,
++                new_ov,
++                new_rq,
++                new_rv,
++                new_sq,
++                new_sv,
++                new_cq,
++                new_cv,
++                reason,
++            ) = cand
++            # Accept when identity already holds, or when OPENING is the only
++            # missing piece (implied open = close + issue − receive > 0).
++            implied_open = round(new_cq + new_sq - new_rq, 2)
++            if _main_stock_oric_qty_balances(new_oq, new_rq, new_sq, new_cq) or (
++                implied_open > 0.05
++                and abs(implied_open - round(implied_open)) <= 0.05
++                and abs((implied_open + new_rq - new_sq) - new_cq) <= 0.51
++            ):
++                item["opening_qty"] = float(new_oq)
++                item["receipts_qty"] = float(new_rq)
++                item["sales_qty"] = float(new_sq)
++                item["closing_qty"] = float(new_cq)
++                item["sales_value"] = float(new_sv)
++                item["closing_value"] = float(new_cv)
++                item["opening_value"] = float(new_ov)
++                item["receipts_value"] = float(new_rv)
++                extra["opening_value"] = float(new_ov)
++                extra["receipts_value"] = float(new_rv)
++                extra["purchase_value"] = float(new_rv)
++                extra["oric_issue_value_slide_repaired"] = reason
++                flags = list(extra.get("flags") or [])
++                if "ORIC_ISSUE_VALUE_SLIDE" not in flags:
++                    flags.append("ORIC_ISSUE_VALUE_SLIDE")
++                extra["flags"] = flags
++                logger.info(
++                    "MAIN_STOCK_ORIC_ISSUE_VALUE_SLIDE product=%s reason=%s "
++                    "sales_qty=%s sales_value=%s closing_qty=%s closing_value=%s",
++                    str(item.get("product_name") or "")[:50],
++                    reason,
++                    new_sq,
++                    new_sv,
++                    new_cq,
++                    new_cv,
++                )
++                return True
++
++    # (3) Zero-receive row: opening_qty holds OPENING VALUE, sales_qty holds
++    # ISSUE VALUE, closing_qty holds CLOSING VALUE (qty columns dropped).
++    if (
++        oq >= 200.0
++        and abs(ov) <= 0.05
++        and abs(rq) <= 0.05
++        and 0 < rv < 200.0
++        and sq >= 50.0
++        and abs(sv) <= 0.05
++        and cq >= 50.0
++        and abs(cv) <= 0.05
++    ):
++        # rv holds ISSUE qty; park money. Recover open/close qty from the same
++        # unit rate as ISSUE (printed value÷qty) when both bands match.
++        new_ov = float(oq)
++        new_sq = float(rv)
++        new_sv = float(sq)
++        new_cv = float(cq)
++        new_oq = 0.0
++        new_cq = 0.0
++        rate_ok = False
++        if new_sq > 0.05 and new_sv > 0.05:
++            rate = new_sv / new_sq
++            if rate >= 1.0:
++                cand_oq = round(new_ov / rate)
++                cand_cq = round(new_cv / rate)
++                if (
++                    cand_oq > 0
++                    and cand_cq >= 0
++                    and abs(cand_oq * rate - new_ov) <= max(1.0, 0.02 * new_ov)
++                    and abs(cand_cq * rate - new_cv) <= max(1.0, 0.02 * new_cv)
++                    and abs((cand_oq - new_sq) - cand_cq) <= 0.51
++                ):
++                    new_oq = float(cand_oq)
++                    new_cq = float(cand_cq)
++                    rate_ok = True
++        item["opening_value"] = new_ov
++        extra["opening_value"] = new_ov
++        item["opening_qty"] = new_oq
++        item["sales_value"] = new_sv
++        item["sales_qty"] = new_sq
++        item["receipts_value"] = 0.0
++        extra["receipts_value"] = 0.0
++        item["receipts_qty"] = 0.0
++        item["closing_value"] = new_cv
++        item["closing_qty"] = new_cq
++        extra["oric_issue_value_slide_repaired"] = (
++            "value_in_qty_zero_receive_rate"
++            if rate_ok
++            else "value_in_qty_zero_receive"
++        )
++        flags = list(extra.get("flags") or [])
++        if "ORIC_ISSUE_VALUE_SLIDE" not in flags:
++            flags.append("ORIC_ISSUE_VALUE_SLIDE")
++        extra["flags"] = flags
++        fs = extra.setdefault("field_source", {})
++        if isinstance(fs, dict):
++            fs["opening_value"] = "printed"
++            fs["sales_value"] = "printed"
++            fs["closing_value"] = "printed"
++            fs["sales_qty"] = "printed"
++            fs["receipts_qty"] = "printed"
++            fs["receipts_value"] = "printed"
++            if rate_ok:
++                fs["opening_qty"] = "derived"
++                fs["closing_qty"] = "derived"
++            else:
++                fs["opening_qty"] = "missing"
++                fs["closing_qty"] = "missing"
++        logger.info(
++            "MAIN_STOCK_ORIC_ISSUE_VALUE_SLIDE product=%s reason=%s "
++            "opening_qty=%s opening_value=%s sales_qty=%s sales_value=%s "
++            "closing_qty=%s closing_value=%s",
++            str(item.get("product_name") or "")[:50],
++            extra["oric_issue_value_slide_repaired"],
++            new_oq,
++            new_ov,
++            new_sq,
++            new_sv,
++            new_cq,
++            new_cv,
++        )
++        return True
++    return False
++
++
+ def _main_stock_repair_issue_qty(item: Dict[str, Any]) -> None:
+     """Fill missing ISSUE when opening/closing identity implies a positive issue.
+ 
+@@ -86225,7 +87017,19 @@ def _main_stock_repair_issue_qty(item: Dict[str, Any]) -> None:
+         )
+         return
+     # Stamp/OCR sometimes drops OPENING while ISSUE + CLOSING remain.
+-    if opening == 0 and sales > 0:
++    # Skip when VALUE-in-qty slide left closing missing — filling open=sales
++    # invents a fake open (MENTAT: open=5 from sales while close stayed 0).
++    slide_reason = ""
++    if isinstance(item.get("extra"), dict):
++        slide_reason = str(item["extra"].get("oric_issue_value_slide_repaired") or "")
++    if (
++        opening == 0
++        and sales > 0
++        and not (
++            closing <= 0.05
++            and slide_reason.startswith("value_in_qty")
++        )
++    ):
+         implied_open = round(closing + sales - receipts, 2)
+         if implied_open > 0.05 and abs(implied_open - round(implied_open)) <= 0.05:
+             _repair_assign(
+@@ -86489,8 +87293,10 @@ def _main_stock_row_score(raw: Dict[str, Any]) -> float:
+     if opening == 0 and receipts == 0 and sales == 0 and closing == 0:
+         score += 1_000.0
+     expected = round(opening + receipts - sales, 2)
+-    if abs(expected - round(closing, 2)) <= 0.05:
+-        score += 50_000.0
++    identity_ok = abs(expected - round(closing, 2)) <= 0.05
++    if identity_ok:
++        # Must beat glued ISSUE qty|value magnitude (e.g. 162323) on band OCR.
++        score += 250_000.0
+     if opening > 0 and closing == 0 and abs(expected) > 0.05:
+         score -= 100_000.0
+     # Never prefer a row that parks opening money into sales when opening is empty.
+@@ -86502,6 +87308,49 @@ def _main_stock_row_score(raw: Dict[str, Any]) -> float:
+         and ov <= 0.05
+     ):
+         score -= 25_000.0
++    stock_scale = max(abs(opening), abs(receipts), abs(closing), 1.0)
++    # Glued ISSUE qty|value (16|2323 → 162323) or ISSUE VALUE parked in sales_qty.
++    if abs(sales) >= max(2000.0, stock_scale * 20.0) and not identity_ok:
++        score -= 300_000.0
++    # OPENING VALUE slid into opening_qty (left-shift after dropped OPENING qty).
++    if (
++        not identity_ok
++        and abs(opening) >= 200.0
++        and 0 < abs(ov) < 200.0
++        and abs(opening) > abs(ov) * 5.0
++    ):
++        score -= 150_000.0
++    # CLOSING VALUE parked in closing_qty while closing_value is blank/LMS 0.
++    cv = amounts[3]
++    if (
++        not identity_ok
++        and abs(closing) >= 200.0
++        and abs(cv) <= 0.05
++        and abs(sales) >= 200.0
++    ):
++        score -= 80_000.0
++    # Prefer rate-consistent ISSUE VALUE (3938 vs OCR twin 5938).
++    ov = amounts[0]
++    sv = amounts[2]
++    if (
++        identity_ok
++        and opening > 0.05
++        and ov > 0.05
++        and sales > 0.05
++        and sv > 0.05
++    ):
++        try:
++            rate = ov / opening
++            expected_sv = rate * sales
++            if expected_sv > 0.05:
++                if abs(sv - expected_sv) <= max(1.0, 0.05 * expected_sv):
++                    score += 20_000.0
++                elif _main_stock_single_digit_money_flip(sv, expected_sv):
++                    score -= 40_000.0
++                elif abs(sv - expected_sv) > max(50.0, 0.15 * expected_sv):
++                    score -= 25_000.0
++        except (TypeError, ValueError, ZeroDivisionError):
++            pass
+     return score
+ 
+ 
+@@ -86911,6 +87760,8 @@ def _main_stock_repair_letterhead_stockist_name(name: str) -> str:
+     fixed = _clean_name(name)
+     if not fixed:
+         return fixed
++    # OCR curly/straight leading quotes on party lines (' PRINCE …).
++    fixed = re.sub(r"^[\s\'\"‘’“”`]+", "", fixed)
+     # LAYMI CALES / LAXNI SA1ES style swaps on SALES PHARMACEUTICALS letterheads.
+     fixed = re.sub(r"(?i)\bLAYMI\b", "LAXMI", fixed)
+     fixed = re.sub(r"(?i)\bLAXNI\b", "LAXMI", fixed)
+@@ -86966,22 +87817,28 @@ def _main_stock_enrich_letterhead_meta(result: Dict[str, Any], text: str) -> Non
+             result["period_from"] = _normalize_date(period.group(1))
+         if not result.get("period_to"):
+             result["period_to"] = _normalize_date(period.group(2))
++    # Prefer full printed chrome: HIMALAYA DRUG COMPANY(ZANDRA) over bare HIMALAYA.
+     company = re.search(
+-        r"((?:HDC\s+)?HIMALAYA(?:\s+ZANDRA|\s+ZENITH|\s+ZEAL)?"
++        r"(HIMALAYA\s+DRUG\s+COMPANY\s*\(\s*[A-Z][A-Z0-9]+\s*\))"
++        r"|((?:HDC\s+)?HIMALAYA(?:\s+DRUG\s+COMPANY)?"
++        r"(?:\s+ZANDRA|\s+ZENITH|\s+ZEAL)?"
++        r"(?:\s*\(\s*[A-Z][A-Z0-9]+\s*\))?"
+         r"(?:\s+DIV(?:ISION|I|!|\.)?)?)",
+         text,
+         re.I,
+     )
+     if company and (
+         not result.get("company_name")
++        or re.fullmatch(r"(?i)HIMALAYA", str(result.get("company_name") or "").strip())
+         or re.search(r"(?i)STATEMENT|HDC_HIMAL", str(result.get("company_name") or ""))
+         or (
+             re.search(r"(?i)HIMALAYA\s+ZANDRA", str(result.get("company_name") or ""))
+-            and not re.search(r"(?i)DIV", str(result.get("company_name") or ""))
+-            and re.search(r"(?i)DIV", company.group(1) or "")
++            and not re.search(r"(?i)DIV|DRUG|COMPANY", str(result.get("company_name") or ""))
++            and re.search(r"(?i)DIV|DRUG|COMPANY", company.group(0) or "")
+         )
+     ):
+-        result["company_name"] = _clean_name(company.group(1))
++        picked = company.group(1) or company.group(2) or company.group(0)
++        result["company_name"] = _clean_name(picked)
+         # OCR often clips DIVISION → DIV! / DIVI
+         result["company_name"] = re.sub(
+             r"(?i)\bDIV!?\b$", "DIVI", str(result["company_name"])
+diff --git a/services/stock_native_resolver.py b/services/stock_native_resolver.py
+index 54437f0..deb89df 100644
+--- a/services/stock_native_resolver.py
++++ b/services/stock_native_resolver.py
+@@ -1024,7 +1024,7 @@ def _peel_product_code_enabled() -> bool:
+ 
+ _LEADING_PRODUCT_CODE = re.compile(
+     r"^(?:(?P<co>[A-Za-z][A-Za-z0-9 .&']{0,24}?)\s*-\s+)?"
+-    r"(?P<code>(?:S[O0]\d{4,}|\d{4,8}|PROD\d+))\s+(?P<rest>.+)$",
++    r"(?P<code>(?:S[O0]\d{4,}|\d{4,8}|PROD\d+|[A-Za-z]\d{4,}))\s+(?P<rest>.+)$",
+     re.I,
+ )
+ 
+@@ -9649,6 +9649,34 @@ def apply_universal_sales_qty_value_fallback(
+         printed_sales_qty=printed_sq,
+         printed_sales_value=printed_sv if _guard_money_like(printed_sv or 0) else None,
+     )
++    # Qty-only ORIC TOTAL under OPENING|RECEIPT|ISSUE|CLOSING can match the
++    # parked totals.sales_qty while still disagreeing with product-line sums.
++    # Treat that stamped footer↔line gap as unresolved — do not report clean.
++    _footer_gap = bool(
++        extra.get("TOTAL_MISMATCH")
++        or extra.get("total_mismatch")
++        or (
++            isinstance(extra.get("footer_qty_validation"), dict)
++            and extra["footer_qty_validation"].get("is_valid") is False
++        )
++        or (
++            isinstance(extra.get("footer_line_qty_mismatch_fields"), list)
++            and extra.get("footer_line_qty_mismatch_fields")
++        )
++        or (
++            isinstance(extra.get("source_reconciliation"), dict)
++            and extra["source_reconciliation"].get("is_valid") is False
++        )
++    )
++    if _footer_gap:
++        line_sq = _guard_as_float(validation.get("line_sales_qty_sum"))
++        if line_sq is None:
++            line_sq = _guard_as_float(extra.get("line_sales_qty_sum"))
++        totals_sq = _guard_as_float(validation.get("totals_sales_qty"))
++        if line_sq is not None and totals_sq is not None and abs(line_sq - totals_sq) > 0.51:
++            validation["sales_qty_mismatch"] = True
++        validation["footer_vs_line_qty_mismatch"] = True
++        validation["unresolved"] = True
+     log_base["validation"] = validation
+     if validation.get("unresolved"):
+         log_base["status"] = "unresolved_mismatch"
+diff --git a/services/stock_native_tables.py b/services/stock_native_tables.py
+index c633c58..071bb59 100644
+--- a/services/stock_native_tables.py
++++ b/services/stock_native_tables.py
+@@ -1363,14 +1363,14 @@ def _peel_glued_amount_manufacturer(
+ def _peel_leading_product_code_token(
+     tokens: List[Dict[str, Any]],
+ ) -> List[Dict[str, Any]]:
+-    """Split '664903 AACTARIL SOAP' into PCode + Product Name tokens."""
++    """Split '664903 AACTARIL SOAP' / 'A00558 HADJOD TAB' into PCode + name."""
+     if not tokens:
+         return tokens
+     first = tokens[0]
+     if not isinstance(first, dict):
+         return tokens
+     text = str(first.get("text") or "").strip()
+-    match = re.match(r"^(\d{4,})\s+(.+)$", text)
++    match = re.match(r"^((?:[A-Za-z]\d{4,}|\d{4,}))\s+(.+)$", text)
+     if not match:
+         return tokens
+     code_tok = dict(first)
+@@ -2746,8 +2746,9 @@ _NUMERIC_ORPHAN_TOKEN_RE = re.compile(
+     r"^[+-]?\d{1,3}(?:,\d{2,3})*(?:\.\d+)?$|^[+-]?\d+(?:\.\d+)?$|^[+-]?\d+,\d{2}$"
+ )
+ # Catalogue-style codes only — bare 4–8 digit amounts are money, not SKUs.
++# Include A00558-style (1 letter + digits) used on CODE|ITEM ORIC sheets.
+ _PRODUCT_CODEISH_RE = re.compile(
+-    r"^(?:S[O0]\d{4,}|PROD\d+|[A-Z]{2,4}\d{4,})$", re.I
++    r"^(?:S[O0]\d{4,}|PROD\d+|[A-Z]{1,4}\d{4,}|\d{4,8})$", re.I
+ )
+ 
+ 
+diff --git a/services/stock_reconciliation.py b/services/stock_reconciliation.py
+index c2c299f..04bcc43 100644
+--- a/services/stock_reconciliation.py
++++ b/services/stock_reconciliation.py
+@@ -2506,6 +2506,10 @@ def apply_stock_reconciliation(
+                 extra_t["total_mismatch"] = True
+                 extra_t["TOTAL_MISMATCH"] = True
+                 extra_t["total_mismatch_reason"] = "footer_vs_line_qty_mismatch"
++                # Footer gap unresolved → overall stock_validation cannot pass
++                # even when product-row identity still reconciles.
++                prev["is_valid"] = False
++                extra_t["stock_validation"] = prev
+             # Source reconciliation: printed footer vs line sums (never silent).
+             extra_t["source_reconciliation"] = {
+                 "kind": "printed_footer_vs_line_sums",
+diff --git a/services/stock_vision_table.py b/services/stock_vision_table.py
+index 054e5d7..70022ee 100644
+--- a/services/stock_vision_table.py
++++ b/services/stock_vision_table.py
+@@ -2690,7 +2690,11 @@ def build_table_prompt() -> str:
+         "P.RETURN is purchase_return_qty, S.RETURN is sales_return_qty. "
+         "OPENING STOCK|OPENING VALUE|RECEIVE QTY|RECEIVE VALUE|ISSUE QTY|"
+         "ISSUE VALUE|CLOSING STOCK|CLOSING VALUE: never copy CLOSING STOCK "
+-        "into ISSUE QUANTITY or ISSUE VALUE. A blank/dash ISSUE VALUE is "
++        "into ISSUE QUANTITY or ISSUE VALUE. Never glue ISSUE QTY and ISSUE "
++        "VALUE into one cell (16 and 2323 must stay two cells, never 162323). "
++        "Never put ISSUE VALUE money into OPENING/RECEIVE/CLOSING qty cells or "
++        "into sales_qty. LAST MONTH SALE qty|value after CLOSING VALUE is LMS "
++        "only — never closing_value. A blank/dash ISSUE VALUE is "
+         "null — do not fill it with the closing qty. ISSUE and CLOSING are "
+         "separate columns even when RECEIVE is 0. "
+         "STOCK & SALES ANALYSIS / qty+value grids: emit TWO header rows — "

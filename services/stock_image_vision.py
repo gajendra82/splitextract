@@ -1628,6 +1628,74 @@ def _fail_closed_untrusted(
     return result
 
 
+# Soft money-footer mismatch alone must not destroy a healthy SSA geometry
+# extract when Gemini returns invalid JSON. Hard veto tags stay fail-closed.
+_SSA_INVALID_JSON_HARD_REASONS = frozenset(
+    {
+        "identity_failure_rate",
+        "IDENTITY_VETO",
+        "numeric_coverage_low",
+        "schema_unknown",
+        "required_headers_missing",
+        "layout_not_understood",
+        "oric_ocr_weak",
+        "poor_ocr_quality",
+    }
+)
+
+
+def _keep_ssa_structured_on_invalid_json(
+    result: Dict[str, Any],
+    decision: Dict[str, Any],
+) -> bool:
+    """True when invalid Gemini JSON must not discard SSA geometry rows.
+
+    Requires exact parser ``ssa_qty_value_geometry``, shadow would_fallback=false,
+    quality reasons limited to soft ``header_total_mismatch``, no hard vetoes,
+    and usable product rows. Does not use valid_ratio alone.
+    """
+    if not isinstance(result, dict) or not isinstance(decision, dict):
+        return False
+    extra = (result.get("totals") or {}).get("extra")
+    if not isinstance(extra, dict):
+        return False
+    if str(extra.get("extraction_method") or "") != "ssa_qty_value_geometry":
+        return False
+
+    reasons = [str(r) for r in (decision.get("reasons") or []) if r]
+    deduped = list(dict.fromkeys(reasons))
+    if deduped != ["header_total_mismatch"]:
+        return False
+    if _SSA_INVALID_JSON_HARD_REASONS.intersection(reasons):
+        return False
+
+    items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+    usable = [
+        i
+        for i in items
+        if str(i.get("product_name") or i.get("product") or "").strip()
+    ]
+    if not usable:
+        return False
+
+    shadow = extra.get("shadow_row_classification")
+    if not isinstance(shadow, dict) or not shadow:
+        return False
+    if "would_fallback" in shadow:
+        if shadow.get("would_fallback") is not False:
+            return False
+    else:
+        try:
+            from services.stock_row_classifier import would_fallback
+
+            would, _reason = would_fallback(shadow)
+        except Exception:
+            return False
+        if would:
+            return False
+    return True
+
+
 def apply_direct_stock_image_gemini(
     result: Dict[str, Any],
     file_bytes: bytes,
@@ -2636,6 +2704,21 @@ def apply_direct_stock_image_gemini(
                 filename,
                 type(exc).__name__,
             )
+        # SSA geometry: soft footer-money mismatch alone must not discard a
+        # shadow-healthy structured extract when Gemini returns invalid JSON.
+        if _keep_ssa_structured_on_invalid_json(result, decision):
+            extra["final_selected_extraction"] = "structured"
+            extra["stock_image_vision_decided"] = True
+            extra["stock_image_gemini_status"] = "invalid_json_keep_ssa_structured"
+            extra.pop("extraction_failed", None)
+            extra.pop("extraction_failed_reason", None)
+            logger.info(
+                "STOCK_IMAGE_GEMINI file=%s status=invalid_json_keep_ssa_structured "
+                "reason=header_total_mismatch_only would_fallback=false rows=%s",
+                filename,
+                len(result.get("line_items") or []),
+            )
+            return result
         extra["final_selected_extraction"] = "structured"
         return _fail_closed_untrusted(result, decision, "gemini_invalid_json")
 

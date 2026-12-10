@@ -37310,139 +37310,11 @@ def test_extract(
 
 
 
-@app.post("/extract-sales-statement")
-async def extract_sales_statement_endpoint(file: UploadFile = File(...)):
-    """Extract secondary sales / stock statement into the original sales-statement JSON schema.
-
-    Supports text, images, PDF, Word, Excel and HTML formats:
-    .txt, .pdf, .doc, .docx, .jpg, .jpeg, .png, .bmp, .tif, .tiff, .webp,
-    .htm, .html, .xls, .xlsx
-
-    Does not use the invoice OCR / split pipeline.
-    For POD GRN Excel uploads that need /split-and-extract JSON shape, use
-    POST /extract-pod-grn instead.
-    """
-    filename = file.filename or "upload"
-    # Preserve original name; extractor also sniffs magic bytes for txt/images/Word/PDF
-    # when extension is missing or mismatched (e.g. .TXT, octet-stream upload).
-    content_type = (file.content_type or "").lower()
-    if "." not in filename:
-        if content_type.startswith("text/"):
-            filename = f"{filename}.txt"
-        elif content_type == "application/pdf":
-            filename = f"{filename}.pdf"
-        elif content_type in {"image/jpeg", "image/jpg"}:
-            filename = f"{filename}.jpg"
-        elif content_type == "image/png":
-            filename = f"{filename}.png"
-        elif content_type == "image/bmp":
-            filename = f"{filename}.bmp"
-        elif content_type in {"image/tiff", "image/tif"}:
-            filename = f"{filename}.tiff"
-        elif content_type == "image/webp":
-            filename = f"{filename}.webp"
-        elif content_type in {
-            "application/msword",
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        }:
-            filename = (
-                f"{filename}.docx"
-                if "openxmlformats" in content_type
-                else f"{filename}.doc"
-            )
-
-    ext = ("." + filename.rsplit(".", 1)
-           [-1].lower()) if "." in filename else ""
-    word_mime = content_type in {
-        "application/msword",
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        "application/octet-stream",
-    }
-    # Allow through when extension unknown — extractor may sniff bytes
-    if ext and ext not in SALES_STATEMENT_EXTENSIONS:
-        # Still allow if content-type clearly indicates txt/image/Word/PDF
-        if not (
-            content_type.startswith("text/")
-            or content_type.startswith("image/")
-            or content_type == "application/pdf"
-            or word_mime
-            or content_type in {
-                "application/vnd.ms-excel",
-                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            }
-        ):
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    f"Unsupported format '{ext}'. "
-                    f"Supported: {sorted(SALES_STATEMENT_EXTENSIONS)}"
-                ),
-            )
-    try:
-        file_bytes = await file.read()
-        if not file_bytes:
-            raise HTTPException(status_code=400, detail="Empty file")
-        # This earlier duplicate route still matches first in FastAPI. Bind the
-        # sales deadline/request_id so stock OCR policy cannot region_shared_reuse
-        # another upload's page text (request_id=unknown thread-local leak).
-        from services.sales_extraction_runtime import (
-            SALES_EXTRACTION_MAX_EXECUTION_SECONDS,
-            resolve_request_id,
-            run_sales_extract_with_deadline,
-        )
-
-        result = await asyncio.to_thread(
-            run_sales_extract_with_deadline,
-            extract_sales_statement,
-            file_bytes,
-            filename,
-            resolve_request_id(),
-            float(SALES_EXTRACTION_MAX_EXECUTION_SECONDS),
-        )
-        # Force LMS/NEAR-EXPIRY money+batch repair at the HTTP boundary so a
-        # stale parser result (sales_value=qty sum, missing batches) cannot
-        # leave this endpoint.
-        try:
-            from services.stock_native_resolver import apply_lms_nearexp_pdf_fallback
-
-            result = apply_lms_nearexp_pdf_fallback(result, file_bytes=file_bytes)
-        except Exception:
-            logger.exception(
-                "STOCK_LMS_NEAREXP_FALLBACK api_boundary failed file=%s", filename
-            )
-        try:
-            from services.stock_native_resolver import (
-                apply_universal_stock_footer_financials,
-            )
-
-            result = apply_universal_stock_footer_financials(
-                result, file_bytes=file_bytes
-            )
-        except Exception:
-            logger.exception(
-                "STOCK_FOOTER_FINANCIALS api_boundary failed file=%s", filename
-            )
-        extra = ((result.get("totals") or {}).get("extra") or {})
-        if extra.get("extraction_failed") and extra.get("photo_quality_rejected"):
-            from services.stock_photo_quality import photo_quality_client_detail
-
-            detail = photo_quality_client_detail(extra, filename) or {
-                "error": "extraction_failed",
-                "message": extra.get("extraction_failed_message")
-                or "Photo is not clear. Please retry.",
-                "reasons": extra.get("extraction_failed_reasons")
-                or ["poor_photo_quality"],
-                "source_file": filename,
-            }
-            raise HTTPException(status_code=422, detail=detail)
-        return JSONResponse(content=result)
-    except HTTPException:
-        raise
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    except Exception as e:
-        logger.exception("Sales statement extraction failed for %s", filename)
-        raise HTTPException(status_code=500, detail=str(e))
+# NOTE: A legacy duplicate POST /extract-sales-statement previously registered
+# above this POD route and matched first in FastAPI, bypassing
+# acquire_sales_extraction_slot / begin_sales_progress. That handler was removed.
+# LMS/NEAR-EXPIRY + footer financial hooks and photo-quality 422 live on the
+# single remaining extract_sales_statement_endpoint below.
 
 
 @app.post("/extract-pod-grn")
@@ -37824,6 +37696,10 @@ async def extract_sales_statement_endpoint(
     file_name: Optional[str] = Form(None),
 ):
     """Extract stock/sales statement data.
+
+    Sole POST /extract-sales-statement handler: enforces
+    acquire_sales_extraction_slot + begin_sales_progress, then applies
+    LMS/NEAR-EXPIRY and universal footer financial repairs at the HTTP boundary.
 
     Default JSON is the original sales-statement contract used by Laravel
     secondary-sales reprocess: stockist_name, line_items, period_from,

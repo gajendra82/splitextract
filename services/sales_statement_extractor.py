@@ -14599,6 +14599,8 @@ def _extraction_result_cache_active() -> bool:
         "on",
     }:
         return True
+    # Never `import tests.*` here — tests/__init__.py bootstraps the offline
+    # Gemini guard and would poison the live uvicorn worker on first request.
     try:
         # Never import tests.* from production code: importing tests/__init__.py
         # auto-installs GEMINI_TEST_GUARD and blocks live Vertex calls.
@@ -14626,6 +14628,11 @@ def _extraction_result_cache_key(file_bytes: bytes, filename: str, ext: str) -> 
 
 def _cacheable_extraction_result(result: Optional[Dict[str, Any]]) -> bool:
     if not isinstance(result, dict) or result.get("error"):
+        return False
+    extra = (result.get("totals") or {}).get("extra") or {}
+    # Failed / fail-closed extracts must not poison retries (billing outage OCR,
+    # photo quality gate, empty Gemini). Only cache trustworthy product rows.
+    if isinstance(extra, dict) and extra.get("extraction_failed"):
         return False
     items = result.get("line_items")
     if isinstance(items, list) and len(items) > 0:
@@ -61319,8 +61326,11 @@ def _medica_opstk_items_from_words_phone_ocr(words: List[Any]) -> List[Dict[str,
             fs[qty_key] = "printed" if cells.get(qty_key) else "missing"
         if _medica_in_ot_as_free_in_enabled():
             # Printed IN/OT (signed) joins the identity as free_in; never receipts_qty.
+            # Drop in_ot_qty so the classifier does not also map it to others.
             extra["free_in_qty"] = extra.get("in_ot_qty")
             fs["free_in_qty"] = fs.get("in_ot_qty") or "printed"
+            extra.pop("in_ot_qty", None)
+            fs.pop("in_ot_qty", None)
             logger.debug(
                 "MEDICA_IN_OT_FREE_IN row product=%r free_in_qty=%s printed_cell=%s",
                 name,
@@ -61431,12 +61441,13 @@ def _medica_opstk_header(
             label = re.sub(r"[|\]\[)(:]+$", "", str(word[4]).strip().upper())
             if label in {"INOT", "INIOT"}:
                 label = "IN/OT"
+            kind = _medica_header_token_kind(label)
             right = float(word[2])
-            if label == "PACKING":
+            if label == "PACKING" or kind == "packing":
                 pack_x0 = float(word[0])
             elif label == "DESCRIPTION":
                 desc_right = right
-            elif label == "OPSTK":
+            elif label == "OPSTK" or kind == "opening_qty":
                 anchors["opening_qty"] = right
             elif kind == "receipts_qty":
                 anchors["receipts_qty"] = right
@@ -61454,16 +61465,15 @@ def _medica_opstk_header(
             elif kind == "in_ot":
                 anchors["in_ot"] = right
             elif kind == "closing_qty":
-                anchors["closing_qty"] = right
-                seen_stock = True
-            elif label == "STKVAL":
+                # Bare STK is a STKVAL fragment, not the STOCK qty column.
+                if label != "STK":
+                    anchors["closing_qty"] = right
+                    seen_stock = True
+            elif kind == "closing_value" or label == "STKVAL":
                 anchors["closing_value"] = right
                 seen_stock = True
-            elif label == "VAL" and seen_stock and "closing_value" not in anchors:
+            elif kind == "val_marker" and seen_stock and "closing_value" not in anchors:
                 anchors["closing_value"] = right
-            elif label == "STK" and seen_stock is False:
-                # STK from split STKVAL before STOCK was seen — ignore as qty.
-                pass
         if pack_x0 is None and infer_packing and desc_right is not None:
             pack_x0 = float(desc_right)
         if "in_ot" not in anchors and "closing_qty" in anchors:
@@ -61491,10 +61501,12 @@ def _medica_opstk_header(
         if y_tol >= 8.0:
             base = max(base, min_gap * 0.55, 18.0)
         return {
+            "y": row["y"],
             "anchors": anchors,
             "pack_x0": pack_x0,
-            "max_dist": max(8.0, min_gap * 0.45),
+            "max_dist": base,
             "row_tol": row_tol,
+            "y_tol": y_tol,
         }
     return None
 
@@ -61509,9 +61521,11 @@ def _medica_opstk_items_from_words(
     if not header:
         return []
     anchors: Dict[str, float] = header["anchors"]
-    max_dist = header["max_dist"]
-    pack_x0 = header["pack_x0"]
+    max_dist = float(header["max_dist"])
+    pack_x0 = float(header["pack_x0"])
+    y_tol = float(header.get("y_tol") or _medica_word_y_tol(words))
     band_tol = float(header.get("row_tol") or row_tol)
+    intervals, pack_right = _medica_anchor_intervals(anchors, pack_x0)
     rows: List[Dict[str, Any]] = []
     for word in sorted(words or [], key=lambda w: (round(float(w[1]), 1), float(w[0]))):
         if not isinstance(word, (list, tuple)) or len(word) < 5:
@@ -61632,8 +61646,11 @@ def _medica_opstk_items_from_words(
             fs[qty_key] = "printed" if cells.get(qty_key) else "missing"
         if _medica_in_ot_as_free_in_enabled():
             # Printed IN/OT (signed) joins the identity as free_in; never receipts_qty.
+            # Drop in_ot_qty so the classifier does not also map it to others.
             extra["free_in_qty"] = extra.get("in_ot_qty")
             fs["free_in_qty"] = fs.get("in_ot_qty") or "printed"
+            extra.pop("in_ot_qty", None)
+            fs.pop("in_ot_qty", None)
             logger.debug(
                 "MEDICA_IN_OT_FREE_IN row product=%r free_in_qty=%s printed_cell=%s",
                 name,

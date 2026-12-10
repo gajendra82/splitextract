@@ -1,0 +1,220 @@
+{
+  "source_file": "page_2 (1).jpg",
+  "source_format": "jpg",
+  "stockist_name": null,
+  "stockist_address": null,
+  "company_name": null,
+  "period_from": null,
+  "period_to": null,
+  "report_title": "STOCK & SALES ANALYSIS",
+  "line_items": [
+    {
+      "product_code": null,
+      "product_name": "SPEMAN TAB 60 S",
+      "packing": null,
+      "opening_qty": 25.0,
+      "receipts_qty": 1.0,
+      "sales_qty": 24.0,
+      "sales_value": 4020.24,
+      "closing_qty": 0.0,
+      "closing_value": 0.0,
+      "extra": {
+        "dump_qty": 0.0,
+        "opening_value": 4187.75,
+        "receipts_value": 167.51,
+        "purchase_value": 167.51,
+        "field_source": {},
+        "expected_total": 26.0,
+        "expected_closing": 2.0,
+        "stock_identity_ok": false,
+        "reconciliation": {
+          "expected_total_qty": 26.0,
+          "expected_closing_qty": 2.0,
+          "actual_closing_qty": 0.0,
+          "quantity_difference": -2.0,
+          "total_ok": true,
+          "closing_ok": false,
+          "valid": false,
+          "opening_qty": 25.0,
+          "purchase_qty": 1.0,
+          "sales_qty": 24.0,
+          "extracted_closing_qty": 0.0,
+          "base_source": "opening_plus_purchase_plus_returns",
+          "sales_return_in_total": false,
+          "base_qty": 26.0,
+          "adjustments": {
+            "sales_return_qty": 0.0,
+            "sales_qty": 24.0,
+            "sales_free_qty": 0.0,
+            "purchase_return_qty": 0.0,
+            "expiry_damage_qty": 0.0,
+            "sample_qty": 0.0,
+            "other_outward_qty": 0.0,
+            "others_qty": 0.0,
+            "br_trf_qty": 0.0
+          },
+          "formula_variant": "opening_plus_purchase_minus_sales",
+          "br_trf_in_identity": false,
+          "value": {
+            "basis": "opening_value+purchase_value-sales_value",
+            "enforced": false,
+            "expected_closing_value": 335.02,
+            "actual_closing_value": 0.0,
+            "value_difference": -335.02,
+            "valid": false
+          },
+          "expected_closing_with_br_trf": 2.0,
+          "expected_closing_without_br_trf": 2.0
+        },
+        "br_trf_in_identity": false,
+        "candidates": [
+          {
+            "source": "br_trf_adaptive_identity",
+            "fields": {},
+            "reason": "printed_closing_matches_neither_br_trf_variant",
+            "would_balance": false,
+            "expected_with_br_trf": 2.0,
+            "expected_without_br_trf": 2.0
+          }
+        ],
+        "reconciliation_failed": true
+      },
+      "opening_value": 4187.75,
+      "receipts_value": 167.51
+    },
+    {
+      "product_code": null,
+      "product_name": "V-GEL 30G",
+      "packing": null,
+      "opening_qty": 8.0,
+      "receipts_qty": 4.0,
+      "sales_qty": 4.0,
+      "sales_value": 354.6,
+      "closing_qty": 0.0,
+      "closing_value": 0.0,
+      "extra": {
+        "dump_qty": 242.0,
+        "opening_value": 709.2,
+        "receipts_value": 354.6,
+        "purchase_value": 354.6,
+        "field_source": {},
+        "expected_total": 12.0,
+        "expected_closing": 8.0,
+        "stock_identity_ok": false,
+        "reconciliation": {
+          "expected_total_qty": 12.0,
+          "expected_closing_qty": 8.0,
+          "actual_closing_qty": 0.0,
+          "quantity_difference": -8.0,
+          "total_ok": true,
+          "closing_ok": false,
+          "valid": false,
+          "opening_qty": 8.0,
+          "purchase_qty": 4.0,
+          "sales_qty": 4.0,
+          "extracted_closing_qty": 0.0,
+          "base_source": "opening_plus_purchase_plus_returns",
+          "sales_return_in_total": false,
+          "base_qty": 12.0,
+          "adjustments": {
+            "sales_return_qty": 0.0,
+            "sales_qty": 4.0,
+            "sales_free_qty": 0.0,
+            "purchase_return_qty": 0.0,
+            "expiry_damage_qty": 0.0,
+            "sample_qty": 0.0,
+            "other_outward_qty": 0.0,
+            "others_qty": 0.0,
+            "br_trf_qty": 0.0
+          },
+          "formula_variant": "opening_plus_purchase_minus_sales",
+          "br_trf_in_identity": false,
+          "value": {
+            "basis": "opening_value+purchase_value-sales_value",
+            "enforced": false,
+            "expected_closing_value": 709.2,
+            "actual_closing_value": 0.0,
+            "value_difference": -709.2,
+            "valid": false
+          },
+          "expected_closing_with_br_trf": 8.0,
+          "expected_closing_without_br_trf": 8.0
+        },
+        "br_trf_in_identity": false,
+        "candidates": [
+          {
+            "source": "br_trf_adaptive_identity",
+            "fields": {},
+            "reason": "printed_closing_matches_neither_br_trf_variant",
+            "would_balance": false,
+            "expected_with_br_trf": 8.0,
+            "expected_without_br_trf": 8.0
+          }
+        ],
+        "reconciliation_failed": true
+      },
+      "opening_value": 709.2,
+      "receipts_value": 354.6
+    }
+  ],
+  "totals": {
+    "sales_value": 31711.92,
+    "closing_value": 132169.93,
+    "extra": {
+      "extraction_method": "ssa_qty_value_vision",
+      "layout": "ssa_opening_receipt_issue_value",
+      "ssa_dump_identity_fails": 2,
+      "ssa_ocr_gate_skipped": true,
+      "ssa_landscape_upright": true,
+      "early_vision_reason": "ssa_dump_portrait_noise",
+      "ssa_phone_photo_candidate": false,
+      "ssa_portrait_noise": true,
+      "statement_period_source": null,
+      "statement_month": null,
+      "statement_period_confidence": null,
+      "line_sales_value_sum": 4374.84,
+      "line_closing_value_sum": 0.0,
+      "sales_qty": 28.0,
+      "closing_qty": 0.0,
+      "stock_identity_kind": "opening_receipts_sales_closing",
+      "stock_identity_formula": "closing=opening+receipts-sales",
+      "stock_identity_fail_count": 2,
+      "stock_validation": {
+        "opening_plus_purchase": 38.0,
+        "expected_total": 38.0,
+        "calculated_closing": 10.0,
+        "extracted_closing": 0.0,
+        "is_valid": false
+      },
+      "stock_reconciliation_fail_count": 2,
+      "stock_reconciliation_pass_count": 0,
+      "request_id": "9dd82abcb4cb",
+      "shadow_row_classification": {
+        "row_status_counts": {
+          "VALID": 0,
+          "MINOR_DISCREPANCY": 1,
+          "CLOSING_DERIVED": 0,
+          "COLUMN_ASSIGNMENT_SUSPECTED": 0,
+          "OCR_VALUE_SUSPECTED": 1,
+          "MISSING_VALUE": 0,
+          "STRUCTURAL_ERROR": 0
+        },
+        "valid_ratio": 0.5,
+        "classified_rows": 2
+      },
+      "quality_decision": {
+        "needs_direct_gemini": false,
+        "reasons": [],
+        "schema": "ssa_opening_receipt_issue_value",
+        "header_confidence": null,
+        "numeric_coverage": 1.0,
+        "identity_failure_rate": 1.0,
+        "extraction_confidence": 0.75,
+        "trusted_structured_reader": false,
+        "row_count": 2
+      },
+      "stock_image_vision_decided": true,
+      "final_selected_extraction": "structured"
+    }
+  }
+}

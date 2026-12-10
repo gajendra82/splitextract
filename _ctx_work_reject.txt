@@ -1,0 +1,38 @@
+:
+        # Keep OCR debug fields; replace qty totals with line sums.
+        for key, value in line_sums.items():
+            totals[key] = value
+        totals["extra"]["total_row_raw"] = parsed.get("total_row_raw")
+        totals["extra"]["total_row_numbers"] = parsed.get("total_row_numbers")
+        totals["extra"]["total_row_format"] = parsed.get("total_row_format")
+        totals["extra"]["total_row_labels"] = parsed.get("total_row_labels")
+        totals["extra"]["total_row_source"] = "line_item_sum"
+        totals["extra"]["total_row_rejected"] = reject_reason
+        totals["extra"]["total_row_rejected_footer"] = {
+            k: parsed.get(k)
+            for k in (
+                "opening_qty",
+                "receipts_qty",
+                "sales_qty",
+                "closing_qty",
+            )
+            if k in parsed
+        }
+        logger.info(
+            "STOCK_FOOTER_QTY_TOTALS_REJECTED reason=%s method=%s "
+            "footer_closing=%s line_closing=%s footer_opening=%s line_opening=%s",
+            reject_reason,
+            portrait_method or None,
+            parsed.get("closing_qty"),
+            line_sums.get("closing_qty"),
+            parsed.get("opening_qty"),
+            line_sums.get("opening_qty"),
+        )
+        totals["sales_value"] = None
+        totals["closing_value"] = None
+        return result
+
+    # Authoritative qty totals from footer row (do not treat as money)
+    for key in (
+        "opening_qty",
+        "receipts_qty",

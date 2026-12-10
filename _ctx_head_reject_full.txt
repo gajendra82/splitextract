@@ -1,0 +1,69 @@
+if reject_reason:
+        # Keep OCR debug fields; replace qty totals with line sums.
+        for key, value in line_sums.items():
+            totals[key] = value
+        totals["extra"]["total_row_raw"] = parsed.get("total_row_raw")
+        totals["extra"]["total_row_numbers"] = parsed.get("total_row_numbers")
+        totals["extra"]["total_row_format"] = parsed.get("total_row_format")
+        totals["extra"]["total_row_labels"] = parsed.get("total_row_labels")
+        totals["extra"]["total_row_source"] = "line_item_sum"
+        totals["extra"]["total_row_rejected_footer"] = {
+            k: parsed.get(k)
+            for k in (
+                "opening_qty",
+                "receipts_qty",
+                "sales_qty",
+                "closing_qty",
+            )
+            if k in parsed
+        }
+        # Footer digits were VALUE-scale (sale total / closing total), not qty.
+        # Park them on universal totals.sales_value / closing_value so this
+        # OPENING|RECEIPT|ISSUE|CLOSING money footer is not discarded.
+        promoted = _promote_rejected_footer_qty_as_values(
+            totals, parsed, line_sums
+        )
+        if promoted:
+            # Success path for UI: keep ISSUE sales total on totals.sales_value.
+            totals["extra"].pop("total_row_rejected", None)
+            totals["extra"]["oric_footer_qty_remapped"] = reject_reason
+            totals["extra"]["product_rows_qty_only"] = True
+            totals["extra"]["qty_only"] = False
+            totals["extra"]["has_printed_sales_value"] = True
+            totals["extra"]["total_value_row_source"] = "footer_total_as_value"
+            # Never leave sales total blank after a successful ORIC remap.
+            if totals.get("sales_value") in (None, ""):
+                try:
+                    issue_fallback = float(
+                        (totals["extra"].get("total_row_rejected_footer") or {}).get(
+                            "sales_qty"
+                        )
+                    )
+                except (TypeError, ValueError):
+                    issue_fallback = None
+                if issue_fallback is not None and abs(issue_fallback) >= 1.0:
+                    totals["sales_value"] = issue_fallback
+                    totals["extra"]["sales_value_source"] = "footer_total_as_value"
+        else:
+            # Only mark rejected when we did not already map a printed sale total.
+            if not totals["extra"].get("has_printed_sales_value"):
+                totals["extra"]["total_row_rejected"] = reject_reason
+                if totals.get("sales_value") in (None, ""):
+                    totals["sales_value"] = None
+                if totals.get("closing_value") in (None, ""):
+                    totals["closing_value"] = None
+        logger.info(
+            "STOCK_FOOTER_QTY_TOTALS_REJECTED reason=%s method=%s "
+            "footer_closing=%s line_closing=%s footer_opening=%s line_opening=%s "
+            "promoted_values=%s",
+            reject_reason,
+            portrait_method or None,
+            parsed.get("closing_qty"),
+            line_sums.get("closing_qty"),
+            parsed.get("opening_qty"),
+            line_sums.get("opening_qty"),
+            promoted,
+        )
+        return result
+
+    

@@ -3264,7 +3264,7 @@ def _extract_pdf_page_rows(
                     and re.search(r"[A-Za-z]", prev_text)
                     and not _looks_like_unit_pack(prev_text)
                 ):
-                    logger.info(
+                    logger.debug(
                         "STOCK_PDF_RIGHT_ALIGN_QTY split_pack left=%r right=%r",
                         prev_text,
                         text,

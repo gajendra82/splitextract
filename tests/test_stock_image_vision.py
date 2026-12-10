@@ -13,6 +13,7 @@ from unittest.mock import patch
 from services.sales_statement_extractor import empty_result, extract_sales_statement
 from services.stock_image_vision import (
     STOCK_IMAGE_VISION_PROMPT,
+    _keep_ssa_structured_on_invalid_json,
     _reject_footer_closing_matching_line_stkval,
     apply_direct_stock_image_gemini,
     assess_stock_structured_quality,
@@ -373,6 +374,66 @@ class ZlOriginalImageRegressionTests(unittest.TestCase):
         self.assertNotIn("OCR", seen["payload"]["contents"][0]["parts"][0]["text"][:80])
 
 
+def _invalid_json_gemini_response():
+    return SimpleNamespace(
+        json=lambda: {
+            "candidates": [{"content": {"parts": [{"text": "not-json"}]}}]
+        }
+    )
+
+
+def _prepare_image_stub():
+    return (
+        b"img",
+        "image/jpeg",
+        {
+            "original_sha256": "a",
+            "gemini_input_sha256": "a",
+            "normalized": False,
+            "byte_length": 3,
+        },
+    )
+
+
+def _soft_header_mismatch_decision(rows: int = 8):
+    return {
+        "needs_direct_gemini": True,
+        "reasons": ["header_total_mismatch"],
+        "schema": "ssa_opening_receipt_issue_value",
+        "header_confidence": 0.8,
+        "numeric_coverage": 0.9,
+        "identity_failure_rate": 0.0,
+        "extraction_confidence": 0.35,
+        "trusted_structured_reader": False,
+        "row_count": rows,
+    }
+
+
+def _ssa_geometry_structured(rows: int = 8, *, would_fallback=False, shadow=True):
+    result = _structured(
+        method="ssa_qty_value_geometry",
+        layout="ssa_opening_receipt_issue_value",
+        rows=rows,
+    )
+    if shadow:
+        result["totals"]["extra"]["shadow_row_classification"] = {
+            "row_status_counts": {
+                "VALID": rows,
+                "MINOR_DISCREPANCY": 0,
+                "CLOSING_DERIVED": 0,
+                "COLUMN_ASSIGNMENT_SUSPECTED": 0,
+                "OCR_VALUE_SUSPECTED": 0,
+                "MISSING_VALUE": 0,
+                "STRUCTURAL_ERROR": 0,
+            },
+            "valid_ratio": 1.0,
+            "valid_like_ratio": 1.0,
+            "classified_rows": rows,
+            "would_fallback": would_fallback,
+        }
+    return result
+
+
 class StockImageFailClosedTests(unittest.TestCase):
     def test_untrusted_structured_fail_closed_on_invalid_gemini_json(self):
         """Garbage OCR + failed Gemini must not return HTTP-200 false success."""
@@ -380,25 +441,10 @@ class StockImageFailClosedTests(unittest.TestCase):
         result["totals"]["extra"]["stock_identity_fail_count"] = 7
         with patch(
             "services.stock_image_vision.invoke_stock_gemini",
-            return_value=SimpleNamespace(
-                json=lambda: {
-                    "candidates": [
-                        {"content": {"parts": [{"text": "not-json"}]}}
-                    ]
-                }
-            ),
+            return_value=_invalid_json_gemini_response(),
         ), patch(
             "services.stock_image_vision.prepare_original_image",
-            return_value=(
-                b"img",
-                "image/jpeg",
-                {
-                    "original_sha256": "a",
-                    "gemini_input_sha256": "a",
-                    "normalized": False,
-                    "byte_length": 3,
-                },
-            ),
+            return_value=_prepare_image_stub(),
         ), patch(
             "services.stock_image_vision._enabled",
             return_value=True,
@@ -415,6 +461,224 @@ class StockImageFailClosedTests(unittest.TestCase):
             out["totals"]["extra"].get("extraction_failed_reason"),
             "gemini_invalid_json",
         )
+
+    def test_ssa_soft_header_mismatch_keeps_structured_on_invalid_json(self):
+        result = _ssa_geometry_structured(rows=8, would_fallback=False)
+        original_items = [dict(row) for row in result["line_items"]]
+        decision = _soft_header_mismatch_decision(8)
+        with patch(
+            "services.stock_image_vision.assess_stock_structured_quality",
+            return_value=decision,
+        ), patch(
+            "services.stock_image_vision.invoke_stock_gemini",
+            return_value=_invalid_json_gemini_response(),
+        ), patch(
+            "services.stock_image_vision.prepare_original_image",
+            return_value=_prepare_image_stub(),
+        ), patch(
+            "services.stock_image_vision._enabled",
+            return_value=True,
+        ), patch(
+            "services.stock_image_vision._stock_image_footer_band_enabled",
+            return_value=False,
+        ):
+            out = apply_direct_stock_image_gemini(
+                result, b"img", "1000774329.jpg", ".jpg"
+            )
+        extra = out["totals"]["extra"]
+        self.assertFalse(extra.get("extraction_failed"))
+        self.assertIsNone(extra.get("extraction_failed_reason"))
+        self.assertEqual(extra.get("final_selected_extraction"), "structured")
+        self.assertEqual(
+            extra.get("stock_image_gemini_status"),
+            "invalid_json_keep_ssa_structured",
+        )
+        self.assertEqual(len(out["line_items"]), len(original_items))
+        self.assertEqual(
+            out["line_items"][0]["product_name"], original_items[0]["product_name"]
+        )
+        self.assertEqual(
+            out["line_items"][0]["sales_qty"], original_items[0]["sales_qty"]
+        )
+
+    def test_ssa_hard_identity_veto_fail_closed_on_invalid_json(self):
+        result = _ssa_geometry_structured(rows=8, would_fallback=False)
+        decision = {
+            "needs_direct_gemini": True,
+            "reasons": ["header_total_mismatch", "identity_failure_rate"],
+            "schema": "ssa_opening_receipt_issue_value",
+            "extraction_confidence": 0.2,
+            "trusted_structured_reader": False,
+            "row_count": 8,
+            "identity_failure_rate": 0.5,
+        }
+        with patch(
+            "services.stock_image_vision.assess_stock_structured_quality",
+            return_value=decision,
+        ), patch(
+            "services.stock_image_vision.invoke_stock_gemini",
+            return_value=_invalid_json_gemini_response(),
+        ), patch(
+            "services.stock_image_vision.prepare_original_image",
+            return_value=_prepare_image_stub(),
+        ), patch(
+            "services.stock_image_vision._enabled",
+            return_value=True,
+        ), patch(
+            "services.stock_image_vision._stock_image_footer_band_enabled",
+            return_value=False,
+        ):
+            out = apply_direct_stock_image_gemini(
+                result, b"img", "ssa-hard.jpg", ".jpg"
+            )
+        self.assertTrue(out["totals"]["extra"].get("extraction_failed"))
+        self.assertEqual(
+            out["totals"]["extra"].get("extraction_failed_reason"),
+            "gemini_invalid_json",
+        )
+        self.assertEqual(out["totals"]["extra"].get("final_selected_extraction"), "failed")
+
+    def test_ssa_additional_hard_quality_reason_fail_closed_on_invalid_json(self):
+        result = _ssa_geometry_structured(rows=8, would_fallback=False)
+        decision = {
+            "needs_direct_gemini": True,
+            "reasons": ["header_total_mismatch", "schema_unknown"],
+            "schema": "unknown",
+            "extraction_confidence": 0.2,
+            "trusted_structured_reader": False,
+            "row_count": 8,
+        }
+        self.assertFalse(_keep_ssa_structured_on_invalid_json(result, decision))
+        with patch(
+            "services.stock_image_vision.assess_stock_structured_quality",
+            return_value=decision,
+        ), patch(
+            "services.stock_image_vision.invoke_stock_gemini",
+            return_value=_invalid_json_gemini_response(),
+        ), patch(
+            "services.stock_image_vision.prepare_original_image",
+            return_value=_prepare_image_stub(),
+        ), patch(
+            "services.stock_image_vision._enabled",
+            return_value=True,
+        ), patch(
+            "services.stock_image_vision._stock_image_footer_band_enabled",
+            return_value=False,
+        ):
+            out = apply_direct_stock_image_gemini(
+                result, b"img", "ssa-schema.jpg", ".jpg"
+            )
+        self.assertTrue(out["totals"]["extra"].get("extraction_failed"))
+        self.assertEqual(
+            out["totals"]["extra"].get("stock_image_gemini_status"),
+            "gemini_invalid_json",
+        )
+
+    def test_ssa_missing_rows_fail_closed_on_invalid_json(self):
+        result = _ssa_geometry_structured(rows=0, would_fallback=False)
+        result["line_items"] = []
+        decision = _soft_header_mismatch_decision(0)
+        self.assertFalse(_keep_ssa_structured_on_invalid_json(result, decision))
+        with patch(
+            "services.stock_image_vision.assess_stock_structured_quality",
+            return_value=decision,
+        ), patch(
+            "services.stock_image_vision.invoke_stock_gemini",
+            return_value=_invalid_json_gemini_response(),
+        ), patch(
+            "services.stock_image_vision.prepare_original_image",
+            return_value=_prepare_image_stub(),
+        ), patch(
+            "services.stock_image_vision._enabled",
+            return_value=True,
+        ), patch(
+            "services.stock_image_vision._stock_image_footer_band_enabled",
+            return_value=False,
+        ):
+            out = apply_direct_stock_image_gemini(
+                result, b"img", "ssa-empty.jpg", ".jpg"
+            )
+        self.assertTrue(out["totals"]["extra"].get("extraction_failed"))
+        self.assertEqual(
+            out["totals"]["extra"].get("extraction_failed_reason"),
+            "gemini_invalid_json",
+        )
+
+    def test_other_parser_invalid_json_still_fail_closed(self):
+        result = _structured(method="vision_table", layout="opening_receipts_sales_closing", rows=8)
+        result["totals"]["extra"]["shadow_row_classification"] = {
+            "would_fallback": False,
+            "valid_ratio": 1.0,
+            "valid_like_ratio": 1.0,
+            "classified_rows": 8,
+            "row_status_counts": {"VALID": 8},
+        }
+        decision = _soft_header_mismatch_decision(8)
+        self.assertFalse(_keep_ssa_structured_on_invalid_json(result, decision))
+        with patch(
+            "services.stock_image_vision.assess_stock_structured_quality",
+            return_value=decision,
+        ), patch(
+            "services.stock_image_vision.invoke_stock_gemini",
+            return_value=_invalid_json_gemini_response(),
+        ), patch(
+            "services.stock_image_vision.prepare_original_image",
+            return_value=_prepare_image_stub(),
+        ), patch(
+            "services.stock_image_vision._enabled",
+            return_value=True,
+        ), patch(
+            "services.stock_image_vision._stock_image_footer_band_enabled",
+            return_value=False,
+        ):
+            out = apply_direct_stock_image_gemini(
+                result, b"img", "other-parser.jpg", ".jpg"
+            )
+        self.assertTrue(out["totals"]["extra"].get("extraction_failed"))
+        self.assertEqual(
+            out["totals"]["extra"].get("final_selected_extraction"), "failed"
+        )
+
+    def test_opbal_invalid_json_keep_behavior_unchanged(self):
+        result = _structured(method="opbal_issue_closing_photo", layout="opbal_issue_closing", rows=6)
+        result["totals"]["sales_qty"] = 42.0
+        result["totals"]["extra"]["shadow_row_classification"] = {
+            "would_fallback": False,
+            "valid_ratio": 1.0,
+            "classified_rows": 6,
+            "row_status_counts": {"VALID": 6},
+        }
+        decision = _soft_header_mismatch_decision(6)
+        with patch(
+            "services.stock_image_vision.assess_stock_structured_quality",
+            return_value=decision,
+        ), patch(
+            "services.stock_image_vision.invoke_stock_gemini",
+            return_value=_invalid_json_gemini_response(),
+        ), patch(
+            "services.stock_image_vision.prepare_original_image",
+            return_value=_prepare_image_stub(),
+        ), patch(
+            "services.stock_image_vision._enabled",
+            return_value=True,
+        ), patch(
+            "services.stock_image_vision._stock_image_footer_band_enabled",
+            return_value=False,
+        ), patch(
+            "services.sales_statement_extractor._opbal_issue_closing_photo_usable",
+            return_value=True,
+        ):
+            out = apply_direct_stock_image_gemini(
+                result, b"img", "opbal.jpg", ".jpg"
+            )
+        extra = out["totals"]["extra"]
+        self.assertFalse(extra.get("extraction_failed"))
+        self.assertEqual(extra.get("final_selected_extraction"), "structured")
+        self.assertEqual(
+            extra.get("stock_image_gemini_status"),
+            "invalid_json_keep_opbal_structured",
+        )
+        self.assertEqual(len(out["line_items"]), 6)
 
     def test_normalize_peels_sales_value_double_colon_footer_text(self):
         """Opstk/CurStk/StkVal photos: Sales Value:: in footer_text → totals."""
