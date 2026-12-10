@@ -7431,6 +7431,7 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
 
         if not is_stock_vision_locked(result):
             result = apply_direct_stock_image_gemini(result, file_bytes, name, ext)
+        result = _repair_vision_all_zero_sales_closing(result, file_bytes, name, ext)
     from services.gemini_extraction_fallback import maybe_apply_gemini_fallback
 
     decided = ((result.get("totals") or {}).get("extra") or {}).get(
@@ -27301,6 +27302,83 @@ def _looks_like_code_item_photo_misread(result: Optional[Dict[str, Any]]) -> boo
     ):
         return True
     return False
+
+
+def _looks_like_vision_all_sales_closing_zero(
+    result: Optional[Dict[str, Any]],
+) -> bool:
+    """Vision extracted opening_qty but dropped sales_qty AND closing_qty to zero.
+
+    This catches Excel-screenshot / data-export images where the vision model
+    recognises the first numeric column (opening) but misses later columns
+    entirely because headers are absent or off-screen.
+    """
+    if not isinstance(result, dict):
+        return False
+    extra = ((result.get("totals") or {}).get("extra") or {})
+    method = str(extra.get("extraction_method") or "")
+    if "vision" not in method:
+        return False
+    items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+    if len(items) < 8:
+        return False
+    oq_pos = sum(1 for i in items if _to_float(i.get("opening_qty")) > 0)
+    sq_zero = sum(1 for i in items if _to_float(i.get("sales_qty")) == 0)
+    cq_zero = sum(1 for i in items if _to_float(i.get("closing_qty")) == 0)
+    if oq_pos < len(items) * 0.5:
+        return False
+    if sq_zero < len(items) * 0.9 or cq_zero < len(items) * 0.9:
+        return False
+    return True
+
+
+def _repair_vision_all_zero_sales_closing(
+    result: Dict[str, Any],
+    file_bytes: bytes,
+    filename: str,
+    ext: str,
+) -> Dict[str, Any]:
+    """Add-on: re-extract via code_item prompt when vision zeroed all SQ/CQ.
+
+    When the stock_sales_op_qty_val vision prompt extracts opening_qty but
+    produces zero sales_qty and closing_qty for nearly every item, re-read
+    the image with the code_item_stock_statement prompt which better handles
+    Excel screenshots and unlabeled data exports.
+    """
+    if not _looks_like_vision_all_sales_closing_zero(result):
+        return result
+    try:
+        code_item = _extract_code_item_stock_statement_vision(
+            file_bytes, filename, ext, ocr_hint=""
+        )
+    except Exception as exc:
+        logger.warning(
+            "VISION_ZERO_SQ_CQ_REPAIR code_item fallback failed for %s: %s",
+            filename,
+            exc,
+        )
+        return result
+    if not code_item or not code_item.get("line_items"):
+        return result
+    ci_items = [
+        i for i in (code_item.get("line_items") or []) if isinstance(i, dict)
+    ]
+    ci_sq_pos = sum(1 for i in ci_items if _to_float(i.get("sales_qty")) > 0)
+    if ci_sq_pos < 3:
+        return result
+    extra = code_item.setdefault("totals", {}).setdefault("extra", {})
+    extra["vision_zero_sq_cq_repair"] = True
+    extra["vision_zero_sq_cq_original_method"] = str(
+        ((result.get("totals") or {}).get("extra") or {}).get("extraction_method") or ""
+    )
+    logger.info(
+        "VISION_ZERO_SQ_CQ_REPAIR file=%s original_items=%s code_item_items=%s sq_pos=%s",
+        filename,
+        len(result.get("line_items") or []),
+        len(ci_items),
+        ci_sq_pos,
+    )
+    return code_item
 
 
 _SALEABLE_ROW_RE = re.compile(
@@ -60608,6 +60686,12 @@ def _maybe_early_vision_for_image(
                 code_item = None
             if code_item and code_item.get("line_items"):
                 return code_item, True
+        if _looks_like_vision_all_sales_closing_zero(early):
+            repaired_early = _repair_vision_all_zero_sales_closing(
+                early, file_bytes, filename, ext
+            )
+            if repaired_early is not early:
+                return repaired_early, True
         # Generic early Vision often invents "Done" and shifts ClosStock columns.
         if _looks_like_psr_saleret_image(early, sample) or str(
             early.get("stockist_name") or ""
@@ -63992,6 +64076,9 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
                         code_item = None
                     if code_item and code_item.get("line_items"):
                         return code_item
+                result = _repair_vision_all_zero_sales_closing(
+                    result, file_bytes, filename, ext
+                )
                 if _medivision_op_wsale_needs_reread(result):
                     try:
                         medivision = _extract_medivision_op_wsale_photo(
