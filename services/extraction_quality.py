@@ -586,12 +586,18 @@ def _score_quantity_extraction(
     denom = max(scored_rows, 1)
     numeric_pct = 100.0 * numeric_rows / denom
     movement_pct = 100.0 * movement_rows / denom
-    if scored_rows == 0 and blank_rows > 0:
-        score = 100
+    tex = totals_extra if isinstance(totals_extra, dict) else {}
+    # Deterministic ZL Opening_bal|Primary|Closing spreadsheets routinely include
+    # inactive catalog SKUs whose printed Opening/Primary/Closing cells are all 0.
+    is_zl_sparse = (
+        str(tex.get("extraction_method") or "") == "zl_secondary_xlsx"
+        or str(tex.get("layout") or "") == "zl_opening_primary_closing"
+    )
+    if (scored_rows == 0 and blank_rows > 0) or (is_zl_sparse and numeric_pct >= 99.9):
+        score = int(round(numeric_pct)) if scored_rows > 0 else 100
     else:
         score = int(round(0.7 * numeric_pct + 0.3 * min(100.0, movement_pct * 1.2)))
     footer_mismatch_fields: List[str] = []
-    tex = totals_extra if isinstance(totals_extra, dict) else {}
     raw_fields = tex.get("footer_line_qty_mismatch_fields")
     if isinstance(raw_fields, list) and raw_fields:
         footer_mismatch_fields = [str(x) for x in raw_fields]

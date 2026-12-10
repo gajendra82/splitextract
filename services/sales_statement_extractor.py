@@ -14499,7 +14499,7 @@ def _log_sales_reader(filename: str, ext: str, result: Dict[str, Any]) -> None:
 
 
 # Bump when extract output semantics change so local file-hash cache stays safe.
-_EXTRACTION_RESULT_CACHE_VERSION = "ss-extract-v26"
+_EXTRACTION_RESULT_CACHE_VERSION = "ss-extract-v29"
 
 
 def _extraction_result_cache_active() -> bool:
@@ -22394,6 +22394,76 @@ def _docx_table_resolves_any(doc: Any) -> bool:
     return False
 
 
+def _exif_transpose_is_upright_conflict(raw_im: Any, oriented_im: Any) -> bool:
+    """True when a 90/270 EXIF transpose would flip an already-upright page sideways.
+
+    Phone/scanner JPEGs occasionally carry a stale Orientation=6/8 tag even
+    though the stored pixels are already upright. Only triggers when EXIF changes
+    aspect ratio and the raw pixels strongly exhibit horizontal text lines.
+    """
+    if raw_im is None or oriented_im is None:
+        return False
+    try:
+        if tuple(raw_im.size) == tuple(oriented_im.size):
+            return False
+        raw_proj = _ssa_portrait_buffer_is_already_upright(raw_im)
+        tr_proj = _ssa_portrait_buffer_is_already_upright(oriented_im)
+        return bool(
+            raw_proj is not None
+            and tr_proj is not None
+            and tr_proj > 0.0
+            and raw_proj >= 1.50
+            and raw_proj >= tr_proj * 2.0
+        )
+    except Exception:
+        return False
+
+
+def safe_exif_transpose_image(image: Any) -> Tuple[Any, bool]:
+    """Apply EXIF orientation unless a 90/270 tag conflicts with upright pixels."""
+    if image is None:
+        return image, False
+    try:
+        from PIL import ImageOps
+
+        ori = int((image.getexif().get(274) if hasattr(image, "getexif") else 1) or 1)
+        if ori in (0, 1):
+            return image, False
+        oriented = ImageOps.exif_transpose(image)
+        if oriented is None:
+            return image, False
+        if _exif_transpose_is_upright_conflict(image, oriented):
+            logger.info(
+                "EXIF_TRANSPOSE_SKIPPED_UPRIGHT ori=%s raw_size=%sx%s tr_size=%sx%s",
+                ori,
+                image.size[0],
+                image.size[1],
+                oriented.size[0],
+                oriented.size[1],
+            )
+            return image, False
+        return oriented, (tuple(oriented.size) != tuple(image.size) or ori != 1)
+    except Exception:
+        return image, False
+
+
+def exif_transpose_would_flip_upright_bytes(file_bytes: bytes) -> bool:
+    """True when image bytes have a 90/270 EXIF tag on already-upright pixels."""
+    if not file_bytes:
+        return False
+    try:
+        from PIL import Image, ImageOps
+
+        with Image.open(io.BytesIO(file_bytes)) as im:
+            ori = int((im.getexif().get(274) if hasattr(im, "getexif") else 1) or 1)
+            if ori not in (5, 6, 7, 8):
+                return False
+            oriented = ImageOps.exif_transpose(im)
+            return _exif_transpose_is_upright_conflict(im, oriented)
+    except Exception:
+        return False
+
+
 def _ocr_image_to_text(
     file_bytes: bytes,
     *,
@@ -22416,12 +22486,9 @@ def _ocr_image_to_text(
     pytesseract = _a2z_tesseract()
     image = Image.open(io.BytesIO(file_bytes))
     # Phone/tablet JPEGs often store sideways pixels with EXIF Orientation=6/8.
-    # Without transpose, ORIC peeks and qty OCR read garbage and miss the
-    # OPENING|RECEIPT|ISSUE|CLOSING path (values land in the wrong columns).
+    # Apply EXIF when genuine, but skip stale 90/270 tags on upright buffers.
     try:
-        oriented = ImageOps.exif_transpose(image)
-        if oriented is not None:
-            image = oriented
+        image, _ = safe_exif_transpose_image(image)
     except Exception:
         pass
     if image.mode not in ("RGB", "L"):
@@ -37783,8 +37850,17 @@ def _ssa_analysis_header_stockist(text: str) -> Optional[str]:
         header_lines.append(stripped)
 
     for stripped in header_lines:
-        if re.search(r"(?i)\b(?:drugs?\s+)?distributors?\b|\bdrug\s+house\b", stripped):
-            name = _clean_stockist_label(stripped)
+        m_party_kw = re.search(
+            r"([A-Z0-9][A-Z0-9 .&'\-/]{2,80}?\b(?:"
+            r"(?:drugs?\s+)?distributors?|drug\s+house|"
+            r"medical\s+(?:stores?|agenc(?:y|ies)|hall|mart|centre|center)|"
+            r"pharmaceuticals?|pharma"
+            r")(?:\s+(?:pvt\.?\s*ltd\.?|private\s+limited|llp))?)(?=\s|$|[|,;])",
+            stripped,
+            re.I,
+        )
+        if m_party_kw:
+            name = _clean_stockist_label(m_party_kw.group(1))
             if name and not re.search(r"(?i)\bHIMALAYA\b|\bANALYSIS\b", name):
                 logger.info(
                     "[STOCKIST_MATCH] matching_method=ssa_analysis_distributor "
@@ -41393,7 +41469,7 @@ def _enrich_stock_statement_header_from_ocr(
                 result["company_name"] = company
     if not company:
         m_div = re.search(
-            r"STOCK\s*[&©]\s*SALES\s*ANALYSIS\s*\(([^)]+)\)|"
+            r"STOCK\s*[&©]\s*SALES\s*ANALYSIS\s*\(((?:[^()\n]|\([^)\n]*\))+)\)|"
             r"\((HIMALAYA\s*\([^)]+\)|HIMALAYA[^)]{0,40})\)",
             blob,
             re.I,
@@ -41401,9 +41477,11 @@ def _enrich_stock_statement_header_from_ocr(
         if m_div:
             company = _clean_name(m_div.group(1) or m_div.group(2))
             if company:
-                # OCR / regex often truncates "HIMALAYA (ZENITH)" mid-paren.
+                # OCR / regex often truncates "HIMALAYA (ZENITH)" or "… (OTX)" mid-paren.
                 if re.search(r"(?i)HIMALAYA\s*\(\s*ZENITH", company) and "(" in company and ")" not in company:
                     company = "HIMALAYA (ZENITH)"
+                elif company.count("(") > company.count(")"):
+                    company = company + ")" * (company.count("(") - company.count(")"))
                 result["company_name"] = company
 
     stockist = None
@@ -45235,7 +45313,9 @@ def _parse_rate_qty_value_image(
     from PIL import Image, ImageEnhance, ImageOps
 
     try:
-        image = ImageOps.exif_transpose(Image.open(io.BytesIO(file_bytes))).convert("RGB")
+        raw_im = Image.open(io.BytesIO(file_bytes))
+        oriented_im, _ = safe_exif_transpose_image(raw_im)
+        image = oriented_im.convert("RGB")
     except Exception:
         return None
     wide = image.resize((image.width * 2, image.height * 2), Image.Resampling.LANCZOS)
@@ -51166,12 +51246,7 @@ def _lstsl_upscaled_ocr_text(file_bytes: bytes) -> str:
 
     try:
         image = Image.open(io.BytesIO(file_bytes))
-        try:
-            oriented = ImageOps.exif_transpose(image)
-            if oriented is not None:
-                image = oriented
-        except Exception:
-            pass
+        image, _ = safe_exif_transpose_image(image)
         image = image.convert("L")
         w, h = image.size
         # Keep letterhead through Closing Value; drop pager chrome.
@@ -67959,7 +68034,9 @@ def _extract_product_wise_stock_statement_image(
     from PIL import Image, ImageEnhance, ImageOps
 
     try:
-        image = ImageOps.exif_transpose(Image.open(io.BytesIO(file_bytes))).convert("RGB")
+        raw_im = Image.open(io.BytesIO(file_bytes))
+        oriented_im, _ = safe_exif_transpose_image(raw_im)
+        image = oriented_im.convert("RGB")
     except Exception:
         return None
 
@@ -78295,7 +78372,9 @@ def _phone_document_viewer_content_jpeg(file_bytes: bytes) -> Optional[bytes]:
     except ImportError:
         return None
     try:
-        image = ImageOps.exif_transpose(Image.open(io.BytesIO(file_bytes))).convert("RGB")
+        raw_im = Image.open(io.BytesIO(file_bytes))
+        oriented_im, _ = safe_exif_transpose_image(raw_im)
+        image = oriented_im.convert("RGB")
     except Exception:
         return None
     width, height = image.size
@@ -78705,7 +78784,9 @@ def _crop_bright_spreadsheet_region(file_bytes: bytes) -> Optional[bytes]:
     except Exception:
         return None
     try:
-        image = ImageOps.exif_transpose(Image.open(io.BytesIO(file_bytes))).convert("RGB")
+        raw_im = Image.open(io.BytesIO(file_bytes))
+        oriented_im, _ = safe_exif_transpose_image(raw_im)
+        image = oriented_im.convert("RGB")
     except Exception:
         return None
     arr = np.array(image)
@@ -81604,9 +81685,9 @@ def _ssa_dump_portrait_noise_candidate(file_bytes: bytes, peek: str) -> bool:
     ):
         return False
     try:
-        from PIL import Image, ImageOps
+        from PIL import Image
 
-        img = ImageOps.exif_transpose(Image.open(io.BytesIO(file_bytes)))
+        img, _ = safe_exif_transpose_image(Image.open(io.BytesIO(file_bytes)))
         if img is None:
             return False
         width, height = img.size
@@ -81681,9 +81762,9 @@ def _ssa_dump_ensure_landscape_bytes(file_bytes: bytes) -> Tuple[bytes, bool]:
     if not _ssa_dump_landscape_upright_enabled() or not file_bytes:
         return file_bytes, False
     try:
-        from PIL import Image, ImageOps
+        from PIL import Image
 
-        img = ImageOps.exif_transpose(Image.open(io.BytesIO(file_bytes)))
+        img, _ = safe_exif_transpose_image(Image.open(io.BytesIO(file_bytes)))
         if img is None:
             return file_bytes, False
         width, height = img.size
@@ -87853,7 +87934,9 @@ def _zandra_order_form_anchor(file_bytes: bytes) -> Optional[Tuple[float, bool]]
     from PIL import Image, ImageOps
 
     try:
-        image = ImageOps.exif_transpose(Image.open(io.BytesIO(file_bytes))).convert("RGB")
+        raw_im = Image.open(io.BytesIO(file_bytes))
+        oriented_im, _ = safe_exif_transpose_image(raw_im)
+        image = oriented_im.convert("RGB")
     except Exception:
         return None
     width, height = image.size
@@ -94740,7 +94823,9 @@ def _extract_opening_receive_issue_closing_ocr(
     except ImportError:
         return None
     try:
-        image = ImageOps.exif_transpose(Image.open(io.BytesIO(file_bytes))).convert("RGB")
+        raw_im = Image.open(io.BytesIO(file_bytes))
+        oriented_im, _ = safe_exif_transpose_image(raw_im)
+        image = oriented_im.convert("RGB")
     except Exception:
         return None
     width, height = image.size
@@ -104934,6 +105019,7 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
             )
         _peek_blocks_oric = (
             _peek_is_sale_stock_grid
+            or _defer_sale_purchase_vt
             or _datewise_paired_peek
             or _peek_main_stock_oric_early
             or _peek_money_heavy_oric
@@ -105360,7 +105446,7 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
 
                 with _PilOpbalVt.open(io.BytesIO(file_bytes)) as _op_im:
                     try:
-                        _op_im = _OpbalVtOps.exif_transpose(_op_im) or _op_im
+                        _op_im, _ = safe_exif_transpose_image(_op_im)
                     except Exception:
                         pass
                     _op_w, _op_h = _op_im.size
@@ -106441,7 +106527,7 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
                 "ext": ext,
                 "request_id": request_id,
             }
-            if _force_vt_opbal_swilerp:
+            if _force_vt_opbal_swilerp or _force_vt_sale_purchase:
                 _swil_vt_model = os.getenv(
                     "STOCK_VISION_RECOVERY_MODEL", "gemini-2.5-flash"
                 ).strip()

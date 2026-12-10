@@ -1293,13 +1293,14 @@ def _exif_oriented_jpeg_bytes(file_bytes: bytes) -> Tuple[bytes, bool]:
     Same photo content — only upright for Vision. Never invents pixels.
     """
     try:
-        from PIL import Image, ImageOps
+        from PIL import Image
+        from services.sales_statement_extractor import safe_exif_transpose_image
 
         with Image.open(io.BytesIO(file_bytes)) as raw:
-            orientation = int(raw.getexif().get(274, 1) or 1) if hasattr(raw, "getexif") else 1
-            if orientation in (0, 1):
+            oriented, applied = safe_exif_transpose_image(raw)
+            if not applied:
                 return file_bytes, False
-            img = ImageOps.exif_transpose(raw).convert("RGB")
+            img = oriented.convert("RGB")
             buf = io.BytesIO()
             img.save(buf, format="JPEG", quality=95)
             return buf.getvalue(), True

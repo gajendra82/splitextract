@@ -5721,9 +5721,29 @@ def apply_universal_stock_footer_financials(
         except (TypeError, ValueError):
             return False
 
+    try:
+        footer_open = (
+            float(footer["opening_value"])
+            if footer.get("opening_value") is not None
+            else None
+        )
+    except (TypeError, ValueError):
+        footer_open = None
+    sales_is_opening_steal = bool(
+        footer.get("source") in {"values_four_money_band", "total_values_prate_money_band"}
+        and cur_sales is not None
+        and footer_open is not None
+        and footer_sales is not None
+        and abs(footer_open - footer_sales) > 1.0
+        and abs(cur_sales - footer_open) < 1.0
+        and str(extra.get("sales_value_source") or "")
+        in {"", "None", "line_item_sum", "total_value_footer", "rate_column_total_value"}
+    )
+
     if footer.get("sales_value") is not None and (
         _missing(totals.get("sales_value"))
         or sales_is_qty_sum
+        or sales_is_opening_steal
         or _zero_placeholder(totals.get("sales_value"), footer.get("sales_value"))
         or sales_is_line_sum_placeholder
     ):

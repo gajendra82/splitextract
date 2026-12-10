@@ -3072,20 +3072,29 @@ def build_table_prompt() -> str:
         "Never copy one product's qty/value cells onto the next product row. "
         "STOCK & SALES ANALYSIS purchase grids (ITEM DESCRIPTION | OPENING STOCK | "
         "PURCHASES | SALE RETURN | REPL./OTHERS | TOTAL STOCK | SALES | "
-        "PURCHASE RETURN | REPL./OTHERS | CLOSING STOCK | RE-ORDER | AVG N/EXP): "
+        "PURCHASE RETURN | REPL./OTHERS | CLOSING STOCK | RE-ORDER / RATE | AVG N/EXP): "
         "emit ONE header cell per printed column with the full band text "
-        "(e.g. 'OPENING STOCK', 'TOTAL STOCK', 'CLOSING STOCK'), never one cell "
-        "per word. TOTAL STOCK is total_qty, not sales_qty. RE-ORDER / AVG N/EXP "
-        "map to ignore/order. SALES is the column immediately after TOTAL STOCK and "
-        "before PURCHASE RETURN — never leave it null/0 when a digit is printed there "
-        "(even a single digit like 4), and never copy TOTAL STOCK into SALES. "
-        "CLOSING STOCK must be the printed closing quantity, never a RE-ORDER / "
-        "AVG N/EXP / signed LMS value. When the product name is printed on the line "
-        "ABOVE its packing+numbers, merge them into ONE logical row: cells = "
-        "[product_name (optionally with pack), then qty cells under each header]. "
-        "Do not invent a PACKING column when none is printed — keep pack text in "
-        "the ITEM DESCRIPTION cell. Never attach the next product's packing/"
-        "number line to the previous product name. "
+        "(e.g. 'OPENING STOCK', 'TOTAL STOCK', 'CLOSING STOCK', 'RATE'), never "
+        "one cell per word. TOTAL STOCK is total_qty, not sales_qty. RE-ORDER / "
+        "AVG N/EXP / RATE map to ignore/order/rate (never closing_qty). SALES is "
+        "the column immediately after TOTAL STOCK and before PURCHASE RETURN — never "
+        "leave it null/0 when a digit is printed there (even a single digit like 4), "
+        "and never copy TOTAL STOCK into SALES. CLOSING STOCK must be the printed "
+        "closing quantity, never RATE, RE-ORDER, AVG N/EXP, or signed LMS. "
+        "When the product name is printed above its indented pack line (like 1*60, "
+        "200ML, 100TAB, 1X6) and number line, align EVERY product name with "
+        "the pack+numbers printed BELOW it — NEVER pair a product with numbers "
+        "ABOVE it and NEVER emit the company/division banner under ITEM "
+        "DESCRIPTION (e.g. HIMALAYA WELLNESS (OTX), even if punch-hole clipped "
+        "to MALAYA WELLNESS (OTX), or HIMALAYA (ZENITH)) as row 0 in rows (put "
+        "it only in company_name, otherwise every product name shifts up 1 row "
+        "and drops the last SKU above the Quantity line). Keep the pack text ONLY "
+        "on that product's own row in column 0/pack — NEVER collect multiple "
+        "products' packs across row 0 and NEVER leave movement columns null/0 "
+        "when integers are printed. Also emit BOTH bottom summary lines ('Quantity' "
+        "and 'Value in Rs.') as is_total_row=true with every printed integer from "
+        "OPENING through CLOSING. Never attach a product's numbers to the banner "
+        "above or next product name. "
         "Never copy one product's quantity cells onto a different product name. "
         "stockist_name is the distributor letterhead ABOVE the STOCK & SALES "
         "ANALYSIS title (e.g. EVERGREEN DRUGS DISTRIBUTOR), never the title "
@@ -3657,9 +3666,10 @@ def _repair_vision_footer_qty_from_ocr(
         import io
         from PIL import Image, ImageOps
         import pytesseract
+        from services.sales_statement_extractor import safe_exif_transpose_image
 
         with Image.open(io.BytesIO(img)) as im:
-            work_im = ImageOps.exif_transpose(im)
+            work_im, _ = safe_exif_transpose_image(im)
             w, h = work_im.size
             if w < 100 or h < 100:
                 return None
@@ -4847,6 +4857,19 @@ def _exif_orient_image_bytes(img: bytes) -> bytes:
             oriented = ImageOps.exif_transpose(im)
             if oriented is None:
                 return img
+            from services.sales_statement_extractor import (
+                _exif_transpose_is_upright_conflict,
+            )
+
+            if ori in (5, 6, 7, 8) and _exif_transpose_is_upright_conflict(im, oriented):
+                logger.info(
+                    "VISION_TABLE_EXIF_TRANSPOSE skipped upright_projection "
+                    "orientation=%s size=%sx%s",
+                    ori,
+                    int(im.size[0]),
+                    int(im.size[1]),
+                )
+                return img
             ow, oh = int(im.size[0]), int(im.size[1])
             nw, nh = int(oriented.size[0]), int(oriented.size[1])
             if (
@@ -4934,11 +4957,13 @@ def _image_header_looks_like_ssa_qty_value_dump(img: bytes) -> bool:
 
         from PIL import Image, ImageEnhance, ImageOps
         import pytesseract
+        from services.sales_statement_extractor import safe_exif_transpose_image
     except Exception:
         return False
     try:
         with Image.open(io.BytesIO(img)) as im:
-            rgb = ImageOps.exif_transpose(im).convert("RGB")
+            oriented_im, _ = safe_exif_transpose_image(im)
+            rgb = oriented_im.convert("RGB")
             w, h = rgb.size
             if w <= 0 or h <= 0 or h <= w:
                 return False
@@ -14354,6 +14379,10 @@ def _remap_items_or_total_value_rate_slot_money(printed: Dict[str, Any]) -> bool
     if not isinstance(printed, dict):
         return False
     name = str(printed.get("product_name") or "")
+    # Multi-column Value in Rs. / Total Values span OPENING..CLOSING — opening
+    # must never be re-slotted as a lone TOTAL VALUE under RATE.
+    if re.search(r"(?i)\bvalues?\s+in\s+rs\b|\btotal\s+values\b", name):
+        return False
     if not (
         _is_items_count_footer_name(name)
         or _is_printed_value_total_row_name(name)
@@ -15707,8 +15736,9 @@ def _compare_line_sums_to_printed_total(
         remapped_value_fields
         or printed_ex.get("remapped_qty_to_value_footer")
         or printed_ex.get("labeled_kv_footer")
+        or printed_ex.get("ssa_purchase_value_footer_physical")
         or re.search(
-            r"(?i)total\s+values?\b|based\s+on\s+prate",
+            r"(?i)total\s+values?\b|based\s+on\s+prate|\bvalues?\s+in\s+rs\b",
             str(printed.get("product_name") or ""),
         )
     )

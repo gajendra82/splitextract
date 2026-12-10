@@ -552,5 +552,186 @@ class SsaPurchaseQtyGridVtRescue(unittest.TestCase):
         self.assertEqual(liv.get("closing_qty"), 86.0)
 
 
+class SsaBogusExifUprightAndValueInRsRegression(unittest.TestCase):
+    def _table_jpeg_with_exif6(self, *, horizontal_lines: bool) -> bytes:
+        from PIL import ImageDraw
+
+        im = Image.new("RGB", (1200, 900), color=(255, 255, 255))
+        draw = ImageDraw.Draw(im)
+        if horizontal_lines:
+            # Horizontal ruled text-like bands → upright landscape pixels.
+            for y in range(60, 860, 36):
+                draw.rectangle((40, y, 1140, y + 6), fill=(25, 25, 25))
+        else:
+            # Vertical bands → become horizontal after valid Orientation=6 transpose.
+            for x in range(60, 1140, 36):
+                draw.rectangle((x, 40, x + 6, 860), fill=(25, 25, 25))
+        exif = im.getexif()
+        exif[274] = 6
+        buf = io.BytesIO()
+        im.save(buf, format="JPEG", quality=92, exif=exif.tobytes())
+        return buf.getvalue()
+
+    def test_bogus_exif6_on_upright_landscape_is_skipped(self):
+        from services import sales_statement_extractor as sse
+        from services.stock_direct_vision import _exif_oriented_jpeg_bytes
+        from services.stock_vision_table import _exif_orient_image_bytes
+
+        data = self._table_jpeg_with_exif6(horizontal_lines=True)
+        with Image.open(io.BytesIO(data)) as im:
+            out_im, applied = sse.safe_exif_transpose_image(im)
+        self.assertFalse(applied)
+        self.assertEqual(out_im.size, (1200, 900))
+        with patch.dict(
+            os.environ,
+            {
+                "STOCK_VISION_EXIF_TRANSPOSE": "true",
+                "STOCK_VISION_EXIF_SKIP_LANDSCAPE_BUFFER": "false",
+            },
+            clear=False,
+        ):
+            vt_bytes = _exif_orient_image_bytes(data)
+        with Image.open(io.BytesIO(vt_bytes)) as vim:
+            self.assertEqual(vim.size, (1200, 900))
+        dv_bytes, dv_applied = _exif_oriented_jpeg_bytes(data)
+        self.assertFalse(dv_applied)
+        self.assertEqual(dv_bytes, data)
+        self.assertFalse(sse._ssa_dump_portrait_noise_candidate(data, ""))
+
+    def test_genuine_sideways_exif6_still_transposes(self):
+        from services import sales_statement_extractor as sse
+        from services.stock_vision_table import _exif_orient_image_bytes
+
+        data = self._table_jpeg_with_exif6(horizontal_lines=False)
+        with Image.open(io.BytesIO(data)) as im:
+            out_im, applied = sse.safe_exif_transpose_image(im)
+        self.assertTrue(applied)
+        self.assertEqual(out_im.size, (900, 1200))
+        vt_bytes = _exif_orient_image_bytes(data)
+        with Image.open(io.BytesIO(vt_bytes)) as vim:
+            self.assertEqual(vim.size, (900, 1200))
+
+    def test_ssa_header_medical_store_and_nested_division_parens(self):
+        from services.sales_statement_extractor import (
+            _enrich_stock_statement_header_from_ocr,
+            _ssa_analysis_header_stockist,
+            empty_result,
+        )
+
+        ocr = (
+            "| NEW LAXMI MEDICAL STORE a ole Ah\n"
+            "IN FRONT OF CHC HOSPITAL\n"
+            "STOCK & SALES ANALYSIS (HIMALAYA WELLNESS (OTX)) 01/10/2026 - 31/10/2026\n"
+        )
+        with patch.dict(
+            os.environ, {"STOCK_SSA_ANALYSIS_HEADER_STOCKIST": "true"}, clear=False
+        ):
+            self.assertEqual(
+                _ssa_analysis_header_stockist(ocr), "NEW LAXMI MEDICAL STORE"
+            )
+            res = empty_result("11d37198.jpg", "jpg")
+            _enrich_stock_statement_header_from_ocr(res, ocr)
+            self.assertEqual(res.get("stockist_name"), "NEW LAXMI MEDICAL STORE")
+            self.assertEqual(res.get("company_name"), "HIMALAYA WELLNESS (OTX)")
+
+    def test_value_in_rs_rate_slot_skip_and_values_four_opening_steal_fix(self):
+        from services.stock_native_resolver import apply_universal_stock_footer_financials
+        from services.stock_vision_table import (
+            _compare_line_sums_to_printed_total,
+            _remap_items_or_total_value_rate_slot_money,
+        )
+
+        row = {
+            "product_name": "Value in Rs.",
+            "opening_qty": 225901.0,
+            "receipts_qty": None,
+            "sales_qty": None,
+            "closing_qty": None,
+            "extra": {"ssa_purchase_value_footer_physical": True},
+        }
+        self.assertFalse(_remap_items_or_total_value_rate_slot_money(row))
+        self.assertIsNone(row.get("sales_value"))
+
+        # Even if a prior fallback put opening into sales_value, values_four fixes it.
+        res = {
+            "line_items": [{"product_name": "X", "opening_qty": 156.0, "sales_qty": 13.0, "closing_qty": 143.0}],
+            "totals": {
+                "opening_value": 225901.0,
+                "sales_value": 225901.0,
+                "closing_value": 198955.0,
+                "extra": {
+                    "sales_value_source": "total_value_footer",
+                    "vision_table_total_rows": [],
+                },
+            },
+        }
+        footer_ocr = "Value in Rs. 225901 0 0 0 225901 25091 0 0 198955\n"
+        apply_universal_stock_footer_financials(res, text=footer_ocr)
+        self.assertEqual(res["totals"]["sales_value"], 25091.0)
+        self.assertEqual(res["totals"]["closing_value"], 198955.0)
+
+        qty_footer = {
+            "product_name": "Quantity",
+            "opening_qty": 156.0,
+            "receipts_qty": 0.0,
+            "sales_qty": 13.0,
+            "closing_qty": 143.0,
+            "extra": {"ssa_purchase_qty_footer_physical": True},
+        }
+        val_footer = {
+            "product_name": "Value in Rs.",
+            "opening_value": 225901.0,
+            "sales_value": 25091.0,
+            "closing_value": 198955.0,
+            "extra": {"ssa_purchase_value_footer_physical": True},
+        }
+        cmp_out = _compare_line_sums_to_printed_total(
+            res["line_items"], [qty_footer, val_footer]
+        )
+        self.assertTrue(cmp_out["ok"])
+        self.assertEqual(cmp_out["discrepancies"], {})
+
+    def test_ssa_purchase_qty_grid_escalates_vt_model_to_flash(self):
+        from services import sales_statement_extractor as sse
+
+        img = Image.new("RGB", (1200, 900), color=(255, 255, 255))
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG")
+        data = buf.getvalue()
+        captured = {}
+
+        def _fake_vt(file_bytes, input_type, ctx):
+            captured.update(ctx)
+            return {
+                "status": "ok",
+                "result": {
+                    "line_items": [
+                        {
+                            "product_name": "ASHWAGANDHA TAB",
+                            "opening_qty": 156.0,
+                            "receipts_qty": 0.0,
+                            "sales_qty": 13.0,
+                            "closing_qty": 143.0,
+                            "extra": {"field_source": {"opening_qty": "printed", "sales_qty": "printed", "closing_qty": "printed"}},
+                        }
+                    ],
+                    "totals": {"extra": {"extraction_method": "vision_table", "vision_table_final": True}},
+                },
+                "gemini_calls": 1,
+                "gemini_budget": 2,
+            }
+
+        with patch.object(sse, "_ocr_image_to_text", return_value=PURCHASE_QTY_CHROME), patch(
+            "services.stock_vision_table.vision_table_active_for", return_value=True
+        ), patch(
+            "services.stock_vision_table.run_vision_table_path", side_effect=_fake_vt
+        ):
+            sse._parse_image(data, "11d37198.jpg", ".jpg")
+        self.assertEqual(
+            captured.get("model"),
+            os.getenv("STOCK_VISION_RECOVERY_MODEL", "gemini-2.5-flash"),
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

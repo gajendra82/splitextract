@@ -235,6 +235,91 @@ class TestZlSecondaryParse(unittest.TestCase):
         )
         self.assertTrue(result["totals"]["extra"]["stock_validation"]["is_valid"])
 
+    def test_negative_primary_with_sparse_movement_reconciles_cleanly(self):
+        header = [
+            "Customer_name",
+            "Material_code",
+            "Material_name",
+            "Mrp",
+            "Secondaryrate",
+            "Opening_bal_qty",
+            "Primary_qty",
+            "Closing_bal_qty",
+            "Year",
+            "Month",
+            "Division",
+            "Customer_code",
+        ]
+        rows = [header]
+        # Negative primary return/credit lines plus zero-movement catalog SKUs.
+        for code, name, mrp, rate, pri in (
+            ("7000918", "AYURSLIM CAPS 3x60 s", "861", 584.5, "-1.00"),
+            ("7000143", "GASEX SYRUP ELAICHI FLVR 200ml", "150", 101.31, "-4.00"),
+            ("7002552", "HIMCOCID SUSPENSION 200ML", "145", 97.94, "-2.00"),
+        ):
+            rows.append(
+                [
+                    "SHIV SHAKTI PHARMA",
+                    code,
+                    name,
+                    mrp,
+                    rate,
+                    "0",
+                    pri,
+                    "0",
+                    "2026",
+                    "10",
+                    "ZI                  ",
+                    "0000709395",
+                ]
+            )
+        for idx in range(25):
+            rows.append(
+                [
+                    "SHIV SHAKTI PHARMA",
+                    f"709{idx:04d}",
+                    f"SAMPLE ITEM {idx}",
+                    "110",
+                    74.67,
+                    "0",
+                    "0.00",
+                    "0",
+                    "2026",
+                    "10",
+                    "ZI                  ",
+                    "0000709395",
+                ]
+            )
+        path = _write_zl_xlsx(rows)
+        try:
+            result = extract_sales_statement(
+                Path(path).read_bytes(), "0000709395_ZI_2026_10_29458.xlsx"
+            )
+        finally:
+            Path(path).unlink(missing_ok=True)
+        extra = result["totals"]["extra"]
+        self.assertEqual(result["stockist_name"], "SHIV SHAKTI PHARMA")
+        self.assertEqual(result["period_from"], "2026-10-01")
+        self.assertEqual(result["period_to"], "2026-10-31")
+        self.assertEqual(extra.get("division"), "ZI")
+        self.assertEqual(extra.get("customer_code"), "0000709395")
+        self.assertEqual(extra.get("receipts_qty"), -7.0)
+        self.assertEqual(len(result["line_items"]), 28)
+        self.assertEqual(extra.get("stock_identity_fail_count"), 0)
+        self.assertTrue((extra.get("stock_validation") or {}).get("is_valid"))
+        self.assertTrue((extra.get("source_reconciliation") or {}).get("is_valid"))
+        self.assertEqual(
+            (extra.get("shadow_row_classification") or {}).get("valid_ratio"), 1.0
+        )
+        self.assertEqual((extra.get("extraction_quality") or {}).get("quality"), "good")
+        self.assertEqual((extra.get("extraction_quality") or {}).get("score"), 100)
+        gasex = next(
+            i for i in result["line_items"] if i["product_code"] == "7000143"
+        )
+        self.assertEqual(gasex["receipts_qty"], -4.0)
+        self.assertIsNone(gasex["sales_qty"])
+        self.assertEqual(gasex["extra"].get("row_status"), "VALID")
+
 
 @unittest.skipUnless(SAMPLE.exists(), "ZL sample xlsx not on this machine")
 class TestZlSecondarySampleFile(unittest.TestCase):
