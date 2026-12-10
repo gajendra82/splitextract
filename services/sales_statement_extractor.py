@@ -14499,7 +14499,7 @@ def _log_sales_reader(filename: str, ext: str, result: Dict[str, Any]) -> None:
 
 
 # Bump when extract output semantics change so local file-hash cache stays safe.
-_EXTRACTION_RESULT_CACHE_VERSION = "ss-extract-v30"
+_EXTRACTION_RESULT_CACHE_VERSION = "ss-extract-v32"
 
 
 def _extraction_result_cache_active() -> bool:
@@ -84327,6 +84327,59 @@ def _is_op_pur_sale_bal_qnty_text(text: str) -> bool:
     )
 
 
+def _is_op_pur_sale_bal_qnty_text_fuzzy(text: str) -> bool:
+    """OCR-tolerant gate for phone photos of OP/PUR/SALE/BAL QNTY chrome.
+
+    Live OCR often collapses OP_QNTY → OPLONTY / OOP_OMT'Y, PUR-QNTY →
+    PUR-ONTY, BAL-QNTY → BRL-cwry / BAL-cnrry. Exact QNTY matching then skips
+    the dedicated Vision path; this fuzzy form still requires the four
+    qty-column signals (or title chrome + three columns).
+    """
+    blob = text or ""
+    if not blob.strip():
+        return False
+    if re.search(r"Receipt\s*/\s*Pur|Opening\s+Value|Issue\s*/\s*Sales", blob, re.I):
+        return False
+    if re.search(r"STOCK\s+OF\s+COMPANY", blob, re.I):
+        return False
+    # Trailing qty token: QNTY / ONTY / OMTY / OMT'Y / cwry / cnrry.
+    _qty_tail = r"(?:[QO]NTY|OMTY|OMT'?Y|cwry|cnrry)"
+    has_op = bool(
+        re.search(
+            rf"\bO+P[_\s.\-]*[A-Z0-9']{{0,4}}{_qty_tail}\b|\bOPLONTY\b",
+            blob,
+            re.I,
+        )
+    )
+    has_pur = bool(
+        re.search(rf"\bPUR[_\s.\-]*[A-Z0-9']{{0,3}}{_qty_tail}\b", blob, re.I)
+    )
+    has_sale = bool(
+        re.search(rf"\bSALE[_\s.\-]*[A-Z0-9']{{0,3}}{_qty_tail}\b", blob, re.I)
+    )
+    # BAL-QNTY; OCR often reads BRL-cwry / BAL-cnrry.
+    has_bal = bool(
+        re.search(
+            rf"\bB(?:AL|RL|AR)[_\s.\-]*[A-Z0-9']{{0,6}}(?:{_qty_tail})?\b",
+            blob,
+            re.I,
+        )
+    )
+    hits = sum(1 for flag in (has_op, has_pur, has_sale, has_bal) if flag)
+    if hits >= 4:
+        return True
+    # Title chrome + 3/4 columns (one header glyph totally lost).
+    has_title = bool(
+        re.search(r"COMPANY\s+STOCK\s+STAT|STOCK\s+STATEMENT\s*\(\s*SR\s*\)", blob, re.I)
+    )
+    return has_title and hits >= 3
+
+
+def _op_pur_sale_bal_qnty_header_enabled() -> bool:
+    """OP/PUR/SALE/BAL QNTY photo reader. Default ON."""
+    return True
+
+
 def _op_pur_sale_bal_qnty_header_text(file_bytes: bytes) -> str:
     """OCR the title, dates, and OP QNTY column header only."""
     try:
@@ -84339,31 +84392,56 @@ def _op_pur_sale_bal_qnty_header_text(file_bytes: bytes) -> str:
     except Exception:
         return ""
     width, height = image.size
-    crop = image.crop((0, int(height * 0.02), width, int(height * 0.16)))
-    crop = ImageEnhance.Contrast(crop).enhance(1.4)
+    # Two bands: letterhead/title + column-header row (phone crops vary).
+    bands = (
+        (0.0, 0.18),
+        (0.06, 0.22),
+    )
     try:
         tess = _a2z_tesseract()
     except Exception:
         return ""
+    parts: List[str] = []
     with stock_ocr_context(region="op_pur_sale_bal_header", page="1"):
-        try:
-            return tess.image_to_string(crop, config="--psm 6") or ""
-        except Exception:
-            return ""
+        for y0_f, y1_f in bands:
+            crop = image.crop(
+                (0, int(height * y0_f), width, max(int(height * y0_f) + 1, int(height * y1_f)))
+            )
+            crop = ImageEnhance.Contrast(crop).enhance(1.4)
+            try:
+                text = tess.image_to_string(crop, config="--psm 6") or ""
+            except Exception:
+                text = ""
+            if text.strip():
+                parts.append(text)
+    return "\n".join(parts)
 
 
 def _pipe_digit_qty_choices(value: Any) -> List[float]:
-    """A column bar read as the digit 1: 83| -> 831, 0| -> 1, 15| -> 15.1."""
+    """A column bar read as the digit 1: 83| -> 831, 0| -> 1, -2| -> -21."""
     number = _to_float(value)
     choices = [number]
     if abs(number - round(number)) < 1e-6:
         whole = int(round(number))
-        if whole % 10 == 1 and whole >= 1:
-            choices.append(float(whole // 10))
+        # Trailing bar-digit on signed qty: 831→83, -21→-2.
+        # Do not use //-10 on negatives (-21//10 == -3 in Python).
+        if whole != 0 and abs(whole) % 10 == 1:
+            text = str(whole)
+            digits = text.lstrip("-")
+            if len(digits) >= 2:
+                choices.append(float(int(text[:-1])))
+            elif whole == 1:
+                # Bare bar read as 1 (printed 0|).
+                choices.append(0.0)
         return choices
     scaled = round(number * 10)
-    if abs(number * 10 - scaled) < 1e-6 and int(scaled) % 10 == 1:
-        choices.append(float(int(scaled) // 10))
+    if abs(number * 10 - scaled) < 1e-6 and abs(int(scaled)) % 10 == 1:
+        text = str(int(scaled))
+        digits = text.lstrip("-")
+        if len(digits) >= 2:
+            choices.append(float(int(text[:-1])))
+        elif int(scaled) == 1:
+            choices.append(0.0)
     return choices
 
 
@@ -84430,6 +84508,12 @@ def _finalize_op_pur_sale_bal_qnty(result: Dict[str, Any]) -> Optional[Dict[str,
         item.pop("opening_value", None)
         item["sales_value"] = None
         item["closing_value"] = None
+        # Laravel/consumers read purchase_qty; mirror printed PUR-QNTY.
+        if item.get("purchase_qty") in (None, "") and item.get("receipts_qty") not in (
+            None,
+            "",
+        ):
+            item["purchase_qty"] = item.get("receipts_qty")
         extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
         for key in (
             "purchase_value",
@@ -84439,6 +84523,10 @@ def _finalize_op_pur_sale_bal_qnty(result: Dict[str, Any]) -> Optional[Dict[str,
             "closing_value",
         ):
             extra.pop(key, None)
+        fs = extra.setdefault("field_source", {})
+        if isinstance(fs, dict):
+            fs["sales_value"] = "missing"
+            fs["closing_value"] = "missing"
         item["extra"] = extra
         items.append(item)
     if len(items) < 8:
@@ -84465,6 +84553,7 @@ A vertical bar is only a column separator. It is not the digit 1, not a plus sig
 
 OP QNTY, PUR-QNTY, SALE-QNTY, and BAL-QNTY are quantities, not rupees.
 Do not put a quantity into sales_value, closing_value, or purchase_value.
+A printed negative PUR-QNTY (e.g. -2, -59) is a real signed qty — keep the minus.
 
 Map:
 - UNIT -> packing
@@ -84479,16 +84568,25 @@ The GRAND TOTAL line under the table is rupees, not a product:
 - SALES -> totals.sales_value
 - CLOSING -> totals.closing_value
 Example: OPENING 208059.06, PURCHASE 311820.13, SALES 305277.25, CLOSING 214601.93.
+Another footer: OPENING 112522.49, PURCHASE -1891.34, SALES 6653.59, CLOSING 103977.57.
 
-company_name is the "Company :" line (HIMALAYA WELLNESS COMPANY). Do not use it as stockist_name.
+stockist_name is the letterhead above the title (e.g. HARI MEDICAL AGENCIES GONDA).
+company_name is the "Company :" line (HIMALAYA WELLNESS COMPANY / HIMALAYA OTC).
+Never swap stockist and company.
 period_from and period_to come from FROM / TO. 30/08/2026 is 2026-08-30, not 2026-08-31.
+31/10/2026 is 2026-10-31.
 
 Example rows:
 EVECARE CAP, packing 30CAP, opening_qty 15, receipts_qty 0, sales_qty 10, closing_qty 5.
 GASEX SYP 200ML, packing 200ML, opening_qty 0, receipts_qty 0, sales_qty 0, closing_qty 0.
+GASEX TAB, packing 100t, opening_qty 161, receipts_qty -2, sales_qty 3, closing_qty 156
+  (PUR -2| is -2, never -21).
 LIV.52 DS TAB, packing 60 TAB, opening_qty 670, receipts_qty 1100, sales_qty 1604, closing_qty 166.
+RUMALAYA FORTE TAB, packing 30, opening_qty 7, receipts_qty 0, sales_qty 4, closing_qty 3
+  (never drop OP QNTY when SALE/BAL are printed).
 TENTEX FORTE TAB, opening_qty 9, receipts_qty 0, sales_qty 9, closing_qty 0.
 Do not copy another statement's TENTEX row (184 / 16 / 168) onto this photo.
+Identity: opening_qty + receipts_qty - sales_qty = closing_qty for every row.
 
 Return ONLY JSON:
 {
@@ -84618,9 +84716,18 @@ def _extract_op_pur_sale_bal_qnty_photo(
 
     from services.sales_extraction_runtime import sales_generate_content_via_vertex as generate_content_via_vertex
 
-    header = _op_pur_sale_bal_qnty_header_text(file_bytes)
-    if not _is_op_pur_sale_bal_qnty_text(header):
+    if not _op_pur_sale_bal_qnty_header_enabled():
         return None
+    header = _op_pur_sale_bal_qnty_header_text(file_bytes)
+    exact = _is_op_pur_sale_bal_qnty_text(header)
+    fuzzy = (not exact) and _is_op_pur_sale_bal_qnty_text_fuzzy(header)
+    if not exact and not fuzzy:
+        return None
+    if fuzzy:
+        logger.info(
+            "OP_PUR_SALE_BAL_QNTY file=%s status=fuzzy_header_chrome",
+            filename,
+        )
     try:
         from PIL import Image, ImageOps
 
@@ -105563,6 +105670,34 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
                             fail_lstsl_phone,
                         )
                         return lstsl_phone
+            # PRODUCT|UNIT|OP QNTY|PUR-QNTY|SALE-QNTY|BAL-QNTY before Op_Stk.
+            # Op_Stk often mis-owns these qty-only sheets and zeros footer money.
+            try:
+                op_qnty_pre = _extract_op_pur_sale_bal_qnty_photo(
+                    file_bytes, filename, ext
+                )
+            except Exception as _op_qnty_exc:
+                logger.info(
+                    "[SalesStatement] file=%s OP/PUR/SALE/BAL qnty before "
+                    "Op_Stk phone skipped: %s",
+                    filename,
+                    type(_op_qnty_exc).__name__,
+                )
+                op_qnty_pre = None
+            if op_qnty_pre and op_qnty_pre.get("line_items"):
+                extra_oq = op_qnty_pre.setdefault("totals", {}).setdefault("extra", {})
+                if isinstance(extra_oq, dict):
+                    extra_oq["early_vision_reason"] = (
+                        "op_pur_sale_bal_qnty_before_op_stk"
+                    )
+                logger.info(
+                    "[STOCK_EXTRACTION_PATH] "
+                    "stage=op_pur_sale_bal_qnty_before_op_stk "
+                    "file=%s line_items=%s",
+                    filename,
+                    len(op_qnty_pre.get("line_items") or []),
+                )
+                return op_qnty_pre
             try:
                 op_stk_pre = _extract_op_stk_rcpts_stock_sale_vision(
                     file_bytes, filename, ext, ocr_hint=_op_stk_peek or ""

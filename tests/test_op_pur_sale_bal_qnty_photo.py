@@ -14,6 +14,7 @@ from services.sales_statement_extractor import (
     _finalize_op_pur_sale_bal_qnty,
     _is_opening_purchase_sale_balance_qty_text,
     _is_op_pur_sale_bal_qnty_text,
+    _is_op_pur_sale_bal_qnty_text_fuzzy,
     empty_line_item,
     empty_result,
 )
@@ -56,6 +57,60 @@ class TestOpPurSaleBalQnty(unittest.TestCase):
         self.assertFalse(_is_op_pur_sale_bal_qnty_text(OTHER))
         self.assertFalse(_is_op_pur_sale_bal_qnty_text(""))
         self.assertFalse(_is_opening_purchase_sale_balance_qty_text(HEADER))
+
+    def test_fuzzy_detector_accepts_phone_ocr_glyphs(self):
+        # Live phone OCR of OP_QNTY | PUR-QNTY | SALE-QNTY | BAL-QNTY.
+        noisy = "} Out == OPLONTY« PUR-ONTY SALE-ONTY.BRL-cwry\n"
+        self.assertFalse(_is_op_pur_sale_bal_qnty_text(noisy))
+        self.assertTrue(_is_op_pur_sale_bal_qnty_text_fuzzy(noisy))
+        # Dual-band OCR from HARI MEDICAL / HIMALAYA OTC phone photo.
+        noisy2 = (
+            "COMPANY STOCK Star eee oF\n"
+            "UNIT =—s«OOP_OMT'Y < PUR-ONTY «SALE-ONTY. BAL-cnrry\n"
+        )
+        self.assertFalse(_is_op_pur_sale_bal_qnty_text(noisy2))
+        self.assertTrue(_is_op_pur_sale_bal_qnty_text_fuzzy(noisy2))
+        self.assertTrue(_is_op_pur_sale_bal_qnty_text_fuzzy(HEADER))
+        self.assertFalse(_is_op_pur_sale_bal_qnty_text_fuzzy(OTHER))
+        self.assertFalse(_is_op_pur_sale_bal_qnty_text_fuzzy(""))
+
+    def test_finalize_keeps_negative_purchase_qty(self):
+        result = empty_result("hari.jpg", "jpg")
+        result["line_items"] = [
+            _row("ASHVAGANDHA TAB", 66, 0, 14, 52),
+            # Bar after -2 read as -21; repair drops trailing 1 when identity holds.
+            _row("GASEX TAB", 161, -21, 3, 156),
+            _row("KOFLET SYP 100ML", 56, 0, 5, 51),
+            _row("NEEM TAB", 65, 0, 3, 62),
+            _row("RESTORE RECOVERY (O)", 144, -59, 0, 85),
+            _row("RUMALAYA FORTE TAB", 7, 0, 4, 3),
+            _row("CONFIDO TAB", 0, 0, 0, 0),
+            _row("SEPTILIN TAB", 0, 0, 0, 0),
+        ]
+        result["totals"]["sales_value"] = 6653.59
+        result["totals"]["closing_value"] = 103977.57
+        result["totals"]["extra"]["opening_value"] = 112522.49
+        result["totals"]["extra"]["purchase_value"] = -1891.34
+        finished = _finalize_op_pur_sale_bal_qnty(result)
+        self.assertIsNotNone(finished)
+        gasex = next(
+            i for i in finished["line_items"] if i["product_name"] == "GASEX TAB"
+        )
+        self.assertEqual(gasex["opening_qty"], 161)
+        self.assertEqual(gasex["receipts_qty"], -2)
+        self.assertEqual(gasex["sales_qty"], 3)
+        self.assertEqual(gasex["closing_qty"], 156)
+        self.assertIsNone(gasex["sales_value"])
+        restore = next(
+            i
+            for i in finished["line_items"]
+            if "RESTORE" in i["product_name"].upper()
+        )
+        self.assertEqual(restore["receipts_qty"], -59)
+        self.assertEqual(finished["totals"]["sales_value"], 6653.59)
+        self.assertEqual(finished["totals"]["closing_value"], 103977.57)
+        self.assertEqual(finished["totals"]["extra"]["opening_value"], 112522.49)
+        self.assertEqual(finished["totals"]["extra"]["purchase_value"], -1891.34)
 
     def test_sale_qty_is_not_money_and_grand_total_is_kept(self):
         result = empty_result("sample.jpg", "jpg")
