@@ -609,6 +609,23 @@ class SsaBogusExifUprightAndValueInRsRegression(unittest.TestCase):
         with Image.open(io.BytesIO(vt_bytes)) as vim:
             self.assertEqual(vim.size, (900, 1200))
 
+    def test_phone_exif6_with_modest_projection_still_transposes(self):
+        from pathlib import Path
+
+        from services import sales_statement_extractor as sse
+
+        fixture = (
+            Path(__file__).resolve().parents[1]
+            / "test_pdfs"
+            / "katruwar_stock_sales.jpg"
+        )
+        if not fixture.exists():
+            self.skipTest("fixture image missing")
+        with Image.open(fixture) as im:
+            out_im, applied = sse.safe_exif_transpose_image(im)
+        self.assertTrue(applied)
+        self.assertEqual(out_im.size, (2448, 3264))
+
     def test_ssa_header_medical_store_and_nested_division_parens(self):
         from services.sales_statement_extractor import (
             _enrich_stock_statement_header_from_ocr,

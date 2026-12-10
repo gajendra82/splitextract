@@ -24038,6 +24038,10 @@ def _exif_transpose_is_upright_conflict(raw_im: Any, oriented_im: Any) -> bool:
     Phone/scanner JPEGs occasionally carry a stale Orientation=6/8 tag even
     though the stored pixels are already upright. Only triggers when EXIF changes
     aspect ratio and the raw pixels strongly exhibit horizontal text lines.
+
+    A ruled upright sheet produces a very large horizontal/vertical ratio.
+    Phone photos that still need a genuine Orientation=6 rotate peak near 2.2
+    (about 5x the transposed buffer) and must keep the transpose.
     """
     if raw_im is None or oriented_im is None:
         return False
@@ -24050,8 +24054,8 @@ def _exif_transpose_is_upright_conflict(raw_im: Any, oriented_im: Any) -> bool:
             raw_proj is not None
             and tr_proj is not None
             and tr_proj > 0.0
-            and raw_proj >= 1.50
-            and raw_proj >= tr_proj * 2.0
+            and raw_proj >= 6.0
+            and raw_proj >= tr_proj * 6.0
         )
     except Exception:
         return False
