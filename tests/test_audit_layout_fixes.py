@@ -1026,3 +1026,81 @@ class MargAnalysisOthersOutAndRateTests(unittest.TestCase):
         )
         self.assertIsNone(r["line_items"][0]["sales_value"])
         self.assertEqual(r["totals"]["sales_value"], 400.0)
+
+
+_OCSB_TEXT = """ Page No.  1
+GARG MEDICAL AGENCY
+Opening and Closing Stock Balance
+Date   From: 01/10/2026  To :  31/10/2026
+Sl.No. Product Name        Pack  Opn. Value    Pur. Pur. Value     Sale Value    Bal. Value    Expiry
+                                 Qty.  Rs.     Qty. Deal  Rs.      Qty.  Rs.     Qty.  Rs.
+1      ABANA TAB           30 S  0    0.00     6    0    950.00    5    791.66   1    158.34   04/28
+2      CONFIDO TAB         60 S  30   5223.77  0    0    0.00      10   1741.26  20   3482.51  06/29
+3      LIV 52 SYP SF 100ML 100ML 5    498.08   0    0    0.00      0    0.00     5    498.08   03/26
+Grand Total                35   5721.85 6    0    950.00     15   2532.92  26   4138.93
+"""
+
+
+class OpeningClosingStockBalanceTests(unittest.TestCase):
+    """#26936 GARG: 'Opening and Closing Stock Balance' text PDF (live read 27107 units)."""
+
+    def test_rows_and_printed_totals(self):
+        from services.sales_statement_extractor import _parse_opening_closing_stock_balance_text
+        r = _parse_opening_closing_stock_balance_text(_OCSB_TEXT, "g.pdf")
+        items = r["line_items"]
+        self.assertEqual(len(items), 3)  # incl. single-space name/pack row
+        self.assertEqual([i["sales_qty"] for i in items], [5.0, 10.0, 0.0])
+        self.assertEqual(r["totals"]["sales_value"], 2532.92)
+        self.assertEqual(r["totals"]["extra"]["printed_totals"]["sales_qty"], 15.0)
+        self.assertTrue(r["totals"]["extra"]["printed_values_authoritative"])
+
+    def test_other_layouts_ignored(self):
+        from services.sales_statement_extractor import _parse_opening_closing_stock_balance_text
+        self.assertIsNone(_parse_opening_closing_stock_balance_text("STOCK & SALES ANALYSIS", "x.pdf"))
+
+
+class NoteLedgerUnderGridTests(unittest.TestCase):
+    """#24446: credit/debit-note ledger under the grid is not products."""
+
+    def test_note_ledger_rows_skipped(self):
+        import re as _re
+        pat = (r"(?:^|\s)[*]?[A-Z]{0,3}(?:CN|DN|CDN|DNB|CNB|CDNB)[A-Z]?\d{3,}\s+"
+               r"\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}\b")
+        self.assertTrue(_re.search(pat, "HIMALAYA WELLNESS COMPANY   *DNB00043   03-02-2025   60795.00", _re.I))
+        self.assertTrue(_re.search(pat, "HIMALAYA WELLNESS COMPANY   CDNB00009   22-04-2026    9206.00", _re.I))
+        self.assertIsNone(_re.search(pat, "LIV 52 DS TAB          60TAB         248  -  49  199", _re.I))
+
+
+class PksCompanyFourQtyVariantTests(unittest.TestCase):
+    """PKS "Stock Statement for Company" with Opening|Purchase|Sales|Closing|Company
+    (audit #32702, #30541): footer phone "876-5005-111" was read as a -5005 sale."""
+
+    def test_rows_and_footer(self):
+        import fitz
+        from services.sales_statement_extractor import _parse_pks_company_stock_statement
+        lines = [
+            "Stock Statement for Company: HIMALAYA ZANDRA",
+            "( From 01/10/26 to 31/10/26 )",
+            "Product Name unit Opening Purchase Sales Closing Company",
+            "Stock (-Return) (-Return) Stock",
+            "ARJUNA TAB 1X60 44 -- 12 32 HIM-Z",
+            "LIV 52 DS SYP-200ML 1X200M -15 735 108 612 HIM-Z",
+            "LUKOL TAB 1X60 -4 100 88 8 HIM-Z",
+            "BRESOL TAB 1X60 10 -- -- 10 HIM-Z",
+            "Total Amount : 352018 337416 172481 Stock Value:Rs. 5,23,935.87",
+            "Total Quantity : 35 835 208 662 Stock Qt.: 662",
+            "[ Software by: PKS Data, Tel: 876-5005-111, 222]",
+        ]
+        doc = fitz.open()
+        page = doc.new_page()
+        for n, ln in enumerate(lines):
+            page.insert_text((20, 40 + 14 * n), ln, fontsize=8)
+        r = _parse_pks_company_stock_statement(doc, "t.pdf")
+        self.assertIsNotNone(r)
+        li = r["line_items"]
+        self.assertEqual(len(li), 4)
+        self.assertEqual(sum(x["sales_qty"] for x in li), 208)
+        self.assertEqual(li[1]["opening_qty"], -15)
+        self.assertEqual(li[0]["packing"], "1X60")
+        self.assertEqual(r["totals"]["sales_value"], 172481)
+        self.assertEqual(r["totals"]["closing_value"], 523935.87)

@@ -1332,6 +1332,17 @@ def build_line_items_from_tokens(
                 continue
             in_purchase_register = False
             logger.info("STOCK_PDF_WORDS_PURCHASE_REGISTER_RESUME blob=%s", blob[:80])
+        # Credit/debit-note ledger under the grid (#24446): "HIMALAYA WELLNESS
+        # COMPANY  *DNB00043  03-02-2025  60795.00  60795.00  635" - note no +
+        # date + amounts, never a SKU (amount was read as 60795 sales qty).
+        if re.search(
+            r"(?:^|\s)[*]?[A-Z]{0,3}(?:CN|DN|CDN|DNB|CNB|CDNB)[A-Z]?\d{3,}\s+"
+            r"\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}\b",
+            blob,
+            re.I,
+        ):
+            logger.info("STOCK_PDF_WORDS_NOTE_LEDGER_SKIP blob=%s", blob[:80])
+            continue
         # Bare money footer ("VALUE 208115.10", "AMOUNT 1,23,456.00") - a statement
         # total label, never a SKU.
         if re.match(r"^\s*(?:VALUE|AMOUNT|AMT)\s*[:=]?\s*-?[\d,]+(?:\.\d+)?\s*$", blob, re.I):
