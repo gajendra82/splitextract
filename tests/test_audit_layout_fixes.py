@@ -1132,3 +1132,41 @@ class SsaMexpZeroSaleRereadTests(unittest.TestCase):
             self.assertIsNone(m._ssa_mexp_reread_zero_sale(self._rows(0), b"", "x.jpg", "jpg"))
         finally:
             m._extract_ssa_mexp_photo = orig
+
+
+class SsaMexpReconRereadTests(unittest.TestCase):
+    """Rows that break opening + receipt - issue = closing on 30%+ of a photo
+    read trigger the band re-read; it is kept only when it balances better (#31325)."""
+
+    def test_identity_ratio(self):
+        from services.sales_statement_extractor import _ssa_identity_fail_ratio
+        rows = [{"opening_qty": 10, "receipts_qty": 0, "sales_qty": 2, "closing_qty": 8},
+                {"opening_qty": 10, "receipts_qty": 5, "sales_qty": 2, "closing_qty": 4}]
+        self.assertEqual(_ssa_identity_fail_ratio(rows), (0.5, 2))
+
+    def test_recon_reread_kept_only_when_better(self):
+        import services.sales_statement_extractor as m
+        bad = {"line_items": [{"opening_qty": 10, "receipts_qty": 0, "sales_qty": 2, "closing_qty": 1}] * 10}
+        good = {"line_items": [{"opening_qty": 10, "receipts_qty": 0, "sales_qty": 2, "closing_qty": 8}] * 10}
+        orig = m._extract_ssa_mexp_photo
+        try:
+            m._extract_ssa_mexp_photo = lambda *a, **k: good
+            self.assertIs(m._ssa_mexp_reread_zero_sale(bad, b"", "x.jpg", "jpg"), good)
+            m._extract_ssa_mexp_photo = lambda *a, **k: bad
+            self.assertIsNone(m._ssa_mexp_reread_zero_sale(bad, b"", "x.jpg", "jpg"))
+            self.assertIsNone(m._ssa_mexp_reread_zero_sale(good, b"", "x.jpg", "jpg"))
+        finally:
+            m._extract_ssa_mexp_photo = orig
+
+
+class SalesStockPeriodShiftedTests(unittest.TestCase):
+    """Right block printed one line above the names (#28234, #28724): pair the
+    blocks by TOTAL = OP-ST + RECPT + F_RE."""
+
+    def test_align_finds_offset(self):
+        from services.sales_statement_extractor import _ssp_align_blocks
+        left = [{"op": 2, "recpt": 0, "f_re": 0}, {"op": 14, "recpt": 0, "f_re": 0},
+                {"op": 64, "recpt": 0, "f_re": 0}, {"op": 25, "recpt": 5, "f_re": 0}]
+        right = [{"total": 999}, {"total": 2}, {"total": 14}, {"total": 64}, {"total": 30}]
+        self.assertEqual(_ssp_align_blocks(left, right), (1, 4))
+        self.assertEqual(_ssp_align_blocks(left, right[1:]), (0, 4))

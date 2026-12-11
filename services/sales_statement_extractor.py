@@ -72944,6 +72944,8 @@ def _extract_ssa_qty_value_vision(
             result, best_ratio = cand, ratio
     if _ssa_qty_value_opening_count(result) == 0:
         return None
+    if not _ssa_qty_value_result_usable(result):
+        _ssa_qty_value_drop_page_break_total(result, file_bytes)
     # Op→P/Cl / Sl.No / Total mismatch: not a usable SSA qty/value lock.
     if not _ssa_qty_value_result_usable(result):
         return None
@@ -72952,6 +72954,37 @@ def _extract_ssa_qty_value_vision(
             "ssa_qty_value_recon_ratio"
         ] = round(best_ratio, 3)
     return result
+
+
+def _ssa_qty_value_drop_page_break_total(
+    result: Optional[Dict[str, Any]], file_bytes: bytes
+) -> bool:
+    """A photo spanning a fanfold page break carries the previous page's
+    TOTAL and "Continued ..2" mid-frame (#28911). That total covers rows in
+    the earlier photo too, so it can't check this frame: when it is the only
+    reason the read is rejected and OCR shows the page break, clear it."""
+    if not isinstance(result, dict) or not result.get("line_items"):
+        return False
+    try:
+        from services.stock_direct_vision import _detail_op_qty_val_alignment_signals
+
+        soft = set(_detail_op_qty_val_alignment_signals(result).get("soft_reasons") or [])
+    except Exception:
+        return False
+    if soft != {"header_total_mismatch"}:
+        return False
+    try:
+        text = _ocr_image_to_text(file_bytes, psm=6, enhance=False) or ""
+    except Exception:
+        return False
+    if not re.search(r"\bCont[il1]nued\b\W{0,6}\d", text, re.I):
+        return False
+    totals = result.setdefault("totals", {})
+    totals["sales_value"] = None
+    totals["closing_value"] = None
+    totals.setdefault("extra", {})["page_break_total_cleared"] = True
+    logger.info("SSA_QTY_VALUE_PAGE_BREAK_TOTAL cleared rows=%s", len(result["line_items"]))
+    return True
 
 
 def _ssa_qty_value_recon_ratio(result: Optional[Dict[str, Any]]) -> float:
@@ -74076,6 +74109,8 @@ receipts_qty (do not park RECEIVE under OPENING).
             len(result.get("line_items") or []),
         )
         return result
+    if not _ssa_qty_value_result_usable(result):
+        _ssa_qty_value_drop_page_break_total(result, file_bytes)
     if not _ssa_qty_value_result_usable(result):
         logger.info(
             "ssa_dump_vision_unusable file=%s rows=%s skip_ocr_gate=%s",
@@ -91669,32 +91704,71 @@ def _ssa_mexp_photo_read_band(
     return None
 
 
+def _ssa_identity_fail_ratio(items: List[Dict[str, Any]]) -> Tuple[float, int]:
+    """Share of rows (with opening, sales and closing printed) where
+    opening + receipt - sales != closing (tolerance 1)."""
+    checked = failed = 0
+    for i in items:
+        o, r, sq, c = (i.get("opening_qty"), i.get("receipts_qty"), i.get("sales_qty"), i.get("closing_qty"))
+        if o is None or sq is None or c is None:
+            continue
+        try:
+            o, r, sq, c = float(o), float(r or 0), float(sq), float(c)
+        except (TypeError, ValueError):
+            continue
+        checked += 1
+        if abs(o + r - sq - c) > 1:
+            failed += 1
+    return (failed / checked if checked else 0.0), checked
+
+
 def _ssa_mexp_reread_zero_sale(
     result: Optional[Dict[str, Any]], file_bytes: bytes, filename: str, ext: str
 ) -> Optional[Dict[str, Any]]:
-    """A whole-sheet vision read kept only OPENING/RECEIPT (no sale on any row)
-    on a sideways STOCK & SALES ANALYSIS photo with DUMP/M.EXP (#28679).
-    Re-read band by band; return the re-read only when it finds sales."""
+    """Re-read a STOCK & SALES ANALYSIS photo band by band when the whole-sheet
+    vision read is clearly wrong:
+    - no sale on any row (kept only OPENING/RECEIPT, #28679), or
+    - 30%+ rows break opening + receipt - issue = closing (#31325 rows slid).
+    The re-read is returned only when it finds sales and balances better."""
     items = [i for i in ((result or {}).get("line_items") or []) if isinstance(i, dict)]
     if len(items) < 5:
         return None
-    if any(float(i.get("sales_qty") or 0) for i in items):
-        return None
     if not any(float(i.get("opening_qty") or 0) for i in items):
         return None
-    try:
-        mexp = _extract_ssa_mexp_photo(file_bytes, filename, ext, allow_portrait=True)
-    except Exception:
-        logger.exception("SSA_MEXP_PHOTO zero-sale reread failed file=%s", filename)
+    zero_sale = not any(float(i.get("sales_qty") or 0) for i in items)
+    ratio, checked = _ssa_identity_fail_ratio(items)
+    bad_recon = checked >= 8 and ratio >= 0.3
+    if not zero_sale and not bad_recon:
         return None
-    if mexp and any(float(i.get("sales_qty") or 0) for i in (mexp.get("line_items") or [])):
+    try:
+        mexp = _extract_ssa_mexp_photo(
+            file_bytes, filename, ext, allow_portrait=True, assume_upright=bad_recon
+        )
+    except Exception:
+        logger.exception("SSA_MEXP_PHOTO reread failed file=%s", filename)
+        return None
+    m_items = [i for i in ((mexp or {}).get("line_items") or []) if isinstance(i, dict)]
+    if not any(float(i.get("sales_qty") or 0) for i in m_items):
+        return None
+    if zero_sale:
         logger.info("SSA_MEXP_PHOTO zero-sale vision read replaced file=%s", filename)
+        return mexp
+    m_ratio, m_checked = _ssa_identity_fail_ratio(m_items)
+    if len(m_items) >= 0.7 * len(items) and m_checked >= 5 and m_ratio <= ratio - 0.10:
+        logger.info(
+            "SSA_MEXP_PHOTO recon reread replaced file=%s fail_ratio=%.2f->%.2f",
+            filename, ratio, m_ratio,
+        )
         return mexp
     return None
 
 
 def _extract_ssa_mexp_photo(
-    file_bytes: bytes, filename: str, ext: str, allow_portrait: bool = False
+    file_bytes: bytes,
+    filename: str,
+    ext: str,
+    allow_portrait: bool = False,
+    assume_upright: bool = False,
 ) -> Optional[Dict[str, Any]]:
     """Read a sideways STOCK & SALES ANALYSIS photo with DUMP and M.EXP.
 
@@ -91704,6 +91778,14 @@ def _extract_ssa_mexp_photo(
     import os
 
     upright = _ssa_mexp_photo_upright(file_bytes, allow_portrait=allow_portrait)
+    if upright is None and assume_upright:
+        # Caller already has a stock grid from this photo; an upright portrait
+        # frame whose header OCR is too faint (#31325) is read as it stands.
+        from PIL import Image, ImageOps
+
+        frame = ImageOps.exif_transpose(Image.open(io.BytesIO(file_bytes))).convert("RGB")
+        if frame.height >= frame.width:
+            upright = frame
     if upright is None:
         return None
     bands = _ssa_mexp_photo_bands(upright)
@@ -97104,6 +97186,189 @@ def _zl_template_photo_header(file_bytes: bytes) -> bool:
     return hits >= 3
 
 
+_SSP_SHIFT_PROMPT = """This photo shows one or more printed sheets titled
+"SALES & STOCK STATEMENT FOR THE PERIOD ..." with columns
+S.NO | P-CODE | PRODUCT NAME | PACKING | OP-ST. | RECPT | F_RE | TOTAL | ISSUE | FREE_I | CL_STOCK | RATE | AMOUNT | Exp.
+
+On these printouts the right-hand block (TOTAL, ISSUE, FREE_I, CL_STOCK, RATE, AMOUNT)
+is printed about one line higher than the left-hand block (S.NO .. F_RE), so do NOT pair
+them by eye. Read the two blocks as two separate lists, each in printed top-to-bottom order:
+- "left": every product line: sno, code, name, packing, op, recpt, f_re
+- "right": every line of the right block: total, issue, free, cl, rate, amount
+Use numbers exactly as printed (issue and free may have one decimal, e.g. 32.4).
+Do not include the "Total of ... Division" footer lines in either list; put the footer
+numbers in "footer": op_value, recpt_value, issue_value, free_value, closing_amount.
+If the photo shows the same sheet twice, report it once. Several different sheets ->
+one entry each in "sheets".
+Return JSON only:
+{"sheets":[{"left":[{"sno":1,"code":"","name":"","packing":"","op":0,"recpt":0,"f_re":0}],
+"right":[{"total":0,"issue":0,"free":0,"cl":0,"rate":0,"amount":0}],
+"footer":{"op_value":null,"recpt_value":null,"issue_value":null,"free_value":null,"closing_amount":null}}]}"""
+
+
+def _ssp_shift_header(file_bytes: bytes) -> bool:
+    """OCR of the upper part shows the SALES & STOCK STATEMENT FOR THE PERIOD
+    header with OP-ST / RECPT / F_RE / FREE_I / CL_STOCK (#28234, #28724)."""
+    try:
+        from PIL import Image, ImageOps
+
+        img = ImageOps.exif_transpose(Image.open(io.BytesIO(file_bytes))).convert("RGB")
+        w, h = img.size
+        crop = img.crop((0, 0, w, max(1, int(h * 0.45))))
+        crop.thumbnail((2000, 2000))
+        out = io.BytesIO()
+        crop.save(out, format="JPEG", quality=90)
+        text = _ocr_image_to_text(out.getvalue(), psm=6) or ""
+    except Exception:
+        return False
+    if not re.search(r"S\s*&\s*STOCK\b", text, re.I):
+        return False
+    hits = sum(
+        1
+        for pat in (
+            # OCR spellings seen: OP=ST. / RECET / FLRE / FREI / Cl_STOCK / CU STOR
+            r"OP\W{0,2}ST\b",
+            r"REC\w{0,2}T\b",
+            r"\bF\W?L?RE\b",
+            r"FRE\W?E?\W?I\b",
+            r"C[LUI1]\W{0,2}STO",
+            r"\bof\s+Company\b",
+            r"P\W?C\w{1,2}DE\b",
+            r"\bRATE\b\W{1,4}AMOUNT",
+        )
+        if re.search(pat, text, re.I)
+    )
+    return hits >= 3 and bool(re.search(r"PERIOD|FOR\s+THE\s+PERI", text, re.I))
+
+
+def _ssp_align_blocks(left: List[Dict[str, Any]], right: List[Dict[str, Any]]) -> Tuple[int, int]:
+    """Offset of the right block against the left block that makes
+    TOTAL = OP-ST + RECPT + F_RE hold on most rows. Returns (offset, matches)."""
+    def num(v):
+        try:
+            return float(str(v).replace(",", ""))
+        except (TypeError, ValueError):
+            return None
+
+    best = (0, -1)
+    for off in (0, -1, 1, -2, 2):
+        hits = 0
+        for i, lrow in enumerate(left):
+            j = i + off
+            if not 0 <= j < len(right):
+                continue
+            o, r, f, t = (num(lrow.get("op")), num(lrow.get("recpt")) or 0, num(lrow.get("f_re")) or 0, num(right[j].get("total")))
+            if o is not None and t is not None and abs(o + r + f - t) < 0.01:
+                hits += 1
+        if hits > best[1]:
+            best = (off, hits)
+    return best
+
+
+def _extract_sales_stock_period_shifted(
+    file_bytes: bytes, filename: str, ext: str
+) -> Optional[Dict[str, Any]]:
+    """SALES & STOCK STATEMENT FOR THE PERIOD photo whose right-hand block is
+    printed a line above the product names (#28234 UMA, #28724 KESHARI).
+    Gemini reads the blocks separately; rows are re-paired by TOTAL = OP+RECPT+F_RE."""
+    import os
+
+    from services.sales_extraction_runtime import (
+        sales_generate_content_via_vertex as generate_content_via_vertex,
+    )
+
+    vision_bytes = _exif_upright_jpeg(file_bytes) or file_bytes
+    mime = _image_mime(".jpg" if vision_bytes is not file_bytes else ext)
+    payload = {
+        "contents": [{"role": "user", "parts": [
+            {"text": _SSP_SHIFT_PROMPT},
+            {"inline_data": {"mime_type": mime, "data": base64.b64encode(vision_bytes).decode("ascii")}},
+        ]}],
+        "generationConfig": {"temperature": 0.1, "maxOutputTokens": 32768},
+    }
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
+
+    def num(v):
+        try:
+            return float(str(v).replace(",", ""))
+        except (TypeError, ValueError):
+            return None
+
+    best: Optional[Tuple[float, List[Dict[str, Any]], Dict[str, float]]] = None
+    for _attempt in range(3):
+        try:
+            response = generate_content_via_vertex(model=model, payload=payload, timeout=180)
+            parsed = _extract_json_object(_gemini_response_text(response)) or {}
+        except Exception as exc:
+            logger.info("SSP_SHIFT file=%s vision_error=%s", filename, exc)
+            continue
+        sheets = parsed.get("sheets")
+        if not sheets and parsed.get("left"):
+            sheets = [parsed]
+        if not sheets:
+            logger.info("SSP_SHIFT file=%s attempt=%s no_sheets keys=%s", filename, _attempt, list(parsed)[:5])
+        items: List[Dict[str, Any]] = []
+        footer_issue = 0.0
+        matched = total_left = 0
+        for sheet in sheets or []:
+            left = [r for r in (sheet.get("left") or []) if isinstance(r, dict)]
+            right = [r for r in (sheet.get("right") or []) if isinstance(r, dict)]
+            if len(left) < 2 or not right:
+                continue
+            off, hits = _ssp_align_blocks(left, right)
+            matched += hits
+            total_left += len(left)
+            fv = num((sheet.get("footer") or {}).get("issue_value"))
+            if fv:
+                footer_issue += fv
+            for i, lrow in enumerate(left):
+                j = i + off
+                rrow = right[j] if 0 <= j < len(right) else {}
+                name = _clean_name(str(lrow.get("name") or ""))
+                if not name:
+                    continue
+                item = empty_line_item()
+                item["product_name"] = name
+                item["product_code"] = str(lrow.get("code") or "").strip() or None
+                item["packing"] = _clean_name(str(lrow.get("packing") or "")) or None
+                item["opening_qty"] = num(lrow.get("op")) or 0.0
+                item["receipts_qty"] = (num(lrow.get("recpt")) or 0.0) + (num(lrow.get("f_re")) or 0.0)
+                issue = num(rrow.get("issue")) or 0.0
+                rate = num(rrow.get("rate"))
+                item["sales_qty"] = issue
+                item["closing_qty"] = num(rrow.get("cl"))
+                item["rate"] = rate
+                item["sales_value"] = round(issue * rate, 2) if rate else None
+                item["closing_value"] = num(rrow.get("amount"))
+                item.setdefault("extra", {})["free_out_qty"] = num(rrow.get("free")) or 0.0
+                items.append(item)
+        if not items or not total_left:
+            continue
+        score = matched / float(total_left)
+        if best is None or score > best[0]:
+            best = (score, items, {"issue_value": footer_issue})
+        if score >= 0.9:
+            break
+    if best is None or best[0] < 0.6:
+        logger.info("SSP_SHIFT file=%s rejected score=%s", filename, None if best is None else round(best[0], 2))
+        return None
+    score, items, footer = best
+    result = empty_result(filename, ext)
+    result["report_title"] = "SALES & STOCK STATEMENT"
+    result["line_items"] = items
+    t = result["totals"]
+    t["sales_qty"] = round(sum(i["sales_qty"] or 0 for i in items), 2)
+    t["sales_value"] = round(sum(i["sales_value"] or 0 for i in items), 2)
+    extra = t["extra"]
+    extra["extraction_method"] = "sales_stock_period_shifted_vision"
+    extra["align_score"] = round(score, 2)
+    if footer.get("issue_value"):
+        extra["printed_sales_value"] = footer["issue_value"]
+    logger.info("SSP_SHIFT file=%s rows=%s score=%.2f sales=%s footer_issue=%s",
+                filename, len(items), score, t["sales_value"], footer.get("issue_value"))
+    return result
+
+
 def _zl_template_photo_bytes(file_bytes: bytes) -> Optional[bytes]:
     """Image bytes to read as a company template photo, turned upright when the
     photo was taken sideways (#32714: landscape shot, no EXIF rotation).
@@ -97289,6 +97554,14 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
 
     # Company secondary template photographed (Cust Code / Mat Name / Ob /
     # Primary / Cb / Secondary Qty / Secondary Value) - dedicated reader (#32729).
+    if _ssp_shift_header(file_bytes):
+        try:
+            _ssp = _extract_sales_stock_period_shifted(file_bytes, filename, ext)
+        except Exception:
+            logger.exception("SSP_SHIFT file=%s status=error", filename)
+            _ssp = None
+        if _ssp:
+            return _ssp
     _zl_bytes = _zl_template_photo_bytes(file_bytes)
     if _zl_bytes is not None:
         try:
