@@ -50,9 +50,12 @@ def _optional_qty(item: Dict[str, Any], extra: Dict[str, Any], *keys: str) -> fl
 def stock_equation_summary(line_items: Any) -> Dict[str, Any]:
     """Equation pass percent, checkable line count, and the not-checkable flag.
 
-    Pass means |opening + receipt - sales - free - returns - breakage - closing|
-    is within max(2, 5% of |opening + receipt|). Fewer than 3 checkable lines
-    is not_checkable. The percent is still reported when any line is checkable.
+    Pass means |opening + receipt - sales - free - returns - breakage
+    - purchase_return - other printed outflows - closing| is within
+    max(2, 5% of |opening + receipt|). Purchase return and other outflows
+    are optional: a missing column counts as 0 and stays checkable.
+    Fewer than 3 checkable lines is not_checkable. The percent is still
+    reported when any line is checkable.
     """
     items: List[Dict[str, Any]] = [
         item for item in (line_items or []) if isinstance(item, dict)
@@ -77,7 +80,23 @@ def stock_equation_summary(line_items: Any) -> Dict[str, Any]:
         breakage = _optional_qty(
             item, extra, "breakage_qty", "expiry_qty", "damage_qty", "breakage"
         )
-        gap = abs(opening + receipt - sales - free - returns - breakage - closing)
+        purchase_return = _optional_qty(
+            item, extra, "purchase_return_qty", "purchase_return"
+        )
+        others_out = _optional_qty(
+            item, extra, "others_out_qty", "others_out", "other_outward_qty"
+        )
+        gap = abs(
+            opening
+            + receipt
+            - sales
+            - free
+            - returns
+            - breakage
+            - purchase_return
+            - others_out
+            - closing
+        )
         limit = max(EQ_UNITS, EQ_FRACTION * abs(opening + receipt))
         checkable += 1
         if gap <= limit:

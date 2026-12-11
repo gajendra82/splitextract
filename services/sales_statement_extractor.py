@@ -26090,6 +26090,12 @@ _XLS_HEADER_ALIASES = {
     "openingstock1": "op",
     "openingstk": "op",
     "openstk": "op",
+    # OPENSTK / PURSTK / SALESTK / CLOSESTK qty grid. Money stays OPENVAL / SALEVAL / CLSVAL.
+    "purstk": "pur",
+    "salestk": "sale",
+    "closestk": "bal",
+    "openval": "opval",
+    "clsval": "bval",
     "openingqty": "op",
     # Stock and Sales Detail Report Excel: Op.Qty / Op Qty.
     "opqty": "op",
@@ -26228,6 +26234,9 @@ _XLS_HEADER_ALIASES = {
     "cl.stock": "bal",
     "clstk": "bal",
     "cl.stk": "bal",
+    # Cls.Stk — current/closing qty beside Net Sale money (compact cls.stk / clsstk).
+    "cls.stk": "bal",
+    "clsstk": "bal",
     "closing": "bal",
     "clsg": "bal",
     "closingstock": "bal",
@@ -27316,7 +27325,38 @@ def _xls_header_colmap(row: List[Any]) -> Dict[str, int]:
         elif weak.get(field) and not is_weak:
             colmap[field] = ci
             weak[field] = False
+    _xls_keep_bare_sale_qty_when_net_sale_is_money(row, colmap)
     return colmap
+
+
+def _xls_keep_bare_sale_qty_when_net_sale_is_money(
+    row: List[Any], colmap: Dict[str, int]
+) -> None:
+    """Sale qty stays on Sale when a later Net Sale column is the money.
+
+    NET SALE-1 alone remains sales qty (HSN/SAC). Net Sale beside a printed
+    Sale column is the value, not a second qty that replaces Sale.
+    """
+    sale_i = colmap.get("sale")
+    if sale_i is None or sale_i >= len(row):
+        return
+    if _xls_label_compact(row[sale_i]) not in {"netsale", "netsale1"}:
+        return
+    bare = None
+    for ci, cell in enumerate(row):
+        if _xls_label_compact(cell) in {"sale", "sales", "saleqty", "salesqty", "sqty"}:
+            bare = ci
+            break
+    if bare is None or bare == sale_i:
+        return
+    colmap["sale"] = bare
+    if "sval" not in colmap:
+        colmap["sval"] = sale_i
+    logger.info(
+        "STOCK_XLS_NET_SALE_VALUE sale_col=%s net_sale_col=%s",
+        bare,
+        sale_i,
+    )
 
 
 def _xls_is_stock_header(colmap: Dict[str, int]) -> bool:

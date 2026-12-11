@@ -57,6 +57,30 @@ class StockEquationSummaryTests(unittest.TestCase):
         self.assertEqual(attached["validation"]["checkable_lines"], 1)
         self.assertEqual(attached["validation"]["stock_equation_pass_pct"], 100.0)
 
+    def test_purchase_return_and_other_outflow_balance_a_printed_zero_sale(self):
+        # 30365: SALE is a printed dash, P.RETURN is 57, opening 57, closing 0.
+        returned = _row("Ashwagandha Tablets", 57, 0, 0, 0)
+        returned["purchase_return_qty"] = 57
+        other = _row("Arjuna", 10, 0, 2, 4)
+        other["others_out_qty"] = 4
+        plain = _row("Bonnisan", 2, 50, 2, 50)
+        summary = stock_equation_summary([returned, other, plain])
+        self.assertEqual(summary["checkable_lines"], 3)
+        self.assertEqual(summary["stock_equation_pass_pct"], 100.0)
+        self.assertEqual(returned["sales_qty"], 0)
+        self.assertEqual(returned["purchase_return_qty"], 57)
+
+    def test_missing_purchase_return_stays_checkable(self):
+        summary = stock_equation_summary(
+            [
+                _row("A", 10, 0, 4, 6),
+                _row("B", 2, 50, 2, 50),
+                _row("C", 0, 0, 0, 0),
+            ]
+        )
+        self.assertEqual(summary["checkable_lines"], 3)
+        self.assertEqual(summary["stock_equation_pass_pct"], 100.0)
+
     def test_empty_statement_is_not_checkable(self):
         summary = stock_equation_summary([])
         self.assertIsNone(summary["stock_equation_pass_pct"])
