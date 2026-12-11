@@ -58120,6 +58120,8 @@ def _parse_stock_sales_analysis(doc, filename: str) -> Optional[Dict[str, Any]]:
             or re.fullmatch(r"\d+[A-Za-z'].+", token)
         )
 
+    # Continuation pages print no column header: reuse the last page's bands.
+    prev_bands: Optional[Tuple[List[Tuple[str, float, float]], float, float]] = None
     for page, text in zip(doc, page_texts):
         if not result.get("stockist_name"):
             for line in text.splitlines():
@@ -58260,6 +58262,12 @@ def _parse_stock_sales_analysis(doc, filename: str) -> Optional[Dict[str, Any]]:
             name_end = open_x - 70
             pack_end = open_x - 8
             break
+        if columns:
+            prev_bands = (columns, name_end, pack_end)
+        elif prev_bands and re.search(
+            r"(?m)^\s*\S.{20,}?\s(?:-?\d+(?:\.\d+)?\s+){10,}-?\d+(?:\.\d+)?\s*$", text
+        ):
+            columns, name_end, pack_end = prev_bands
         if not columns:
             continue
 
@@ -91475,16 +91483,21 @@ Rules:
 """.strip()
 
 
-def _ssa_mexp_photo_upright(file_bytes: bytes):
-    """Upright PIL image for this DUMP + M.EXP photo. Other images return None."""
+def _ssa_mexp_photo_upright(file_bytes: bytes, allow_portrait: bool = False):
+    """Upright PIL image for this DUMP + M.EXP photo. Other images return None.
+
+    allow_portrait: the caller already knows a whole-sheet read failed, so a
+    portrait (EXIF-turned) frame of a sideways sheet is probed too."""
     from PIL import Image
 
     image = Image.open(io.BytesIO(file_bytes)).convert("RGB")
-    if image.width <= image.height:
+    if image.width <= image.height and not allow_portrait:
         return None
     pytesseract = _a2z_tesseract()
-    for angle in (270, 90):
-        turned = image.rotate(angle, expand=True)
+    # 0 last: a landscape-printed sheet shot with the phone turned keeps its raw
+    # pixels upright and only the EXIF tag says "rotate" (#28679).
+    for angle in (270, 90, 0):
+        turned = image.rotate(angle, expand=True) if angle else image
         width, height = turned.size
         # The title often sits mid-page when the photo continues onto page 2.
         for top_frac, bot_frac in ((0.52, 0.82), (0.0, 0.30)):
@@ -91494,6 +91507,16 @@ def _ssa_mexp_photo_upright(file_bytes: bytes):
             crop.thumbnail((1600, 1600))
             preview = pytesseract.image_to_string(crop, config="--psm 6") or ""
             if _ssa_mexp_photo_header(preview):
+                return turned
+            # Raw-upright shot: the right-edge DUMP / M.EXP headings blur, but
+            # OPENING / RECEIPT and the VALUE pairs read.
+            if (
+                (not angle or allow_portrait)
+                and re.search(r"STOCK\s*(?:&|AND)\s*SALES\s+ANALYSIS", preview, re.I)
+                and re.search(r"\bOPENING\b", preview, re.I)
+                and re.search(r"\bRECEIPT\b", preview, re.I)
+                and len(re.findall(r"\bVALUE\b", preview, re.I)) >= 3
+            ):
                 return turned
     return None
 
@@ -91646,8 +91669,32 @@ def _ssa_mexp_photo_read_band(
     return None
 
 
+def _ssa_mexp_reread_zero_sale(
+    result: Optional[Dict[str, Any]], file_bytes: bytes, filename: str, ext: str
+) -> Optional[Dict[str, Any]]:
+    """A whole-sheet vision read kept only OPENING/RECEIPT (no sale on any row)
+    on a sideways STOCK & SALES ANALYSIS photo with DUMP/M.EXP (#28679).
+    Re-read band by band; return the re-read only when it finds sales."""
+    items = [i for i in ((result or {}).get("line_items") or []) if isinstance(i, dict)]
+    if len(items) < 5:
+        return None
+    if any(float(i.get("sales_qty") or 0) for i in items):
+        return None
+    if not any(float(i.get("opening_qty") or 0) for i in items):
+        return None
+    try:
+        mexp = _extract_ssa_mexp_photo(file_bytes, filename, ext, allow_portrait=True)
+    except Exception:
+        logger.exception("SSA_MEXP_PHOTO zero-sale reread failed file=%s", filename)
+        return None
+    if mexp and any(float(i.get("sales_qty") or 0) for i in (mexp.get("line_items") or [])):
+        logger.info("SSA_MEXP_PHOTO zero-sale vision read replaced file=%s", filename)
+        return mexp
+    return None
+
+
 def _extract_ssa_mexp_photo(
-    file_bytes: bytes, filename: str, ext: str
+    file_bytes: bytes, filename: str, ext: str, allow_portrait: bool = False
 ) -> Optional[Dict[str, Any]]:
     """Read a sideways STOCK & SALES ANALYSIS photo with DUMP and M.EXP.
 
@@ -91656,7 +91703,7 @@ def _extract_ssa_mexp_photo(
     """
     import os
 
-    upright = _ssa_mexp_photo_upright(file_bytes)
+    upright = _ssa_mexp_photo_upright(file_bytes, allow_portrait=allow_portrait)
     if upright is None:
         return None
     bands = _ssa_mexp_photo_bands(upright)
@@ -97057,6 +97104,30 @@ def _zl_template_photo_header(file_bytes: bytes) -> bool:
     return hits >= 3
 
 
+def _zl_template_photo_bytes(file_bytes: bytes) -> Optional[bytes]:
+    """Image bytes to read as a company template photo, turned upright when the
+    photo was taken sideways (#32714: landscape shot, no EXIF rotation).
+    None when the photo is not the template."""
+    if _zl_template_photo_header(file_bytes):
+        return file_bytes
+    try:
+        from PIL import Image, ImageOps
+
+        img = ImageOps.exif_transpose(Image.open(io.BytesIO(file_bytes))).convert("RGB")
+        if img.width <= img.height:
+            return None
+        for angle in (270, 90):
+            out = io.BytesIO()
+            img.rotate(angle, expand=True).save(out, format="JPEG", quality=92)
+            turned = out.getvalue()
+            if _zl_template_photo_header(turned):
+                logger.info("ZL_TEMPLATE_PHOTO rotated=%s", angle)
+                return turned
+    except Exception:
+        logger.debug("ZL_TEMPLATE_PHOTO rotation probe failed", exc_info=True)
+    return None
+
+
 def _extract_zl_template_photo_vision(
     file_bytes: bytes, filename: str, ext: str
 ) -> Optional[Dict[str, Any]]:
@@ -97218,9 +97289,10 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
 
     # Company secondary template photographed (Cust Code / Mat Name / Ob /
     # Primary / Cb / Secondary Qty / Secondary Value) - dedicated reader (#32729).
-    if _zl_template_photo_header(file_bytes):
+    _zl_bytes = _zl_template_photo_bytes(file_bytes)
+    if _zl_bytes is not None:
         try:
-            _zl_photo = _extract_zl_template_photo_vision(file_bytes, filename, ext)
+            _zl_photo = _extract_zl_template_photo_vision(_zl_bytes, filename, ext)
         except Exception:
             logger.exception("ZL_TEMPLATE_PHOTO file=%s status=error", filename)
             _zl_photo = None
@@ -99475,6 +99547,9 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
             )
             if outcome.get("status") == "ok" and isinstance(outcome.get("result"), dict):
                 result = outcome["result"]
+                _mexp_vt = _ssa_mexp_reread_zero_sale(result, file_bytes, filename, ext)
+                if _mexp_vt:
+                    return _mexp_vt
                 # VT SaleRet on PharmAssist: BVal spills into closing_qty (52329 etc.).
                 try:
                     from services.stock_direct_vision import (
@@ -100284,6 +100359,9 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
         if hub and hub.get("line_items"):
             return hub
     if early_vision and early_vision.get("line_items"):
+        _mexp = _ssa_mexp_reread_zero_sale(early_vision, file_bytes, filename, ext)
+        if _mexp:
+            return _mexp
         repaired = _repair_opstk_box_shift_via_op_qty_val(
             file_bytes, filename, ext, early_vision
         )

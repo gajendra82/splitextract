@@ -1104,3 +1104,31 @@ class PksCompanyFourQtyVariantTests(unittest.TestCase):
         self.assertEqual(li[0]["packing"], "1X60")
         self.assertEqual(r["totals"]["sales_value"], 172481)
         self.assertEqual(r["totals"]["closing_value"], 523935.87)
+
+
+class SsaMexpZeroSaleRereadTests(unittest.TestCase):
+    """A whole-sheet vision read with opening but no sale on any row is re-read
+    by the SSA M.EXP band reader (audit #28679); a read with sales is kept."""
+
+    def _rows(self, sales):
+        return {"line_items": [{"opening_qty": 10, "sales_qty": sales} for _ in range(6)]}
+
+    def test_zero_sale_read_is_replaced(self):
+        import services.sales_statement_extractor as m
+        fake = {"line_items": [{"sales_qty": 5}]}
+        orig = m._extract_ssa_mexp_photo
+        m._extract_ssa_mexp_photo = lambda *a, **k: fake
+        try:
+            self.assertIs(m._ssa_mexp_reread_zero_sale(self._rows(0), b"", "x.jpg", "jpg"), fake)
+            self.assertIsNone(m._ssa_mexp_reread_zero_sale(self._rows(3), b"", "x.jpg", "jpg"))
+        finally:
+            m._extract_ssa_mexp_photo = orig
+
+    def test_reread_without_sales_is_ignored(self):
+        import services.sales_statement_extractor as m
+        orig = m._extract_ssa_mexp_photo
+        m._extract_ssa_mexp_photo = lambda *a, **k: {"line_items": [{"sales_qty": 0}]}
+        try:
+            self.assertIsNone(m._ssa_mexp_reread_zero_sale(self._rows(0), b"", "x.jpg", "jpg"))
+        finally:
+            m._extract_ssa_mexp_photo = orig
