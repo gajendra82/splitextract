@@ -911,6 +911,20 @@ def _split_glued_header_text(text: str) -> Optional[Tuple[str, str]]:
         return None
     if _exact_header_alias(text):
         return None
+    # Whole qty/value words — never VAL|UE via pack "UE" or QTY|LM splits.
+    if normalize_header(text) in {
+        "value",
+        "val",
+        "qty",
+        "qnty",
+        "qnt",
+        "quantity",
+        "amount",
+        "amt",
+        "stock",
+        "stk",
+    }:
+        return None
     # Truncated wrap fragment (OPENIN ⊂ OPENING): leave for wrap-glue, do not
     # split on a short secondary alias such as purchase "IN".
     if _prefix_of_longer_exact_alias(text):

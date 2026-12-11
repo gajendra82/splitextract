@@ -114,6 +114,28 @@ class TestLabeledStockValueFooter(unittest.TestCase):
         self.assertEqual(found.get("sales_value"), 190986.65)
         self.assertEqual(found.get("closing_value"), 266111.61)
 
+    def test_stock_and_value_analysis_psr_spr_vailue_footer(self):
+        """OPENING VAILUE / PUR.+SR VALUE / SALE+PR VALUE printed footers."""
+        blob = (
+            "OPENING VAILUE 40657.95\n"
+            "PUR. +SR VALUE 134988.74\n"
+            "SALE+ PR VALUE 125917.18\n"
+        )
+        found = _parse_labeled_stock_value_footer(blob)
+        self.assertEqual(found.get("opening_value"), 40657.95)
+        self.assertEqual(found.get("purchase_value"), 134988.74)
+        self.assertEqual(found.get("sales_value"), 125917.18)
+
+    def test_psr_spr_value_ocr_split_val_ue(self):
+        """Words path may split VALUE → VAL UE on PUR.+SR / SALE+PR footers."""
+        blob = (
+            "PUR. +SR VAL UE 134988.74\n"
+            "SALE+ PR VAL UE 125917.18\n"
+        )
+        found = _parse_labeled_stock_value_footer(blob)
+        self.assertEqual(found.get("purchase_value"), 134988.74)
+        self.assertEqual(found.get("sales_value"), 125917.18)
+
 
 if __name__ == "__main__":
     unittest.main()

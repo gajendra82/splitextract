@@ -161,6 +161,9 @@ class BarcodeStockAndSalesScreenshotTests(unittest.TestCase):
             ("ORO TORAL 1\u00d7100)", ("ORO TORAL", "1X100")),
             ("QUISTA DN (V1X400)", ("QUISTA DN (V", "1X400")),
             ("TRIPHLA SYP 1X200)", ("TRIPHLA SYP", "1X200")),
+            # STOCK & SALES ANALYSIS ORIC: GASEX TABLET 100TB (TB = tablet pack).
+            ("GASEX TABLET 100TB", ("GASEX TABLET", "100TB")),
+            ("KOFLET SYRUP 100ML", ("KOFLET SYRUP", "100ML")),
         ]
         for raw, expected in cases:
             with self.subTest(raw=raw):

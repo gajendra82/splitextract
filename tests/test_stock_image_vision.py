@@ -372,6 +372,69 @@ class ZlOriginalImageRegressionTests(unittest.TestCase):
         self.assertEqual(result["totals"]["extra"]["extraction_method"], "stock_image_gemini")
         self.assertNotIn("OCR", seen["payload"]["contents"][0]["parts"][0]["text"][:80])
 
+    def test_closing_stock_as_on_prompt_and_normalize(self):
+        """CLOSING STOCK AS ON Total Stock → closing_qty; movement cols missing."""
+        self.assertIn("CLOSING STOCK AS ON", STOCK_IMAGE_VISION_PROMPT)
+        self.assertIn("Total Stock is on-hand closing_qty", STOCK_IMAGE_VISION_PROMPT)
+        raw = {
+            "report_title": "CLOSING STOCK AS ON 31/10/2026",
+            "stockist_name": "LAXMI DISTRIBUTERS",
+            "company_name": "HIMALAYA OTX",
+            "detected_columns": [
+                {"header": "S.No.", "semantic": "ignore"},
+                {"header": "Description", "semantic": "product_name"},
+                {"header": "Total Stock", "semantic": "closing_qty"},
+                {"header": "Unit", "semantic": "ignore"},
+            ],
+            "line_items": [
+                {
+                    "product_name": "GASEX TAB",
+                    "packing": "1*100TAB",
+                    "opening_qty": 0,
+                    "receipts_qty": 0,
+                    "sales_qty": 0,
+                    "sales_value": 0,
+                    "closing_qty": None,
+                    "extra": {"total_stock": 666},
+                },
+                {
+                    "product_name": "Grand Total",
+                    "closing_qty": 1447,
+                },
+                {
+                    "product_name": "TENTEX ROYAL CAP",
+                    "packing": "1*10CAP",
+                    "opening_qty": 0,
+                    "closing_qty": 208,
+                },
+            ],
+            "totals": {"extra": {"closing_qty": 1447}},
+        }
+        out = normalize_stock_gemini_extraction(raw, "c0d07772.jpg", ".jpg")
+        names = [i["product_name"] for i in out["line_items"]]
+        self.assertIn("GASEX TAB", names)
+        self.assertIn("TENTEX ROYAL CAP", names)
+        self.assertNotIn("Grand Total", names)
+        gasex = next(i for i in out["line_items"] if i["product_name"] == "GASEX TAB")
+        self.assertEqual(gasex["closing_qty"], 666.0)
+        # Absent columns: legacy 0.0 + field_source missing (not JSON null).
+        self.assertEqual(gasex["opening_qty"], 0.0)
+        self.assertEqual(gasex["sales_qty"], 0.0)
+        self.assertEqual(gasex["sales_value"], 0.0)
+        self.assertEqual(
+            (gasex.get("extra") or {}).get("field_source", {}).get("sales_value"),
+            "missing",
+        )
+        self.assertEqual(
+            (gasex.get("extra") or {}).get("field_source", {}).get("opening_qty"),
+            "missing",
+        )
+        extra = (out.get("totals") or {}).get("extra") or {}
+        self.assertEqual(extra.get("layout"), "closing_stock_as_on_total_stock")
+        self.assertTrue(extra.get("no_sales_value"))
+        self.assertEqual(out.get("period_from"), "2026-10-31")
+        self.assertEqual(out.get("period_to"), "2026-10-31")
+
 
 class StockImageFailClosedTests(unittest.TestCase):
     def test_untrusted_structured_fail_closed_on_invalid_gemini_json(self):

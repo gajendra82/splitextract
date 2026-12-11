@@ -36,6 +36,7 @@ CANONICAL_FIELDS = (
     "total_qty",
     "closing_qty",
     "closing_value",
+    "dump_qty",
     "order_qty",
     "ignore",
 )
@@ -122,6 +123,7 @@ ALIASES: Dict[str, List[str]] = {
         "packing size",
         "size",
         "unit",
+        "ue",  # Marg STOCK & SALES ANALYSIS unit column
         "strength",  # Group Wise Sales Strength column
     ],
     "batch": [
@@ -458,6 +460,17 @@ ALIASES: Dict[str, List[str]] = {
         "nt pur",
         "nt pur qnty",
         "nt pur qty",
+        # Stock And Value Analysis: P.+SR = Purchase + Sales Return (inward).
+        "p plus sr",
+        "p plus sr qty",
+        "pur plus sr",
+        "pur plus sr qty",
+        "pur. plus sr",
+        "pur. plus sr qty",
+        "p.+sr",
+        "p.+sr qty",
+        "pur.+sr",
+        "pur.+sr qty",
     ],
     "sales": [
         "sale",
@@ -494,6 +507,17 @@ ALIASES: Dict[str, List[str]] = {
         "sales plus free",
         "sale+free",
         "sales+free",
+        # Stock And Value Analysis: S.+PR = Sale + Purchase Return (outward).
+        "s plus pr",
+        "s plus pr qty",
+        "sale plus pr",
+        "sale plus pr qty",
+        "sales plus pr",
+        "sales plus pr qty",
+        "s.+pr",
+        "s.+pr qty",
+        "sale+pr",
+        "sale+pr qty",
         # Stock and Sales Detail Report: S.Qty.
         "s qty",
         "sqty",
@@ -1480,6 +1504,16 @@ def _pick_group(norm: str) -> Tuple[Optional[str], float, str]:
             or "rtn" in tokens
             or compact_norm.endswith("rtn")
             or "salertn" in compact_norm
+        ):
+            continue
+        # P.+SR (purchase+sales-return) is inward, not a sales_return column.
+        if group == "sales_return" and "plus" in tokens and (
+            "p" in tokens or "pur" in tokens or "purc" in tokens or "purchase" in tokens
+        ):
+            continue
+        # S.+PR (sale+purchase-return) is sales, not a purchase_return column.
+        if group == "purchase_return" and "plus" in tokens and (
+            "s" in tokens or "sale" in tokens or "sales" in tokens or "sal" in tokens
         ):
             continue
         # "Total Sold" / "Total Rcvd" is a movement subtotal, not stock total.
@@ -4216,6 +4250,209 @@ def _is_bare_value_header(norm: str, col: Dict[str, Any]) -> bool:
     return compact in {"value", "val", "amt", "amount", "rs"}
 
 
+def _repair_closing_as_on_total_stock_enabled() -> bool:
+    """Map CLOSING STOCK AS ON Total Stock → closing_qty. Default ON."""
+    return True
+
+
+def _repair_closing_as_on_total_stock(prelim: List[Dict[str, Any]]) -> bool:
+    """CLOSING STOCK AS ON: S.No|Description|Total Stock|Unit.
+
+    On OPENING|…|TOTAL STOCK|SALES|CLOSING grids Total Stock stays total_qty.
+    When no opening/receipt/sales columns are present, Total Stock is closing.
+    """
+    if not _repair_closing_as_on_total_stock_enabled() or not prelim:
+        return False
+    movement = False
+    for col in prelim:
+        if not isinstance(col, dict):
+            continue
+        canon = str(col.get("canonical") or "")
+        group = str(col.get("group") or "")
+        if canon in {
+            "opening_qty",
+            "opening_value",
+            "receipts_qty",
+            "receipts_value",
+            "purchase_qty",
+            "purchase_value",
+            "sales_qty",
+            "sales_value",
+        } or group in {"opening", "receipts", "purchase", "sales"}:
+            movement = True
+            break
+    if movement:
+        return False
+    changed = False
+    for col in prelim:
+        if not isinstance(col, dict):
+            continue
+        norm = normalize_header(col.get("header_text"))
+        compact = re.sub(r"[^a-z0-9]", "", norm)
+        # Unit/PCS is UoM, not packing size (pack sits inside Description).
+        if compact in {"unit", "units", "uom"} or norm in {"unit", "units", "uom"}:
+            if col.get("canonical") == "pack":
+                col["canonical"] = "ignore"
+                col["group"] = "ignore"
+                col["reason"] = "closing_as_on_unit_not_pack"
+                changed = True
+            continue
+        if compact not in {
+            "totalstock",
+            "totstock",
+            "totalstk",
+            "totstk",
+        } and norm not in {
+            "total stock",
+            "tot stock",
+            "total stk",
+            "tot stk",
+        }:
+            continue
+        if col.get("canonical") in {"closing_qty"}:
+            continue
+        col["canonical"] = "closing_qty"
+        col["group"] = "closing"
+        col["reason"] = "closing_as_on_total_stock"
+        col["confidence"] = max(float(col.get("confidence") or 0), 0.92)
+        changed = True
+    return changed
+
+
+def _repair_ssa_ue_value_closing_dump_enabled() -> bool:
+    """Map scrolled Marg SSA ITEM|UE|VALUE|CLOSING|DUMP headers. Default ON."""
+    return True
+
+
+def _repair_ssa_ue_value_closing_dump(prelim: List[Dict[str, Any]]) -> bool:
+    """Scrolled STOCK & SALES ANALYSIS: ITEM|UE|VALUE|CLOSING QTY/VALUE|DUMP QTY.
+
+    Monitor crops often show Issue/Sale VALUE then CLOSING then DUMP with
+    OPENING/RECEIPT/ISSUE QTY scrolled off. Vision splits CLOSING/DUMP into
+    parent + bare QTY/VALUE children (8 headers) while packing the six data
+    cells into columns 0..5. Remap those slots to sales_value, closing_qty,
+    closing_value, dump_qty — never opening_value, and never park dump in
+    closing_value.
+    """
+    if not _repair_ssa_ue_value_closing_dump_enabled():
+        return False
+    if not prelim or len(prelim) < 6:
+        return False
+    # Full ORIC parents present → leave the qty|value dump reader alone.
+    parent_blob = " ".join(
+        normalize_header(c.get("header_text")) for c in prelim if isinstance(c, dict)
+    )
+    if re.search(r"\bopening\b", parent_blob) and re.search(
+        r"\breceipt|\bissue\b", parent_blob
+    ):
+        return False
+    if not re.search(r"\bclosing\b", parent_blob):
+        return False
+    if not re.search(r"\bdump\b", parent_blob):
+        return False
+
+    def _norm(col: Dict[str, Any]) -> str:
+        return normalize_header(col.get("header_text"))
+
+    def _compact(col: Dict[str, Any]) -> str:
+        return re.sub(r"[^a-z]", "", _norm(col))
+
+    pack_i = None
+    for i, col in enumerate(prelim):
+        if not isinstance(col, dict):
+            continue
+        if col.get("canonical") == "pack" or _compact(col) in {"ue", "unit", "pack", "packing"}:
+            pack_i = i
+            break
+    if pack_i is None or pack_i + 4 >= len(prelim):
+        return False
+
+    # Find CLOSING parent and DUMP parent after pack.
+    closing_i = None
+    dump_i = None
+    for i in range(pack_i + 1, len(prelim)):
+        col = prelim[i]
+        if not isinstance(col, dict):
+            continue
+        compact = _compact(col)
+        if closing_i is None and "clos" in compact:
+            closing_i = i
+        elif dump_i is None and compact.startswith("dump"):
+            dump_i = i
+    if closing_i is None or dump_i is None or dump_i <= closing_i:
+        return False
+
+    # VALUE (or mis-labeled opening_value) between pack and CLOSING → sales_value.
+    value_before = None
+    for i in range(pack_i + 1, closing_i):
+        col = prelim[i]
+        if not isinstance(col, dict):
+            continue
+        canon = str(col.get("canonical") or "")
+        if (
+            canon in {"opening_value", "sales_value", "value_marker", "ignore"}
+            or _is_bare_value_header(_norm(col), col)
+        ):
+            value_before = i
+            break
+    if value_before is None:
+        return False
+
+    # Data packing uses four slots after pack: sales_value, closing_qty,
+    # closing_value, dump_qty — even when Vision emitted extra QTY./VALUE
+    # header chips. Assign those four consecutive columns after pack.
+    slots = []
+    for i in range(pack_i + 1, len(prelim)):
+        if len(slots) >= 4:
+            break
+        slots.append(i)
+    if len(slots) < 4:
+        return False
+    sv_i, cq_i, cv_i, dq_i = slots
+    changed = False
+
+    def _set(idx: int, canonical: str, group: Optional[str], is_value: bool) -> None:
+        nonlocal changed
+        col = prelim[idx]
+        if col.get("canonical") == canonical and col.get("group") == group:
+            return
+        col["canonical"] = canonical
+        col["group"] = group
+        col["is_value"] = is_value
+        col["confidence"] = max(float(col.get("confidence") or 0.0), 0.92)
+        col["reason"] = "ssa_ue_value_closing_dump"
+        changed = True
+
+    _set(sv_i, "sales_value", "sales", True)
+    _set(cq_i, "closing_qty", "closing", False)
+    _set(cv_i, "closing_value", "closing", True)
+    _set(dq_i, "dump_qty", None, False)
+    # Any trailing DUMP/QTY chips stay ignore so they cannot steal dump_qty.
+    for i in range(dq_i + 1, len(prelim)):
+        col = prelim[i]
+        if not isinstance(col, dict):
+            continue
+        compact = _compact(col)
+        if compact.startswith("dump") or _is_bare_qty_header(_norm(col)):
+            if col.get("canonical") != "ignore":
+                col["canonical"] = "ignore"
+                col["group"] = None
+                col["is_value"] = False
+                col["confidence"] = 0.0
+                col["reason"] = "ssa_ue_value_closing_dump_trailing"
+                changed = True
+    if changed:
+        logger.info(
+            "STOCK_HEADER_SSA_UE_VALUE_CLOSING_DUMP sales_value=%s "
+            "closing_qty=%s closing_value=%s dump_qty=%s",
+            prelim[sv_i].get("col_index"),
+            prelim[cq_i].get("col_index"),
+            prelim[cv_i].get("col_index"),
+            prelim[dq_i].get("col_index"),
+        )
+    return changed
+
+
 def _repair_closing_band_on_sales_value(prelim: List[Dict[str, Any]]) -> bool:
     """Parent Closing band sat on the sales-value cell; the next Qty is closing.
 
@@ -5171,6 +5408,10 @@ def resolve_columns(
     _promote_movement_value_followers(prelim)
     # Closing parent band sat on the sales value; the following Qty is closing.
     _repair_closing_band_on_sales_value(prelim)
+    # Scrolled Marg SSA: ITEM|UE|VALUE|CLOSING|DUMP (no OPENING/RECEIPT on crop).
+    _repair_ssa_ue_value_closing_dump(prelim)
+    # CLOSING STOCK AS ON: Description|Total Stock|Unit (no Opn/Rec/Sale).
+    _repair_closing_as_on_total_stock(prelim)
 
     # Deduplicate canonical fields: keep higher confidence.
     # lms may appear twice (Previous Last Sale | Previous Sale) — both history.
@@ -5757,6 +5998,16 @@ def parse_number(raw: Any, *, allow_internal_spaces: bool = False) -> Optional[f
                 peeled.group("num"),
             )
             text = peeled.group("num")
+
+    # OCR inserts a space after the decimal point: "9322. 38" / "1048. 00".
+    if re.search(r"\d\.\s+\d", text):
+        repaired = re.sub(r"(\d)\.\s+(\d)", r"\1.\2", text)
+        logger.info(
+            "STOCK_PARSE_SPACE_AFTER_DECIMAL raw=%r -> %s",
+            text[:48],
+            repaired[:48],
+        )
+        text = repaired
 
     if allow_internal_spaces:
         # OCR space standing in for a decimal point: "28 00"→28.00, "176 51"→176.51.

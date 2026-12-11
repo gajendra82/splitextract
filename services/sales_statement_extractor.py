@@ -2372,7 +2372,7 @@ def _parse_ps_pharma_statement(text: str, filename: str) -> Optional[Dict[str, A
             # Title form: STOCK & SALES ANALYSIS (ZEAL) / (ZANDRA) / (ZENITH) …
             if not result.get("company_name"):
                 div = re.search(
-                    r"\(\s*(ZEAL|ZANDRA|ZENITH|OTX|PURE\s*HANDS)\s*\)",
+                    r"\(\s*(ZEAL|ZEUS|ZANDRA|ZENITH|OTX|PURE\s*HANDS)\s*\)",
                     ln,
                     re.I,
                 )
@@ -2417,7 +2417,7 @@ def _parse_ps_pharma_statement(text: str, filename: str) -> Optional[Dict[str, A
     _ps_empty_frag = (
         r"-|=|~|_|\.|—|–|==|===|__|~~|np,?|&|\ufffd|\u00b0|\?|"
         r"[A-Za-z]=|=[A-Za-z]?|[A-Za-z]\)|"
-        r"(?!(?:ML|MG|GMS|GM|GRM|KG|G|TAB|TABS|TA|CAP|CAPS|SYP|S|PS|PCS)$)"
+        r"(?!(?:ML|MG|GMS|GM|GRM|KG|G|TAB|TABS|TB|TA|CAP|CAPS|SYP|S|PS|PCS)$)"
         r"[A-Za-z]{1,3}"
     )
     # Trailing OCR paren on a digit (0) / 6)) stays a qty token.
@@ -2435,15 +2435,18 @@ def _parse_ps_pharma_statement(text: str, filename: str) -> Optional[Dict[str, A
     nums_re = re.compile(
         rf"^({qty_tok})\s+({qty_tok})\s+({qty_tok})\s+({qty_tok})\s*$"
     )
-    # OCR keeps quotes/spaces: 60 'S, 60'S, 100 TA (truncated TAB).
-    pack_unit = re.compile(r"^(?:ML|MG|GM|G|TAB|TABS|TA|CAP|CAPS|SYP|S|PS|PCS|UNIT|UNITS|KIT|KITS)$", re.I)
+    # OCR keeps quotes/spaces: 60 'S, 60'S, 100 TA / 100TB (truncated TAB).
+    pack_unit = re.compile(
+        r"^(?:ML|MG|GM|G|TAB|TABS|TB|TA|CAP|CAPS|SYP|S|PS|PCS|UNIT|UNITS|KIT|KITS)$",
+        re.I,
+    )
     pack_token = re.compile(
         r"^(?:\d+\s*\*\s*\d+S?|"
-        r"\d+X\d+(?:\.\d+)?(?:ML|MG|GM|G|TAB|TABS|TA|CAP|CAPS|SYP|S|PS|PCS)?|"
-        r"\d+(?:\.\d+)?[`']?(?:ML|MG|GM|G|TAB|TABS|TA|CAP|CAPS|SYP|S|PS|PCS)|"
+        r"\d+X\d+(?:\.\d+)?(?:ML|MG|GM|G|TAB|TABS|TB|TA|CAP|CAPS|SYP|S|PS|PCS)?|"
+        r"\d+(?:\.\d+)?[`']?(?:ML|MG|GM|G|TAB|TABS|TB|TA|CAP|CAPS|SYP|S|PS|PCS)|"
         r"\d+(?:PS|PCS)|"
         r"\d+(?:UNIT|UNITS|KIT|KITS)|"
-        r"\d+ML|\d+MG|\d+GM|0\.\d+ML)$",
+        r"\d+ML|\d+MG|\d+GM|\d+TB|0\.\d+ML)$",
         re.I,
     )
     # Phone OCR sometimes drops one dash: "30 ~ 30" means O/-/- /C when O==C.
@@ -3065,6 +3068,51 @@ def _ssa_oric_qty_only_vision_enabled() -> bool:
         "yes",
         "on",
     }
+
+
+def _ssa_oric_qty_only_portrait_noise_enabled() -> bool:
+    """Prefer qty-only ORIC Vision on sideways Marg phone photos (default ON).
+
+    Portrait EXIF buffers whose OCR is glyph soup otherwise enter the SSA
+    dump qty+VALUE reader, which shifts OPENING|RECEIPT|ISSUE|CLOSING qty
+    blocks onto the next product. Kill switch: STOCK_SSA_ORIC_PORTRAIT_NOISE=false.
+    """
+    return os.getenv("STOCK_SSA_ORIC_PORTRAIT_NOISE", "true").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+
+
+def _ssa_dump_result_looks_qty_only_product_rows(
+    result: Optional[Dict[str, Any]],
+) -> bool:
+    """True when dump Vision returned qty movement but no per-line money."""
+    if not isinstance(result, dict):
+        return False
+    items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+    if len(items) < 5:
+        return False
+    qty_hits = 0
+    money_hits = 0
+    for item in items:
+        if (
+            abs(_to_float(item.get("opening_qty")))
+            + abs(_to_float(item.get("receipts_qty")))
+            + abs(_to_float(item.get("sales_qty")))
+            + abs(_to_float(item.get("closing_qty")))
+            > 0.05
+        ):
+            qty_hits += 1
+        if (
+            abs(_to_float(item.get("sales_value")))
+            + abs(_to_float(item.get("closing_value")))
+            + abs(_to_float(item.get("opening_value")))
+            > 0.05
+        ):
+            money_hits += 1
+    return qty_hits >= 2 and money_hits == 0
 
 
 def _ssa_oric_ocr_multi_enabled() -> bool:
@@ -4427,7 +4475,7 @@ def _ssa_oric_vision_better_than_ocr(
 
 _SSA_ORIC_PACK_TOKEN = (
     r"\d+(?:\.\d+)?\s*[''`´\"]?\s*S"
-    r"|\d+(?:\.\d+)?\s*(?:ML|MG|GMS|GM|GRM|KG|G|TAB|TABS|TA|CAP|CAPS|SYP)"
+    r"|\d+(?:\.\d+)?\s*(?:ML|MG|GMS|GM|GRM|KG|G|TAB|TABS|TB|TA|CAP|CAPS|SYP)"
 )
 
 
@@ -4461,7 +4509,7 @@ def _ssa_oric_normalize_pack_token(pack: str) -> str:
             unit = "GM"
         return f"1X{m.group(1)}{unit}"
     m = re.fullmatch(
-        r"(?i)(\d+(?:\.\d+)?)\s*(ML|MG|GMS|GM|GRM|KG|G|TAB|TABS|TA|CAP|CAPS|SYP)",
+        r"(?i)(\d+(?:\.\d+)?)\s*(ML|MG|GMS|GM|GRM|KG|G|TAB|TABS|TB|TA|CAP|CAPS|SYP)",
         text,
     )
     if m:
@@ -4542,7 +4590,7 @@ def _ssa_oric_peel_trailing_pack(name: str) -> Tuple[str, Optional[str]]:
         return cleaned, None
     last = tokens[-1].replace("`", "").replace("'", "").rstrip(".,;:|")
     if re.fullmatch(
-        r"\d+(?:\.\d+)?(?:ML|MG|GMS|GM|G|TAB|TABS|TA|CAP|CAPS|SYP|S|'S)",
+        r"\d+(?:\.\d+)?(?:ML|MG|GMS|GM|G|TAB|TABS|TB|TA|CAP|CAPS|SYP|S|'S)",
         last,
         re.I,
     ):
@@ -4550,7 +4598,7 @@ def _ssa_oric_peel_trailing_pack(name: str) -> Tuple[str, Optional[str]]:
         if finished:
             return finished
     if re.fullmatch(
-        r"(?:ML|MG|GMS|GM|G|TAB|TABS|TA|CAP|CAPS|SYP|S)", last, re.I
+        r"(?:ML|MG|GMS|GM|G|TAB|TABS|TB|TA|CAP|CAPS|SYP|S)", last, re.I
     ) and re.match(r"^\d", tokens[-2]):
         finished = _finish(" ".join(tokens[:-2]), f"{tokens[-2]} {tokens[-1]}")
         if finished:
@@ -14499,7 +14547,7 @@ def _log_sales_reader(filename: str, ext: str, result: Dict[str, Any]) -> None:
 
 
 # Bump when extract output semantics change so local file-hash cache stays safe.
-_EXTRACTION_RESULT_CACHE_VERSION = "ss-extract-v32"
+_EXTRACTION_RESULT_CACHE_VERSION = "ss-extract-v48"
 
 
 def _extraction_result_cache_active() -> bool:
@@ -35703,8 +35751,11 @@ def _stockist_from_op_qty_val_letterhead(text: str) -> Optional[str]:
 
 
 def _ssa_analysis_header_stockist_enabled() -> bool:
-    """STOCK_SSA_ANALYSIS_HEADER_STOCKIST — prefer distributor over ANALYSIS title."""
-    return os.getenv("STOCK_SSA_ANALYSIS_HEADER_STOCKIST", "false").strip().lower() in {
+    """Prefer distributor / Authorised User over ANALYSIS title. Default ON.
+
+    Kill switch: STOCK_SSA_ANALYSIS_HEADER_STOCKIST=false.
+    """
+    return os.getenv("STOCK_SSA_ANALYSIS_HEADER_STOCKIST", "true").strip().lower() in {
         "1",
         "true",
         "yes",
@@ -37831,15 +37882,90 @@ def _ssa_analysis_header_stockist(text: str) -> Optional[str]:
     """Party printed above STOCK & SALES ANALYSIS (including OCR '©' for '&')."""
     if not _ssa_analysis_header_stockist_enabled():
         return None
-    if not re.search(r"STOCK\s*[&©]\s*SALES\s*ANALYSIS|STOCK\s+AND\s+SALES\s+ANALYSIS", text or "", re.I):
+    # Monitor crops often OCR-split "STOCK & SALES ANALYSIS" across junk lines
+    # ("STOCK CATES ANALYCTS" then "& SALES ANALYSIS (HIMALAYA …)").
+    if not re.search(
+        r"STOCK\s*[&©]\s*SALES\s*ANALYSIS|"
+        r"STOCK\s+AND\s+SALES\s+ANALYSIS|"
+        r"&\s*SALES\s*ANALYSIS\s*\(|"
+        r"SALES\s*ANALYSIS\s*\(\s*HIMALAYA",
+        text or "",
+        re.I,
+    ):
         return None
+
+    def _reject_partner_chrome(name: str) -> bool:
+        return bool(
+            re.search(
+                r"(?i)\bHIMALAYA\b|\bANALYSIS\b|\bCOMPUSOFT\b|\bMASTER\s+PARTNER\b"
+                r"|\bMARG\s+ERP\b|\bMARC\s+MASTER\b|\bSILVER\b|\bHELP\s*LINE\b"
+                r"|\bAuthoris|\bAatrorned|\bSeerred",
+                name or "",
+            )
+        )
+
+    def _normalize_agency_ocr(name: str) -> str:
+        cleaned = _clean_stockist_label(name)
+        cleaned = re.sub(r"(?i)\bAGENCE\b", "AGENCIES", cleaned or "")
+        cleaned = re.sub(r"^([A-Z]+)-\1\b\s*", r"\1 ", cleaned or "", flags=re.I).strip()
+        # Trailing single OCR letter after agency ("… AGENCIES A").
+        cleaned = re.sub(r"(?i)(\bAGENC(?:Y|IES))\s+[A-Z]\s*$", r"\1", cleaned).strip()
+        return cleaned
+
+    # Short agency token (1–3 words + MEDICAL AGENC*); keep case-sensitive so OCR
+    # junk like "Aatrorned MARC MASTER PARTNER …" is not swallowed into the name.
+    # Tokens must be 3+ letters so "F AA TURKI" does not glue into the party.
+    _AGENCY_TOKEN = r"[A-Z][A-Z0-9]{2,}"
+    _AGENCY_RE = (
+        rf"((?:{_AGENCY_TOKEN}[\- ]){{0,2}}{_AGENCY_TOKEN}\s+MEDICAL\s+AGENC(?:Y|IES|E))"
+    )
+
+    # Marg on-screen chrome first: Authorised User beats partner footer / title bar.
+    auth = re.search(
+        r"Authoris(?:ed|ed)\s+User\s*[:\-]\s*([A-Z0-9][A-Z0-9 .&'\-/]{3,80})",
+        text or "",
+        re.I,
+    )
+    if auth:
+        name = _normalize_agency_ocr(auth.group(1))
+        if name and not _reject_partner_chrome(name):
+            logger.info(
+                "[STOCKIST_MATCH] matching_method=ssa_authorised_user "
+                "final_stockist_name=%r",
+                name[:120],
+            )
+            return name
+
+    # OCR often glues partner chrome onto the agency:
+    # "Aatrorned MARC MASTER PARTNER F AA TURKI MEDICAL AGENCIES".
+    # Prefer full AGENCIES/AGENCY over truncated title-bar AGENCE.
+    partner_agency = re.search(
+        rf"(?i)(?:MASTER\s+PARTNER|COMPUSOFT|Authoris\w*|Aatrorned|Seerred).{{0,80}}?"
+        rf"\b((?:{_AGENCY_TOKEN}[\- ]){{0,2}}{_AGENCY_TOKEN}\s+MEDICAL\s+AGENC(?:Y|IES))\b",
+        text or "",
+    )
+    if partner_agency:
+        name = _normalize_agency_ocr(partner_agency.group(1))
+        if name and not _reject_partner_chrome(name):
+            logger.info(
+                "[STOCKIST_MATCH] matching_method=ssa_partner_line_agency "
+                "final_stockist_name=%r",
+                name[:120],
+            )
+            return name
+
     # Prefer a clean DISTRIBUTOR / DRUGS line in the letterhead band.
     header_lines: List[str] = []
     for ln in (text or "").splitlines():
         stripped = ln.replace("\xa0", " ").strip()
         if not stripped or set(stripped) <= {"-", "=", "|", "_"}:
             continue
-        if re.search(r"STOCK\s*[&©]\s*SALES|STOCK\s+AND\s+SALES", stripped, re.I):
+        if re.search(
+            r"STOCK\s*[&©]\s*SALES|STOCK\s+AND\s+SALES|&\s*SALES\s*ANALYSIS|"
+            r"SALES\s*ANALYSIS\s*\(\s*HIMALAYA",
+            stripped,
+            re.I,
+        ):
             break
         if re.search(
             r"Phone\s*:|E-Mail|GSTIN|D\.L\.No|ITEM\s+DESCRIPTION|^QTY\.",
@@ -37853,21 +37979,54 @@ def _ssa_analysis_header_stockist(text: str) -> Optional[str]:
         m_party_kw = re.search(
             r"([A-Z0-9][A-Z0-9 .&'\-/]{2,80}?\b(?:"
             r"(?:drugs?\s+)?distributors?|drug\s+house|"
-            r"medical\s+(?:stores?|agenc(?:y|ies)|hall|mart|centre|center)|"
+            r"medical\s+(?:stores?|agenc(?:y|ies|e)|hall|mart|centre|center)|"
             r"pharmaceuticals?|pharma"
             r")(?:\s+(?:pvt\.?\s*ltd\.?|private\s+limited|llp))?)(?=\s|$|[|,;])",
             stripped,
             re.I,
         )
         if m_party_kw:
-            name = _clean_stockist_label(m_party_kw.group(1))
-            if name and not re.search(r"(?i)\bHIMALAYA\b|\bANALYSIS\b", name):
+            name = _normalize_agency_ocr(m_party_kw.group(1))
+            # Drop leading Marg chrome glued onto the agency name.
+            name = re.sub(
+                r"(?i)^(?:MARG\s+ERP(?:\s*9\+?)?(?:\s*\[[^\]]+\])?\s*)+",
+                "",
+                name or "",
+            ).strip(" -")
+            # Prefer a fuller AGENCIES hit elsewhere over truncated title-bar AGENCE.
+            if name and re.search(r"(?i)\bAGENCE\b", name) and re.search(
+                rf"\b((?:{_AGENCY_TOKEN}[\- ]){{0,2}}{_AGENCY_TOKEN}\s+MEDICAL\s+AGENCIES)\b",
+                text or "",
+            ):
+                continue
+            if name and not _reject_partner_chrome(name):
                 logger.info(
                     "[STOCKIST_MATCH] matching_method=ssa_analysis_distributor "
                     "final_stockist_name=%r",
                     name[:120],
                 )
                 return name
+
+    # Prefer full AGENCIES over truncated OCR AGENCE when both appear.
+    agency = None
+    for m in re.finditer(rf"\b{_AGENCY_RE}\b", text or ""):
+        cand = _normalize_agency_ocr(m.group(1))
+        if not cand or _reject_partner_chrome(cand):
+            continue
+        if agency is None or (
+            re.search(r"(?i)\bAGENCIES\b", cand)
+            and not re.search(r"(?i)\bAGENCIES\b", agency)
+        ):
+            agency = cand
+        elif len(cand) > len(agency) and re.search(r"(?i)\bAGENC", cand):
+            agency = cand
+    if agency:
+        logger.info(
+            "[STOCKIST_MATCH] matching_method=ssa_title_bar_agency "
+            "final_stockist_name=%r",
+            agency[:120],
+        )
+        return agency
 
     # OCR often splits "EVERGREEN" and "DRUGS DISTRIBUTOR" across lines /
     # glues DISTRIBUTOR into the address ("… BAZAR … DIsTRreyTOR").
@@ -41571,6 +41730,24 @@ def _enrich_stock_statement_header_from_ocr(
         )
     )
     vision_looks_like_headers = _stockist_name_looks_like_column_headers(sn_norm)
+    vision_looks_like_partner = bool(
+        sn_norm
+        and re.search(
+            r"(?i)\bCOMPUSOFT\b|\bMASTER\s+PARTNER\b|\bHELP\s*LINE\b|"
+            r"\bMARC\s+MASTER\b|\bAuthoris|\bAatrorned|\bSeerred",
+            sn_norm,
+        )
+    )
+    # Vision sometimes pastes the whole partner footer as stockist_name.
+    if vision_looks_like_partner and not stockist:
+        m_peel = re.search(
+            r"\b((?:[A-Z][A-Z0-9]*[\- ])*[A-Z][A-Z0-9]*\s+MEDICAL\s+AGENC(?:Y|IES))\b",
+            sn_norm,
+            re.I,
+        )
+        if m_peel:
+            stockist = _clean_stockist_label(m_peel.group(1))
+            party_from_title = True
     # Title-band party line is authoritative for this layout; otherwise only
     # fill missing / company-confused / title-confused / header-confused vision stockist.
     if stockist and (
@@ -41579,10 +41756,14 @@ def _enrich_stock_statement_header_from_ocr(
         or vision_looks_like_company
         or vision_looks_like_title
         or vision_looks_like_headers
+        or vision_looks_like_partner
     ):
         result["stockist_name"] = stockist
     elif (
-        vision_looks_like_company or vision_looks_like_title or vision_looks_like_headers
+        vision_looks_like_company
+        or vision_looks_like_title
+        or vision_looks_like_headers
+        or vision_looks_like_partner
     ) and not stockist:
         if vision_looks_like_company and not str(result.get("company_name") or "").strip():
             result["company_name"] = sn_norm
@@ -42298,6 +42479,11 @@ def _parse_labeled_stock_value_footer(text: str) -> Dict[str, float]:
         (rf"purchase\s+value{_sep}{_num}", "purchase_value"),
         (rf"purc\.?\s*value{_sep}{_num}", "purchase_value"),
         (rf"receipt\s+value{_sep}{_num}", "purchase_value"),
+        # Stock And Value Analysis: OPENING VAILUE / PUR.+SR VALUE / SALE+PR VALUE.
+        # VALUE may OCR-split as "VAL UE".
+        (rf"opening\s+(?:vailue|val\s*ue){_sep}{_num}", "opening_value"),
+        (rf"pur\.?\s*\+?\s*sr\s*(?:value|val\s*ue){_sep}{_num}", "purchase_value"),
+        (rf"sale\s*\+?\s*pr\s*(?:value|val\s*ue){_sep}{_num}", "sales_value"),
         # Lookbehinds must be fixed-width (\s+ is illegal in (?<!...)).
         (r"(?<!previous\s)(?<!last\smonth\s)sales\s+value\s*[:\-–—]?\s*([0-9][0-9,]*(?:\.\d+)?)", "sales_value"),
         (r"closing\s+stock\s+value\s*[:\-–—]?\s*([0-9][0-9,]*(?:\.\d+)?)", "closing_value"),
@@ -50582,7 +50768,9 @@ def _parse_saleable_stock_report(
         if not raw:
             continue
         if not result.get("stockist_name") and re.search(
-            r"MEDICO|AGENC|STORES|PHARMA|DISTRIBUT|AYURVED", raw, re.I
+            r"MEDICO|AGENC|STORES?|PHARMA|DISTRIBUT|AYURVED|DRUG\s+HOUSE",
+            raw,
+            re.I,
         ):
             result["stockist_name"] = _clean_name(raw)
             continue
@@ -50663,6 +50851,18 @@ def _parse_saleable_stock_report(
         item["receipts_qty"] = _saleable_qty(matched["rec"])
         item["sales_qty"] = _saleable_qty(matched["issue"])
         item["closing_qty"] = _saleable_qty(matched["bal"])
+        extra_item = item.setdefault("extra", {})
+        if isinstance(extra_item, dict):
+            # Mark native Saleable rows so all-dash SKUs are not peeled as
+            # Barcode|Sale Value grey category banners.
+            extra_item["layout"] = (
+                "saleable_opn_rec_issue_bal_amt"
+                if amt_pairs
+                else "saleable_opn_rec_issue_bal"
+            )
+            fs = extra_item.setdefault("field_source", {})
+            for _qk in ("opening_qty", "receipts_qty", "sales_qty", "closing_qty"):
+                fs[_qk] = "printed"
         if amt_pairs:
             # Match may use issue_amt/bal_amt or sales_value/closing_value keys.
             raw_sv = matched.get("sales_value", matched.get("issue_amt"))
@@ -50673,7 +50873,6 @@ def _parse_saleable_stock_report(
                 item["closing_value"] = _saleable_qty(str(raw_cv))
             raw_ov = matched.get("opening_value", matched.get("opn_amt"))
             raw_rv = matched.get("receipts_value", matched.get("rec_amt"))
-            extra_item = item.setdefault("extra", {})
             fs = {}
             if isinstance(extra_item, dict):
                 fs = extra_item.setdefault("field_source", {})
@@ -50696,7 +50895,8 @@ def _parse_saleable_stock_report(
     if not items:
         return None
     result["line_items"] = items
-    extra = result["totals"]["extra"]
+    totals = result["totals"]
+    extra = totals["extra"]
     extra["extraction_method"] = "saleable_stock_report"
     extra["layout"] = (
         "saleable_opn_rec_issue_bal_qty_value"
@@ -50731,6 +50931,34 @@ def _parse_saleable_stock_report(
         and not extra.get("printed_total_row")
     ):
         extra["printed_total_row"] = _printed
+    # Qty-only Opn|Rec|Issue|Bal grids print money only on the Grand Total Amt
+    # row. Stamp footer completeness so quality does not Gemini-fallback and
+    # wipe printed negatives (e.g. opening/closing -10.00).
+    _ps = extra.get("printed_sales_value")
+    _pc = extra.get("printed_closing_value")
+    if _ps is not None and _pc is not None:
+        totals["sales_value"] = _ps
+        totals["closing_value"] = _pc
+        extra["sales_value"] = _ps
+        extra["closing_value"] = _pc
+        extra["has_printed_sales_value"] = True
+        extra["footer_financial_complete"] = True
+        extra["footer_financial_source"] = "saleable_grand_total_amt"
+        extra["printed_values_authoritative"] = True
+        if not pair_fields and not amt_pairs:
+            extra["qty_only"] = True
+        if extra.get("opening_value") is not None:
+            totals["opening_value"] = extra["opening_value"]
+        if extra.get("receipts_value") is not None:
+            totals["receipts_value"] = extra["receipts_value"]
+        logger.info(
+            "SALEABLE_FOOTER_AMT_LOCKED file=%s sales_value=%s closing_value=%s "
+            "qty_only=%s",
+            filename,
+            _ps,
+            _pc,
+            extra.get("qty_only"),
+        )
     return result
 
 
@@ -84706,6 +84934,21 @@ def _blank_op_pur_sale_bal_column_bars(image):
     return rgb
 
 
+_OP_PUR_SALE_BAL_QNTY_IDENTITY_RETRY_ADDON = """
+RETRY — some rows fail opening_qty + receipts_qty - sales_qty = closing_qty.
+Re-read OP QNTY / PUR-QNTY / SALE-QNTY / BAL-QNTY from the image digits only.
+Do NOT invent a qty from arithmetic. Common miss: OP QNTY dropped to 0 when
+SALE and BAL are printed (RUMALAYA FORTE TAB: OP 7, PUR 0, SALE 4, BAL 3 →
+opening_qty=7, not 0). Keep negative PUR-QNTY as printed (-2, -59).
+Keep the full UNIT cell in packing (1*60TA, not 60TA).
+""".strip()
+
+
+def _op_pur_sale_bal_identity_retry_enabled() -> bool:
+    """Second Vision pass when OP/PUR/SALE/BAL identity fails. Default ON."""
+    return True
+
+
 def _extract_op_pur_sale_bal_qnty_photo(
     file_bytes: bytes,
     filename: str,
@@ -84740,35 +84983,88 @@ def _extract_op_pur_sale_bal_qnty_photo(
         mime = _image_mime(ext)
     b64 = base64.b64encode(payload_bytes).decode("ascii")
     model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
-    payload = {
-        "contents": [
-            {
-                "role": "user",
-                "parts": [
-                    {"text": _OP_PUR_SALE_BAL_QNTY_PROMPT},
-                    {"inline_data": {"mime_type": mime, "data": b64}},
-                ],
-            }
-        ],
-        "generationConfig": {"temperature": 0.0, "maxOutputTokens": 8192},
-    }
-    parsed = None
-    for attempt in range(2):
+
+    def _call(prompt_text: str) -> Optional[Dict[str, Any]]:
+        payload = {
+            "contents": [
+                {
+                    "role": "user",
+                    "parts": [
+                        {"text": prompt_text},
+                        {"inline_data": {"mime_type": mime, "data": b64}},
+                    ],
+                }
+            ],
+            "generationConfig": {"temperature": 0.0, "maxOutputTokens": 8192},
+        }
         try:
             response = generate_content_via_vertex(
                 model=model, payload=payload, timeout=120
             )
-            parsed = _extract_json_object(_gemini_response_text(response))
-            if parsed and parsed.get("line_items"):
-                break
+            return _extract_json_object(_gemini_response_text(response))
         except Exception as exc:
             logger.warning("OP/PUR/SALE/BAL qnty photo skipped: %s", exc)
-            time.sleep(min(2 ** attempt, 4))
+            return None
+
+    parsed = _call(_OP_PUR_SALE_BAL_QNTY_PROMPT)
+    gemini_calls = 1
+    if not parsed or not parsed.get("line_items"):
+        parsed = _call(_OP_PUR_SALE_BAL_QNTY_PROMPT)
+        gemini_calls = 2
     if not parsed or not parsed.get("line_items"):
         return None
     result = empty_result(filename, ext.lstrip(".") or "jpg")
     result = _apply_parsed_sales_json(result, parsed)
-    return _finalize_op_pur_sale_bal_qnty(result)
+    result = _finalize_op_pur_sale_bal_qnty(result)
+    if not result:
+        return None
+    fail_rate = _op_stk_lms1_identity_fail_rate(result)
+    if (
+        gemini_calls < 2
+        and _op_pur_sale_bal_identity_retry_enabled()
+        and fail_rate > 0
+        and len(result.get("line_items") or []) >= 8
+    ):
+        logger.info(
+            "OP_PUR_SALE_BAL_QNTY file=%s status=identity_retry fail_rate=%.2f",
+            filename,
+            fail_rate,
+        )
+        parsed2 = _call(
+            _OP_PUR_SALE_BAL_QNTY_PROMPT
+            + "\n\n"
+            + _OP_PUR_SALE_BAL_QNTY_IDENTITY_RETRY_ADDON
+        )
+        if parsed2 and parsed2.get("line_items"):
+            result2 = empty_result(filename, ext.lstrip(".") or "jpg")
+            result2 = _apply_parsed_sales_json(result2, parsed2)
+            result2 = _finalize_op_pur_sale_bal_qnty(result2)
+            if result2:
+                fail2 = _op_stk_lms1_identity_fail_rate(result2)
+                if fail2 <= fail_rate:
+                    extra2 = result2.setdefault("totals", {}).setdefault("extra", {})
+                    if isinstance(extra2, dict):
+                        extra2["op_pur_sale_bal_identity_retry"] = True
+                        extra2["op_pur_sale_bal_fail_rate_before"] = round(
+                            fail_rate, 3
+                        )
+                        extra2["op_pur_sale_bal_fail_rate_after"] = round(fail2, 3)
+                    logger.info(
+                        "OP_PUR_SALE_BAL_QNTY file=%s identity_retry kept "
+                        "fail_rate %.2f -> %.2f",
+                        filename,
+                        fail_rate,
+                        fail2,
+                    )
+                    return result2
+                logger.info(
+                    "OP_PUR_SALE_BAL_QNTY file=%s identity_retry discarded "
+                    "fail_rate %.2f -> %.2f",
+                    filename,
+                    fail_rate,
+                    fail2,
+                )
+    return result
 
 
 def _is_opening_purchase_sale_balance_qty_text(text: str) -> bool:
@@ -106127,6 +106423,49 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
                 or _ssa_portrait_noise
             )
         ):
+            # Sideways Marg OPENING|RECEIPT|ISSUE|CLOSING qty screens: ORIC
+            # before dump qty+VALUE (dump parks each qty block on the next SKU).
+            if (
+                _ssa_portrait_noise
+                and _ssa_oric_qty_only_vision_enabled()
+                and _ssa_oric_qty_only_portrait_noise_enabled()
+            ):
+                try:
+                    _oric_pn_bytes, _oric_pn_rot = _ssa_dump_ensure_landscape_bytes(
+                        file_bytes
+                    )
+                    _oric_pn = _extract_ssa_oric_qty_only_vision(
+                        _oric_pn_bytes, filename, ext
+                    )
+                except Exception as _oric_pn_exc:
+                    logger.info(
+                        "[SalesStatement] file=%s SSA ORIC portrait-noise "
+                        "failed: %s",
+                        filename,
+                        type(_oric_pn_exc).__name__,
+                    )
+                    _oric_pn = None
+                    _oric_pn_rot = False
+                if _oric_pn and _oric_pn.get("line_items"):
+                    _oric_extra = _oric_pn.setdefault("totals", {}).setdefault(
+                        "extra", {}
+                    )
+                    if isinstance(_oric_extra, dict):
+                        _oric_extra["early_vision_reason"] = (
+                            "ssa_oric_qty_only_portrait_noise"
+                        )
+                        _oric_extra["ssa_portrait_noise"] = True
+                        if _oric_pn_rot:
+                            _oric_extra["ssa_landscape_upright"] = True
+                    logger.info(
+                        "[STOCK_EXTRACTION_PATH] "
+                        "stage=ssa_oric_qty_only_portrait_noise "
+                        "file=%s line_items=%s landscape=%s",
+                        filename,
+                        len(_oric_pn.get("line_items") or []),
+                        bool(_oric_pn_rot),
+                    )
+                    return _oric_pn
             try:
                 ssa_unread = _extract_ssa_opening_receipt_issue_dump_image(
                     file_bytes,

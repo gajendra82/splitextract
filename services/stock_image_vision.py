@@ -50,7 +50,23 @@ Example mapping when those headers are visible:
 - PURCH / Purchase / Pur -> purchase_qty / receipts_qty
 - SALE / Sale -> sales_qty
 - SALE VAL -> sales_value
-- Total -> extra.total_stock (NOT closing_qty)
+- Total / Total Stock on OPENING|PURCHASE|TOTAL STOCK|SALES|CLOSING grids
+  -> extra.total_stock (NOT closing_qty)
+- CLOSING STOCK AS ON <date> with S.No | Description | Total Stock | Unit:
+  Total Stock is on-hand closing_qty (NOT extra.total_stock). Pack tokens in
+  Description (1*100TAB, 1*200ML, 1*JAR) -> packing. Unit (PCS) is ignore.
+  No Opening/Receipt/Sale/Value columns are printed: set opening_qty /
+  receipts_qty / sales_qty / sales_value / closing_value to 0 (not invented
+  money — column absent). period_from = period_to = the AS ON date.
+  Skip company banners (e.g. HIMALAYA OTX), Sub-Total, Grand Total, and
+  "*** End of Report ***". Grand Total qty -> totals.extra.closing_qty only
+  — never overwrite a product's Total Stock with the Grand Total.
+  Read Description for each S.No BEFORE Total Stock. Keep name+pack tied to
+  that same S.No — never swap names between rows. Common Himalaya SKUs:
+  GASEX TAB/SYP, HIMCOCID, KOFLET H LOZENGES, KOFLET-JAR, KOFLET-SYP,
+  RUMALAYA FORTE/LINIMENT/OINT/TAB, TENTEX ROYAL CAP — do not OCR them into
+  GASEK/KUMALAYA/HIMCODIS. Emit one row per printed S.No.
+  stockist_name = letterhead agency; company_name = division banner.
 - Stock in Tran / Transit / Tran Qty / Tran Value -> extra.transit / ignore
   (NEVER total_stock, NEVER closing_qty, NEVER sales_qty)
 - SaleRet / Sale Ret / S.RETURN -> extra.sale_return (NOT sales_qty)
@@ -105,7 +121,8 @@ Item Name | Op. | Pur | SP | Aug | Sep | Sale | SFree | Ins Sale | Ins Free | St
 
 These are not quantity columns unless the printed header clearly says so:
 PACK, PACKING, SALE VAL, STK VAL, JUL, JUN, AUG, SEP, Rate, Sh.E, STK120,
-Total, Clos.Amt.
+Clos.Amt. Bare "Total" on a multi-movement grid is extra.total_stock; on a
+CLOSING STOCK AS ON sheet the "Total Stock" header is closing_qty.
 
 Skip division banners such as HIMALAYA-ZEAL, "068 HIMALAYA ZEAL DIV", and
 Division Total rows.
@@ -1260,6 +1277,158 @@ def repair_op_pur_sale_stk_rate_misfile(result: Dict[str, Any]) -> Dict[str, Any
     return result
 
 
+def _is_closing_stock_as_on_payload(
+    raw: Optional[Dict[str, Any]], result: Optional[Dict[str, Any]]
+) -> bool:
+    """True for CLOSING STOCK AS ON | Description | Total Stock | Unit sheets."""
+    raw = raw or {}
+    result = result or {}
+    title = str(result.get("report_title") or raw.get("report_title") or "")
+    if re.search(r"CLOSING\s+STOCK\s+AS\s+ON", title, re.I):
+        return True
+    extra = (result.get("totals") or {}).get("extra") if isinstance(result.get("totals"), dict) else {}
+    if isinstance(extra, dict) and str(extra.get("layout") or "") == "closing_stock_as_on_total_stock":
+        return True
+    cols = list(raw.get("detected_columns") or [])
+    if isinstance(extra, dict) and isinstance(extra.get("column_map"), list):
+        cols = list(extra.get("column_map") or []) + cols
+    headers = " ".join(
+        str(
+            c.get("header")
+            or c.get("header_text")
+            or c.get("semantic")
+            or ""
+        )
+        for c in cols
+        if isinstance(c, dict)
+    )
+    if not re.search(r"Total\s*Stock|TotalStock", headers, re.I):
+        # Reason alone from header resolver.
+        reasons = " ".join(
+            str(c.get("reason") or "") for c in cols if isinstance(c, dict)
+        )
+        if "closing_as_on_total_stock" not in reasons:
+            return False
+    if re.search(
+        r"\bOpening\b|\bReceipt\b|\bPurchase\b|\bSale\b|\bIssue\b|\bOpn\b",
+        headers,
+        re.I,
+    ):
+        return False
+    return bool(headers) or "closing_as_on_total_stock" in " ".join(
+        str(c.get("reason") or "") for c in cols if isinstance(c, dict)
+    )
+
+
+def _stamp_closing_stock_as_on_total_stock(
+    result: Dict[str, Any], raw: Dict[str, Any]
+) -> Dict[str, Any]:
+    """Promote Total Stock → closing_qty; mark absent movement cols as missing."""
+    if not _is_closing_stock_as_on_payload(raw, result):
+        return result
+    totals = result.setdefault("totals", {})
+    if not isinstance(totals, dict):
+        return result
+    extra_t = totals.setdefault("extra", {})
+    if not isinstance(extra_t, dict):
+        return result
+    extra_t["layout"] = "closing_stock_as_on_total_stock"
+    extra_t["stock_identity_kind"] = "closing_only"
+    extra_t["qty_only"] = True
+    extra_t["no_sales_value"] = True
+    # AS ON snapshot date when Vision left period blank.
+    if not result.get("period_from") or not result.get("period_to"):
+        title = str(result.get("report_title") or raw.get("report_title") or "")
+        m_as = re.search(
+            r"(?:AS\s+ON\s+)?(\d{1,2}[./-]\d{1,2}[./-]\d{2,4})", title, re.I
+        )
+        if m_as and (
+            re.search(r"AS\s+ON", title, re.I)
+            or re.fullmatch(r"\d{1,2}[./-]\d{1,2}[./-]\d{2,4}", title.strip())
+        ):
+            try:
+                from services.sales_statement_extractor import _normalize_date
+
+                day = _normalize_date(m_as.group(1))
+            except Exception:
+                day = None
+            if day:
+                result["period_from"] = result.get("period_from") or day
+                result["period_to"] = result.get("period_to") or day
+                if not re.search(r"CLOSING\s+STOCK", title, re.I):
+                    result["report_title"] = f"CLOSING STOCK AS ON {m_as.group(1)}"
+    closing_sum = 0.0
+    for item in result.get("line_items") or []:
+        if not isinstance(item, dict):
+            continue
+        extra = item.setdefault("extra", {})
+        if not isinstance(extra, dict):
+            continue
+        fs = extra.setdefault("field_source", {})
+        # Vision sometimes parks Total Stock under extra.total_stock.
+        # empty_line_item defaults closing_qty to 0.0 — still promote.
+        if item.get("closing_qty") in (None, "", 0, 0.0) and extra.get(
+            "total_stock"
+        ) not in (None, ""):
+            item["closing_qty"] = _number(extra.get("total_stock"))
+            fs["closing_qty"] = "printed"
+            extra.pop("total_stock", None)
+        # Absent movement/money columns: legacy 0.0 + field_source missing
+        # (same convention as STOCK VALUATION AS ON). Never invent printed $.
+        for absent in (
+            "opening_qty",
+            "receipts_qty",
+            "sales_qty",
+            "sales_value",
+            "closing_value",
+        ):
+            if item.get(absent) in (None, ""):
+                item[absent] = 0.0
+            fs[absent] = "missing"
+        if item.get("closing_qty") not in (None, ""):
+            fs["closing_qty"] = "printed"
+            try:
+                closing_sum += float(item.get("closing_qty") or 0)
+            except (TypeError, ValueError):
+                pass
+        else:
+            fs.setdefault("closing_qty", "missing")
+        # Pack lives in Description (1*100TAB); Unit/PCS is not packing.
+        pack = str(item.get("packing") or "").strip()
+        name = str(item.get("product_name") or "")
+        if re.fullmatch(r"(?i)PCS|NOS|EA|EACH|UNIT", pack or ""):
+            m_pack = re.search(
+                r"(\d+\s*[xX*]\s*\d+\s*(?:TAB|CAP|ML|GM|JAR|PCS)?|\d+\s*(?:TAB|CAP|ML|GM|JAR))\s*$",
+                name,
+                re.I,
+            )
+            if m_pack:
+                item["packing"] = m_pack.group(1).replace(" ", "")
+                item["product_name"] = name[: m_pack.start()].strip(" -|")
+            elif pack.upper() == "PCS":
+                item["packing"] = None
+    if closing_sum and extra_t.get("closing_qty") in (None, ""):
+        # Prefer a Vision-supplied Grand Total when present; else line sum.
+        raw_tot = (raw.get("totals") or {}) if isinstance(raw.get("totals"), dict) else {}
+        raw_extra = raw_tot.get("extra") if isinstance(raw_tot.get("extra"), dict) else {}
+        printed_gt = _number(
+            raw_extra.get("closing_qty")
+            if raw_extra.get("closing_qty") not in (None, "")
+            else raw_tot.get("closing_qty")
+        )
+        extra_t["closing_qty"] = printed_gt if printed_gt not in (None,) else closing_sum
+        extra_t["total_row_source"] = (
+            "closing_as_on_grand_total" if printed_gt not in (None,) else "closing_as_on_line_sum"
+        )
+    logger.info(
+        "CLOSING_STOCK_AS_ON_TOTAL_STOCK file=%s rows=%s closing_sum=%s",
+        result.get("source_file"),
+        len(result.get("line_items") or []),
+        extra_t.get("closing_qty"),
+    )
+    return result
+
+
 def normalize_stock_gemini_extraction(
     raw: Dict[str, Any], filename: str, ext: str
 ) -> Dict[str, Any]:
@@ -1287,8 +1456,9 @@ def normalize_stock_gemini_extraction(
         if not name:
             continue
         if re.search(
-            r"^\d{2,4}\s+HIMALAYA|HIMALAYA\s*-?\s*ZEAL|Division\s*Total|"
-            r"^Total\b|^Done$|free\s*trial",
+            r"^\d{2,4}\s+HIMALAYA|HIMALAYA\s*-?\s*ZEAL|HIMALAYA\s+OTX|"
+            r"Division\s*Total|^Sub[-\s]?Total\b|^Grand\s*Total\b|"
+            r"^Total\b|End\s+of\s+Report|^Done$|free\s*trial",
             name,
             re.I,
         ):
@@ -1349,6 +1519,14 @@ def normalize_stock_gemini_extraction(
                     extra["expiry_damage_qty"] = number
                 elif key in {"total"} and extra.get("total_stock") in (None, ""):
                     extra["total_stock"] = number
+                elif key in {
+                    "totalstock",
+                    "totstock",
+                    "totalstk",
+                    "totstk",
+                } and item.get("closing_qty") in (None, ""):
+                    # CLOSING STOCK AS ON Total Stock column.
+                    item["closing_qty"] = number
                 elif key in {"closstock", "closingstock", "closing", "stk"} and item.get(
                     "closing_qty"
                 ) in (None, ""):
@@ -1367,6 +1545,7 @@ def normalize_stock_gemini_extraction(
     result["totals"]["extra"]["detected_columns"] = columns
     result["totals"]["extra"]["extraction_method"] = "stock_image_gemini"
     result["totals"]["extra"]["layout"] = "stock_image_gemini"
+    result = _stamp_closing_stock_as_on_total_stock(result, raw)
     result = repair_op_pur_sale_stk_rate_misfile(result)
     for item in result.get("line_items") or []:
         if isinstance(item, dict):

@@ -63,8 +63,41 @@ LIVDT LIV 52 DS TABS 60'S PCS 185 100 178 107
 TOTAL 71778 22281 58429 39932
 """
 
+VICTORY_ZEUS_TB_ORIC = """
+VICTORY MEDICINE CENTRE
+50,ADARSH COLONY CIVIL LINES,
+RAMPUR(U.P.)
+STOCK & SALES ANALYSIS (HIMALAYA ZEUS) 01-10-2026 - 31-10-2026
+ITEM DESCRIPTION OPENING RECEIPT ISSUE CLOSING
+HIMALAYA ZEUS
+GASEX TABLET 100TB 58 100 60 98
+KOFLET SYRUP 100ML 43 0 22 21
+TOTAL 11609 14171 10702 15543
+"""
+
 
 class TestSsaOricQtyOnlyParser(unittest.TestCase):
+    def test_100tb_pack_peeled_like_100ml(self):
+        """ORIC qty-only: trailing 100TB is packing, not part of the SKU name."""
+        result = _parse_ps_pharma_statement(VICTORY_ZEUS_TB_ORIC, "victory.pdf")
+        self.assertIsNotNone(result)
+        assert result is not None
+        self.assertEqual(result.get("stockist_name"), "VICTORY MEDICINE CENTRE")
+        self.assertEqual(result.get("company_name"), "HIMALAYA ZEUS")
+        by_name = {item["product_name"]: item for item in result["line_items"]}
+        self.assertIn("GASEX TABLET", by_name)
+        gasex = by_name["GASEX TABLET"]
+        self.assertEqual(gasex.get("packing"), "100TB")
+        self.assertEqual(gasex.get("opening_qty"), 58.0)
+        self.assertEqual(gasex.get("receipts_qty"), 100.0)
+        self.assertEqual(gasex.get("sales_qty"), 60.0)
+        self.assertEqual(gasex.get("closing_qty"), 98.0)
+        koflet = by_name["KOFLET SYRUP"]
+        self.assertEqual(koflet.get("packing"), "100ML")
+        totals = result.get("totals") or {}
+        self.assertEqual(totals.get("sales_value"), 10702.0)
+        self.assertEqual(totals.get("closing_value"), 15543.0)
+
     def test_opening_not_shifted_into_receipt(self):
         result = _parse_ps_pharma_statement(DATTA_ORIC, "datta.pdf")
         self.assertIsNotNone(result)

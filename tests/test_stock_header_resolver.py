@@ -929,6 +929,9 @@ class ParseNumberTests(unittest.TestCase):
         self.assertIsNone(parse_number("1 234"))
         self.assertEqual(parse_number("1 234", allow_internal_spaces=True), 1234.0)
         self.assertIsNone(parse_number("abc"))
+        # OCR space after decimal: "9322. 38" / trailing-dot split join.
+        self.assertEqual(parse_number("9322. 38"), 9322.38)
+        self.assertEqual(parse_number("1048. 00"), 1048.0)
 
 
 class NormalizeTests(unittest.TestCase):
@@ -1215,6 +1218,95 @@ class SalePlusFreeOrderValueLayoutTests(unittest.TestCase):
                 "sales_value",
             ],
         )
+
+    def test_ssa_ue_value_closing_dump_scrolled_monitor(self):
+        """ITEM|UE|VALUE|CLOSING|DUMP crop: sale value, not opening; dump not closing."""
+        result = resolve_columns(
+            _cells(
+                "ITEM DESCRIPTION",
+                "UE",
+                "VALUE",
+                "CLOSING",
+                "QTY.",
+                "VALUE",
+                "DUMP",
+                "QTY.",
+            )
+        )
+        self.assertEqual(
+            _canons(result),
+            [
+                "product_name",
+                "pack",
+                "sales_value",
+                "closing_qty",
+                "closing_value",
+                "dump_qty",
+                "ignore",
+                "ignore",
+            ],
+        )
+        cols = result["columns"]
+        self.assertEqual(cols[2]["canonical"], "sales_value")
+        self.assertEqual(cols[2]["reason"], "ssa_ue_value_closing_dump")
+        self.assertEqual(cols[4]["canonical"], "closing_value")
+        self.assertEqual(cols[5]["canonical"], "dump_qty")
+        self.assertEqual(cols[6]["canonical"], "ignore")
+
+    def test_closing_as_on_total_stock_maps_to_closing_qty(self):
+        """CLOSING STOCK AS ON: Total Stock is closing, not total_qty."""
+        result = resolve_columns(
+            _cells("S.No.", "Description", "Total Stock", "Unit")
+        )
+        canons = _canons(result)
+        self.assertEqual(canons[2], "closing_qty")
+        self.assertEqual(result["columns"][2]["reason"], "closing_as_on_total_stock")
+        self.assertEqual(canons[1], "product_name")
+
+    def test_op_psr_spr_closing_stock_and_value_analysis(self):
+        """Stock And Value Analysis: P.+SR=purchase, S.+PR=sales (not returns)."""
+        result = resolve_columns(
+            _cells(
+                "S.No",
+                "ITEM NAME",
+                "OP. QTY.",
+                "P.+SR QTY.",
+                "S. +PR QTY.",
+                "CLOSING QTY.",
+                "CLOSING VALUE",
+            )
+        )
+        self.assertEqual(
+            _canons(result),
+            [
+                "ignore",
+                "product_name",
+                "opening_qty",
+                "purchase_qty",
+                "sales_qty",
+                "closing_qty",
+                "closing_value",
+            ],
+        )
+        cols = result["columns"]
+        self.assertIn("p plus sr", cols[3]["reason"])
+        self.assertIn("s plus pr", cols[4]["reason"])
+
+    def test_oric_total_stock_stays_total_qty(self):
+        """OPENING|…|TOTAL STOCK|SALES|CLOSING keeps Total Stock as total_qty."""
+        result = resolve_columns(
+            _cells(
+                "Description",
+                "Opening",
+                "Purchase",
+                "Total Stock",
+                "Sales",
+                "Closing",
+            )
+        )
+        canons = _canons(result)
+        self.assertEqual(canons[3], "total_qty")
+        self.assertEqual(canons[-1], "closing_qty")
 
 
 if __name__ == "__main__":

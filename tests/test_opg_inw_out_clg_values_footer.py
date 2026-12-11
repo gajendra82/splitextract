@@ -97,6 +97,25 @@ class OpgInwOutClgValuesFooterTests(unittest.TestCase):
         self.assertEqual(footer.get("sales_value"), 154994.0)
         self.assertEqual(footer.get("closing_value"), 232294.0)
 
+    def test_value_analysis_title_not_values_four_band(self):
+        """Stock And Value Analysis title must not steal line closing values."""
+        blob = (
+            "MEDICINE TRADERS\n"
+            "Value Analysis\n"
+            "1077.34\n"
+            "1519.65\n"
+            "7822.98\n"
+            "2723.28\n"
+            "OPENING VAILUE 40657.95\n"
+            "PUR. +SR VALUE 134988.74\n"
+            "SALE+ PR VALUE 125917.18\n"
+        )
+        footer = extract_universal_stock_footer_financials(blob)
+        self.assertNotEqual(footer.get("source"), "values_four_money_band")
+        self.assertEqual(footer.get("opening_value"), 40657.95)
+        self.assertEqual(footer.get("sales_value"), 125917.18)
+        self.assertEqual(footer.get("receipts_value"), 134988.74)
+
     def test_parser_fills_aggregate_sales_value(self):
         self.assertTrue(_is_opg_inw_out_clg_values_statement(_STACKED_VALUES))
 

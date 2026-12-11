@@ -59,6 +59,7 @@ _EXTRA_FIELDS = {
     "rate": "unit_rate",
     "batch": "batch",
     "purchase_value": "purchase_value",
+    "dump_qty": "dump_qty",
 }
 
 # Left-to-right qty/value pairs for STOCK & SALES ANALYSIS style sheets.
@@ -3063,6 +3064,12 @@ def build_table_prompt() -> str:
         "ITEM, RATE, OPENING QTY, OPENING VALUE, RECEIPT QTY, RECEIPT VALUE, "
         "ISSUE QTY, ISSUE VALUE, CLOSING QTY, CLOSING VALUE, then DUMP QTY "
         "if printed, then SEP/AUG/AVG (or other month) LMS history if printed. "
+        "Scrolled monitor crops that show only ITEM DESCRIPTION | UE | VALUE | "
+        "CLOSING QTY | CLOSING VALUE | DUMP QTY (OPENING/RECEIPT/ISSUE QTY off "
+        "screen): emit ONE header row with those six roles — UE is pack, the "
+        "VALUE before CLOSING is sales_value (never opening_value), then "
+        "closing_qty, closing_value, dump_qty. Leave opening_qty/receipts_qty/"
+        "sales_qty null (missing). Do not invent OPENING/RECEIPT columns. "
         "Never skip OPENING QTY after RATE — a small integer "
         "after the rate is opening quantity, not a value. Never emit 0 for "
         "a visible qty digit (unread/empty is null). DUMP is not closing. "
@@ -3196,6 +3203,14 @@ def build_table_prompt() -> str:
         "'Closing Value', 'TOTAL', 'Total:', 'Amount:', or 'Total Value (...)' "
         "are totals — set is_total_row=true, never product rows. "
         "Emit every printed product row top-to-bottom before TOTAL. "
+        "CLOSING STOCK AS ON <date> with S.No|Description|Total Stock|Unit: "
+        "Total Stock is closing_qty (on-hand), never extra.total_stock and never "
+        "sales_qty. Pack tokens inside Description (1*100TAB, 1*200ML) are "
+        "packing. Unit (PCS) is ignore. opening/receipts/sales/sales_value are "
+        "0 (columns absent — not money). Read each S.No name exactly; never "
+        "copy the previous row's name/pack. Skip HIMALAYA OTX banners, "
+        "Sub-Total, Grand Total, End of Report; Grand Total qty is totals only. "
+        "period_from=period_to=AS ON date. "
         "Saleable Stock Report (Particular|Packing|Opn|Rec|Issue|Bal): put "
         "Opn/Rec/Issue/Bal (or Opening/Receipt/Issue/Balance) as the header "
         "text for those columns — never replace them with only '(Q+F)'. Put "
@@ -14574,7 +14589,10 @@ def _extract_dump_and_near_expiry_cells(
             idx = pos
         hn = normalize_header(col.get("header_text") or "")
         canon = str(col.get("canonical") or "")
-        if hn in {"dump", "dump qty", "dump stock", "dump stk", "dumpstk"}:
+        if (
+            canon == "dump_qty"
+            or hn in {"dump", "dump qty", "dump stock", "dump stk", "dumpstk"}
+        ):
             val = _footer_cell_number(cells, idx)
             if val is not None and extra.get("dump_qty") in (None, ""):
                 extra["dump_qty"] = val
@@ -21442,6 +21460,15 @@ def _stamp_vision_result(
     extra["vision_table_errors"] = list(errors or [])
     extra["gemini_calls"] = int(gemini_calls)
     extra["gemini_budget"] = int(gemini_budget)
+    try:
+        from services.stock_image_vision import _stamp_closing_stock_as_on_total_stock
+
+        result = _stamp_closing_stock_as_on_total_stock(
+            result, {"detected_columns": column_map, "report_title": result.get("report_title")}
+        )
+        extra = result["totals"]["extra"]
+    except Exception:
+        logger.debug("CLOSING_STOCK_AS_ON stamp skipped", exc_info=True)
     if _column_map_sale_closing_only(column_map):
         extra["stock_identity_kind"] = "sale_closing_only"
         extra["stock_identity_formula"] = (

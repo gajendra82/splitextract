@@ -634,6 +634,65 @@ class SsaBogusExifUprightAndValueInRsRegression(unittest.TestCase):
             self.assertEqual(res.get("stockist_name"), "NEW LAXMI MEDICAL STORE")
             self.assertEqual(res.get("company_name"), "HIMALAYA WELLNESS (OTX)")
 
+    def test_ssa_header_authorised_user_beats_compusoft_partner(self):
+        """Scrolled Marg SSA: Authorised User, not MASTER PARTNER / title-bar MARG ERP."""
+        from services.sales_statement_extractor import (
+            _enrich_stock_statement_header_from_ocr,
+            _ssa_analysis_header_stockist,
+            empty_result,
+        )
+
+        ocr = (
+            "MARG ERP 9+ [Silver] TURKI-TURKI MEDICAL AGENCIES 2026-2027\n"
+            "STOCK & SALES ANALYSIS (HIMALAYA WELLNESS (OTX)) 01/10/2026 - 26/10/2026\n"
+            "Authorised MARG MASTER PARTNER: HONEY COMPUSOFT SOLUTION\n"
+            "Authorised User: TURKI MEDICAL AGENCIES\n"
+            "ITEM DESCRIPTION UE VALUE CLOSING DUMP\n"
+        )
+        with patch.dict(
+            os.environ, {"STOCK_SSA_ANALYSIS_HEADER_STOCKIST": "true"}, clear=False
+        ):
+            self.assertEqual(
+                _ssa_analysis_header_stockist(ocr), "TURKI MEDICAL AGENCIES"
+            )
+            res = empty_result("1000819744.jpg", "jpg")
+            res["stockist_name"] = "HONEY COMPUSOFT SOLUTION"
+            res["company_name"] = "HIMALAYA WELLNESS (OTX)"
+            _enrich_stock_statement_header_from_ocr(res, ocr)
+            self.assertEqual(res.get("stockist_name"), "TURKI MEDICAL AGENCIES")
+            self.assertEqual(res.get("company_name"), "HIMALAYA WELLNESS (OTX)")
+
+    def test_ssa_header_ocr_split_title_peels_agency_from_partner(self):
+        """Monitor OCR: split SSA title + MASTER PARTNER line still yields agency."""
+        from services.sales_statement_extractor import (
+            _enrich_stock_statement_header_from_ocr,
+            _ssa_analysis_header_stockist,
+            empty_result,
+        )
+
+        ocr = (
+            "PY MARG ERP A 'Stver-2 UnerfVer 7\n"
+            "= TURK MEDICAL AGENCE\n"
+            "STOCK CATES ANALYCTS ner -\n"
+            "& SALES ANALYSIS (HIMALAYA WELLNESS (OTX)) SE\n"
+            "Ashvagandha Tab\n"
+            "Aatrorned MARC MASTER PARTNER F AA TURKI MEDICAL AGENCIES\n"
+            "HONEY COMPUSOFT SOLUTION\n"
+            "Help Line\n"
+        )
+        with patch.dict(
+            os.environ, {"STOCK_SSA_ANALYSIS_HEADER_STOCKIST": "true"}, clear=False
+        ):
+            self.assertEqual(
+                _ssa_analysis_header_stockist(ocr), "TURKI MEDICAL AGENCIES"
+            )
+            res = empty_result("1000819744.jpg", "jpg")
+            res["stockist_name"] = (
+                "Seerred MARC MASTER PARTS is As TURKI MEDICAL AGENCIES A"
+            )
+            _enrich_stock_statement_header_from_ocr(res, ocr)
+            self.assertEqual(res.get("stockist_name"), "TURKI MEDICAL AGENCIES")
+
     def test_value_in_rs_rate_slot_skip_and_values_four_opening_steal_fix(self):
         from services.stock_native_resolver import apply_universal_stock_footer_financials
         from services.stock_vision_table import (

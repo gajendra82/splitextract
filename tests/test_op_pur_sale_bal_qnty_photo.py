@@ -15,6 +15,8 @@ from services.sales_statement_extractor import (
     _is_opening_purchase_sale_balance_qty_text,
     _is_op_pur_sale_bal_qnty_text,
     _is_op_pur_sale_bal_qnty_text_fuzzy,
+    _op_pur_sale_bal_identity_retry_enabled,
+    _op_stk_lms1_identity_fail_rate,
     empty_line_item,
     empty_result,
 )
@@ -73,6 +75,35 @@ class TestOpPurSaleBalQnty(unittest.TestCase):
         self.assertTrue(_is_op_pur_sale_bal_qnty_text_fuzzy(HEADER))
         self.assertFalse(_is_op_pur_sale_bal_qnty_text_fuzzy(OTHER))
         self.assertFalse(_is_op_pur_sale_bal_qnty_text_fuzzy(""))
+
+    def test_identity_retry_toggle_default_on(self):
+        self.assertTrue(_op_pur_sale_bal_identity_retry_enabled())
+
+    def test_dropped_opening_raises_identity_fail_rate(self):
+        result = empty_result("hari.jpg", "jpg")
+        result["line_items"] = [
+            _row("ASHVAGANDHA TAB", 66, 0, 14, 52),
+            _row("GASEX TAB", 161, -2, 3, 156),
+            _row("KOFLET SYP 100ML", 56, 0, 5, 51),
+            _row("NEEM TAB", 65, 0, 3, 62),
+            # Printed OP 7 dropped to 0 → identity break.
+            _row("RUMALAYA FORTE TAB", 0, 0, 4, 3),
+            _row("RESTORE RECOVERY (O)", 144, -59, 0, 85),
+            _row("TENTEX ROYAL CAP", 5, 0, 3, 2),
+            _row("BRAHMI TAB", 14, 0, 1, 13),
+        ]
+        finished = _finalize_op_pur_sale_bal_qnty(result)
+        self.assertIsNotNone(finished)
+        fail = _op_stk_lms1_identity_fail_rate(finished)
+        self.assertGreater(fail, 0)
+        rum = next(
+            i
+            for i in finished["line_items"]
+            if i["product_name"] == "RUMALAYA FORTE TAB"
+        )
+        self.assertEqual(rum["opening_qty"], 0)
+        self.assertEqual(rum["sales_qty"], 4)
+        self.assertEqual(rum["closing_qty"], 3)
 
     def test_finalize_keeps_negative_purchase_qty(self):
         result = empty_result("hari.jpg", "jpg")

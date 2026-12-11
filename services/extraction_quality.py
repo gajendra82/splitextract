@@ -518,7 +518,9 @@ def _score_financial_extraction(result: Dict[str, Any], extra: Dict[str, Any]) -
         score = min(score, max(0, 100 - 20 * len(missing)))
     if extra.get("footer_financial_complete") is False:
         score = min(score, 70)
-    printed_auth = bool(extra.get("printed_values_authoritative"))
+    printed_auth = bool(extra.get("printed_values_authoritative")) or (
+        isinstance(fv, dict) and fv.get("printed_values_authoritative") is True
+    )
     footer_complete = extra.get("footer_financial_complete") is True or (
         isinstance(fv, dict) and fv.get("printed_footer_complete") is True
     )

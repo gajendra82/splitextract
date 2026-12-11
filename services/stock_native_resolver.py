@@ -170,6 +170,92 @@ def _is_brand_section_pending_name(frag: Any) -> bool:
     return bool(_BRAND_SECTION_PREFIX_RE.match(s))
 
 
+def _parse_company_stock_statement_labeled_footer(text: str) -> Dict[str, float]:
+    """Stock Statement for Company dual footers: Stock Value:Rs. / Stock Qt.
+
+    Layout family prints Total Amount + Stock Value:Rs on one line and
+    Total Quantity + Stock Qt. on the next. Never invents amounts.
+
+    Total Amount / Total Quantity sextets align to:
+    Opening | Purchase | Sale Return | Total Receipt | Sale | Purchase Return
+    (Closing sits on Stock Value:Rs / Stock Qt.).
+    """
+    found: Dict[str, float] = {}
+    blob = str(text or "")
+    if not blob.strip():
+        return found
+
+    def _num(raw: str) -> Optional[float]:
+        try:
+            return float(str(raw).replace(",", "").strip())
+        except (TypeError, ValueError):
+            return None
+
+    amount_m = re.search(
+        r"(?i)Total\s+Amount\s*:?\s*"
+        r"([0-9,]+(?:\.\d+)?)\s+"
+        r"([0-9,]+(?:\.\d+)?)\s+"
+        r"([0-9,]+(?:\.\d+)?)\s+"
+        r"([0-9,]+(?:\.\d+)?)\s+"
+        r"([0-9,]+(?:\.\d+)?)\s+"
+        r"([0-9,]+(?:\.\d+)?)",
+        blob,
+    )
+    if amount_m:
+        amount_map = (
+            ("opening_value", amount_m.group(1)),
+            ("purchase_value", amount_m.group(2)),
+            ("sale_return_value", amount_m.group(3)),
+            ("receipts_value", amount_m.group(4)),
+            ("sales_value", amount_m.group(5)),
+            ("purchase_return_value", amount_m.group(6)),
+        )
+        for key, raw in amount_map:
+            parsed = _num(raw)
+            if parsed is not None:
+                found[key] = parsed
+    qty_total_m = re.search(
+        r"(?i)Total\s+Quantity\s*:?\s*"
+        r"([0-9,]+(?:\.\d+)?)\s+"
+        r"([0-9,]+(?:\.\d+)?)\s+"
+        r"([0-9,]+(?:\.\d+)?)\s+"
+        r"([0-9,]+(?:\.\d+)?)\s+"
+        r"([0-9,]+(?:\.\d+)?)\s+"
+        r"([0-9,]+(?:\.\d+)?)",
+        blob,
+    )
+    if qty_total_m:
+        qty_map = (
+            ("opening_qty", qty_total_m.group(1)),
+            ("purchase_qty", qty_total_m.group(2)),
+            ("sale_return_qty", qty_total_m.group(3)),
+            ("receipts_qty", qty_total_m.group(4)),
+            ("sales_qty", qty_total_m.group(5)),
+            ("purchase_return_qty", qty_total_m.group(6)),
+        )
+        for key, raw in qty_map:
+            parsed = _num(raw)
+            if parsed is not None:
+                found[key] = parsed
+    value_m = re.search(
+        r"(?i)Stock\s*Value\s*:?\s*Rs\.?\s*:?\s*([0-9,]+\.\d{2})",
+        blob,
+    )
+    if value_m:
+        parsed = _num(value_m.group(1))
+        if parsed is not None:
+            found["closing_value"] = parsed
+    qt_m = re.search(
+        r"(?i)Stock\s*Qt\.?\s*:?\s*([0-9,]+\.?\d*)",
+        blob,
+    )
+    if qt_m:
+        parsed = _num(qt_m.group(1))
+        if parsed is not None:
+            found["closing_qty"] = parsed
+    return found
+
+
 def _parse_stock_report_arrow_footer(text: str) -> Dict[str, float]:
     """Parse printed ``Value-> OB`` / ``Qnt-> OB`` STOCK REPORT footers.
 
@@ -519,8 +605,21 @@ def _footer_totals_from_page_results(
                 if val is None:
                     continue
                 frag[dest] = val
-            for src, val in printed_values.items():
-                frag[src] = val
+            # Quantity footers (Total Quantity / Stock Qt.) must not park the
+            # trailing qty under Stock Value as closing_value money.
+            if kind != "quantity":
+                for src, val in printed_values.items():
+                    frag[src] = val
+            elif re.search(r"(?i)\bstock\s*qt\.?\b", label):
+                qt = _footer_num(item.get("closing_value"))
+                if qt is None:
+                    qt = _footer_num(extra_item.get("closing_value"))
+                if qt is not None and frag.get("closing_qty") is None:
+                    frag["closing_qty"] = qt
+                    logger.info(
+                        "STOCK_PDF_WORDS_FOOTER_STOCK_QT_AS_CLOSING_QTY value=%s",
+                        qt,
+                    )
             if kind == "value" and is_group_total and frag.get("sales_value") is None:
                 free_val = None
                 for key in ("free_out_qty", "free_in_qty", "sample_qty"):
@@ -870,6 +969,8 @@ def fields_to_line_item(
     _peel_trailing_pack_from_product_code(item)
     _peel_trailing_rate_garbage_from_product_name(item)
     _join_split_frac_pack_from_name(item)
+    if item.get("packing"):
+        _peel_duplicate_pack_from_name(item)
     _recover_unit_rate_from_printed_pairs(item)
     return item
 
@@ -1231,6 +1332,7 @@ def build_line_items_from_tokens(
                 extra["company_name"] = co
 
     for tokens in token_rows:
+        tokens = _join_split_decimal_tokens(list(tokens or []))
         blob = " ".join(
             str(t.get("text") or "").strip()
             for t in tokens
@@ -2259,7 +2361,8 @@ _TOTAL_LABEL = re.compile(
     r"(?i)^(qty|amount|amt)\s+(grand\s+)?total\b"
 )
 _SKIP_CONTINUATION = re.compile(
-    r"(?i)^(for\b|authorised\b|authorized\b|page\b|\d+\s*/\s*\d+$|"
+    r"(?i)^(for\b|authorised\b|authorized\b|page\b|contd\.?\b|continued\b|"
+    r"\d+\s*/\s*\d+$|"
     r"[\*\-#\s]*near\s+expiry|[\*\-#\s]*scheme\s+on\s+product)"
 )
 
@@ -2276,7 +2379,47 @@ def _free_column_layout(columns: List[Dict[str, Any]]) -> bool:
     } <= canons
 
 
+def _join_split_decimal_tokens(
+    tokens: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Join ``9322.`` + ``38`` into ``9322.38`` (OCR-split money fraction)."""
+    if not tokens:
+        return []
+    out: List[Dict[str, Any]] = []
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        if not isinstance(tok, dict):
+            i += 1
+            continue
+        text = str(tok.get("text") or "").strip()
+        if i + 1 < len(tokens) and re.fullmatch(r"-?\d+\.", text):
+            nxt = tokens[i + 1]
+            ntext = (
+                str(nxt.get("text") or "").strip()
+                if isinstance(nxt, dict)
+                else ""
+            )
+            if re.fullmatch(r"\d{1,2}", ntext):
+                merged = dict(tok)
+                merged["text"] = f"{text}{ntext}"
+                if isinstance(nxt, dict) and nxt.get("x1") is not None:
+                    merged["x1"] = nxt.get("x1")
+                logger.info(
+                    "STOCK_PDF_JOIN_SPLIT_DECIMAL left=%r right=%r",
+                    text,
+                    ntext,
+                )
+                out.append(merged)
+                i += 2
+                continue
+        out.append(dict(tok))
+        i += 1
+    return out
+
+
 def _expand_glued_numbers(tokens: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    tokens = _join_split_decimal_tokens(list(tokens or []))
     out: List[Dict[str, Any]] = []
     for tok in tokens:
         if not isinstance(tok, dict):
@@ -2431,6 +2574,12 @@ def items_from_free_column_rows(
             continue
         if not name or _TOTAL_LABEL.search(name) or _is_total_row_name(name):
             logger.info("STOCK_PDF_WORDS_TOTAL_SKIP name=%s", name or label)
+            continue
+        if _stockist_looks_like_qty_headers(name):
+            logger.info("STOCK_PDF_WORDS_QTY_HEADER_SKIP name=%s", name[:60])
+            continue
+        if re.match(r"(?i)^contd\.?\b|^continued(?:\s+page)?\b", name):
+            logger.info("STOCK_PDF_WORDS_CONTD_SKIP name=%s", name[:60])
             continue
         items.append(item)
     if len(items) < 3:
@@ -4281,13 +4430,9 @@ def _finish_peeled_product_name(name: str) -> str:
 def _peel_duplicate_pack_from_name(item: Dict[str, Any]) -> bool:
     """Drop a volume already present in packing from the trailing product_name."""
     pack = str(item.get("packing") or "").strip()
-    parsed_pack = _pack_num_unit(pack)
-    if not parsed_pack:
-        return False
-    pack_num, pack_unit = parsed_pack
     name = str(item.get("product_name") or "").replace("`", "'").replace("´", "'")
     name = name.strip()
-    if not name:
+    if not pack or not name:
         return False
 
     def _apply_head(head: str, reason: str) -> bool:
@@ -4302,6 +4447,25 @@ def _peel_duplicate_pack_from_name(item: Dict[str, Any]) -> bool:
             )
             return True
         return False
+
+    parts = name.split()
+    # Exact unit token already in packing: "GASEX SUP. {ELAICHI} 1*200M".
+    if parts:
+        pack_compact = re.sub(r"\s+", "", pack).lower()
+        last_compact = re.sub(r"\s+", "", parts[-1]).lower()
+        if (
+            len(parts) >= 2
+            and pack_compact
+            and last_compact == pack_compact
+            and re.search(r"[A-Za-z]", " ".join(parts[:-1]))
+        ):
+            if _apply_head(" ".join(parts[:-1]), "peel_exact_pack_token"):
+                return True
+
+    parsed_pack = _pack_num_unit(pack)
+    if not parsed_pack:
+        return False
+    pack_num, pack_unit = parsed_pack
 
     # Parenthetical volume: "BONNISAN LIQ(200ML)".
     match = _PAREN_PACK_IN_NAME_RE.match(name)
@@ -4320,7 +4484,6 @@ def _peel_duplicate_pack_from_name(item: Dict[str, Any]) -> bool:
             return True
 
     # Glued suffix on last token: "… GEL60ML" / "SYP-100ML" / "PASTE-50G".
-    parts = name.split()
     if not parts:
         return False
     last = parts[-1]
@@ -4443,11 +4606,19 @@ def _peel_trailing_pack_into_packing(
     _peel_duplicate_pack_from_name(item)
 
 
+# VALUE may OCR-split as "VAL UE"; VAILUE is a common opening typo.
+_VALUE_TOKEN = r"(?:value|vailue|val\s*ue)"
 _LABELED_VALUE_FOOTERS = (
     (re.compile(r"(?i)^open(?:ing)?\s+stock\s+value$"), "opening_value"),
     (re.compile(r"(?i)^opening\s+value$"), "opening_value"),
+    # Stock And Value Analysis OCR typo VAILUE / VAL UE.
+    (re.compile(rf"(?i)^opening\s+{_VALUE_TOKEN}$"), "opening_value"),
     (re.compile(r"(?i)^purchase\s+value$"), "receipts_value"),
+    # P.+SR / PUR.+SR VALUE = purchase + sales-return money.
+    (re.compile(rf"(?i)^pur\.?\s*\+?\s*sr\s*{_VALUE_TOKEN}$"), "receipts_value"),
     (re.compile(r"(?i)^sale\s+value$"), "sales_value"),
+    # S.+PR / SALE+PR VALUE = sale + purchase-return money.
+    (re.compile(rf"(?i)^sale\s*\+?\s*pr\s*{_VALUE_TOKEN}$"), "sales_value"),
     (re.compile(r"(?i)^sales\s+value\s+on\s+prate$"), "sales_value"),
     (re.compile(r"(?i)^closing\s+stock\s+value$"), "closing_value"),
     (re.compile(r"(?i)^closing\s+value$"), "closing_value"),
@@ -4460,15 +4631,20 @@ _LSTSL_LABELED_VALUE_FOOTERS = (
     (re.compile(r"(?i)^last\s*month\s*sales?$"), "last_month_sales_value"),
     (re.compile(r"(?i)^open\.?\s*value$"), "opening_value"),
     (re.compile(r"(?i)^opening\s*(?:stock\s*)?value$"), "opening_value"),
+    (re.compile(rf"(?i)^opening\s+{_VALUE_TOKEN}$"), "opening_value"),
     (re.compile(r"(?i)^receipt\s*value$"), "receipts_value"),
+    (re.compile(rf"(?i)^pur\.?\s*\+?\s*sr\s*{_VALUE_TOKEN}$"), "receipts_value"),
     (re.compile(r"(?i)^sales\s+value\s+on\s+prate$"), "sales_value"),
+    (re.compile(rf"(?i)^sale\s*\+?\s*pr\s*{_VALUE_TOKEN}$"), "sales_value"),
     (re.compile(r"(?i)^sales?\s*(?:stock\s*)?value$"), "sales_value"),
     (re.compile(r"(?i)^closing\s*(?:stock\s*)?value$"), "closing_value"),
 )
 _SKIP_VALUE_FOOTER_RE = re.compile(
     r"(?i)^(?:\((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\)\s+)?"
-    r"(?:open(?:ing)?\s+stock\s+value|opening\s+value|purchase\s+value|"
-    r"sale\s+value|sales\s+value\s+on\s+prate|closing\s+(?:stock\s+)?value|"
+    r"(?:open(?:ing)?\s+stock\s+value|opening\s+value|opening\s+(?:vailue|val\s*ue)|"
+    r"purchase\s+value|pur\.?\s*\+?\s*sr\s*(?:value|val\s*ue)|"
+    r"sale\s+value|sale\s*\+?\s*pr\s*(?:value|val\s*ue)|sales\s+value\s+on\s+prate|"
+    r"closing\s+(?:stock\s+)?value|"
     r"sale\s+return\s+value|purchase\s+return\s+value|st\s+value|"
     r"avg\.?\s*\.?sal\.?\s*\.?val|act\.?\s*\.?sal\.?\s*\.?val|"
     r"(?:op|pur|sal|cl)\.?\s*\.?val|"
@@ -4477,8 +4653,9 @@ _SKIP_VALUE_FOOTER_RE = re.compile(
 # Prefix match (vision-style): "Closing Value * - Near Expiry" is still a footer.
 _SKIP_LSTSL_VALUE_FOOTER_RE = re.compile(
     r"(?i)^(?:last\s*month\s*sales?|open\.?\s*value|"
-    r"opening\s*(?:stock\s*)?value|receipt\s*value|"
-    r"sales\s+value\s+on\s+prate|"
+    r"opening\s*(?:stock\s*)?value|opening\s+(?:vailue|val\s*ue)|receipt\s*value|"
+    r"pur\.?\s*\+?\s*sr\s*(?:value|val\s*ue)|"
+    r"sales\s+value\s+on\s+prate|sale\s*\+?\s*pr\s*(?:value|val\s*ue)|"
     r"sales?\s*(?:stock\s*)?value|closing\s*(?:stock\s*)?value|"
     r"order\s*value|"
     r"avg\.?\s*\.?sal\.?\s*\.?val|act\.?\s*\.?sal\.?\s*\.?val|"
@@ -4488,7 +4665,9 @@ _SKIP_LSTSL_VALUE_FOOTER_RE = re.compile(
 _LSTSL_FOOTER_PAIR_RE = re.compile(
     r"(?ix)"
     r"(last\s*month\s*sales?|open\.?\s*value|opening\s*(?:stock\s*)?value|"
-    r"receipt\s*value|sales\s+value\s+on\s+prate|"
+    r"opening\s+(?:vailue|val\s*ue)|receipt\s*value|"
+    r"pur\.?\s*\+?\s*sr\s*(?:value|val\s*ue)|"
+    r"sales\s+value\s+on\s+prate|sale\s*\+?\s*pr\s*(?:value|val\s*ue)|"
     r"sales?\s*(?:stock\s*)?value|closing\s*(?:stock\s*)?value|"
     r"order\s*value|pend\.?\s*value)"
     r"\s*"
@@ -4770,6 +4949,9 @@ def _items_from_resolved_word_columns(
                 "STOCK_PDF_WORDS_VALUE_FOOTER product_skip name=%s", name[:60]
             )
             continue
+        if _stockist_looks_like_qty_headers(name):
+            logger.info("STOCK_PDF_WORDS_QTY_HEADER_SKIP name=%s", name[:60])
+            continue
         if re.match(
             r"(?i)^[\*\-#\s]*(?:near\s+expiry|scheme\s+on\s+product)\b",
             name,
@@ -4785,7 +4967,8 @@ def _items_from_resolved_word_columns(
             r"\bDSTK\b|days\s+stock\s+on|\bCIN\s*No\b|\bPAN\s*No\b|\bGSTIN\b|"
             r"UAM/UDYAM|UDYAM-|\bARKAY\s+MEDICOS\b|"
             r"^manufacturer\s*(?:name\s*)?:|"
-            r"^report\s*date\b|^page\s+\d+\s+of\s+\d+\b",
+            r"^report\s*date\b|^page\s+\d+\s+of\s+\d+\b|"
+            r"^contd\.?\b|^continued(?:\s+page)?\b",
             name,
             re.I,
         ):
@@ -4936,6 +5119,11 @@ def _stockist_looks_like_qty_headers(name: Any) -> bool:
     s = re.sub(r"\s+", " ", str(name or "").strip())
     if not s:
         return False
+    # Repeated QTY/VALUE subheaders (Stock And Value Analysis).
+    if len(re.findall(r"(?i)\bqty\.?\b", s)) >= 2 and re.search(
+        r"(?i)\b(?:value|val)\b", s
+    ):
+        return True
     hits = 0
     for pat in (
         r"\bItem\s+Name\b",
@@ -5235,6 +5423,17 @@ def extract_universal_stock_footer_financials(text: str) -> Dict[str, Any]:
     # 1) Values: … 2,50,813 1,23,571 1,54,994 2,32,294 (same line or stacked).
     values_label = re.compile(r"(?im)^\s*Values?\b\s*(?::[^\n]*)?")
     for label_m in values_label.finditer(blob):
+        # Title chrome "Stock And Value Analysis" is not a Values: money band.
+        line_end = blob.find("\n", label_m.start())
+        if line_end < 0:
+            line_end = len(blob)
+        line = blob[label_m.start() : line_end]
+        if re.search(r"(?i)value\s*analysis|and\s+value\s+an", line):
+            logger.info(
+                "STOCK_FOOTER_FINANCIALS skip=value_analysis_title line=%r",
+                line[:80],
+            )
+            continue
         # Window covers same-line remainder + up to ~8 following lines.
         window = blob[label_m.end() : label_m.end() + 500]
         amounts = _amounts_from_chunk(window)
@@ -10407,8 +10606,9 @@ _LETTERHEAD_TITLE_RE = re.compile(
     r"report\s*date\b|\bstatement\s+from\b"
 )
 _LETTERHEAD_TABLE_RE = re.compile(
-    r"(?i)^(?:sl\.?\s*no|sno|product(?:\s+name)?|item(?:\s+name)?|"
-    r"particulars?|opening|op\.?\s*stock|op\.?\s*qty|pack(?:ing)?)\b"
+    r"(?i)^(?:s\.?\s*no|sl\.?\s*no|sr\.?\s*no|sno|product(?:\s+name)?|"
+    r"item(?:\s+name)?|particulars?|opening|op\.?\s*stock|op\.?\s*qty|"
+    r"pack(?:ing)?|(?:qty\.?\s+){2,}|(?:qnty\.?\s+){2,})\b"
 )
 _LETTERHEAD_FY_RE = re.compile(
     r"\(\s*\d{4}\s*[-–/]\s*\d{2,4}\s*\)"
@@ -10435,6 +10635,11 @@ def _looks_like_division_banner(line: str) -> bool:
     if _LETTERHEAD_TITLE_RE.search(s) or _LETTERHEAD_TABLE_RE.search(s):
         return False
     if _LETTERHEAD_ADDRESS_RE.search(s) or _LETTERHEAD_DISTRIBUTOR_RE.search(s):
+        return False
+    # Subheader chrome "QTY. QTY. QTY. QTY. VALUE" is not a division.
+    if re.search(r"(?i)\bqty\.?\b", s) and re.search(r"(?i)\b(?:value|val)\b", s):
+        return False
+    if len(re.findall(r"(?i)\bqty\.?\b", s)) >= 2:
         return False
     if re.search(r"\d{2,}", s):
         return False
@@ -11009,6 +11214,12 @@ def parse_pdf_free_column_statement(
                 break
     if _stockist_looks_like_qty_headers(result.get("stockist_name")):
         result["stockist_name"] = None
+    if _stockist_looks_like_qty_headers(result.get("company_name")):
+        logger.info(
+            "STOCK_PDF_WORDS_COMPANY_QTY_HEADER_SKIP company=%r",
+            str(result.get("company_name") or "")[:60],
+        )
+        result["company_name"] = None
     period = re.search(
         r"(?:From|Duration)(?:\s+Date)?\s*:?\s*(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})\s+"
         r"(?:To|to)\s*:?\s*(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})",
@@ -11308,6 +11519,38 @@ def parse_pdf_free_column_statement(
             arrow_footer.get("closing_qty"),
             arrow_footer.get("product_count"),
         )
+    company_stmt_footer = _parse_company_stock_statement_labeled_footer(peek)
+    if company_stmt_footer:
+        footer = dict(footer or {})
+        # Stock Value:Rs always wins over a qty footer parked as closing_value.
+        if company_stmt_footer.get("closing_value") is not None:
+            footer["closing_value"] = company_stmt_footer["closing_value"]
+            extra["has_printed_closing_value"] = True
+        # Total Amount Sale column is printed statement money (not line cost).
+        if company_stmt_footer.get("sales_value") is not None:
+            footer["sales_value"] = company_stmt_footer["sales_value"]
+            extra["has_printed_sales_value"] = True
+            extra["printed_sales_value"] = company_stmt_footer["sales_value"]
+            extra["no_sales_value"] = False
+        for key, val in company_stmt_footer.items():
+            if key in {"closing_value", "sales_value"}:
+                continue
+            if val is not None and footer.get(key) is None:
+                footer[key] = val
+        if (
+            company_stmt_footer.get("closing_qty") is not None
+            and footer.get("closing_qty") is None
+        ):
+            footer["closing_qty"] = company_stmt_footer["closing_qty"]
+        logger.info(
+            "STOCK_PDF_WORDS_COMPANY_STMT_FOOTER sales_value=%s closing_value=%s "
+            "closing_qty=%s sales_qty=%s",
+            company_stmt_footer.get("sales_value"),
+            company_stmt_footer.get("closing_value"),
+            company_stmt_footer.get("closing_qty"),
+            company_stmt_footer.get("sales_qty"),
+        )
+
     company_summaries = _parse_company_section_summaries(peek)
     if company_summaries:
         extra["company_summaries"] = company_summaries

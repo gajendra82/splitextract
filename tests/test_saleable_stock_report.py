@@ -69,6 +69,49 @@ class TestSaleableStockReportDetection(unittest.TestCase):
         self.assertEqual(extra.get("receipts_value"), 7435.70)
         self.assertEqual(extra.get("printed_sales_value"), 39498.46)
         self.assertEqual(extra.get("printed_closing_value"), 663700.61)
+        self.assertTrue(extra.get("has_printed_sales_value"))
+        self.assertTrue(extra.get("footer_financial_complete"))
+        self.assertTrue(extra.get("qty_only"))
+        self.assertEqual(result["totals"].get("sales_value"), 39498.46)
+        self.assertEqual(result["totals"].get("closing_value"), 663700.61)
+
+    def test_medical_store_letterhead_and_printed_negative_qty(self):
+        """Singular STORE letterhead + printed -10 stay native (no Gemini wipe)."""
+        from services.extraction_quality import evaluate_extraction_quality
+        from services.stock_reconciliation import apply_printed_financial_validation
+
+        text = (
+            "SHYAM MEDICAL STORE\n"
+            "DADWA BAZAR\n"
+            "(From 01/10/2026 To 31/10/2026)\n"
+            "Saleable Stock Report\n"
+            "Particular |Packing| |        Opn|        Rec|      Issue|        Bal\n"
+            "GASEX SYP                 |200 ML | |      16.00|     224.00|     175.00|      65.00\n"
+            "KOFLET EX SYP             |100 ML | |     -10.00|         ——|         ——|     -10.00\n"
+            "KOFLET H LOZENGES         |       | |         ——|         ——|         ——|         ——\n"
+            "Grand Total               |       | |    1240.00|    2096.00|    2212.00|    1124.00\n"
+            "                          |       |A|  136356.10|  282494.29|  300113.08|  137504.02\n"
+        )
+        result = _parse_saleable_stock_report(text, "radB3C73.pdf", "pdf")
+        self.assertIsNotNone(result)
+        self.assertEqual(result.get("stockist_name"), "SHYAM MEDICAL STORE")
+        by_name = {
+            str(i.get("product_name") or "").upper(): i for i in result["line_items"]
+        }
+        koflet = by_name["KOFLET EX SYP"]
+        self.assertEqual(koflet["opening_qty"], -10.0)
+        self.assertEqual(koflet["closing_qty"], -10.0)
+        # All-dash SKUs stay products (not grey category banners).
+        self.assertIn("KOFLET H LOZENGES", by_name)
+        self.assertEqual(by_name["KOFLET H LOZENGES"]["opening_qty"], 0.0)
+        extra = (result.get("totals") or {}).get("extra") or {}
+        self.assertTrue(extra.get("has_printed_sales_value"))
+        self.assertTrue(extra.get("footer_financial_complete"))
+        self.assertEqual(extra.get("closing_qty"), 1124.0)
+        apply_printed_financial_validation(result)
+        quality = evaluate_extraction_quality(result)
+        self.assertFalse(quality.get("should_fallback"))
+        self.assertNotIn("missing_footer_financials", quality.get("reasons") or [])
 
     def test_1x_pack_and_amount_are_not_opening_or_closing_qty(self):
         text = (
