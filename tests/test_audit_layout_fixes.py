@@ -1170,3 +1170,35 @@ class SalesStockPeriodShiftedTests(unittest.TestCase):
         right = [{"total": 999}, {"total": 2}, {"total": 14}, {"total": 64}, {"total": 30}]
         self.assertEqual(_ssp_align_blocks(left, right), (1, 4))
         self.assertEqual(_ssp_align_blocks(left, right[1:]), (0, 4))
+
+
+class SsaQtyValuePageBreakTotalTests(unittest.TestCase):
+    """Photo spanning a page break carries page-1 TOTAL + 'Continued ..2'
+    mid-frame (#28911): clear that total only when it is the sole reject."""
+
+    def _result(self):
+        return {"line_items": [{"product_name": "X"}], "totals": {"sales_value": 76767.2, "closing_value": 150647.29}}
+
+    def test_clears_total_when_continued_in_frame(self):
+        from unittest import mock
+        import services.sales_statement_extractor as s
+        r = self._result()
+        with mock.patch("services.stock_direct_vision._detail_op_qty_val_alignment_signals",
+                        return_value={"soft_reasons": ["header_total_mismatch"]}), \
+             mock.patch.object(s, "_ocr_image_to_text", return_value="TOTAL 839 ...\n Continued ..2\nPage No.2"):
+            self.assertTrue(s._ssa_qty_value_drop_page_break_total(r, b"x"))
+        self.assertIsNone(r["totals"]["sales_value"])
+
+    def test_keeps_total_without_page_break_or_with_other_reasons(self):
+        from unittest import mock
+        import services.sales_statement_extractor as s
+        r = self._result()
+        with mock.patch("services.stock_direct_vision._detail_op_qty_val_alignment_signals",
+                        return_value={"soft_reasons": ["header_total_mismatch"]}), \
+             mock.patch.object(s, "_ocr_image_to_text", return_value="TOTAL 839 126746.70"):
+            self.assertFalse(s._ssa_qty_value_drop_page_break_total(r, b"x"))
+        with mock.patch("services.stock_direct_vision._detail_op_qty_val_alignment_signals",
+                        return_value={"soft_reasons": ["header_total_mismatch", "op_copied_into_closing_majority"]}), \
+             mock.patch.object(s, "_ocr_image_to_text", return_value="Continued ..2"):
+            self.assertFalse(s._ssa_qty_value_drop_page_break_total(r, b"x"))
+        self.assertEqual(r["totals"]["sales_value"], 76767.2)
