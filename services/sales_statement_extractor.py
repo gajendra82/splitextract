@@ -3575,6 +3575,44 @@ def _ssa_oric_qty_overlap(a: Dict[str, Any], b: Dict[str, Any]) -> int:
     return n
 
 
+def _ssa_oric_drop_echo_rows(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Drop OCR echoes of a row already kept (#24699: SHALAKHI x3, PILEX FORTE
+    OINTMENT 1*306M / 1*30G6M, HADJOD TAB / HADJOD TAB Lal). Same four qtys
+    with movement and names equal up to the last 2 chars of the shorter one."""
+    kept: List[Dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            kept.append(item)
+            continue
+        qty = _ssa_oric_qty_tuple(item)
+        echo = False
+        if sum(1 for v in qty if abs(v) > 1e-9) >= 2:
+            norm = re.sub(r"[^A-Z0-9]", "", str(item.get("product_name") or "").upper())
+            for prev in kept:
+                if not isinstance(prev, dict) or _ssa_oric_qty_tuple(prev) != qty:
+                    continue
+                pn = re.sub(r"[^A-Z0-9]", "", str(prev.get("product_name") or "").upper())
+                common = 0
+                for x, y in zip(norm, pn):
+                    if x != y:
+                        break
+                    common += 1
+                shorter = min(len(norm), len(pn))
+                # <=2 trailing chars of the shorter name may differ (OCR typo
+                # / pack noise); CHOC vs MMF or CAP vs TAB stay separate SKUs.
+                if common >= 5 and shorter - common <= 2:
+                    echo = True
+                    logger.info(
+                        "SSA_ORIC_ECHO_ROW_DROP name=%s kept=%s",
+                        str(item.get("product_name"))[:40],
+                        str(prev.get("product_name"))[:40],
+                    )
+                    break
+        if not echo:
+            kept.append(item)
+    return kept
+
+
 def _ssa_oric_merge_parse_results(
     results: Sequence[Tuple[str, Dict[str, Any]]],
 ) -> Optional[Dict[str, Any]]:
@@ -6216,6 +6254,10 @@ def _extract_ssa_oric_qty_only_photo(
     except Exception:
         pass
     result["source_format"] = source_fmt
+    try:
+        result["line_items"] = _ssa_oric_drop_echo_rows(result.get("line_items") or [])
+    except Exception:
+        pass
     extra = result.setdefault("totals", {}).setdefault("extra", {})
     extra["extraction_method"] = "ssa_oric_qty_only_ocr"
     extra["layout"] = "opening_receipt_issue_closing_qty"

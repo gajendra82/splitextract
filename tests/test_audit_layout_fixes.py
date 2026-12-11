@@ -1233,3 +1233,18 @@ class SsaOricGluedPackDuplicateTests(unittest.TestCase):
         self.assertEqual(_ssa_oric_find_near_dup_key(merged, dup), "pilex tab|1")
         other = dict(dup, sales_qty=4, closing_qty=327)
         self.assertIsNone(_ssa_oric_find_near_dup_key(merged, other))
+
+
+class SsaOricEchoRowDropTests(unittest.TestCase):
+    """OCR echoes of the same row with typo'd names (#24699)."""
+
+    def test_drops_echoes_keeps_distinct_skus(self):
+        from services.sales_statement_extractor import _ssa_oric_drop_echo_rows
+        r = lambda n, o, rc, s, c: {"product_name": n, "opening_qty": o, "receipts_qty": rc, "sales_qty": s, "closing_qty": c}
+        items = [r("SHALAKHI", 99, 0, 6, 93), r("SHALAKHT uly in", 99, 0, 6, 93),
+                 r("PILEX FORTE OINTMENT 1*306M", 507, 0, 186, 321), r("PILEX FORTE OINTMENT 1*30G6M", 507, 0, 186, 321),
+                 r("QUISTA ACTIVE 200GM CHOC", 5, 0, 5, 0), r("QUISTA ACTIVE 200GM MMF", 5, 0, 5, 0),
+                 r("LIV 52 SYP 100ML", 0, 0, 0, 0), r("LIV 52 SYP 200ML", 0, 0, 0, 0)]
+        out = [i["product_name"] for i in _ssa_oric_drop_echo_rows(items)]
+        self.assertEqual(out, ["SHALAKHI", "PILEX FORTE OINTMENT 1*306M", "QUISTA ACTIVE 200GM CHOC",
+                               "QUISTA ACTIVE 200GM MMF", "LIV 52 SYP 100ML", "LIV 52 SYP 200ML"])
