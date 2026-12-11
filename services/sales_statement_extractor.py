@@ -72962,7 +72962,8 @@ def _ssa_qty_value_drop_page_break_total(
     """A photo spanning a fanfold page break carries the previous page's
     TOTAL and "Continued ..2" mid-frame (#28911). That total covers rows in
     the earlier photo too, so it can't check this frame: when it is the only
-    reason the read is rejected and OCR shows the page break, clear it."""
+    reason the read is rejected and OCR shows the page break, clear it.
+    Same for a header-less last strip whose TOTAL covers earlier pages."""
     if not isinstance(result, dict) or not result.get("line_items"):
         return False
     try:
@@ -72973,12 +72974,29 @@ def _ssa_qty_value_drop_page_break_total(
         return False
     if soft != {"header_total_mismatch"}:
         return False
-    try:
-        text = _ocr_image_to_text(file_bytes, psm=6, enhance=False) or ""
-    except Exception:
-        return False
-    if not re.search(r"\bCont[il1]nued\b\W{0,6}\d", text, re.I):
-        return False
+    totals = result.get("totals") if isinstance(result.get("totals"), dict) else {}
+    items = [i for i in result["line_items"] if isinstance(i, dict)]
+    psv = _to_float(totals.get("sales_value"))
+    pcv = _to_float(totals.get("closing_value"))
+    lsv = sum(_to_float(i.get("sales_value")) for i in items)
+    lcv = sum(_to_float(i.get("closing_value")) for i in items)
+    # Header-less continuation strip under the grand TOTAL (#28906 page 2:
+    # 3 rows, TOTAL 9,28,503 for the whole statement): every row balances
+    # and the rows are a small share of the printed total.
+    carried = (
+        psv > 0
+        and pcv > 0
+        and 0 < lsv <= 0.6 * psv
+        and 0 < lcv <= 0.6 * pcv
+        and _ssa_qty_value_recon_ratio(result) >= 0.9
+    )
+    if not carried:
+        try:
+            text = _ocr_image_to_text(file_bytes, psm=6, enhance=False) or ""
+        except Exception:
+            return False
+        if not re.search(r"\bCont[il1]nued\b\W{0,6}\d", text, re.I):
+            return False
     totals = result.setdefault("totals", {})
     totals["sales_value"] = None
     totals["closing_value"] = None
