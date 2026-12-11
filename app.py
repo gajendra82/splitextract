@@ -44074,6 +44074,9 @@ async def extract_sales_statement_endpoint(file: UploadFile = File(...)):
             logger.exception(
                 "STOCK_FOOTER_FINANCIALS api_boundary failed file=%s", filename
             )
+        from services.stock_equation_summary import attach_stock_equation_summary
+
+        result = attach_stock_equation_summary(result)
         extra = ((result.get("totals") or {}).get("extra") or {})
         if extra.get("extraction_failed") and extra.get("photo_quality_rejected"):
             from services.stock_photo_quality import photo_quality_client_detail

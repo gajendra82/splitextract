@@ -28097,9 +28097,14 @@ def _load_ooxml_workbook(file_bytes: bytes, **kwargs: Any):
 
 
 def _xls_iter_sheets(
-    file_bytes: bytes, ext: str
+    file_bytes: bytes,
+    ext: str,
+    *,
+    formatting_info: bool = False,
 ) -> List[Tuple[str, List[List[Any]], List[List[Optional[str]]], bool]]:
-    return _xls_iter_sheets_impl(file_bytes, ext, expand_merged=True)
+    return _xls_iter_sheets_impl(
+        file_bytes, ext, expand_merged=True, formatting_info=formatting_info
+    )
 
 
 def _xls_iter_sheets_impl(
@@ -28107,6 +28112,7 @@ def _xls_iter_sheets_impl(
     ext: str,
     *,
     expand_merged: bool = True,
+    formatting_info: bool = False,
 ) -> List[Tuple[str, List[List[Any]], List[List[Optional[str]]], bool]]:
     sheets: List[Tuple[str, List[List[Any]], List[List[Optional[str]]], bool]] = []
     # A .XLS name can still be an xlsx workbook (PK zip). xlrd rejects those.
@@ -28129,7 +28135,9 @@ def _xls_iter_sheets_impl(
     ):
         import xlrd
 
-        wb = xlrd.open_workbook(file_contents=file_bytes)
+        wb = xlrd.open_workbook(
+            file_contents=file_bytes, formatting_info=formatting_info
+        )
         for idx in range(wb.nsheets):
             sh = wb.sheet_by_index(idx)
             rows: List[List[Any]] = []
@@ -32942,7 +32950,36 @@ def _parse_company_summary_op_in_out_xls(
     return result
 
 
-def _parse_xls(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
+def _xls_merged_range_fallback_enabled() -> bool:
+    """Re-read a BIFF workbook when a header was found and no product was emitted."""
+    return True
+
+
+def _xls_emitted_product_count(result: Dict[str, Any]) -> int:
+    if not isinstance(result, dict):
+        return 0
+    count = len(
+        [item for item in (result.get("line_items") or []) if isinstance(item, dict)]
+    )
+    for statement in result.get("statements") or []:
+        if isinstance(statement, dict):
+            count += len(
+                [
+                    item
+                    for item in (statement.get("line_items") or [])
+                    if isinstance(item, dict)
+                ]
+            )
+    return count
+
+
+def _parse_xls(
+    file_bytes: bytes,
+    filename: str,
+    ext: str,
+    *,
+    _merged_range_retry: bool = False,
+) -> Dict[str, Any]:
     # Excel "Save as HTML" / Angular exports often keep a .xls name.
     # Real BIFF workbooks never start with <html — leave those on xlrd.
     if _is_excel_html_bytes(file_bytes):
@@ -33025,8 +33062,9 @@ def _parse_xls(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
 
     parts: List[Dict[str, Any]] = []
     last_error: Optional[str] = None
+    header_found_zero_items = False
     for sheet_idx, (sheet_name, rows, formats, hidden) in enumerate(
-        _xls_iter_sheets(file_bytes, ext)
+        _xls_iter_sheets(file_bytes, ext, formatting_info=_merged_range_retry)
     ):
         # Opening_bal_qty|Primary_qty|Closing_bal_qty first — before SSA/OP-PI
         # paths that park Closing into receipts (SSA_DUMP_RECEIPT_AS_OPENING).
@@ -33124,6 +33162,8 @@ def _parse_xls(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
             extra.get("extraction_metadata", {}).get("detected_fields"),
             hidden,
         )
+        if count == 0 and extra.get("header_row") is not None:
+            header_found_zero_items = True
         if part.get("line_items"):
             parts.append(part)
     visible_parts = [
@@ -33269,6 +33309,41 @@ def _parse_xls(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
         detailed.append(part)
     parts = detailed
     if not parts:
+        ole = bool(file_bytes) and file_bytes[:8].startswith(b"\xd0\xcf\x11\xe0")
+        if (
+            header_found_zero_items
+            and not _merged_range_retry
+            and ole
+            and _xls_merged_range_fallback_enabled()
+        ):
+            retried: Optional[Dict[str, Any]] = None
+            try:
+                retried = _parse_xls(
+                    file_bytes, filename, ext, _merged_range_retry=True
+                )
+            except Exception as exc:
+                logger.info(
+                    "XLS_MERGED_RANGE_FALLBACK status=error file=%s error=%s",
+                    filename,
+                    type(exc).__name__,
+                )
+            emitted = _xls_emitted_product_count(retried or {})
+            if emitted:
+                logger.info(
+                    "XLS_MERGED_RANGE_FALLBACK status=used items=%s file=%s",
+                    emitted,
+                    filename,
+                )
+                extra_retry = (retried or {}).setdefault("totals", {}).setdefault(
+                    "extra", {}
+                )
+                if isinstance(extra_retry, dict):
+                    extra_retry["xls_merged_range_fallback"] = True
+                return retried
+            logger.info(
+                "XLS_MERGED_RANGE_FALLBACK status=empty file=%s",
+                filename,
+            )
         result = empty_result(filename, ext.lstrip("."))
         if last_error:
             result["totals"]["extra"]["extraction_error"] = last_error
