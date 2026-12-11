@@ -1202,3 +1202,34 @@ class SsaQtyValuePageBreakTotalTests(unittest.TestCase):
              mock.patch.object(s, "_ocr_image_to_text", return_value="Continued ..2"):
             self.assertFalse(s._ssa_qty_value_drop_page_break_total(r, b"x"))
         self.assertEqual(r["totals"]["sales_value"], 76767.2)
+
+
+class SsaQtyValueCarriedGrandTotalTests(unittest.TestCase):
+    """Header-less last strip: 3 balanced rows under the statement's grand
+    TOTAL (#28906). The total covers earlier pages, so it is cleared."""
+
+    def test_small_balanced_strip_clears_grand_total(self):
+        from unittest import mock
+        import services.sales_statement_extractor as s
+        r = {"line_items": [
+            {"product_name": "SEPTILIN TAB", "opening_qty": -3, "receipts_qty": 90, "sales_qty": 77, "closing_qty": 10, "sales_value": 13006.13, "closing_value": 1715.03},
+            {"product_name": "TENTEX FORTE TAB", "opening_qty": 0, "receipts_qty": 1120, "sales_qty": 140, "closing_qty": 980, "sales_value": 12698.3, "closing_value": 88642.27},
+            {"product_name": "TENTEX ROYAL CAP", "opening_qty": 72, "receipts_qty": 0, "sales_qty": 6, "closing_qty": 66, "sales_value": 1108.29, "closing_value": 11728.75},
+        ], "totals": {"sales_value": 928503.22, "closing_value": 896846.46}}
+        with mock.patch("services.stock_direct_vision._detail_op_qty_val_alignment_signals",
+                        return_value={"soft_reasons": ["header_total_mismatch"]}), \
+             mock.patch.object(s, "_ocr_image_to_text", side_effect=AssertionError("no OCR needed")):
+            self.assertTrue(s._ssa_qty_value_drop_page_break_total(r, b"x"))
+        self.assertIsNone(r["totals"]["sales_value"])
+
+
+class SsaOricGluedPackDuplicateTests(unittest.TestCase):
+    """OCR pass glued the unit onto the name (#26755): same row twice."""
+
+    def test_prefix_name_same_qtys_is_one_row(self):
+        from services.sales_statement_extractor import _ssa_oric_find_near_dup_key
+        merged = {"pilex tab|1": {"product_name": "PILEX TAB", "packing": "1*1", "opening_qty": 334, "receipts_qty": -3, "sales_qty": 134, "closing_qty": 197}}
+        dup = {"product_name": "PILEX TAB L*1 STR", "packing": None, "opening_qty": 334, "receipts_qty": -3, "sales_qty": 134, "closing_qty": 197}
+        self.assertEqual(_ssa_oric_find_near_dup_key(merged, dup), "pilex tab|1")
+        other = dict(dup, sales_qty=4, closing_qty=327)
+        self.assertIsNone(_ssa_oric_find_near_dup_key(merged, other))

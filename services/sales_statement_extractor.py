@@ -4659,6 +4659,19 @@ def _ssa_oric_find_near_dup_key(
             continue
         if _ssa_oric_names_near_duplicate(name, str(prev.get("product_name") or "")):
             return ek
+    # One OCR pass glued the pack/unit onto the name ("PILEX TAB L*1 STR" vs
+    # "PILEX TAB", #26755) and the same row landed twice. Same four qtys
+    # with real movement + one name prefixing the other = one SKU.
+    qty = _ssa_oric_qty_tuple(item)
+    if sum(1 for v in qty if abs(v) > 1e-9) >= 3:
+        norm = re.sub(r"[^A-Z0-9]", "", name.upper())
+        for ek, prev in merged.items():
+            if _ssa_oric_qty_tuple(prev) != qty:
+                continue
+            pn = re.sub(r"[^A-Z0-9]", "", str(prev.get("product_name") or "").upper())
+            short, long_ = sorted((norm, pn), key=len)
+            if len(short) >= 6 and long_.startswith(short):
+                return ek
     return None
 
 
