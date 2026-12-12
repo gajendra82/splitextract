@@ -40,6 +40,23 @@ def _qty(x1, y, text, width=5):
     return _word(x1 - width, x1, y, text)
 
 
+class TestMedicaOpstkHeaderKind(unittest.TestCase):
+    def test_header_resolves_kind_without_nameerror(self):
+        header = _medica_opstk_header(_HEADER)
+        self.assertIsNotNone(header)
+        anchors = header["anchors"]
+        self.assertIn("opening_qty", anchors)
+        self.assertIn("receipts_qty", anchors)
+        self.assertIn("sales_qty", anchors)
+        self.assertIn("sales_value", anchors)
+        self.assertIn("in_ot", anchors)
+        self.assertIn("closing_qty", anchors)
+        self.assertIn("closing_value", anchors)
+        self.assertEqual(anchors["closing_qty"], 419.0)
+        self.assertEqual(anchors["closing_value"], 459.0)
+        self.assertIn("y", header)
+
+
 class TestMedicaOpstkColumns(unittest.TestCase):
     def _rows(self):
         words = list(_HEADER)

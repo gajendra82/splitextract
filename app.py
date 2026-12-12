@@ -44030,25 +44030,50 @@ async def extract_sales_statement_endpoint(file: UploadFile = File(...)):
                     f"Supported: {sorted(SALES_STATEMENT_EXTENSIONS)}"
                 ),
             )
+    # FastAPI matches this registration first. The later file_url registration
+    # stays for direct calls and URL fallback. This handler takes the same
+    # admission slot and progress record the later handler uses, so a file
+    # upload cannot bypass them.
+    slot_acquired = False
+    progress_id = None
+    final_status = "failed"
     try:
         file_bytes = await file.read()
         if not file_bytes:
             raise HTTPException(status_code=400, detail="Empty file")
-        # This earlier duplicate route still matches first in FastAPI. Bind the
-        # sales deadline/request_id so stock OCR policy cannot region_shared_reuse
-        # another upload's page text (request_id=unknown thread-local leak).
+        # Bind the sales deadline/request_id so stock OCR policy cannot
+        # region_shared_reuse another upload's page text.
         from services.sales_extraction_runtime import (
             SALES_EXTRACTION_MAX_EXECUTION_SECONDS,
+            SalesExtractionBusy,
+            acquire_sales_extraction_slot,
+            begin_sales_progress,
+            finish_sales_progress,
+            release_sales_extraction_slot,
             resolve_request_id,
             run_sales_extract_with_deadline,
         )
 
+        progress_id = resolve_request_id()
+        begin_sales_progress(progress_id, filename, stage="queued")
+        try:
+            await acquire_sales_extraction_slot()
+            slot_acquired = True
+        except SalesExtractionBusy as busy:
+            final_status = "queue_timeout"
+            raise HTTPException(
+                status_code=429,
+                detail=(
+                    f"Server busy. Queue wait exceeded {busy.timeout}s. "
+                    "Please retry."
+                ),
+            ) from busy
         result = await asyncio.to_thread(
             run_sales_extract_with_deadline,
             extract_sales_statement,
             file_bytes,
             filename,
-            resolve_request_id(),
+            progress_id,
             float(SALES_EXTRACTION_MAX_EXECUTION_SECONDS),
         )
         # Force LMS/NEAR-EXPIRY money+batch repair at the HTTP boundary so a
@@ -44089,7 +44114,9 @@ async def extract_sales_statement_endpoint(file: UploadFile = File(...)):
                 or ["poor_photo_quality"],
                 "source_file": filename,
             }
+            final_status = "extraction_failed"
             raise HTTPException(status_code=422, detail=detail)
+        final_status = "completed"
         return JSONResponse(content=result)
     except HTTPException:
         raise
@@ -44098,6 +44125,11 @@ async def extract_sales_statement_endpoint(file: UploadFile = File(...)):
     except Exception as e:
         logger.exception("Sales statement extraction failed for %s", filename)
         raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if slot_acquired:
+            release_sales_extraction_slot()
+        if progress_id:
+            finish_sales_progress(progress_id, final_status)
 
 
 @app.post("/extract-pod-grn")
