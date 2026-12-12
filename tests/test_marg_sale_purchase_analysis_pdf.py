@@ -201,5 +201,78 @@ class TestMargSalePurchaseAnalysisPdfExtract(unittest.TestCase):
         self.assertEqual(self.result["totals"]["closing_value"], 259092.0)
 
 
+_RATE_HEADER = """\
+STOCK & SALES ANALYSIS  (HIMALAYA WELLNESS) 01-10-2026 - 31-10-2026
+-------------------------------------------------------------------
+ITEM DESCRIPTION                              OPENING               SALE  REPL./    TOTAL          PURCHASE   REPL./  CLOSING
+                                               STOCK   PURCHASES  RETURN  OTHERS    STOCK    SALES   RETURN   OTHERS   STOCK    RATE
+-------------------------------------------------------------------
+"""
+
+
+class TestMargAnalysisTextRateHeader(unittest.TestCase):
+    """Printed RATE child header feeds the existing rate column.
+
+    A zero SALES column with movement in REPL./OTHERS stays in others_out.
+    A printed Value in Rs. footer that disagrees with qty x rate is kept,
+    and the line sales value is not cleared.
+    """
+
+    def _parse(self, body: str):
+        return _parse_marg_sale_purchase_analysis_text(
+            _RATE_HEADER + body, "rate-child.pdf", "pdf"
+        )
+
+    def test_rate_column_kept_and_others_out_stays_separate(self):
+        parsed = self._parse(
+            "ABANA TAB                      60TAB             10        5        0        0       15        0        0        4       11   100.00\n"
+            "BONNISAN SYP                   200ML              6        0        0        0        6        3        0        1        2    50.00\n"
+            "Total Quantity                                   16        5        0        0       21        3        0        5       13\n"
+        )
+        self.assertIsNotNone(parsed)
+        items = parsed["line_items"]
+        self.assertEqual([i["product_name"] for i in items], ["ABANA TAB", "BONNISAN SYP"])
+        abana, bonnisan = items
+        self.assertEqual(abana["opening_qty"], 10.0)
+        self.assertEqual(abana["purchase_qty"], 5.0)
+        self.assertEqual(abana["sales_qty"], 0.0)
+        self.assertEqual(abana["others_out_qty"], 4.0)
+        self.assertEqual(abana["closing_qty"], 11.0)
+        self.assertEqual(abana["reorder_qty"], 0.0)
+        self.assertEqual(abana["extra"]["rate"], 100.0)
+        self.assertEqual(abana["extra"]["others_out_qty"], 4.0)
+        self.assertEqual(abana["sales_value"], 0.0)
+        self.assertEqual(abana["closing_value"], 1100.0)
+        self.assertEqual(bonnisan["sales_qty"], 3.0)
+        self.assertEqual(bonnisan["others_out_qty"], 1.0)
+        self.assertEqual(bonnisan["sales_value"], 150.0)
+        self.assertEqual(bonnisan["closing_qty"], 2.0)
+        self.assertEqual(parsed["totals"]["sales_qty"], 3.0)
+        extra = parsed["totals"]["extra"]
+        self.assertNotIn("sales_from_others_out", extra)
+        self.assertNotIn("line_values_dropped_vs_printed", extra)
+
+    def test_printed_value_footer_disagreement_does_not_clear_line_sales(self):
+        parsed = self._parse(
+            "ABANA TAB                      60TAB             10        5        0        0       15        5        0        0       10   100.00\n"
+            "  Quantity                                       10        5        0        0       15        5        0        0       10\n"
+            "  Value in Rs.                                 1000      500        0        0     1500      400        0        0     1000\n"
+        )
+        item = parsed["line_items"][0]
+        self.assertEqual(item["sales_qty"], 5.0)
+        self.assertEqual(item["purchase_qty"], 5.0)
+        self.assertEqual(item["opening_qty"], 10.0)
+        self.assertEqual(item["closing_qty"], 10.0)
+        self.assertEqual(item["others_out_qty"], 0.0)
+        self.assertEqual(item["sales_value"], 500.0)
+        self.assertEqual(item["closing_value"], 1000.0)
+        self.assertEqual(parsed["totals"]["sales_qty"], 5.0)
+        self.assertEqual(parsed["totals"]["sales_value"], 400.0)
+        self.assertEqual(parsed["totals"]["closing_value"], 1000.0)
+        self.assertNotIn(
+            "line_values_dropped_vs_printed", parsed["totals"]["extra"]
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

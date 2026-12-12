@@ -45,3 +45,6 @@ _ganpati_inspect/
 
 # Stockist audit run data (downloads, truth, tracker)
 audit_runs/
+
+# Extraction result cache — do not commit or delete
+.extraction_cache/

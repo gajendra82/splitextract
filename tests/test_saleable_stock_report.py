@@ -69,6 +69,11 @@ class TestSaleableStockReportDetection(unittest.TestCase):
         self.assertEqual(extra.get("receipts_value"), 7435.70)
         self.assertEqual(extra.get("printed_sales_value"), 39498.46)
         self.assertEqual(extra.get("printed_closing_value"), 663700.61)
+        self.assertEqual(result["totals"].get("sales_value"), 39498.46)
+        self.assertEqual(result["totals"].get("closing_value"), 663700.61)
+        soap = result["line_items"][0]
+        self.assertEqual(soap["sales_qty"], 5.0)
+        self.assertEqual(soap["closing_qty"], 16.0)
 
     def test_1x_pack_and_amount_are_not_opening_or_closing_qty(self):
         text = (

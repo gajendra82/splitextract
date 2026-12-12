@@ -6,6 +6,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from services.sales_statement_extractor import (
+    _medica_opstk_header,
+    _medica_opstk_header_phone_ocr,
     _medica_opstk_items_from_words,
     extract_sales_statement,
 )
@@ -293,6 +295,60 @@ class TestMedicaOpstkSource(unittest.TestCase):
         self.assertEqual(
             totals["extra"]["extraction_method"], "medica_opstk_columns"
         )
+
+
+class TestMedicaBareStkIsNotStockQty(unittest.TestCase):
+    def test_stock_anchor_stays_on_stock_when_stkval_is_split(self):
+        header = _medica_opstk_header(list(_HEADER))
+        self.assertIsNotNone(header)
+        self.assertEqual(header["anchors"]["closing_qty"], 419)
+        self.assertNotEqual(header["anchors"]["closing_qty"], 441)
+        self.assertEqual(header["anchors"]["closing_value"], 459)
+        self.assertIn("y_tol", header)
+
+    def test_bare_stk_without_stock_does_not_become_closing_qty(self):
+        words = [w for w in _HEADER if w[4] != "STOCK"]
+        self.assertIsNone(_medica_opstk_header(words))
+
+    def test_phone_header_ignores_bare_stk_and_keeps_stock(self):
+        header = _medica_opstk_header_phone_ocr(list(_HEADER))
+        self.assertIsNotNone(header)
+        self.assertEqual(header["anchors"]["closing_qty"], 419)
+        without_stock = [w for w in _HEADER if w[4] != "STOCK"]
+        self.assertIsNone(_medica_opstk_header_phone_ocr(without_stock))
+
+    def test_packing_and_opening_aliases_still_resolve(self):
+        words = []
+        for word in _HEADER:
+            text = word[4]
+            if text == "PACKING":
+                text = "PACRING"
+            elif text == "OPSTK":
+                text = "OPSIK"
+            words.append((word[0], word[1], word[2], word[3], text, 0, 0, 0))
+        # Row gate still requires the printed OPSTK token; alias mapping is
+        # what the header loop uses once that row is recognized.
+        words.append(_word(221, 249, _HEADER_Y, "OPSTK"))
+        header = _medica_opstk_header(words)
+        self.assertIsNotNone(header)
+        self.assertEqual(header["pack_x0"], 177)
+        self.assertEqual(header["anchors"]["opening_qty"], 249)
+        self.assertEqual(header["anchors"]["closing_qty"], 419)
+
+    def test_free_in_copy_drops_in_ot_from_field_source(self):
+        item = _in_ot_rows(True)["BONNISAN LIQ. 100ML"]
+        extra = item["extra"]
+        self.assertEqual(extra["free_in_qty"], 13)
+        self.assertNotIn("in_ot_qty", extra)
+        self.assertNotIn("in_ot_qty", extra["field_source"])
+        self.assertEqual(extra["field_source"]["free_in_qty"], "printed")
+        self.assertEqual(item["closing_qty"], 205)
+
+    def test_flag_off_keeps_printed_in_ot(self):
+        item = _in_ot_rows(False)["CYSTONE (FC) 60TABS"]
+        self.assertEqual(item["extra"]["in_ot_qty"], -20)
+        self.assertEqual(item["extra"]["field_source"]["in_ot_qty"], "printed")
+        self.assertNotIn("free_in_qty", item["extra"])
 
 
 if __name__ == "__main__":

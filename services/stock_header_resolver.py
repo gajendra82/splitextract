@@ -36,6 +36,7 @@ CANONICAL_FIELDS = (
     "total_qty",
     "closing_qty",
     "closing_value",
+    "dump_qty",
     "order_qty",
     "ignore",
 )
@@ -5082,6 +5083,121 @@ def _merge_sl_iss_header_cells(
     return out
 
 
+
+def _repair_closing_as_on_total_stock(prelim: List[Dict[str, Any]]) -> bool:
+    """Map Total Stock to closing_qty only when no movement columns exist."""
+    if not prelim:
+        return False
+    for col in prelim:
+        if not isinstance(col, dict):
+            continue
+        canon = str(col.get("canonical") or "")
+        group = str(col.get("group") or "")
+        if canon in {
+            "opening_qty",
+            "opening_value",
+            "receipts_qty",
+            "receipts_value",
+            "purchase_qty",
+            "purchase_value",
+            "sales_qty",
+            "sales_value",
+        } or group in {"opening", "receipts", "purchase", "sales"}:
+            return False
+    changed = False
+    for col in prelim:
+        if not isinstance(col, dict):
+            continue
+        norm = normalize_header(col.get("header_text"))
+        compact = re.sub(r"[^a-z0-9]", "", norm)
+        if compact in {"unit", "units", "uom"} or norm in {"unit", "units", "uom"}:
+            if col.get("canonical") == "pack":
+                col["canonical"] = "ignore"
+                col["group"] = "ignore"
+                col["reason"] = "closing_as_on_unit_not_pack"
+                changed = True
+            continue
+        if compact not in {"totalstock", "totstock", "totalstk", "totstk"} and norm not in {
+            "total stock",
+            "tot stock",
+            "total stk",
+            "tot stk",
+        }:
+            continue
+        if col.get("canonical") == "closing_qty":
+            continue
+        col["canonical"] = "closing_qty"
+        col["group"] = "closing"
+        col["reason"] = "closing_as_on_total_stock"
+        col["confidence"] = max(float(col.get("confidence") or 0), 0.92)
+        changed = True
+    return changed
+
+
+def _repair_ssa_ue_value_closing_dump(prelim: List[Dict[str, Any]]) -> bool:
+    """ITEM|UE|VALUE|CLOSING|DUMP only when OPENING and RECEIPT parents are absent."""
+    if not prelim or len(prelim) < 6:
+        return False
+    parent_blob = " ".join(
+        normalize_header(c.get("header_text")) for c in prelim if isinstance(c, dict)
+    )
+    if re.search(r"\bopening\b", parent_blob) or re.search(r"\breceipt\b", parent_blob):
+        return False
+    if not re.search(r"\bclosing\b", parent_blob) or not re.search(r"\bdump\b", parent_blob):
+        return False
+
+    def _compact(col: Dict[str, Any]) -> str:
+        return re.sub(r"[^a-z]", "", normalize_header(col.get("header_text")))
+
+    pack_i = None
+    for i, col in enumerate(prelim):
+        if not isinstance(col, dict):
+            continue
+        if col.get("canonical") == "pack" or _compact(col) in {"ue", "unit", "pack", "packing"}:
+            pack_i = i
+            break
+    if pack_i is None or pack_i + 4 >= len(prelim):
+        return False
+    slots = [i for i in range(pack_i + 1, len(prelim))][:4]
+    if len(slots) < 4:
+        return False
+    sv_i, cq_i, cv_i, dq_i = slots
+    changed = False
+
+    def _set(idx: int, canonical: str, group: Optional[str], is_value: bool) -> None:
+        nonlocal changed
+        col = prelim[idx]
+        if col.get("canonical") == canonical and col.get("group") == group:
+            return
+        col["canonical"] = canonical
+        col["group"] = group
+        col["is_value"] = is_value
+        col["confidence"] = max(float(col.get("confidence") or 0.0), 0.92)
+        col["reason"] = "ssa_ue_value_closing_dump"
+        changed = True
+
+    _set(sv_i, "sales_value", "sales", True)
+    _set(cq_i, "closing_qty", "closing", False)
+    _set(cv_i, "closing_value", "closing", True)
+    _set(dq_i, "dump_qty", None, False)
+    for i in range(dq_i + 1, len(prelim)):
+        col = prelim[i]
+        if not isinstance(col, dict):
+            continue
+        compact = _compact(col)
+        if compact.startswith("dump") or _is_bare_qty_header(
+            normalize_header(col.get("header_text"))
+        ):
+            if col.get("canonical") != "ignore":
+                col["canonical"] = "ignore"
+                col["group"] = None
+                col["is_value"] = False
+                col["confidence"] = 0.0
+                col["reason"] = "ssa_ue_value_closing_dump_trailing"
+                changed = True
+    return changed
+
+
 def resolve_columns(
     header_cells: List[Dict[str, Any]],
 ) -> Dict[str, Any]:
@@ -5651,6 +5767,8 @@ def resolve_columns(
     _promote_movement_value_followers(prelim)
     # Closing parent band sat on the sales value; the following Qty is closing.
     _repair_closing_band_on_sales_value(prelim)
+    _repair_ssa_ue_value_closing_dump(prelim)
+    _repair_closing_as_on_total_stock(prelim)
 
     # Deduplicate canonical fields: keep higher confidence.
     # lms may appear twice (Previous Last Sale | Previous Sale) — both history.

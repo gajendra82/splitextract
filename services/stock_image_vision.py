@@ -1260,6 +1260,114 @@ def repair_op_pur_sale_stk_rate_misfile(result: Dict[str, Any]) -> Dict[str, Any
     return result
 
 
+def _is_closing_stock_as_on_payload(
+    raw: Optional[Dict[str, Any]], result: Optional[Dict[str, Any]]
+) -> bool:
+    """True for Description | Total Stock sheets with no movement columns."""
+    raw = raw or {}
+    result = result or {}
+    title = str(result.get("report_title") or raw.get("report_title") or "")
+    if re.search(r"CLOSING\s+STOCK\s+AS\s+ON", title, re.I):
+        return True
+    extra = (
+        (result.get("totals") or {}).get("extra")
+        if isinstance(result.get("totals"), dict)
+        else {}
+    )
+    if isinstance(extra, dict) and str(extra.get("layout") or "") == (
+        "closing_stock_as_on_total_stock"
+    ):
+        return True
+    cols = list(raw.get("detected_columns") or [])
+    if isinstance(extra, dict) and isinstance(extra.get("column_map"), list):
+        cols = list(extra.get("column_map") or []) + cols
+    headers = " ".join(
+        str(c.get("header") or c.get("header_text") or c.get("semantic") or "")
+        for c in cols
+        if isinstance(c, dict)
+    )
+    if not re.search(r"Total\s*Stock|TotalStock", headers, re.I):
+        reasons = " ".join(
+            str(c.get("reason") or "") for c in cols if isinstance(c, dict)
+        )
+        if "closing_as_on_total_stock" not in reasons:
+            return False
+    if re.search(
+        r"\bOpening\b|\bReceipt\b|\bPurchase\b|\bSale\b|\bIssue\b|\bOpn\b",
+        headers,
+        re.I,
+    ):
+        return False
+    return bool(headers) or "closing_as_on_total_stock" in " ".join(
+        str(c.get("reason") or "") for c in cols if isinstance(c, dict)
+    )
+
+
+def _stamp_closing_stock_as_on_total_stock(
+    result: Dict[str, Any], raw: Dict[str, Any]
+) -> Dict[str, Any]:
+    """Promote printed Total Stock to closing_qty.
+
+    Absent movement columns stay None with field_source missing. Statement
+    closing qty is copied only from a printed grand total, never a line sum.
+    """
+    if not isinstance(result, dict) or not _is_closing_stock_as_on_payload(raw, result):
+        return result
+    totals = result.setdefault("totals", {})
+    if not isinstance(totals, dict):
+        return result
+    extra_t = totals.setdefault("extra", {})
+    if not isinstance(extra_t, dict):
+        return result
+    extra_t["layout"] = "closing_stock_as_on_total_stock"
+    extra_t["stock_identity_kind"] = "closing_only"
+    extra_t["no_sales_value"] = True
+    absent = (
+        "opening_qty",
+        "receipts_qty",
+        "sales_qty",
+        "sales_value",
+        "closing_value",
+    )
+    for item in result.get("line_items") or []:
+        if not isinstance(item, dict):
+            continue
+        extra = item.setdefault("extra", {})
+        if not isinstance(extra, dict):
+            continue
+        fs = extra.setdefault("field_source", {})
+        if not isinstance(fs, dict):
+            fs = {}
+            extra["field_source"] = fs
+        printed_total = extra.get("total_stock")
+        closing_now = item.get("closing_qty")
+        if printed_total not in (None, "") and closing_now in (None, "", 0, 0.0):
+            if fs.get("closing_qty") != "printed":
+                item["closing_qty"] = _number(printed_total)
+                fs["closing_qty"] = "printed"
+                extra.pop("total_stock", None)
+        elif item.get("closing_qty") not in (None, ""):
+            fs["closing_qty"] = fs.get("closing_qty") or "printed"
+        for field in absent:
+            item[field] = None
+            fs[field] = "missing"
+    raw_tot = raw.get("totals") if isinstance(raw.get("totals"), dict) else {}
+    raw_extra = raw_tot.get("extra") if isinstance(raw_tot.get("extra"), dict) else {}
+    printed_gt = raw_extra.get("closing_qty")
+    if printed_gt in (None, ""):
+        printed_gt = raw_tot.get("closing_qty")
+    if printed_gt not in (None, "") and extra_t.get("closing_qty") in (None, ""):
+        extra_t["closing_qty"] = _number(printed_gt)
+        extra_t["total_row_source"] = "closing_as_on_grand_total"
+    logger.info(
+        "CLOSING_STOCK_AS_ON_TOTAL_STOCK file=%s rows=%s closing_qty=%s",
+        result.get("source_file"),
+        len(result.get("line_items") or []),
+        extra_t.get("closing_qty"),
+    )
+    return result
+
+
 def normalize_stock_gemini_extraction(
     raw: Dict[str, Any], filename: str, ext: str
 ) -> Dict[str, Any]:
@@ -1288,7 +1396,7 @@ def normalize_stock_gemini_extraction(
             continue
         if re.search(
             r"^\d{2,4}\s+HIMALAYA|HIMALAYA\s*-?\s*ZEAL|Division\s*Total|"
-            r"^Total\b|^Done$|free\s*trial",
+            r"^Grand\s*Total\b|^Sub[-\s]?Total\b|^Total\b|^Done$|free\s*trial",
             name,
             re.I,
         ):
@@ -1374,6 +1482,7 @@ def normalize_stock_gemini_extraction(
             ex = item.get("extra") if isinstance(item.get("extra"), dict) else None
             if isinstance(ex, dict):
                 ex.pop("cells", None)
+    result = _stamp_closing_stock_as_on_total_stock(result, raw)
     # Drop transit mis-filed as total_stock when Op/Sales/Cl already balance.
     for item in result["line_items"]:
         extra = item.get("extra") if isinstance(item.get("extra"), dict) else None
@@ -1626,6 +1735,74 @@ def _fail_closed_untrusted(
         ",".join(decision.get("reasons") or []) or "none",
     )
     return result
+
+
+# Soft money-footer mismatch alone must not destroy a healthy SSA geometry
+# extract when Gemini returns invalid JSON. Hard veto tags stay fail-closed.
+_SSA_INVALID_JSON_HARD_REASONS = frozenset(
+    {
+        "identity_failure_rate",
+        "IDENTITY_VETO",
+        "numeric_coverage_low",
+        "schema_unknown",
+        "required_headers_missing",
+        "layout_not_understood",
+        "oric_ocr_weak",
+        "poor_ocr_quality",
+    }
+)
+
+
+def _keep_ssa_structured_on_invalid_json(
+    result: Dict[str, Any],
+    decision: Dict[str, Any],
+) -> bool:
+    """True when invalid Gemini JSON must not discard SSA geometry rows.
+
+    Requires exact parser ``ssa_qty_value_geometry``, shadow would_fallback=false,
+    quality reasons limited to soft ``header_total_mismatch``, no hard vetoes,
+    and usable product rows. Does not use valid_ratio alone.
+    """
+    if not isinstance(result, dict) or not isinstance(decision, dict):
+        return False
+    extra = (result.get("totals") or {}).get("extra")
+    if not isinstance(extra, dict):
+        return False
+    if str(extra.get("extraction_method") or "") != "ssa_qty_value_geometry":
+        return False
+
+    reasons = [str(r) for r in (decision.get("reasons") or []) if r]
+    deduped = list(dict.fromkeys(reasons))
+    if deduped != ["header_total_mismatch"]:
+        return False
+    if _SSA_INVALID_JSON_HARD_REASONS.intersection(reasons):
+        return False
+
+    items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+    usable = [
+        i
+        for i in items
+        if str(i.get("product_name") or i.get("product") or "").strip()
+    ]
+    if not usable:
+        return False
+
+    shadow = extra.get("shadow_row_classification")
+    if not isinstance(shadow, dict) or not shadow:
+        return False
+    if "would_fallback" in shadow:
+        if shadow.get("would_fallback") is not False:
+            return False
+    else:
+        try:
+            from services.stock_row_classifier import would_fallback
+
+            would, _reason = would_fallback(shadow)
+        except Exception:
+            return False
+        if would:
+            return False
+    return True
 
 
 def oric_cell_counts_as_absent_legacy(qty: Any) -> bool:
@@ -2742,6 +2919,21 @@ def apply_direct_stock_image_gemini(
                 filename,
                 type(exc).__name__,
             )
+        # SSA geometry: soft footer-money mismatch alone must not discard a
+        # shadow-healthy structured extract when Gemini returns invalid JSON.
+        if _keep_ssa_structured_on_invalid_json(result, decision):
+            extra["final_selected_extraction"] = "structured"
+            extra["stock_image_vision_decided"] = True
+            extra["stock_image_gemini_status"] = "invalid_json_keep_ssa_structured"
+            extra.pop("extraction_failed", None)
+            extra.pop("extraction_failed_reason", None)
+            logger.info(
+                "STOCK_IMAGE_GEMINI file=%s status=invalid_json_keep_ssa_structured "
+                "reason=header_total_mismatch_only would_fallback=false rows=%s",
+                filename,
+                len(result.get("line_items") or []),
+            )
+            return result
         extra["final_selected_extraction"] = "structured"
         return _fail_closed_untrusted(result, decision, "gemini_invalid_json")
 
