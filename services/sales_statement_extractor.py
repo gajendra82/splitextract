@@ -5701,6 +5701,16 @@ def _ssa_oric_columnwise_vision_enabled() -> bool:
     ).strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _oric_columnwise_model_name() -> str:
+    return os.getenv("ORIC_COLUMNWISE_VISION_MODEL", "gemini-2.5-pro").strip()
+
+
+def _oric_columnwise_model_unavailable() -> bool:
+    from services.vertex_gemini_client import gemini_model_is_unavailable
+
+    return gemini_model_is_unavailable(_oric_columnwise_model_name())
+
+
 def _ssa_oric_columnwise_vision_call(
     file_bytes: bytes, *, filename: str, mime: str
 ) -> Optional[Dict[str, Any]]:
@@ -5713,8 +5723,6 @@ def _ssa_oric_columnwise_vision_call(
     from services.sales_extraction_runtime import (
         sales_generate_content_via_vertex as generate_content_via_vertex,
     )
-
-    from concurrent.futures import ThreadPoolExecutor
 
     slices = _ssa_oric_columnwise_slice_jpegs(file_bytes)
     if len(slices) >= 2:
@@ -5730,14 +5738,35 @@ def _ssa_oric_columnwise_vision_call(
                 else None
             )
 
-        with ThreadPoolExecutor(max_workers=len(slices)) as pool:
-            parts = list(pool.map(_slice, slices))
+        parts: List[Optional[Dict[str, Any]]] = []
+        for chunk in slices:
+            # A publisher-model 404 is permanent. Do not send the remaining
+            # overlapping slices or the full page after the first one.
+            if _oric_columnwise_model_unavailable():
+                logger.info(
+                    "SSA_ORIC_COLUMNWISE file=%s status=model_not_found",
+                    filename,
+                )
+                return None
+            parts.append(_slice(chunk))
+            if _oric_columnwise_model_unavailable():
+                logger.info(
+                    "SSA_ORIC_COLUMNWISE file=%s status=model_not_found",
+                    filename,
+                )
+                return None
         if all(parts):
             stitched = _ssa_oric_columnwise_stitch_slices(
                 [p for p in parts if p], filename=filename
             )
             if stitched:
                 return stitched
+    if _oric_columnwise_model_unavailable():
+        logger.info(
+            "SSA_ORIC_COLUMNWISE file=%s status=model_not_found",
+            filename,
+        )
+        return None
     reads = _ssa_oric_columnwise_consensus_reads(
         file_bytes, filename=filename, mime=mime
     )
@@ -5881,6 +5910,10 @@ def _ssa_oric_columnwise_consensus_reads(
                 got = None
             if got:
                 reads.append(got)
+    # Two agreeing reads are enough. A publisher-model 404 must not add the
+    # disagreement read: both attempts already failed for the same reason.
+    if _oric_columnwise_model_unavailable():
+        return reads
     if len(reads) == 2 and _ssa_oric_columnwise_signature(
         reads[0]
     ) == _ssa_oric_columnwise_signature(reads[1]):
@@ -5974,8 +6007,11 @@ def _ssa_oric_columnwise_read_once(
     from services.sales_extraction_runtime import (
         sales_generate_content_via_vertex as generate_content_via_vertex,
     )
+    from services.vertex_gemini_client import GeminiModelNotFoundError
 
     model = os.getenv("ORIC_COLUMNWISE_VISION_MODEL", "gemini-2.5-pro").strip()
+    if _oric_columnwise_model_unavailable():
+        return None
     b64 = base64.b64encode(file_bytes).decode("ascii")
     payload = {
         "contents": [
@@ -5993,11 +6029,20 @@ def _ssa_oric_columnwise_read_once(
     for attempt in range(2):
         try:
             response = generate_content_via_vertex(
-                model=model, payload=payload, timeout=400
+                model=model,
+                payload=payload,
+                timeout=400,
+                label="ssa_oric_columnwise",
             )
             parsed = _extract_json_object(_gemini_response_text(response))
             if isinstance(parsed, dict) and parsed.get("names"):
                 break
+        except GeminiModelNotFoundError:
+            logger.warning(
+                "SSA_ORIC_COLUMNWISE file=%s status=model_not_found",
+                filename,
+            )
+            return None
         except Exception as exc:
             logger.warning(
                 "SSA_ORIC_COLUMNWISE file=%s attempt=%s error=%s",
@@ -6109,8 +6154,11 @@ def _grid_columnwise_read_once(
     from services.sales_extraction_runtime import (
         sales_generate_content_via_vertex as generate_content_via_vertex,
     )
+    from services.vertex_gemini_client import GeminiModelNotFoundError
 
     model = os.getenv("ORIC_COLUMNWISE_VISION_MODEL", "gemini-2.5-pro").strip()
+    if _oric_columnwise_model_unavailable():
+        return None
     payload = {
         "contents": [
             {
@@ -6132,11 +6180,20 @@ def _grid_columnwise_read_once(
     for attempt in range(2):
         try:
             response = generate_content_via_vertex(
-                model=model, payload=payload, timeout=400
+                model=model,
+                payload=payload,
+                timeout=400,
+                label="grid_columnwise",
             )
             parsed = _extract_json_object(_gemini_response_text(response))
             if isinstance(parsed, dict) and "names" in parsed:
                 break
+        except GeminiModelNotFoundError:
+            logger.warning(
+                "GRID_COLUMNWISE file=%s status=model_not_found",
+                filename,
+            )
+            return None
         except Exception as exc:
             logger.warning(
                 "GRID_COLUMNWISE file=%s attempt=%s error=%s",
@@ -6236,7 +6293,6 @@ def _columnwise_grid_reread(
     cleanly, balances OPENING + RECEIPTS - SALES = CLOSING on (almost) every row
     and has a plausible row count versus the first read.
     """
-    from concurrent.futures import ThreadPoolExecutor
     from functools import partial
 
     if not isinstance(result, dict) or not file_bytes or ext not in IMAGE_EXTENSIONS:
@@ -6296,8 +6352,22 @@ def _columnwise_grid_reread(
         )
         return _ssa_oric_columnwise_merge_reads(reads, filename=filename) if reads else None
 
-    with ThreadPoolExecutor(max_workers=len(slices)) as pool:
-        parts = list(pool.map(_slice, slices))
+    parts = []
+    for chunk in slices:
+        if _oric_columnwise_model_unavailable():
+            logger.info(
+                "GRID_COLUMNWISE_REREAD file=%s status=model_not_found",
+                filename,
+            )
+            return result
+        part = _slice(chunk)
+        if _oric_columnwise_model_unavailable():
+            logger.info(
+                "GRID_COLUMNWISE_REREAD file=%s status=model_not_found",
+                filename,
+            )
+            return result
+        parts.append(part)
     if any(p is None for p in parts):
         return result
     parts = [p for p in parts if p and p.get("line_items")]
@@ -34736,6 +34806,7 @@ def _read_printed_footer_totals(
                 model=model,
                 payload=payload,
                 timeout=sales_gemini_timeout_seconds(180),
+                label="footer_qty_totals_vision",
             )
         parsed = _extract_json_object(_gemini_response_text(response))
         return parsed if isinstance(parsed, dict) else None
@@ -34807,6 +34878,7 @@ def _repair_op_receipt_slip_from_footer(
                 model=model,
                 payload=payload,
                 timeout=sales_gemini_timeout_seconds(180),
+                label="footer_qty_totals_vision",
             )
         printed = _extract_json_object(_gemini_response_text(response))
     except Exception as exc:
@@ -34966,6 +35038,7 @@ def _recover_value_scale_total_row_vision(
                 model=model,
                 payload=payload,
                 timeout=sales_gemini_timeout_seconds(180),
+                label="value_scale_total_row_vision",
             )
         parsed = _extract_json_object(_gemini_response_text(response))
     except Exception as exc:

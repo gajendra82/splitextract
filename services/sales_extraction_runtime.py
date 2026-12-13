@@ -1823,7 +1823,11 @@ def sales_generate_content_via_vertex(
     Vertex 429 cooldown. The Gemini semaphore is never held during cooldown sleep.
     """
     from services.vertex_gemini_client import (
+        GeminiModelNotFoundError,
         GeminiProviderError,
+        gemini_model_is_unavailable,
+        is_gemini_model_not_found_error,
+        mark_gemini_model_unavailable,
         generate_content_via_vertex as _raw,
     )
 
@@ -1833,6 +1837,8 @@ def sales_generate_content_via_vertex(
     max_retries = int(GEMINI_PROVIDER_429_MAX_RETRIES)
 
     while True:
+        if gemini_model_is_unavailable(model):
+            raise GeminiModelNotFoundError(model)
         check_sales_deadline("gemini_request")
         rem = sales_deadline_remaining_seconds()
         if rem is not None and rem < 3.0:
@@ -1943,7 +1949,12 @@ def sales_generate_content_via_vertex(
             )
             sales_sleep_respecting_deadline(backoff, "gemini_retry")
             continue
+        except GeminiModelNotFoundError:
+            raise
         except Exception as exc:
+            if is_gemini_model_not_found_error(exc):
+                mark_gemini_model_unavailable(model)
+                raise GeminiModelNotFoundError(model) from exc
             code = getattr(exc, "code", None)
             try:
                 code_i = int(code) if code is not None else None

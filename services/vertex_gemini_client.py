@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import random
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from dataclasses import dataclass
@@ -158,6 +159,103 @@ class GeminiProviderError(Exception):
     def __init__(self, code: int, message: str = ""):
         self.code = code
         super().__init__(message or f"Gemini provider error {code}")
+
+
+class GeminiModelNotFoundError(Exception):
+    """Publisher model 404. Permanent for this process; not a transient retry."""
+
+    def __init__(self, model: str, message: str = ""):
+        self.model = str(model or "")
+        self.code = 404
+        super().__init__(message or f"Gemini model not found: {self.model}")
+
+
+_model_not_found_lock = threading.Lock()
+_model_not_found: set = set()
+
+
+def gemini_model_is_unavailable(model: str) -> bool:
+    """True after this process has seen a publisher model-not-found 404."""
+    with _model_not_found_lock:
+        return str(model or "") in _model_not_found
+
+
+def mark_gemini_model_unavailable(model: str) -> None:
+    """Remember a definitive model-not-found 404 so later calls skip HTTP."""
+    name = str(model or "").strip()
+    if not name:
+        return
+    with _model_not_found_lock:
+        if name in _model_not_found:
+            return
+        _model_not_found.add(name)
+    logger.warning(
+        "GEMINI_MODEL_NOT_FOUND model=%s action=stop_retry",
+        name,
+    )
+
+
+def clear_gemini_model_unavailable() -> None:
+    """Test helper. Production does not clear this within a process."""
+    with _model_not_found_lock:
+        _model_not_found.clear()
+
+
+def is_gemini_model_not_found_error(exc: BaseException) -> bool:
+    """True only for a publisher-model 404, not for other 404s."""
+    if isinstance(exc, GeminiModelNotFoundError):
+        return True
+    code = getattr(exc, "code", None)
+    if code is None:
+        code = getattr(exc, "status_code", None)
+    try:
+        code_i = int(code) if code is not None else 0
+    except (TypeError, ValueError):
+        code_i = 0
+    if code_i != 404:
+        return False
+    text = " ".join(
+        str(part or "")
+        for part in (
+            getattr(exc, "message", None),
+            getattr(exc, "status", None),
+            exc,
+        )
+    ).lower()
+    return "publisher model" in text and "was not found" in text
+
+
+def _usage_token_fields(usage: Any) -> Dict[str, int]:
+    """Token counts only. Omits a field the response did not return."""
+    if usage is None:
+        return {}
+
+    def one(*names: str) -> Optional[int]:
+        for name in names:
+            raw = usage.get(name) if isinstance(usage, dict) else getattr(usage, name, None)
+            if raw is None:
+                continue
+            try:
+                return int(raw)
+            except (TypeError, ValueError):
+                return None
+        return None
+
+    out: Dict[str, int] = {}
+    prompt = one("prompt_token_count", "promptTokenCount")
+    candidates = one(
+        "candidates_token_count",
+        "response_token_count",
+        "candidatesTokenCount",
+    )
+    thoughts = one("thoughts_token_count", "thoughtsTokenCount")
+    if prompt is not None:
+        out["prompt_token_count"] = prompt
+    if candidates is not None:
+        out["candidates_token_count"] = candidates
+    if thoughts is not None:
+        out["thoughts_token_count"] = thoughts
+    return out
 
 
 @dataclass
@@ -469,12 +567,13 @@ def sdk_response_to_rest_dict(response) -> Dict[str, Any]:
             text = "".join(getattr(part, "text", "") or "" for part in parts).strip()
 
     usage_metadata: Dict[str, Any] = {}
-    usage = getattr(response, "usage_metadata", None)
-    if usage is not None:
-        usage_metadata = {
-            "promptTokenCount": int(getattr(usage, "prompt_token_count", 0) or 0),
-            "candidatesTokenCount": int(getattr(usage, "response_token_count", 0) or 0),
-        }
+    counted = _usage_token_fields(getattr(response, "usage_metadata", None))
+    if "prompt_token_count" in counted:
+        usage_metadata["promptTokenCount"] = counted["prompt_token_count"]
+    if "candidates_token_count" in counted:
+        usage_metadata["candidatesTokenCount"] = counted["candidates_token_count"]
+    if "thoughts_token_count" in counted:
+        usage_metadata["thoughtsTokenCount"] = counted["thoughts_token_count"]
 
     return {
         "candidates": [
@@ -598,6 +697,7 @@ def _log_vertex_call_diag(
     payload_stats: Dict[str, Any],
     api_version: str,
     error: Optional[str] = None,
+    usage: Optional[Dict[str, int]] = None,
 ) -> None:
     payload = {
         "event": "VERTEX_CALL_DIAG",
@@ -614,6 +714,13 @@ def _log_vertex_call_diag(
         "http_status": http_status,
         "duration_ms": round(float(duration_ms), 1),
     }
+    for key in (
+        "prompt_token_count",
+        "candidates_token_count",
+        "thoughts_token_count",
+    ):
+        if usage and key in usage:
+            payload[key] = int(usage[key])
     if error:
         payload["error"] = _vertex_error_clip(str(error))
     logger.info("VERTEX_CALL_DIAG %s", json.dumps(payload, default=str, sort_keys=True))
@@ -685,6 +792,9 @@ def generate_content_via_vertex(
                 duration_ms=(time.monotonic() - started) * 1000.0,
                 payload_stats=payload_stats,
                 api_version=api_version,
+                usage=_usage_token_fields(
+                    getattr(response, "usage_metadata", None)
+                ),
             )
             return GeminiRestResponse(
                 status_code=200,
