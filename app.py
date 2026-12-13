@@ -44099,6 +44099,16 @@ async def extract_sales_statement_endpoint(file: UploadFile = File(...)):
             logger.exception(
                 "STOCK_FOOTER_FINANCIALS api_boundary failed file=%s", filename
             )
+        try:
+            from services.sales_statement_extractor import (
+                _drop_footer_chrome_line_items,
+            )
+
+            result = _drop_footer_chrome_line_items(result)
+        except Exception:
+            logger.exception(
+                "FOOTER_CHROME_DROP api_boundary failed file=%s", filename
+            )
         from services.stock_equation_summary import attach_stock_equation_summary
 
         result = attach_stock_equation_summary(result)
@@ -44856,6 +44866,26 @@ async def extract_sales_statement_endpoint(
         except Exception:
             logger.exception(
                 "STOCK_FOOTER_FINANCIALS api_boundary failed file=%s", filename
+            )
+        try:
+            from services.sales_statement_extractor import (
+                _drop_footer_chrome_line_items,
+            )
+
+            sales_result = _drop_footer_chrome_line_items(sales_result)
+        except Exception:
+            logger.exception(
+                "FOOTER_CHROME_DROP api_boundary failed file=%s", filename
+            )
+        try:
+            from services.stock_equation_summary import attach_stock_equation_summary
+
+            # After FOOTER_ROW_DROPPED so validation ignores chrome rows.
+            sales_result = attach_stock_equation_summary(sales_result)
+            extra = ((sales_result.get("totals") or {}).get("extra") or {})
+        except Exception:
+            logger.exception(
+                "STOCK_EQUATION_SUMMARY api_boundary failed file=%s", filename
             )
         # POD hospital GRN workbooks keep the invoice wrapper. Secondary-sales
         # reprocess requires the original statement contract (line_items,

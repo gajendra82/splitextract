@@ -11921,6 +11921,8 @@ def _sanitize_rows_and_text(result: Dict[str, Any]) -> Dict[str, Any]:
 
     Drops promotional/footer slogans mis-extracted as products (flag-gated).
     Other name/pack normalisation stays elsewhere so legacy paths stay stable.
+    Footer/chrome product drops run later via `_drop_footer_chrome_line_items`
+    after named-total peel / footer financials so printed money is not lost.
     """
     return _drop_promotional_footer_line_items(result)
 
@@ -15014,7 +15016,8 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
 
     cached = _try_load_cached_extraction(file_bytes, name, ext)
     if cached is not None:
-        return cached
+        # Cached payloads may predate FOOTER_ROW_DROPPED; filter before return.
+        return _drop_footer_chrome_line_items(cached)
 
     # Diagnostic: runtime path selection (does not change OCR behaviour).
     try:
@@ -15571,6 +15574,9 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
         )
     except Exception:
         logger.exception("SALES_QTY_VALUE_LEAK_NOTE failed file=%s", name)
+    # Final filter: footer/chrome/report-info rows never remain as products.
+    # Runs after peel/financials and before cache / HTTP validation summary.
+    result = _drop_footer_chrome_line_items(result)
     final = _group_statements_by_stockist_month(result)
     _store_cached_extraction(file_bytes, name, ext, final)
     return final
@@ -42591,6 +42597,95 @@ def _drop_promotional_footer_line_items(result: Dict[str, Any]) -> Dict[str, Any
     for stmt in result.get("statements") or []:
         if isinstance(stmt, dict):
             _drop_promotional_footer_line_items(stmt)
+    return result
+
+
+# Footer / chrome / report-info rows that must never remain as line_items.
+# Anchored at start-of-name so SKUs like "TOTAL CARE" / "NEW BORN TOTAL CARE"
+# are kept. Additive final filter only — parsers unchanged.
+_FOOTER_CHROME_PRODUCT_NAME_RE = re.compile(
+    r"""(?ix)^\s*(?:
+        (?:grand|sub|page|net|group|company|firm|division)?\s*totals?\s*
+        (?:
+            \s*[:.\-–—_=>*]*\s*$
+            | \s*[:.\-–—_=>*]+\s*(?:qty\.?|values?|amount|amt|in\s+rs\.?|rs\.?)\b.*
+            | \s*\(.*\)\s*$
+            | \s+sales\b.*
+            | \s+closing\b.*
+            | \s+quantity\b.*
+            | \s+value\b.*
+        )
+        | this\s+pdf\s+report\s+is\s+created\b.*
+        | (?:report\s+)?(?:generated|created)\s+(?:by|from|on)\b.*
+        | printed\s+(?:by|on)\b.*
+        | page\s*\d+\s*(?:of|/)\s*\d+
+        | powered\s+by\b.*
+        | medica\s+ultimate\b.*
+        | software\s*[:.].*
+    )\s*$"""
+)
+
+
+def _drop_footer_chrome_line_items_enabled() -> bool:
+    """Final FOOTER_ROW_DROPPED filter. Default ON (no new env key)."""
+    return True
+
+
+def _is_footer_chrome_product_name(name: Any) -> bool:
+    """True for footer/total/report-info chrome, not SKUs that contain 'total'."""
+    text = str(name or "").strip()
+    if not text:
+        return False
+    # Explicit keep: product lines whose own name starts with TOTAL CARE / TOTALINE.
+    if re.match(r"(?i)^\s*totals?\s*(?:care|ine)\b", text):
+        return False
+    if _FOOTER_CHROME_PRODUCT_NAME_RE.match(text):
+        return True
+    # Also drop printed TOTAL footers already classified elsewhere (bare TOTAL).
+    try:
+        if _is_statement_total_product_name(text):
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _drop_footer_chrome_line_items(result: Dict[str, Any]) -> Dict[str, Any]:
+    """Final post-extract filter: drop footer/chrome rows before validation.
+
+    Additive only. Logs each drop as FOOTER_ROW_DROPPED. Does not rewrite qty/value.
+    """
+    if not isinstance(result, dict) or not _drop_footer_chrome_line_items_enabled():
+        return result
+    items = result.get("line_items") or []
+    if items:
+        kept: List[Dict[str, Any]] = []
+        dropped = 0
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            name = str(
+                item.get("product_name") or item.get("product_description") or ""
+            ).strip()
+            if name and _is_footer_chrome_product_name(name):
+                dropped += 1
+                logger.info(
+                    "FOOTER_ROW_DROPPED text=%r file=%s",
+                    name[:160],
+                    result.get("source_file") or result.get("filename"),
+                )
+                continue
+            kept.append(item)
+        if dropped:
+            result["line_items"] = kept
+            extra = result.setdefault("totals", {}).setdefault("extra", {})
+            if isinstance(extra, dict):
+                extra["footer_chrome_rows_dropped"] = int(
+                    extra.get("footer_chrome_rows_dropped") or 0
+                ) + dropped
+    for stmt in result.get("statements") or []:
+        if isinstance(stmt, dict):
+            _drop_footer_chrome_line_items(stmt)
     return result
 
 
