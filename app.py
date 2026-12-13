@@ -44112,6 +44112,22 @@ async def extract_sales_statement_endpoint(file: UploadFile = File(...)):
         from services.stock_equation_summary import attach_stock_equation_summary
 
         result = attach_stock_equation_summary(result)
+        try:
+            from services.stock_quality_report import attach_stock_quality_report
+
+            result = attach_stock_quality_report(
+                result, file_bytes=file_bytes, filename=filename
+            )
+        except Exception:
+            logger.exception("STOCK_QUALITY api_boundary failed file=%s", filename)
+            if isinstance(result, dict) and "quality" not in result:
+                result["quality"] = {
+                    "status": None,
+                    "main_reason": None,
+                    "client_message": None,
+                    "technical_reason": None,
+                    "metrics": {},
+                }
         extra = ((result.get("totals") or {}).get("extra") or {})
         if extra.get("extraction_failed") and extra.get("photo_quality_rejected"):
             from services.stock_photo_quality import photo_quality_client_detail
@@ -44887,6 +44903,23 @@ async def extract_sales_statement_endpoint(
             logger.exception(
                 "STOCK_EQUATION_SUMMARY api_boundary failed file=%s", filename
             )
+        try:
+            from services.stock_quality_report import attach_stock_quality_report
+
+            sales_result = attach_stock_quality_report(
+                sales_result, file_bytes=file_bytes, filename=filename
+            )
+            extra = ((sales_result.get("totals") or {}).get("extra") or extra)
+        except Exception:
+            logger.exception("STOCK_QUALITY api_boundary failed file=%s", filename)
+            if isinstance(sales_result, dict) and "quality" not in sales_result:
+                sales_result["quality"] = {
+                    "status": None,
+                    "main_reason": None,
+                    "client_message": None,
+                    "technical_reason": None,
+                    "metrics": {},
+                }
         # POD hospital GRN workbooks keep the invoice wrapper. Secondary-sales
         # reprocess requires the original statement contract (line_items,
         # stockist_name, period_from, statements).
