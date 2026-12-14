@@ -5775,11 +5775,16 @@ def apply_universal_stock_footer_financials(
         _mirror_line_value_sums_from_totals(result)
         return result
     # Group Wise Recevied/Issue Value already has printed line + company money.
+    _is_qty_only_free_columns = (
+        extra0.get("qty_only")
+        and str(extra0.get("extraction_method") or "")
+        in {"pdf_words_free_columns", "pdf_words_lms_qty_free_columns"}
+    )
     if (
         str(extra0.get("layout") or "") == "group_wise_received_issue_value"
         or str(extra0.get("extraction_method") or "")
         == "group_wise_received_issue_value"
-        or extra0.get("no_purchase_value")
+        or (extra0.get("no_purchase_value") and not _is_qty_only_free_columns)
     ):
         _mirror_line_value_sums_from_totals(result)
         return result
@@ -5822,7 +5827,7 @@ def apply_universal_stock_footer_financials(
         # (ISSUE -> sales_value, CLOSING -> closing_value): keep it.
         extra0.get("has_printed_sales_value")
         and str(extra0.get("total_value_row_source") or "") == "footer_total_as_value"
-    ):
+    ) and not _is_qty_only_free_columns:
         totals0 = result.get("totals") if isinstance(result.get("totals"), dict) else {}
         if isinstance(totals0, dict):
             totals0["sales_value"] = None
