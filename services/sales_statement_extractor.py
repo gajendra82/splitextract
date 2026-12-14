@@ -14969,6 +14969,7 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
 
         if not is_stock_vision_locked(result):
             result = apply_direct_stock_image_gemini(result, file_bytes, name, ext)
+        result = _repair_vision_all_zero_sales_closing(result, file_bytes, name, ext)
     from services.gemini_extraction_fallback import maybe_apply_gemini_fallback
 
     _tex = ((result.get("totals") or {}).get("extra") or {})
@@ -15159,6 +15160,7 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
         logger.exception(
             "CLOSING_QTY_PARKED_IN_VALUE late_pass failed file=%s", name
         )
+    result = _repair_cq_is_closing_value(result)
     result = _finalize_statement_period_fields(result)
     # Every path: TOTAL / GRAND TOTAL footers must never remain as products.
     result = _peel_named_total_products(result)
@@ -42293,6 +42295,91 @@ def _op_stk_lms1_strict_retry_enabled() -> bool:
     }
 
 
+def _repair_op_stk_identity_sales_qty(
+    result: Optional[Dict[str, Any]],
+) -> Optional[Dict[str, Any]]:
+    """Add-on: when identity fail rate is high, recompute sales_qty from oq+rq-cq.
+
+    Some documents have an L.M.S. column that Gemini misreads as SALES QTY.
+    When >=35% of rows fail oq+rq-sq==cq, overwrite sales_qty with the
+    identity-derived value and stash the raw value in extra.lms_raw_sales_qty.
+    Also drops all-zero garbage rows and company-banner totals rows.
+    """
+    if not isinstance(result, dict):
+        return result
+    items = result.get("line_items")
+    if not items or len(items) < 3:
+        return result
+
+    checked = 0
+    fails = 0
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        oq = _to_float(item.get("opening_qty"))
+        rq = _to_float(item.get("receipts_qty"))
+        sq = _to_float(item.get("sales_qty"))
+        cq = _to_float(item.get("closing_qty"))
+        if abs(oq) + abs(rq) + abs(sq) + abs(cq) < 0.05:
+            continue
+        checked += 1
+        expected = oq + rq - sq
+        if abs(expected - cq) > max(1.0, 0.02 * max(abs(expected), abs(cq), 1.0)):
+            fails += 1
+    if checked < 3:
+        return result
+    fail_rate = fails / checked
+    if fail_rate < 0.35:
+        return result
+
+    repaired = 0
+    cleaned: list = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        oq = _to_float(item.get("opening_qty"))
+        rq = _to_float(item.get("receipts_qty"))
+        sq = _to_float(item.get("sales_qty"))
+        cq = _to_float(item.get("closing_qty"))
+        name = str(item.get("product_name") or "")
+
+        if abs(oq) + abs(rq) + abs(sq) + abs(cq) < 0.05:
+            if not re.search(r"[A-Za-z]{3,}", name):
+                continue
+            if re.search(r"\d{4,}", name):
+                continue
+            cleaned.append(item)
+            continue
+
+        computed = max(0.0, oq + rq - cq)
+        expected = oq + rq - sq
+        if abs(expected - cq) > max(1.0, 0.02 * max(abs(expected), abs(cq), 1.0)):
+            extra = item.setdefault("extra", {})
+            if isinstance(extra, dict):
+                extra["lms_raw_sales_qty"] = sq
+            item["sales_qty"] = computed
+            repaired += 1
+
+        cleaned.append(item)
+
+    result["line_items"] = cleaned
+    logger.info(
+        "OP_STK_IDENTITY_REPAIR file=%s fail_rate=%.2f repaired=%d/%d rows=%d->%d",
+        result.get("filename"),
+        fail_rate,
+        repaired,
+        checked,
+        len(items),
+        len(cleaned),
+    )
+    result.setdefault("totals", {}).setdefault("extra", {})
+    if isinstance(result["totals"]["extra"], dict):
+        result["totals"]["extra"]["op_stk_identity_repair"] = True
+        result["totals"]["extra"]["op_stk_identity_fail_rate"] = round(fail_rate, 3)
+        result["totals"]["extra"]["op_stk_identity_repaired_count"] = repaired
+    return result
+
+
 def _op_stk_zero_lead_item(name: str, packing: Optional[str] = None) -> Dict[str, Any]:
     item = empty_line_item()
     item["product_name"] = name
@@ -43210,6 +43297,7 @@ def _extract_op_stk_rcpts_stock_sale_vision(
                     fail_rate,
                     fail2,
                 )
+                result2 = _repair_op_stk_identity_sales_qty(result2)
                 return result2
             logger.info(
                 "OP_STK_LMS1_STRICT_RETRY file=%s discarded fail_rate %.2f -> %.2f",
@@ -43217,6 +43305,7 @@ def _extract_op_stk_rcpts_stock_sale_vision(
                 fail_rate,
                 fail2,
             )
+    result = _repair_op_stk_identity_sales_qty(result)
     return result
 
 
@@ -49751,6 +49840,172 @@ def _looks_like_code_item_photo_misread(result: Optional[Dict[str, Any]]) -> boo
     ):
         return True
     return False
+
+
+def _looks_like_vision_all_sales_closing_zero(
+    result: Optional[Dict[str, Any]],
+) -> bool:
+    """Vision extracted opening_qty but dropped sales_qty AND closing_qty to zero.
+
+    This catches Excel-screenshot / data-export images where the vision model
+    recognises the first numeric column (opening) but misses later columns
+    entirely because headers are absent or off-screen.
+    """
+    if not isinstance(result, dict):
+        return False
+    extra = ((result.get("totals") or {}).get("extra") or {})
+    method = str(extra.get("extraction_method") or "")
+    if "vision" not in method:
+        return False
+    items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+    if len(items) < 8:
+        return False
+    oq_pos = sum(1 for i in items if _to_float(i.get("opening_qty")) > 0)
+    sq_zero = sum(1 for i in items if _to_float(i.get("sales_qty")) == 0)
+    cq_zero = sum(1 for i in items if _to_float(i.get("closing_qty")) == 0)
+    if oq_pos < len(items) * 0.5:
+        return False
+    if sq_zero < len(items) * 0.9 or cq_zero < len(items) * 0.9:
+        return False
+    return True
+
+
+def _repair_vision_all_zero_sales_closing(
+    result: Dict[str, Any],
+    file_bytes: bytes,
+    filename: str,
+    ext: str,
+) -> Dict[str, Any]:
+    """Add-on: re-extract via code_item prompt when vision zeroed all SQ/CQ.
+
+    When the stock_sales_op_qty_val vision prompt extracts opening_qty but
+    produces zero sales_qty and closing_qty for nearly every item, re-read
+    the image with the code_item_stock_statement prompt which better handles
+    Excel screenshots and unlabeled data exports.
+    """
+    if not _looks_like_vision_all_sales_closing_zero(result):
+        return result
+    try:
+        code_item = _extract_code_item_stock_statement_vision(
+            file_bytes, filename, ext, ocr_hint=""
+        )
+    except Exception as exc:
+        logger.warning(
+            "VISION_ZERO_SQ_CQ_REPAIR code_item fallback failed for %s: %s",
+            filename,
+            exc,
+        )
+        return result
+    if not code_item or not code_item.get("line_items"):
+        return result
+    ci_items = [
+        i for i in (code_item.get("line_items") or []) if isinstance(i, dict)
+    ]
+    ci_sq_pos = sum(1 for i in ci_items if _to_float(i.get("sales_qty")) > 0)
+    if ci_sq_pos < 3:
+        return result
+    extra = code_item.setdefault("totals", {}).setdefault("extra", {})
+    extra["vision_zero_sq_cq_repair"] = True
+    extra["vision_zero_sq_cq_original_method"] = str(
+        ((result.get("totals") or {}).get("extra") or {}).get("extraction_method") or ""
+    )
+    logger.info(
+        "VISION_ZERO_SQ_CQ_REPAIR file=%s original_items=%s code_item_items=%s sq_pos=%s",
+        filename,
+        len(result.get("line_items") or []),
+        len(ci_items),
+        ci_sq_pos,
+    )
+    return code_item
+
+
+def _looks_like_cq_is_closing_value(
+    result: Optional[Dict[str, Any]],
+) -> bool:
+    """Detect when closing_qty actually holds closing-VALUE (column shift).
+
+    Some formats (e.g. MEDEECO with Op/Purc/Sale/WSale/SepSale/AugSale/SaVal/ClQty/ClVal)
+    cause the resolver to shift: WSale→SQ, ClQty→SV, ClVal→CQ.
+    Signature: CQ values are orders of magnitude larger than OQ (monetary vs qty),
+    while SV values are small (they hold the real closing qty).
+    """
+    if not isinstance(result, dict):
+        return False
+    items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+    if len(items) < 8:
+        return False
+    checked = 0
+    cq_huge = 0
+    sv_small = 0
+    for item in items:
+        oq = abs(_to_float(item.get("opening_qty")))
+        cq = abs(_to_float(item.get("closing_qty")))
+        sv = abs(_to_float(item.get("sales_value")))
+        if oq + cq < 0.5:
+            continue
+        checked += 1
+        if oq > 0 and cq > oq * 20:
+            cq_huge += 1
+        if sv < 500 and cq > 500:
+            sv_small += 1
+    if checked < 5:
+        return False
+    return cq_huge >= checked * 0.6 and sv_small >= checked * 0.5
+
+
+def _repair_cq_is_closing_value(
+    result: Optional[Dict[str, Any]],
+) -> Optional[Dict[str, Any]]:
+    """Add-on: when closing_qty holds monetary values, recompute SQ via identity.
+
+    When the column resolver shifts by one position in multi-column formats
+    (e.g. Sale/WSale/SepSale/AugSale/SaVal/ClQty/ClVal), the extracted SV
+    actually contains the real closing qty.  Use identity: SQ = OQ + RQ - real_CQ
+    to recompute sales_qty, then fix closing_qty from the SV field.
+    """
+    if not isinstance(result, dict):
+        return result
+    if not _looks_like_cq_is_closing_value(result):
+        return result
+    items = result.get("line_items")
+    if not items:
+        return result
+
+    repaired = 0
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        oq = _to_float(item.get("opening_qty"))
+        rq = _to_float(item.get("receipts_qty"))
+        old_sq = _to_float(item.get("sales_qty"))
+        old_sv = _to_float(item.get("sales_value"))
+        old_cq = _to_float(item.get("closing_qty"))
+        if abs(oq) + abs(old_sq) + abs(old_cq) < 0.5:
+            continue
+        real_cq = old_sv
+        computed_sq = max(0.0, oq + rq - real_cq)
+        extra = item.setdefault("extra", {})
+        if isinstance(extra, dict):
+            extra["cq_val_shift_raw_sq"] = old_sq
+            extra["cq_val_shift_raw_sv"] = old_sv
+            extra["cq_val_shift_raw_cq"] = old_cq
+        item["sales_qty"] = computed_sq
+        item["sales_value"] = 0.0
+        item["closing_qty"] = real_cq
+        item["closing_value"] = old_cq
+        repaired += 1
+
+    logger.info(
+        "CQ_IS_CLOSING_VALUE_REPAIR file=%s repaired=%d/%d",
+        result.get("filename"),
+        repaired,
+        len(items),
+    )
+    result.setdefault("totals", {}).setdefault("extra", {})
+    if isinstance(result["totals"]["extra"], dict):
+        result["totals"]["extra"]["cq_closing_value_repair"] = True
+        result["totals"]["extra"]["cq_closing_value_repaired_count"] = repaired
+    return result
 
 
 _SALEABLE_ROW_RE = re.compile(
@@ -102397,6 +102652,12 @@ def _maybe_early_vision_for_image(
                 code_item = None
             if code_item and code_item.get("line_items"):
                 return code_item, True
+        if _looks_like_vision_all_sales_closing_zero(early):
+            repaired_early = _repair_vision_all_zero_sales_closing(
+                early, file_bytes, filename, ext
+            )
+            if repaired_early is not early:
+                return repaired_early, True
         # Generic early Vision often invents "Done" and shifts ClosStock columns.
         if _looks_like_psr_saleret_image(early, sample) or str(
             early.get("stockist_name") or ""
@@ -108932,6 +109193,9 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
                         code_item = None
                     if code_item and code_item.get("line_items"):
                         return code_item
+                result = _repair_vision_all_zero_sales_closing(
+                    result, file_bytes, filename, ext
+                )
                 if _medivision_op_wsale_needs_reread(result):
                     try:
                         medivision = _extract_medivision_op_wsale_photo(
