@@ -47,3 +47,6 @@ debug_uploads/
 _doc_wa0011_inspect/
 _ganpati_inspect/
 
+# Session cookies — never commit
+cookies.txt
+
