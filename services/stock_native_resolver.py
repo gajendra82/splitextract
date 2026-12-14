@@ -8515,11 +8515,52 @@ def apply_sales_total_value_recovery_fallback(
             _rec_method,
         )
         need["need_sales"] = False
+    # Unlabeled trailing summary: cross-check recovered sales against printed
+    # closing using value/qty ratios.  Reject when the per-unit price implied
+    # by the recovery diverges too far from the closing per-unit price.
+    # Tighter threshold when line items have no sales_value column (qty-only
+    # rows mean the recovery is uncorroborated by any line-level money data).
+    _uts_reject = False
+    if (
+        _rec_method == "unlabeled_trailing_summary"
+        and _rec_sv is not None
+        and _orig_sv is None
+    ):
+        _cv = _stvr_as_float(totals.get("closing_value"))
+        _cq = _stvr_as_float(extra.get("closing_qty") or need.get("closing_qty_sum"))
+        _sq = _stvr_as_float(need.get("qty_sum"))
+        _items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+        _has_line_sv = any(
+            abs(float(i.get("sales_value") or 0)) >= 0.01
+            for i in _items
+            if i.get("sales_value") not in (None, "")
+        )
+        _max_ratio = 2.5 if _has_line_sv else 1.4
+        if (
+            _cv is not None and _cv > 0
+            and _cq is not None and _cq > 0
+            and _sq is not None and _sq > 0
+            and _rec_sv > 0
+        ):
+            _r_sales = _rec_sv / _sq
+            _r_close = _cv / _cq
+            if _r_close > 0:
+                _ratio_spread = max(_r_sales, _r_close) / min(_r_sales, _r_close)
+                if _ratio_spread > _max_ratio:
+                    _uts_reject = True
+                    logger.info(
+                        "STOCK_SALES_TOTAL_VALUE_RECOVERY unlabeled_reject "
+                        "recovered=%s ratio_spread=%.2f max_ratio=%.1f "
+                        "sales_unit=%.2f close_unit=%.2f has_line_sv=%s",
+                        _rec_sv, _ratio_spread, _max_ratio,
+                        _r_sales, _r_close, _has_line_sv,
+                    )
     if (
         need.get("need_sales")
         and recovered.get("sales_value") is not None
         and _stvr_money_like(recovered["sales_value"])
         and abs(float(recovered["sales_value"]) - float(need.get("qty_sum") or 0)) > 0.51
+        and not _uts_reject
     ):
         totals["sales_value"] = float(recovered["sales_value"])
         extra["sales_value_source"] = "sales_total_value_recovery"

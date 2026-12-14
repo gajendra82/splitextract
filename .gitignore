@@ -13,6 +13,11 @@ invoice-ai-production-*.json
 migration-backups/**/env.bak
 env.bak
 
+# Session cookie jars contain live auth tokens — never commit
+cookies.txt
+*.cookies
+cookies*.txt
+
 .venv/
 venv/
 __pycache__/
