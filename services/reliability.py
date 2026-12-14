@@ -996,13 +996,16 @@ def run_tesseract_call(
             "TESSERACT TIMEOUT label=%s page=%s duration=%ss after=%ss call=%s",
             label, page_num, duration, timeout, call_num,
         )
-        terminate_tesseract_children(context=f"tesseract_timeout:{label}")
-        log_pod_ocr_routing(
-            strategy="tesseract",
-            result="timeout",
-            fallback="gemini",
-            reason=f"label={label}",
-        )
+        try:
+            terminate_tesseract_children(context=f"tesseract_timeout:{label}")
+            log_pod_ocr_routing(
+                strategy="tesseract",
+                result="timeout",
+                fallback="gemini",
+                reason=f"label={label}",
+            )
+        except Exception:
+            pass
         raise TimeoutError(f"Tesseract call timed out after {timeout}s") from exc
     except Exception as exc:
         duration = round(time.monotonic() - started, 2)

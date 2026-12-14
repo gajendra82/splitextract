@@ -630,6 +630,75 @@ def _footer_totals_from_page_results(
     return out
 
 
+def _money_footer_remap_enabled() -> bool:
+    """STOCK_PDF_WORDS_MONEY_FOOTER_REMAP — default ON."""
+    return os.getenv("STOCK_PDF_WORDS_MONEY_FOOTER_REMAP", "true").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+
+
+def _remap_money_footer_read_as_qty(
+    footer: Optional[Dict[str, Any]], items: List[Dict[str, Any]]
+) -> Optional[Dict[str, Any]]:
+    """Qty-only OPENING|RECEIPT|ISSUE|CLOSING prints (Marg) end with a bare
+    ``TOTAL 779687 352368 346361 793474`` row that is rupees, not qty.
+
+    A real qty footer matches the line qty sums; this one is ~100x larger.
+    When every footer qty is far above its line sum (and no value total was
+    printed), the footer numbers are moved to the *_value totals.
+    """
+    if not footer or not _money_footer_remap_enabled():
+        return footer
+    qty_keys = ("opening_qty", "receipts_qty", "sales_qty", "closing_qty")
+    value_keys = ("opening_value", "receipts_value", "sales_value", "closing_value")
+    if any(footer.get(k) is not None for k in value_keys):
+        return footer
+    present = [k for k in qty_keys if footer.get(k) is not None]
+    if len(present) < 3 or not items:
+        return footer
+
+    def _line_sum(key: str) -> float:
+        total = 0.0
+        for it in items:
+            try:
+                total += abs(float(it.get(key) or 0))
+            except (TypeError, ValueError):
+                continue
+        return total
+
+    ratios = []
+    for key in present:
+        try:
+            printed = abs(float(footer[key]))
+        except (TypeError, ValueError):
+            return footer
+        line = _line_sum(key)
+        if printed < 1000:
+            return footer
+        ratios.append(printed / max(line, 1.0))
+    # Every column must be far above its qty sum (Opening/Closing sums are
+    # never 0 on such prints); a genuine qty footer is ~1x.
+    if min(ratios) < 15.0:
+        return footer
+    out = dict(footer)
+    for qk, vk in zip(qty_keys, value_keys):
+        if qk in out:
+            out[vk] = out.pop(qk)
+    logger.info(
+        "STOCK_PDF_WORDS_MONEY_FOOTER_REMAP ratios=%s opening_value=%s "
+        "receipts_value=%s sales_value=%s closing_value=%s",
+        [round(r, 1) for r in ratios],
+        out.get("opening_value"),
+        out.get("receipts_value"),
+        out.get("sales_value"),
+        out.get("closing_value"),
+    )
+    return out
+
+
 def _row_match_key(item: Dict[str, Any]) -> Tuple[str, str, str]:
     extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
     return (
@@ -1233,6 +1302,7 @@ def build_line_items_from_tokens(
             if isinstance(extra, dict) and not extra.get("company_name"):
                 extra["company_name"] = co
 
+    in_purchase_register = False
     for tokens in token_rows:
         blob = " ".join(
             str(t.get("text") or "").strip()
@@ -1241,6 +1311,49 @@ def build_line_items_from_tokens(
         )
         if is_software_price_ad_name(blob):
             logger.info("STOCK_SOFTWARE_AD_SKIP blob=%s", blob[:80])
+            continue
+        # A purchase register (SUPPLIER NAME | INVOICE NO. | DATE | AMOUNT) printed
+        # under the stock grid: skip its ledger lines (not products). Resume at
+        # the next company/division banner or repeated stock header so a later
+        # company's grid is still parsed. Same marker the text parsers honour.
+        if re.match(r"^\s*(?:PURCHASE\s+DETAIL|SUPPLIER\s+NAME)\b", blob, re.I):
+            logger.info("STOCK_PDF_WORDS_PURCHASE_REGISTER_SKIP blob=%s", blob[:80])
+            in_purchase_register = True
+            continue
+        if in_purchase_register:
+            resume = bool(
+                re.search(r"\b(?:OPENING|CLOSING|ISSUE|RECEIPT)\b", blob, re.I)
+                and len(re.findall(r"\d", blob)) == 0
+            ) or bool(
+                re.match(r"^\s*(?:THE\s+)?HIMALAYA\b", blob, re.I)
+                and not re.search(r"\d", blob)
+            )
+            if not resume:
+                continue
+            in_purchase_register = False
+            logger.info("STOCK_PDF_WORDS_PURCHASE_REGISTER_RESUME blob=%s", blob[:80])
+        # Credit/debit-note ledger under the grid (#24446): "HIMALAYA WELLNESS
+        # COMPANY  *DNB00043  03-02-2025  60795.00  60795.00  635" - note no +
+        # date + amounts, never a SKU (amount was read as 60795 sales qty).
+        if re.search(
+            r"(?:^|\s)[*]?[A-Z]{0,3}(?:CN|DN|CDN|DNB|CNB|CDNB)[A-Z]?\d{3,}\s+"
+            r"\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}\b",
+            blob,
+            re.I,
+        ):
+            logger.info("STOCK_PDF_WORDS_NOTE_LEDGER_SKIP blob=%s", blob[:80])
+            continue
+        # Bare money footer ("VALUE 208115.10", "AMOUNT 1,23,456.00") - a statement
+        # total label, never a SKU.
+        if re.match(r"^\s*(?:VALUE|AMOUNT|AMT)\s*[:=]?\s*-?[\d,]+(?:\.\d+)?\s*$", blob, re.I):
+            logger.info("STOCK_PDF_WORDS_TOTAL_SKIP money_label blob=%s", blob[:60])
+            continue
+        # PharmAssist report footer: "Sales : 468958.62 Sales (Sep): 444677.91
+        # Sales (Aug): ..." / "For Manufacturer" / "Printed Using PharmAssist" /
+        # "Order Val :". Labels with a colon, never a SKU; the prior-month figure
+        # was being booked as this month's sales value.
+        if _PDF_WORDS_FOOTER_LABEL_RE.match(blob):
+            logger.info("STOCK_PDF_WORDS_FOOTER_LABEL_SKIP blob=%s", blob[:80])
             continue
         structural = any(
             isinstance(t, dict) and t.get("_structural") for t in tokens
@@ -1702,6 +1815,14 @@ def _pdf_words_split_particular_enabled() -> bool:
         "STOCK_PDF_WORDS_SPLIT_PARTICULAR", "true"
     ).strip().lower() in {"1", "true", "yes", "on"}
 
+
+# PharmAssist footer labels skipped by the PDF-words row builder. Colon
+# labels, never SKUs.
+_PDF_WORDS_FOOTER_LABEL_RE = re.compile(
+    r"^\s*(?:Sales\s*(?:\(\s*[A-Za-z]{3,9}\s*\))?\s*:|For\s+Manufacturer\b|"
+    r"Printed\s+(?:Using|By)\b|Order\s+Val\s*:|Report\s+Date\s*:)",
+    re.I,
+)
 
 _LOT_SKIP_ALPHA = re.compile(
     r"(?i)^(?:total|company|grand|sub|page|value|qnt|ob|pur|sale|closing|"
@@ -5692,7 +5813,7 @@ def apply_universal_stock_footer_financials(
             "opbal_issue_closing_photo",
         }
         or str(extra0.get("total_row_format") or "").startswith("opbal_")
-    ) and (
+    ) and not extra0.get("money_footer_remapped") and (
         extra0.get("qty_only")
         or extra0.get("no_sales_value")
         or not extra0.get("has_printed_sales_value")
@@ -12448,6 +12569,12 @@ def parse_pdf_free_column_statement(
     footer = parsed.get("footer_totals")
     if not footer:
         footer = _footer_totals_from_page_results(page_results)
+    _footer_before = footer
+    footer = _remap_money_footer_read_as_qty(footer, result.get("line_items") or [])
+    if footer is not _footer_before and footer and footer.get("sales_value") is not None:
+        # Printed rupee footer under qty headers — keep it as statement money.
+        extra["money_footer_remapped"] = True
+        extra["has_printed_sales_value"] = True
     # Op.Qnt/Op.Value STOCK REPORT prints Value-> / Qnt-> OB footers.
     arrow_footer = _parse_stock_report_arrow_footer(peek)
     if arrow_footer:

@@ -243,6 +243,21 @@ class TestMargQtyValueDump(unittest.TestCase):
         self.assertEqual(parsed["totals"]["closing_value"], 229889.7)
         self.assertEqual(parsed["totals"]["extra"]["sales_qty"], 79.0)
 
+    def test_last_month_sale_footer_block_is_not_a_product(self):
+        # Marg prints a "LAST MONTH SALE <month> / QUANTITY / VALUE" block after
+        # TOTAL; it was ingested as an all-zero product row (audit #26538).
+        rows = QTY_MEXP_DUMP_ROWS + [
+            ["LAST MONTH SALE     SEPTEMBER", "", "", "", "", "", "", "", "", ""],
+            ["QUANTITY                 2427", "", "", "", "", "", "", "", "", ""],
+            ["VALUE               325725.99", "", "", "", "", "", "", "", "", ""],
+        ]
+        parsed = _parse_marg_qty_value_dump_xls(rows, "MARG.xlsx", ".xlsx", "Sheet1")
+        assert parsed is not None
+        names = [item["product_name"].upper() for item in parsed["line_items"]]
+        self.assertFalse(any("LAST MONTH" in n or n.startswith(("QUANTITY", "VALUE")) for n in names), names)
+        self.assertEqual(len(parsed["line_items"]), 4)
+        self.assertEqual(parsed["totals"]["sales_value"], 15166.3)
+
     def test_leading_code_column_maps_issue_to_sales(self):
         self.assertEqual(_find_marg_qty_value_dump_xls_header(CODE_QTY_VALUE_DUMP_ROWS), 4)
         self.assertIsNone(_find_marg_erp_xls_header(CODE_QTY_VALUE_DUMP_ROWS))

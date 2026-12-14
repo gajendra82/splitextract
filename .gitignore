@@ -49,7 +49,6 @@ _ganpati_inspect/
 
 
 .extraction_cache/
-.extraction_cache/
 _audit_*/
 _audit_*
 _tmp_*
@@ -61,3 +60,5 @@ _wps_spike/
 _ocr_r*.png
 _gt_r*.png
 tmp_ocr_header.py
+# Stockist audit run data (downloads, truth, tracker)
+audit_runs/
