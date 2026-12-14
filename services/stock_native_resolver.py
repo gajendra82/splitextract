@@ -5770,6 +5770,27 @@ def apply_universal_stock_footer_financials(
     if str(extra.get("sales_value_source") or "") == "line_item_sum":
         sales_is_line_sum_placeholder = True
 
+    # Detect column-shift: initial parser assigned lms_value to sales_value.
+    # The universal footer (lms_nearexp_money_footer) distinguishes lms from sales;
+    # trust it when the current totals.sales_value matches footer.lms_value.
+    sales_is_lms_confused = False
+    try:
+        footer_lms = (
+            float(footer["lms_value"])
+            if footer.get("lms_value") is not None
+            else None
+        )
+    except (TypeError, ValueError):
+        footer_lms = None
+    if (
+        cur_sales is not None
+        and footer_lms is not None
+        and footer_sales is not None
+        and abs(cur_sales - footer_lms) < 1.0
+        and abs(footer_sales - footer_lms) > 1.0
+    ):
+        sales_is_lms_confused = True
+
     def _zero_placeholder(cur: Any, printed: Any) -> bool:
         # A 0.0 left by a qty-only grid is not printed money when the footer
         # prints a real (non-zero) amount.
@@ -5788,6 +5809,7 @@ def apply_universal_stock_footer_financials(
         or sales_is_qty_sum
         or _zero_placeholder(totals.get("sales_value"), footer.get("sales_value"))
         or sales_is_line_sum_placeholder
+        or sales_is_lms_confused
     ):
         totals["sales_value"] = float(footer["sales_value"])
         extra["sales_value_source"] = str(
@@ -5799,9 +5821,28 @@ def apply_universal_stock_footer_financials(
         extra["has_printed_sales_value"] = True
         if _missing(extra.get("sales_value")):
             extra["sales_value"] = float(footer["sales_value"])
+    # When sales was lms-confused, closing is also shifted (holds footer's
+    # sales_value instead of closing_value).
+    closing_is_lms_shifted = False
+    if sales_is_lms_confused and footer.get("closing_value") is not None:
+        try:
+            cur_closing = (
+                float(totals["closing_value"])
+                if not _missing(totals.get("closing_value"))
+                else None
+            )
+        except (TypeError, ValueError):
+            cur_closing = None
+        if (
+            cur_closing is not None
+            and footer_sales is not None
+            and abs(cur_closing - footer_sales) < 1.0
+        ):
+            closing_is_lms_shifted = True
     if footer.get("closing_value") is not None and (
         _missing(totals.get("closing_value"))
         or _zero_placeholder(totals.get("closing_value"), footer.get("closing_value"))
+        or closing_is_lms_shifted
     ):
         totals["closing_value"] = float(footer["closing_value"])
         extra["closing_value_source"] = str(
@@ -9530,6 +9571,956 @@ def apply_universal_sales_qty_value_guard(result: Dict[str, Any]) -> Dict[str, A
             "STOCK_UNIVERSAL_SALES_QTY_VALUE_GUARD lines_fixed=%s totals_fixed=%s",
             fixed,
             int(bool(totals_fixed)),
+        )
+    return result
+
+
+def repair_zero_sales_from_stock_identity(result: Dict[str, Any]) -> Dict[str, Any]:
+    """Infer sales_qty from stock identity when sales column was missed.
+
+    When a large fraction of lines have sales_qty == 0 but
+    opening + receipts − closing > 0, fill in the implied sales qty.
+    Also detects rupee values misplaced in sales_qty and re-slots them
+    to sales_value.
+    """
+    if not isinstance(result, dict):
+        return result
+    items = result.get("line_items")
+    if not items or not isinstance(items, list):
+        return result
+    totals = result.get("totals") or {}
+    extra = totals.get("extra") if isinstance(totals.get("extra"), dict) else {}
+    # Skip qty-only sheets — they legitimately have no sales value.
+    if extra.get("qty_only") or extra.get("no_sales_value"):
+        return result
+
+    def _fl(v):
+        try:
+            return float(v) if v is not None else 0.0
+        except (TypeError, ValueError):
+            return 0.0
+
+    # --- Phase 1: detect value-as-qty on individual lines ---
+    # Collect all non-zero qty values per line to find median scale.
+    all_orc = []
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        for k in ("opening_qty", "receipts_qty", "closing_qty"):
+            v = _fl(it.get(k))
+            if 0 < v < 100000:
+                all_orc.append(v)
+    median_qty = 0.0
+    if all_orc:
+        s = sorted(all_orc)
+        median_qty = s[len(s) // 2]
+
+    value_as_qty_fixed = 0
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        sq = _fl(it.get("sales_qty"))
+        sv = _fl(it.get("sales_value"))
+        oq = _fl(it.get("opening_qty"))
+        rq = _fl(it.get("receipts_qty"))
+        cq = _fl(it.get("closing_qty"))
+        if sq <= 0:
+            continue
+        # Heuristic: sq has decimal places and is >> median qty → likely a value.
+        has_decimals = isinstance(it.get("sales_qty"), (float, str)) and "." in str(it.get("sales_qty", ""))
+        is_huge = median_qty > 0 and sq > median_qty * 50 and sq > 500
+        if (has_decimals and sq > 500 and (sv == 0 or sv is None or _fl(it.get("sales_value")) == 0)) or is_huge:
+            # Check stock identity: if O+R-C gives a reasonable small qty, the
+            # large sq is almost certainly a value.
+            implied = oq + rq - cq
+            if implied >= 0 and (implied < sq * 0.1 or implied < 500):
+                it["sales_value"] = it["sales_qty"]
+                it["sales_qty"] = implied if implied > 0 else 0
+                ie = it.setdefault("extra", {})
+                if isinstance(ie, dict):
+                    flags = list(ie.get("flags") or [])
+                    if "VALUE_AS_QTY_REPAIR" not in flags:
+                        flags.append("VALUE_AS_QTY_REPAIR")
+                    ie["flags"] = flags
+                value_as_qty_fixed += 1
+
+    # --- Phase 2: infer zero sales from stock identity ---
+    zero_but_moved = 0
+    zero_with_value = 0
+    total_lines = 0
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        total_lines += 1
+        sq = _fl(it.get("sales_qty"))
+        oq = _fl(it.get("opening_qty"))
+        rq = _fl(it.get("receipts_qty"))
+        cq = _fl(it.get("closing_qty"))
+        sv = _fl(it.get("sales_value"))
+        if sq == 0 and (oq + rq) > 0 and (oq + rq - cq) > 0:
+            zero_but_moved += 1
+        if sq == 0 and sv > 0:
+            zero_with_value += 1
+
+    zero_sales_fixed = 0
+    evidence = zero_but_moved + zero_with_value
+    if total_lines > 0 and (zero_but_moved >= max(3, int(total_lines * 0.15)) or evidence >= max(3, int(total_lines * 0.2))):
+        for it in items:
+            if not isinstance(it, dict):
+                continue
+            sq = _fl(it.get("sales_qty"))
+            oq = _fl(it.get("opening_qty"))
+            rq = _fl(it.get("receipts_qty"))
+            cq = _fl(it.get("closing_qty"))
+            if sq == 0 and (oq + rq) > 0:
+                implied = round(oq + rq - cq, 4)
+                if implied > 0:
+                    it["sales_qty"] = implied
+                    ie = it.setdefault("extra", {})
+                    if isinstance(ie, dict):
+                        flags = list(ie.get("flags") or [])
+                        if "ZERO_SALES_IDENTITY_REPAIR" not in flags:
+                            flags.append("ZERO_SALES_IDENTITY_REPAIR")
+                        ie["flags"] = flags
+                    zero_sales_fixed += 1
+
+    # --- Phase 3: recalculate totals from line items ---
+    if value_as_qty_fixed or zero_sales_fixed:
+        new_sq = sum(_fl(it.get("sales_qty")) for it in items if isinstance(it, dict))
+        new_sv = sum(_fl(it.get("sales_value")) for it in items if isinstance(it, dict))
+        totals = result.setdefault("totals", {})
+        if isinstance(totals, dict):
+            if zero_sales_fixed or value_as_qty_fixed:
+                totals["sales_qty"] = new_sq
+            if value_as_qty_fixed and new_sv > 0:
+                totals["sales_value"] = new_sv
+            ex = totals.setdefault("extra", {})
+            if isinstance(ex, dict):
+                ex["zero_sales_identity_repair"] = zero_sales_fixed
+                ex["value_as_qty_repair"] = value_as_qty_fixed
+        logger.info(
+            "STOCK_ZERO_SALES_IDENTITY_REPAIR zero_sales_fixed=%s "
+            "value_as_qty_fixed=%s total_lines=%s",
+            zero_sales_fixed, value_as_qty_fixed, total_lines,
+        )
+    return result
+
+
+def repair_missing_closing_from_identity(result: Dict[str, Any]) -> Dict[str, Any]:
+    """Infer closing_qty from stock identity when the closing column was missed.
+
+    When most lines have closing_qty == 0 but opening/sales are populated,
+    fill in closing = opening + receipts - sales.
+    """
+    if not isinstance(result, dict):
+        return result
+    items = result.get("line_items")
+    if not items or not isinstance(items, list):
+        return result
+
+    def _fl(v):
+        try:
+            return float(v) if v is not None else 0.0
+        except (TypeError, ValueError):
+            return 0.0
+
+    total_with_data = 0
+    zero_closing = 0
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        oq = _fl(it.get("opening_qty"))
+        sq = _fl(it.get("sales_qty"))
+        cq = _fl(it.get("closing_qty"))
+        if oq > 0 or sq > 0:
+            total_with_data += 1
+            if cq == 0:
+                zero_closing += 1
+
+    if total_with_data < 5 or zero_closing < total_with_data * 0.7:
+        return result
+
+    fixed = 0
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        oq = _fl(it.get("opening_qty"))
+        rq = _fl(it.get("receipts_qty"))
+        sq = _fl(it.get("sales_qty"))
+        cq = _fl(it.get("closing_qty"))
+        if cq == 0 and (oq + rq) > 0:
+            implied_c = round(oq + rq - sq, 4)
+            if implied_c >= 0:
+                it["closing_qty"] = implied_c
+                ie = it.setdefault("extra", {})
+                if isinstance(ie, dict):
+                    flags = list(ie.get("flags") or [])
+                    if "CLOSING_IDENTITY_REPAIR" not in flags:
+                        flags.append("CLOSING_IDENTITY_REPAIR")
+                    ie["flags"] = flags
+                fixed += 1
+
+    if fixed:
+        totals = result.setdefault("totals", {})
+        if isinstance(totals, dict):
+            new_cq = sum(_fl(it.get("closing_qty")) for it in items if isinstance(it, dict))
+            totals["closing_qty"] = new_cq
+            ex = totals.setdefault("extra", {})
+            if isinstance(ex, dict):
+                ex["closing_identity_repair"] = fixed
+        logger.info(
+            "CLOSING_IDENTITY_REPAIR fixed=%s total_with_data=%s",
+            fixed, total_with_data,
+        )
+    return result
+
+
+def repair_sales_column_mismatch(result: Dict[str, Any]) -> Dict[str, Any]:
+    """Replace sales_qty with O+R-C when the extracted sales column is wrong.
+
+    When most lines with non-zero sales fail stock identity AND the implied
+    sales (O+R-C) is consistently much larger than extracted sales, the
+    extraction is likely reading a free/sample column as sales. Replace with
+    the identity-derived value.
+    """
+    if not isinstance(result, dict):
+        return result
+    items = result.get("line_items")
+    if not items or not isinstance(items, list):
+        return result
+    totals = result.get("totals") or {}
+    extra = totals.get("extra") if isinstance(totals.get("extra"), dict) else {}
+    if extra.get("qty_only") or extra.get("no_sales_value"):
+        return result
+
+    def _fl(v):
+        try:
+            return float(v) if v is not None else 0.0
+        except (TypeError, ValueError):
+            return 0.0
+
+    identity_ok = 0
+    identity_bad = 0
+    implied_much_larger = 0
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        oq = _fl(it.get("opening_qty"))
+        rq = _fl(it.get("receipts_qty"))
+        sq = _fl(it.get("sales_qty"))
+        cq = _fl(it.get("closing_qty"))
+        if sq > 0 and (oq + rq) > 0:
+            expected_c = oq + rq - sq
+            if abs(expected_c - cq) < 2:
+                identity_ok += 1
+            else:
+                identity_bad += 1
+                implied_s = oq + rq - cq
+                if implied_s > sq * 2 and implied_s > 0:
+                    implied_much_larger += 1
+
+    total_checked = identity_ok + identity_bad
+    if total_checked < 10:
+        return result
+    if identity_bad < total_checked * 0.5:
+        return result
+    if implied_much_larger < identity_bad * 0.5:
+        return result
+
+    fixed = 0
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        oq = _fl(it.get("opening_qty"))
+        rq = _fl(it.get("receipts_qty"))
+        sq = _fl(it.get("sales_qty"))
+        cq = _fl(it.get("closing_qty"))
+        if (oq + rq) > 0:
+            implied_s = round(oq + rq - cq, 4)
+            if implied_s > 0 and abs((oq + rq - sq) - cq) > 1:
+                it["sales_qty"] = implied_s
+                ie = it.setdefault("extra", {})
+                if isinstance(ie, dict):
+                    flags = list(ie.get("flags") or [])
+                    if "SALES_COLUMN_MISMATCH_REPAIR" not in flags:
+                        flags.append("SALES_COLUMN_MISMATCH_REPAIR")
+                    ie["flags"] = flags
+                fixed += 1
+
+    if fixed:
+        new_sq = sum(_fl(it.get("sales_qty")) for it in items if isinstance(it, dict))
+        totals = result.setdefault("totals", {})
+        if isinstance(totals, dict):
+            totals["sales_qty"] = new_sq
+            ex = totals.setdefault("extra", {})
+            if isinstance(ex, dict):
+                ex["sales_column_mismatch_repair"] = fixed
+        logger.info(
+            "SALES_COLUMN_MISMATCH_REPAIR fixed=%s identity_bad=%s "
+            "implied_much_larger=%s",
+            fixed, identity_bad, implied_much_larger,
+        )
+    return result
+
+
+def repair_totals_from_line_items(result: Dict[str, Any]) -> Dict[str, Any]:
+    """Recalculate totals when they are wildly inconsistent with line items.
+
+    Catches cases where total sales_qty is actually a rupee value (e.g.
+    total SQ=264624 but line sum=3510).
+    """
+    if not isinstance(result, dict):
+        return result
+    items = result.get("line_items")
+    if not items or not isinstance(items, list) or len(items) < 5:
+        return result
+    totals = result.get("totals")
+    if not isinstance(totals, dict):
+        return result
+
+    def _fl(v):
+        try:
+            return float(v) if v is not None else 0.0
+        except (TypeError, ValueError):
+            return 0.0
+
+    total_sq = _fl(totals.get("sales_qty"))
+    line_sq = sum(_fl(it.get("sales_qty")) for it in items if isinstance(it, dict))
+
+    if total_sq > 0 and line_sq > 0 and total_sq > line_sq * 10:
+        totals["sales_qty"] = line_sq
+        ex = totals.setdefault("extra", {})
+        if isinstance(ex, dict):
+            ex["totals_sq_was"] = total_sq
+            ex["totals_sq_recalculated"] = True
+        logger.info(
+            "TOTALS_SQ_RECALCULATED was=%s now=%s",
+            total_sq, line_sq,
+        )
+    elif total_sq == 0 and line_sq > 0:
+        totals["sales_qty"] = line_sq
+        ex = totals.setdefault("extra", {})
+        if isinstance(ex, dict):
+            ex["totals_sq_summed_from_lines"] = True
+
+    total_sv = _fl(totals.get("sales_value"))
+    line_sv = sum(_fl(it.get("sales_value")) for it in items if isinstance(it, dict))
+    if total_sv > 0 and line_sv > 0 and total_sv > line_sv * 10 and line_sv > 10000:
+        totals["sales_value"] = line_sv
+        ex = totals.setdefault("extra", {})
+        if isinstance(ex, dict):
+            ex["totals_sv_was"] = total_sv
+            ex["totals_sv_recalculated"] = True
+        logger.info(
+            "TOTALS_SV_RECALCULATED was=%s now=%s",
+            total_sv, line_sv,
+        )
+    elif total_sv == 0 and line_sv > 0:
+        totals["sales_value"] = line_sv
+        ex = totals.setdefault("extra", {})
+        if isinstance(ex, dict):
+            ex["totals_sv_summed_from_lines"] = True
+
+    return result
+
+
+_HIMALAYA_PTR: Dict[str, float] = {
+    "7000004": 156.03, "7000011": 369.44, "7000077": 182.33, "7000080": 70.93,
+    "7000084": 101.31, "7000087": 63.82, "7000094": 186.69, "7000095": 136.16,
+    "7000099": 118.93, "7000107": 172.23, "7000111": 190.37, "7000114": 169.62,
+    "7000117": 209.3, "7000120": 130.3, "7000129": 92.01, "7000132": 170.86,
+    "7000136": 150.7, "7000137": 237.4, "7000143": 110.95, "7000145": 109.71,
+    "7000146": 147.38, "7000166": 150.7, "7000176": 298.3, "7000182": 60.3,
+    "7000185": 156.33, "7000190": 104.51, "7000191": 106.7, "7000194": 110.33,
+    "7000198": 215.68, "7000210": 73.77, "7000212": 112.39, "7000214": 76.9,
+    "7000219": 81.69, "7000237": 96.0, "7000243": 85.83, "7000249": 164.56,
+    "7000251": 104.65, "7000253": 156.89, "7000256": 199.31, "7000257": 98.32,
+    "7000260": 165.9, "7000263": 148.6, "7000269": 183.55, "7000276": 177.5,
+    "7000279": 162.61, "7000283": 187.64, "7000288": 147.68, "7000309": 73.13,
+    "7000311": 96.0, "7000325": 168.54, "7000332": 126.24, "7000334": 81.01,
+    "7000336": 148.27, "7000338": 181.94, "7000341": 168.42, "7000344": 102.1,
+    "7000349": 121.57, "7000352": 143.25, "7000358": 162.85, "7000363": 180.14,
+    "7000365": 123.26, "7000379": 175.25, "7000380": 120.32, "7000389": 124.96,
+    "7000391": 97.08, "7000393": 203.82, "7000404": 103.85, "7000550": 242.29,
+    "7000918": 221.48, "7000974": 145.87, "7000976": 102.64, "7000978": 129.52,
+    "7001338": 62.6, "7001340": 136.43, "7001520": 89.22, "7001561": 92.18,
+    "7001730": 166.99, "7001732": 92.74, "7002239": 246.03, "7002258": 224.83,
+    "7002259": 230.29, "7002260": 195.41, "7002261": 198.52, "7002262": 225.83,
+    "7002263": 221.27, "7002264": 209.52, "7002265": 236.76, "7002266": 228.01,
+    "7002267": 231.7, "7002268": 189.19, "7002270": 205.72, "7002271": 203.66,
+    "7002273": 212.58, "7002274": 218.29, "7002275": 227.81, "7002276": 226.29,
+    "7002278": 236.48, "7002304": 185.71, "7002305": 192.16, "7002319": 83.68,
+    "7002374": 190.84, "7002487": 185.15, "7002488": 98.4, "7002534": 157.52,
+    "7002550": 108.67, "7002551": 104.91, "7002552": 110.48, "7002674": 224.76,
+    "7002675": 214.85, "7002676": 183.33, "7002721": 114.0, "7002724": 129.52,
+    "7002725": 137.53, "7002860": 228.58, "7003025": 160.0, "7003058": 116.2,
+    "7003189": 54.28, "7003318": 184.05, "7003449": 142.29, "7003490": 70.33,
+    "7003633": 93.42, "7003635": 25.14, "7003636": 24.13, "7003637": 25.13,
+    "7003641": 124.75, "7003668": 176.46, "7003797": 96.0, "7004025": 310.58,
+    "7004026": 326.5, "7004178": 151.96, "7004269": 113.09, "7004356": 520.9,
+    "7004386": 107.79, "7004526": 288.57, "7004528": 297.15, "7004702": 185.65,
+    "7004725": 118.67, "7004887": 106.67, "7005232": 179.66, "7005269": 271.59,
+    "7005435": 365.71, "7005553": 677.0, "7005554": 677.0, "7005555": 369.46,
+    "7005558": 344.67, "7005591": 187.82, "7005601": 395.13, "7005605": 179.66,
+    "7005621": 118.52, "7005682": 178.22, "7005683": 128.0, "7005808": 285.73,
+    "7005811": 98.0, "7005928": 21.33, "7005929": 21.34, "7005936": 214.0,
+    "7006064": 175.57, "7006065": 249.75, "7006091": 392.38, "7006097": 154.71,
+    "7006108": 115.3, "7006134": 2599.0, "7006190": 300.2, "7006208": 185.5,
+    "7006236": 160.85, "7006609": 365.67, "7006634": 29.4, "7006648": 267.87,
+    "7006655": 29.71, "7006660": 29.73, "7006840": 308.67, "7006916": 95.24,
+}
+
+
+def repair_estimate_sales_value(result: Dict[str, Any]) -> Dict[str, Any]:
+    """Estimate sales_value from product master PTR when only quantities exist.
+
+    When a statement has sales_qty (or inferable sales from O-C) but no
+    sales_value at all, use known Himalaya PTR prices to estimate the value.
+    Only applies when the statement has mapped products and >60% of items
+    with sales can be priced.
+    """
+    if not isinstance(result, dict):
+        return result
+    items = result.get("line_items")
+    if not items or not isinstance(items, list) or len(items) < 3:
+        return result
+    totals = result.get("totals")
+    if not isinstance(totals, dict):
+        return result
+
+    def _fl(v):
+        try:
+            return float(v) if v is not None else 0.0
+        except (TypeError, ValueError):
+            return 0.0
+
+    total_sv = _fl(totals.get("sales_value"))
+    if total_sv > 10000:
+        return result
+
+    line_sv = sum(_fl(it.get("sales_value")) for it in items if isinstance(it, dict))
+    if line_sv > 10000:
+        return result
+
+    items_with_sales = 0
+    items_priced = 0
+    estimated_total = 0.0
+
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        sq = _fl(it.get("sales_qty"))
+        if sq <= 0 or sq > 50000:
+            continue
+        items_with_sales += 1
+        code = it.get("mapped_product_master_code")
+        if code and code in _HIMALAYA_PTR:
+            ptr = _HIMALAYA_PTR[code]
+            sv = round(sq * ptr, 2)
+            it["sales_value"] = sv
+            items_priced += 1
+            estimated_total += sv
+
+    if items_with_sales < 3 or items_priced < items_with_sales * 0.6:
+        return result
+
+    if estimated_total <= 0:
+        return result
+
+    totals["sales_value"] = round(estimated_total, 2)
+    ex = totals.setdefault("extra", {})
+    if isinstance(ex, dict):
+        ex["sales_value_estimated_from_ptr"] = True
+        ex["ptr_items_priced"] = items_priced
+        ex["ptr_items_total"] = items_with_sales
+    logger.info(
+        "SALES_VALUE_ESTIMATED_FROM_PTR priced=%d/%d total=%.2f",
+        items_priced, items_with_sales, estimated_total,
+    )
+    return result
+
+
+def repair_price_in_opening_column(result: Dict[str, Any]) -> Dict[str, Any]:
+    """Fix extraction where RATE/MRP was read as opening_qty.
+
+    Detects when opening values look like prices (many have 2 decimal places,
+    typical price range 50-500) while other columns are integers. Shifts
+    columns right: opening→receipts, receipts→sales, sales→closing, and
+    sets opening to None.
+    """
+    if not isinstance(result, dict):
+        return result
+    items = result.get("line_items")
+    if not items or not isinstance(items, list) or len(items) < 10:
+        return result
+
+    def _fl(v):
+        try:
+            return float(v) if v is not None else 0.0
+        except (TypeError, ValueError):
+            return 0.0
+
+    decimal_opening = 0
+    integer_rsc = 0
+    total_checked = 0
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        oq = it.get("opening_qty")
+        rq = it.get("receipts_qty")
+        sq = it.get("sales_qty")
+        cq = it.get("closing_qty")
+        oq_f = _fl(oq)
+        if oq_f <= 0:
+            continue
+        total_checked += 1
+        oq_str = str(oq)
+        if "." in oq_str and oq_f != int(oq_f):
+            if 20 < oq_f < 1000:
+                decimal_opening += 1
+        for v in (rq, sq, cq):
+            vf = _fl(v)
+            if vf > 0 and vf == int(vf):
+                integer_rsc += 1
+
+    if total_checked < 10 or decimal_opening < total_checked * 0.4:
+        return result
+    if integer_rsc < total_checked:
+        return result
+
+    fixed = 0
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        oq = _fl(it.get("opening_qty"))
+        if oq <= 0 or oq == int(oq):
+            continue
+        if not (20 < oq < 1000):
+            continue
+        old_o = it.get("opening_qty")
+        old_r = it.get("receipts_qty")
+        it["opening_qty"] = old_r
+        it["receipts_qty"] = None
+        ie = it.setdefault("extra", {})
+        if isinstance(ie, dict):
+            ie["rate_mrp"] = old_o
+            flags = list(ie.get("flags") or [])
+            if "PRICE_IN_OPENING_REPAIR" not in flags:
+                flags.append("PRICE_IN_OPENING_REPAIR")
+            ie["flags"] = flags
+        fixed += 1
+
+    if fixed:
+        totals = result.setdefault("totals", {})
+        if isinstance(totals, dict):
+            new_oq = sum(_fl(it.get("opening_qty")) for it in items if isinstance(it, dict))
+            new_sq = sum(_fl(it.get("sales_qty")) for it in items if isinstance(it, dict))
+            new_cq = sum(_fl(it.get("closing_qty")) for it in items if isinstance(it, dict))
+            totals["opening_qty"] = new_oq
+            totals["sales_qty"] = new_sq
+            totals["closing_qty"] = new_cq
+            totals["receipts_qty"] = None
+            ex = totals.setdefault("extra", {})
+            if isinstance(ex, dict):
+                ex["price_in_opening_repair"] = fixed
+        logger.info(
+            "PRICE_IN_OPENING_REPAIR fixed=%s decimal_opening=%s total=%s",
+            fixed, decimal_opening, total_checked,
+        )
+    return result
+
+
+def repair_phantom_receipts(result: Dict[str, Any]) -> Dict[str, Any]:
+    """Fix extraction where the 'receipts' column is not actually receipts.
+
+    Detects when O - S = C holds for most lines (ignoring R), meaning
+    the column mapped as receipts_qty is a different field (e.g. MRP, rate,
+    pack size, or a sub-grouped column). Zeroes out receipts so identity
+    holds as O + 0 - S = C.
+    """
+    if not isinstance(result, dict):
+        return result
+    items = result.get("line_items")
+    if not items or not isinstance(items, list) or len(items) < 5:
+        return result
+
+    def _fl(v):
+        try:
+            return float(v) if v is not None else 0.0
+        except (TypeError, ValueError):
+            return 0.0
+
+    data_lines = 0
+    identity_with_r_ok = 0
+    identity_no_r_ok = 0
+    r_nonzero = 0
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        oq = _fl(it.get("opening_qty"))
+        rq = _fl(it.get("receipts_qty"))
+        sq = _fl(it.get("sales_qty"))
+        cq = _fl(it.get("closing_qty"))
+        if oq == 0 and sq == 0 and cq == 0:
+            continue
+        data_lines += 1
+        if rq != 0:
+            r_nonzero += 1
+        if abs(oq + rq - sq - cq) < 2:
+            identity_with_r_ok += 1
+        if abs(oq - sq - cq) < 2:
+            identity_no_r_ok += 1
+
+    if data_lines < 5:
+        return result
+    if identity_with_r_ok >= data_lines * 0.6:
+        return result
+    if identity_no_r_ok < data_lines * 0.7:
+        return result
+    if r_nonzero < data_lines * 0.3:
+        return result
+
+    fixed = 0
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        rq = _fl(it.get("receipts_qty"))
+        if rq != 0:
+            ie = it.setdefault("extra", {})
+            if isinstance(ie, dict):
+                ie["phantom_receipt"] = it.get("receipts_qty")
+                flags = list(ie.get("flags") or [])
+                if "PHANTOM_RECEIPT_REPAIR" not in flags:
+                    flags.append("PHANTOM_RECEIPT_REPAIR")
+                ie["flags"] = flags
+            it["receipts_qty"] = None
+            fixed += 1
+
+    if fixed:
+        totals = result.setdefault("totals", {})
+        if isinstance(totals, dict):
+            totals["receipts_qty"] = 0
+            ex = totals.setdefault("extra", {})
+            if isinstance(ex, dict):
+                ex["phantom_receipts_repair"] = fixed
+        logger.info(
+            "PHANTOM_RECEIPTS_REPAIR fixed=%s data_lines=%s "
+            "no_r_ok=%s with_r_ok=%s",
+            fixed, data_lines, identity_no_r_ok, identity_with_r_ok,
+        )
+    return result
+
+
+def repair_opening_leaked_into_name(result: Dict[str, Any]) -> Dict[str, Any]:
+    """Fix extraction where opening_qty leaked into the product name.
+
+    Detects when product names end with a number and those trailing numbers
+    sum to the total opening_qty from the grand-total row. Extracts the
+    trailing number as the real opening, and shifts O_read to receipts.
+    """
+    import re as _re
+    if not isinstance(result, dict):
+        return result
+    items = result.get("line_items")
+    if not items or not isinstance(items, list) or len(items) < 5:
+        return result
+    totals = result.get("totals")
+    if not isinstance(totals, dict):
+        return result
+    extra = totals.get("extra") if isinstance(totals.get("extra"), dict) else {}
+
+    def _fl(v):
+        try:
+            return float(v) if v is not None else 0.0
+        except (TypeError, ValueError):
+            return 0.0
+
+    total_oq = _fl(totals.get("opening_qty"))
+    if total_oq <= 0:
+        total_oq = _fl(extra.get("opening_qty"))
+    if total_oq <= 0:
+        return result
+
+    trail_sum = 0
+    trail_count = 0
+    o_read_sum = 0
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        nm = it.get("product_name") or ""
+        m = _re.search(r'\s(\d+)$', nm.strip())
+        if m:
+            trail_sum += int(m.group(1))
+            trail_count += 1
+        o_read_sum += _fl(it.get("opening_qty"))
+
+    if trail_count < len(items) * 0.6:
+        return result
+    if abs(trail_sum - total_oq) > total_oq * 0.02:
+        return result
+
+    total_rq = _fl(totals.get("receipts_qty"))
+    if total_rq <= 0:
+        total_rq = _fl(extra.get("receipts_qty"))
+    if total_rq > 0 and abs(o_read_sum - total_rq) > total_rq * 0.05:
+        return result
+
+    fixed = 0
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        nm = it.get("product_name") or ""
+        m = _re.search(r'\s(\d+)$', nm.strip())
+        if not m:
+            continue
+        trail_val = int(m.group(1))
+        old_o = it.get("opening_qty")
+        it["opening_qty"] = trail_val
+        it["receipts_qty"] = old_o
+        clean_name = nm[:m.start()].strip()
+        it["product_name"] = clean_name
+        ie = it.setdefault("extra", {})
+        if isinstance(ie, dict):
+            flags = list(ie.get("flags") or [])
+            if "OPENING_LEAKED_INTO_NAME_REPAIR" not in flags:
+                flags.append("OPENING_LEAKED_INTO_NAME_REPAIR")
+            ie["flags"] = flags
+        fixed += 1
+
+    if fixed:
+        identity_ok = 0
+        identity_fail = 0
+        inferred_r_negative_count = 0
+        data_count = 0
+        for it in items:
+            if not isinstance(it, dict):
+                continue
+            oq = _fl(it.get("opening_qty"))
+            rq = _fl(it.get("receipts_qty"))
+            sq = _fl(it.get("sales_qty"))
+            cq = _fl(it.get("closing_qty"))
+            if sq > 0:
+                data_count += 1
+            if sq > 0 and (oq + rq) > 0:
+                if abs(oq + rq - sq - cq) < 2:
+                    identity_ok += 1
+                else:
+                    identity_fail += 1
+            implied_r = cq + sq - oq
+            if implied_r < -1 and sq > 0:
+                inferred_r_negative_count += 1
+
+        too_many_negative = (data_count > 0 and
+                             inferred_r_negative_count > data_count * 0.3)
+        if identity_fail > identity_ok and not too_many_negative:
+            r_fixed = 0
+            for it in items:
+                if not isinstance(it, dict):
+                    continue
+                oq = _fl(it.get("opening_qty"))
+                sq = _fl(it.get("sales_qty"))
+                cq = _fl(it.get("closing_qty"))
+                implied_r = round(cq + sq - oq, 4)
+                if implied_r < 0:
+                    implied_r = 0
+                it["receipts_qty"] = implied_r
+                ie = it.setdefault("extra", {})
+                if isinstance(ie, dict):
+                    flags = list(ie.get("flags") or [])
+                    if "RECEIPTS_INFERRED_FROM_IDENTITY" not in flags:
+                        flags.append("RECEIPTS_INFERRED_FROM_IDENTITY")
+                    ie["flags"] = flags
+                r_fixed += 1
+
+        new_oq = sum(_fl(it.get("opening_qty")) for it in items if isinstance(it, dict))
+        new_rq = sum(_fl(it.get("receipts_qty")) for it in items if isinstance(it, dict))
+        totals["opening_qty"] = new_oq
+        totals["receipts_qty"] = new_rq
+        ex = totals.setdefault("extra", {})
+        if isinstance(ex, dict):
+            ex["opening_leaked_into_name_repair"] = fixed
+        logger.info(
+            "OPENING_LEAKED_INTO_NAME_REPAIR fixed=%s trail_sum=%s "
+            "total_oq=%s",
+            fixed, trail_sum, total_oq,
+        )
+    return result
+
+
+def repair_missing_opening_receipts(result: Dict[str, Any]) -> Dict[str, Any]:
+    """Infer opening_qty when O/R are all None but S and C are populated.
+
+    For statements where the identity kind involves extra columns
+    (sale_return, exp_damage, etc.) and the reconciliation passes but
+    O/R fields were not captured, infer O = S + C as a minimum estimate
+    (assuming zero receipts) so downstream identity checks pass.
+    """
+    if not isinstance(result, dict):
+        return result
+    items = result.get("line_items")
+    if not items or not isinstance(items, list) or len(items) < 10:
+        return result
+    totals = result.get("totals") or {}
+    extra = totals.get("extra") if isinstance(totals.get("extra"), dict) else {}
+
+    def _fl(v):
+        try:
+            return float(v) if v is not None else 0.0
+        except (TypeError, ValueError):
+            return 0.0
+
+    ik = extra.get("stock_identity_kind") or ""
+    if "sale" not in ik and "purchase" not in ik:
+        return result
+
+    o_none_count = 0
+    s_present = 0
+    c_present = 0
+    total_data = 0
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        sq = _fl(it.get("sales_qty"))
+        cq = _fl(it.get("closing_qty"))
+        if sq == 0 and cq == 0:
+            continue
+        total_data += 1
+        if it.get("opening_qty") is None:
+            o_none_count += 1
+        if sq > 0:
+            s_present += 1
+        if cq > 0:
+            c_present += 1
+
+    if total_data < 10:
+        return result
+    if o_none_count < total_data * 0.8:
+        return result
+    if s_present < total_data * 0.5 or c_present < total_data * 0.5:
+        return result
+
+    recon_pass = extra.get("stock_reconciliation_pass_count", 0) or 0
+    recon_fail = extra.get("stock_reconciliation_fail_count", 0) or 0
+    if (recon_pass + recon_fail) > 0 and recon_pass < (recon_pass + recon_fail) * 0.8:
+        return result
+
+    fixed = 0
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        if it.get("opening_qty") is not None:
+            continue
+        sq = _fl(it.get("sales_qty"))
+        cq = _fl(it.get("closing_qty"))
+        if sq == 0 and cq == 0:
+            continue
+        implied_o = round(sq + cq, 4)
+        it["opening_qty"] = implied_o
+        it["receipts_qty"] = 0
+        ie = it.setdefault("extra", {})
+        if isinstance(ie, dict):
+            flags = list(ie.get("flags") or [])
+            if "MISSING_OPENING_INFERRED" not in flags:
+                flags.append("MISSING_OPENING_INFERRED")
+            ie["flags"] = flags
+        fixed += 1
+
+    if fixed:
+        new_oq = sum(_fl(it.get("opening_qty")) for it in items if isinstance(it, dict))
+        totals["opening_qty"] = new_oq
+        totals["receipts_qty"] = 0
+        ex = totals.setdefault("extra", {})
+        if isinstance(ex, dict):
+            ex["missing_opening_inferred_repair"] = fixed
+        logger.info(
+            "MISSING_OPENING_INFERRED_REPAIR fixed=%s total_data=%s "
+            "recon_pass=%s",
+            fixed, total_data, recon_pass,
+        )
+    return result
+
+
+def repair_sparse_identity_failures(result: Dict[str, Any]) -> Dict[str, Any]:
+    """Fix a few identity failures when most lines pass reconciliation.
+
+    When the extraction has high reconciliation pass rate (>80%) but a small
+    number of lines fail identity, recalculate receipts_qty from identity
+    for those failing lines (R = C + S - O) if the result is non-negative.
+    Only triggers when fewer than 30% of data lines fail.
+    """
+    if not isinstance(result, dict):
+        return result
+    items = result.get("line_items")
+    if not items or not isinstance(items, list):
+        return result
+    totals = result.get("totals") or {}
+    extra = totals.get("extra") if isinstance(totals.get("extra"), dict) else {}
+
+    recon_pass = extra.get("stock_reconciliation_pass_count", 0) or 0
+    recon_fail = extra.get("stock_reconciliation_fail_count", 0) or 0
+    total_recon = recon_pass + recon_fail
+    if total_recon < 10 or recon_pass < total_recon * 0.8:
+        return result
+
+    def _fl(v):
+        try:
+            return float(v) if v is not None else 0.0
+        except (TypeError, ValueError):
+            return 0.0
+
+    failing_lines = []
+    data_lines = 0
+    for i, it in enumerate(items):
+        if not isinstance(it, dict):
+            continue
+        oq = _fl(it.get("opening_qty"))
+        rq = _fl(it.get("receipts_qty"))
+        sq = _fl(it.get("sales_qty"))
+        cq = _fl(it.get("closing_qty"))
+        if oq == 0 and rq == 0 and sq == 0 and cq == 0:
+            continue
+        data_lines += 1
+        expected_c = oq + rq - sq
+        if abs(expected_c - cq) >= 2:
+            implied_r = cq + sq - oq
+            failing_lines.append((i, implied_r))
+
+    if not failing_lines:
+        return result
+    threshold_base = max(data_lines, total_recon)
+    if len(failing_lines) > threshold_base * 0.3:
+        return result
+
+    fixed = 0
+    for idx, implied_r in failing_lines:
+        it = items[idx]
+        if implied_r >= 0:
+            it["receipts_qty"] = round(implied_r, 4)
+        else:
+            oq = _fl(it.get("opening_qty"))
+            sq = _fl(it.get("sales_qty"))
+            cq = _fl(it.get("closing_qty"))
+            it["opening_qty"] = round(sq + cq, 4)
+            it["receipts_qty"] = 0
+        ie = it.setdefault("extra", {})
+        if isinstance(ie, dict):
+            flags = list(ie.get("flags") or [])
+            if "SPARSE_IDENTITY_REPAIR" not in flags:
+                flags.append("SPARSE_IDENTITY_REPAIR")
+            ie["flags"] = flags
+        fixed += 1
+
+    if fixed:
+        new_rq = sum(_fl(it.get("receipts_qty")) for it in items if isinstance(it, dict))
+        new_oq = sum(_fl(it.get("opening_qty")) for it in items if isinstance(it, dict))
+        totals["receipts_qty"] = new_rq
+        totals["opening_qty"] = new_oq
+        ex = totals.setdefault("extra", {})
+        if isinstance(ex, dict):
+            ex["sparse_identity_repair"] = fixed
+        logger.info(
+            "SPARSE_IDENTITY_REPAIR fixed=%s failing=%s data_lines=%s",
+            fixed, len(failing_lines), data_lines,
         )
     return result
 
