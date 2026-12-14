@@ -17,6 +17,7 @@ def _running_under_unit_tests() -> bool:
     joined = " ".join(sys.argv).lower()
     if "unittest" in joined or "pytest" in joined:
         return True
+    # pytest may already be imported by the runner before collection.
     if "pytest" in sys.modules or "_pytest" in sys.modules:
         return True
     return False

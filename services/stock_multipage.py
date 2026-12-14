@@ -1951,6 +1951,9 @@ def extract_multipage_image_stock_statement(
     # only data rows (no title). Inherit Detail Vision from the prior page
     # unless a different letterhead / PharmAssist chrome is present.
     prior_detail_op_qty_val = False
+    # STOCK & SALES ANALYSIS qty/value: a last photo can be a header-less
+    # strip of rows plus the grand TOTAL (#28906 page 2). Generic readers
+    # see no columns there; reuse the prior page's SSA reader.
     prior_ssa_qty_value = False
 
     def _try_ssa_qty_value_continuation(
@@ -1972,6 +1975,7 @@ def extract_multipage_image_stock_statement(
                 )
                 return None
             peek = _ocr_image_to_text(file_bytes, psm=6, enhance=False) or ""
+            # Page with its own column header goes through the normal path.
             if re.search(r"OPENING|RECEIPT|ITEM\s+DESC|CLOSING", peek, re.I):
                 return None
             result = _extract_ssa_qty_value_vision(file_bytes, filename, ext)

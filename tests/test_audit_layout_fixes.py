@@ -168,6 +168,7 @@ class TestMargTwoRowStockSalesAnalysis(unittest.TestCase):
 
     def test_bare_receipt_issue_header_maps_issue_to_sales(self):
         # OPENING|RECEIPT|ISSUE|CLOSING. ISSUE is the sale qty column.
+        # #27471 P S ENTERPRISES: ITEM DESCRIPTION|OPENING|RECEIPT|ISSUE|CLOSING.
         from services.sales_statement_extractor import (
             _find_marg_erp_xls_header,
             _parse_marg_erp_xls,
@@ -930,6 +931,7 @@ class TestOpPurSlValueClStockReport(unittest.TestCase):
 
 class TestSaleClosingOnlyAnalysis(unittest.TestCase):
     """STOCK & SALES ANALYSIS with only SALE and CLOSING qty/value."""
+    """#26071: STOCK & SALES ANALYSIS with only SALE and CLOSING qty/value."""
 
     def test_rows_and_running_total(self):
         import pymupdf
@@ -998,3 +1000,272 @@ class TestCollapsedSaleGuardBalancedRow(unittest.TestCase):
                      "closing_qty": 4, "closing_value": 800.25, "extra": {"field_source": dict(printed)}}
         self.assertTrue(repair(collapsed))
         self.assertEqual(collapsed["sales_qty"], 4.0)
+
+
+_MARG_HDR = (
+    "STOCK & SALES ANALYSIS  (HIMALAYA WELLNESS) 01-10-2026 - 31-10-2026\n"
+    "-------------------------------------------------------------------\n"
+    "ITEM DESCRIPTION                              OPENING               SALE  REPL./    TOTAL          PURCHASE   REPL./  CLOSING\n"
+    "                                               STOCK   PURCHASES  RETURN  OTHERS    STOCK    SALES   RETURN   OTHERS   STOCK    RATE\n"
+    "-------------------------------------------------------------------\n"
+)
+
+
+class MargAnalysisOthersOutAndRateTests(unittest.TestCase):
+    """#31259: SALES 0 on every row, outward REPL./OTHERS carries the movement;
+    child header ends in RATE.  #27767: qty x RATE disagrees with printed Value."""
+
+    def _parse(self, body: str):
+        from services.sales_statement_extractor import _parse_marg_sale_purchase_analysis_text
+        return _parse_marg_sale_purchase_analysis_text(_MARG_HDR + body, "x.pdf", "pdf")
+
+    def test_others_out_used_as_sales_with_rate_value(self):
+        r = self._parse(
+            "ABANA TAB                      60TAB             10        5        0        0       15        0        0        4       11   100.00\n"
+            "BONISAN SYP 200ML 200ML        200ML              6        0        0        0        6        0        0        5        1    50.00\n"
+            "Total Quantity                                   16        5        0        0       21        0        0        9       12\n"
+        )
+        items = r["line_items"]
+        self.assertEqual([i["sales_qty"] for i in items], [4.0, 5.0])
+        self.assertEqual([i["sales_value"] for i in items], [400.0, 250.0])
+        self.assertEqual(r["totals"]["sales_qty"], 9.0)
+        self.assertTrue(r["totals"]["extra"]["sales_from_others_out"])
+
+    def test_real_sales_column_untouched(self):
+        r = self._parse(
+            "ABANA TAB                      60TAB             10        5        0        0       15        3        0        1       11   100.00\n"
+            "Total Quantity                                   10        5        0        0       15        3        0        1       11\n"
+        )
+        self.assertEqual(r["line_items"][0]["sales_qty"], 3.0)
+        self.assertNotIn("sales_from_others_out", r["totals"]["extra"])
+
+    def test_rate_values_dropped_when_printed_value_disagrees(self):
+        r = self._parse(
+            "ABANA TAB                      60TAB             10        5        0        0       15        5        0        0       10   100.00\n"
+            "  Quantity                                       10        5        0        0       15        5        0        0       10\n"
+            "  Value in Rs.                                 1000      500        0        0     1500      400        0        0     1000\n"
+        )
+        self.assertIsNone(r["line_items"][0]["sales_value"])
+        self.assertEqual(r["totals"]["sales_value"], 400.0)
+
+
+_OCSB_TEXT = """ Page No.  1
+GARG MEDICAL AGENCY
+Opening and Closing Stock Balance
+Date   From: 01/10/2026  To :  31/10/2026
+Sl.No. Product Name        Pack  Opn. Value    Pur. Pur. Value     Sale Value    Bal. Value    Expiry
+                                 Qty.  Rs.     Qty. Deal  Rs.      Qty.  Rs.     Qty.  Rs.
+1      ABANA TAB           30 S  0    0.00     6    0    950.00    5    791.66   1    158.34   04/28
+2      CONFIDO TAB         60 S  30   5223.77  0    0    0.00      10   1741.26  20   3482.51  06/29
+3      LIV 52 SYP SF 100ML 100ML 5    498.08   0    0    0.00      0    0.00     5    498.08   03/26
+Grand Total                35   5721.85 6    0    950.00     15   2532.92  26   4138.93
+"""
+
+
+class OpeningClosingStockBalanceTests(unittest.TestCase):
+    """#26936 GARG: 'Opening and Closing Stock Balance' text PDF (live read 27107 units)."""
+
+    def test_rows_and_printed_totals(self):
+        from services.sales_statement_extractor import _parse_opening_closing_stock_balance_text
+        r = _parse_opening_closing_stock_balance_text(_OCSB_TEXT, "g.pdf")
+        items = r["line_items"]
+        self.assertEqual(len(items), 3)  # incl. single-space name/pack row
+        self.assertEqual([i["sales_qty"] for i in items], [5.0, 10.0, 0.0])
+        self.assertEqual(r["totals"]["sales_value"], 2532.92)
+        self.assertEqual(r["totals"]["extra"]["printed_totals"]["sales_qty"], 15.0)
+        self.assertTrue(r["totals"]["extra"]["printed_values_authoritative"])
+
+    def test_other_layouts_ignored(self):
+        from services.sales_statement_extractor import _parse_opening_closing_stock_balance_text
+        self.assertIsNone(_parse_opening_closing_stock_balance_text("STOCK & SALES ANALYSIS", "x.pdf"))
+
+
+class NoteLedgerUnderGridTests(unittest.TestCase):
+    """#24446: credit/debit-note ledger under the grid is not products."""
+
+    def test_note_ledger_rows_skipped(self):
+        import re as _re
+        pat = (r"(?:^|\s)[*]?[A-Z]{0,3}(?:CN|DN|CDN|DNB|CNB|CDNB)[A-Z]?\d{3,}\s+"
+               r"\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}\b")
+        self.assertTrue(_re.search(pat, "HIMALAYA WELLNESS COMPANY   *DNB00043   03-02-2025   60795.00", _re.I))
+        self.assertTrue(_re.search(pat, "HIMALAYA WELLNESS COMPANY   CDNB00009   22-04-2026    9206.00", _re.I))
+        self.assertIsNone(_re.search(pat, "LIV 52 DS TAB          60TAB         248  -  49  199", _re.I))
+
+
+class PksCompanyFourQtyVariantTests(unittest.TestCase):
+    """PKS "Stock Statement for Company" with Opening|Purchase|Sales|Closing|Company
+    (audit #32702, #30541): footer phone "876-5005-111" was read as a -5005 sale."""
+
+    def test_rows_and_footer(self):
+        import fitz
+        from services.sales_statement_extractor import _parse_pks_company_stock_statement
+        lines = [
+            "Stock Statement for Company: HIMALAYA ZANDRA",
+            "( From 01/10/26 to 31/10/26 )",
+            "Product Name unit Opening Purchase Sales Closing Company",
+            "Stock (-Return) (-Return) Stock",
+            "ARJUNA TAB 1X60 44 -- 12 32 HIM-Z",
+            "LIV 52 DS SYP-200ML 1X200M -15 735 108 612 HIM-Z",
+            "LUKOL TAB 1X60 -4 100 88 8 HIM-Z",
+            "BRESOL TAB 1X60 10 -- -- 10 HIM-Z",
+            "Total Amount : 352018 337416 172481 Stock Value:Rs. 5,23,935.87",
+            "Total Quantity : 35 835 208 662 Stock Qt.: 662",
+            "[ Software by: PKS Data, Tel: 876-5005-111, 222]",
+        ]
+        doc = fitz.open()
+        page = doc.new_page()
+        for n, ln in enumerate(lines):
+            page.insert_text((20, 40 + 14 * n), ln, fontsize=8)
+        r = _parse_pks_company_stock_statement(doc, "t.pdf")
+        self.assertIsNotNone(r)
+        li = r["line_items"]
+        self.assertEqual(len(li), 4)
+        self.assertEqual(sum(x["sales_qty"] for x in li), 208)
+        self.assertEqual(li[1]["opening_qty"], -15)
+        self.assertEqual(li[0]["packing"], "1X60")
+        self.assertEqual(r["totals"]["sales_value"], 172481)
+        self.assertEqual(r["totals"]["closing_value"], 523935.87)
+
+
+class SsaMexpZeroSaleRereadTests(unittest.TestCase):
+    """A whole-sheet vision read with opening but no sale on any row is re-read
+    by the SSA M.EXP band reader (audit #28679); a read with sales is kept."""
+
+    def _rows(self, sales):
+        return {"line_items": [{"opening_qty": 10, "sales_qty": sales} for _ in range(6)]}
+
+    def test_zero_sale_read_is_replaced(self):
+        import services.sales_statement_extractor as m
+        fake = {"line_items": [{"sales_qty": 5}]}
+        orig = m._extract_ssa_mexp_photo
+        m._extract_ssa_mexp_photo = lambda *a, **k: fake
+        try:
+            self.assertIs(m._ssa_mexp_reread_zero_sale(self._rows(0), b"", "x.jpg", "jpg"), fake)
+            self.assertIsNone(m._ssa_mexp_reread_zero_sale(self._rows(3), b"", "x.jpg", "jpg"))
+        finally:
+            m._extract_ssa_mexp_photo = orig
+
+    def test_reread_without_sales_is_ignored(self):
+        import services.sales_statement_extractor as m
+        orig = m._extract_ssa_mexp_photo
+        m._extract_ssa_mexp_photo = lambda *a, **k: {"line_items": [{"sales_qty": 0}]}
+        try:
+            self.assertIsNone(m._ssa_mexp_reread_zero_sale(self._rows(0), b"", "x.jpg", "jpg"))
+        finally:
+            m._extract_ssa_mexp_photo = orig
+
+
+class SsaMexpReconRereadTests(unittest.TestCase):
+    """Rows that break opening + receipt - issue = closing on 30%+ of a photo
+    read trigger the band re-read; it is kept only when it balances better (#31325)."""
+
+    def test_identity_ratio(self):
+        from services.sales_statement_extractor import _ssa_identity_fail_ratio
+        rows = [{"opening_qty": 10, "receipts_qty": 0, "sales_qty": 2, "closing_qty": 8},
+                {"opening_qty": 10, "receipts_qty": 5, "sales_qty": 2, "closing_qty": 4}]
+        self.assertEqual(_ssa_identity_fail_ratio(rows), (0.5, 2))
+
+    def test_recon_reread_kept_only_when_better(self):
+        import services.sales_statement_extractor as m
+        bad = {"line_items": [{"opening_qty": 10, "receipts_qty": 0, "sales_qty": 2, "closing_qty": 1}] * 10}
+        good = {"line_items": [{"opening_qty": 10, "receipts_qty": 0, "sales_qty": 2, "closing_qty": 8}] * 10}
+        orig = m._extract_ssa_mexp_photo
+        try:
+            m._extract_ssa_mexp_photo = lambda *a, **k: good
+            self.assertIs(m._ssa_mexp_reread_zero_sale(bad, b"", "x.jpg", "jpg"), good)
+            m._extract_ssa_mexp_photo = lambda *a, **k: bad
+            self.assertIsNone(m._ssa_mexp_reread_zero_sale(bad, b"", "x.jpg", "jpg"))
+            self.assertIsNone(m._ssa_mexp_reread_zero_sale(good, b"", "x.jpg", "jpg"))
+        finally:
+            m._extract_ssa_mexp_photo = orig
+
+
+class SalesStockPeriodShiftedTests(unittest.TestCase):
+    """Right block printed one line above the names (#28234, #28724): pair the
+    blocks by TOTAL = OP-ST + RECPT + F_RE."""
+
+    def test_align_finds_offset(self):
+        from services.sales_statement_extractor import _ssp_align_blocks
+        left = [{"op": 2, "recpt": 0, "f_re": 0}, {"op": 14, "recpt": 0, "f_re": 0},
+                {"op": 64, "recpt": 0, "f_re": 0}, {"op": 25, "recpt": 5, "f_re": 0}]
+        right = [{"total": 999}, {"total": 2}, {"total": 14}, {"total": 64}, {"total": 30}]
+        self.assertEqual(_ssp_align_blocks(left, right), (1, 4))
+        self.assertEqual(_ssp_align_blocks(left, right[1:]), (0, 4))
+
+
+class SsaQtyValuePageBreakTotalTests(unittest.TestCase):
+    """Photo spanning a page break carries page-1 TOTAL + 'Continued ..2'
+    mid-frame (#28911): clear that total only when it is the sole reject."""
+
+    def _result(self):
+        return {"line_items": [{"product_name": "X"}], "totals": {"sales_value": 76767.2, "closing_value": 150647.29}}
+
+    def test_clears_total_when_continued_in_frame(self):
+        from unittest import mock
+        import services.sales_statement_extractor as s
+        r = self._result()
+        with mock.patch("services.stock_direct_vision._detail_op_qty_val_alignment_signals",
+                        return_value={"soft_reasons": ["header_total_mismatch"]}), \
+             mock.patch.object(s, "_ocr_image_to_text", return_value="TOTAL 839 ...\n Continued ..2\nPage No.2"):
+            self.assertTrue(s._ssa_qty_value_drop_page_break_total(r, b"x"))
+        self.assertIsNone(r["totals"]["sales_value"])
+
+    def test_keeps_total_without_page_break_or_with_other_reasons(self):
+        from unittest import mock
+        import services.sales_statement_extractor as s
+        r = self._result()
+        with mock.patch("services.stock_direct_vision._detail_op_qty_val_alignment_signals",
+                        return_value={"soft_reasons": ["header_total_mismatch"]}), \
+             mock.patch.object(s, "_ocr_image_to_text", return_value="TOTAL 839 126746.70"):
+            self.assertFalse(s._ssa_qty_value_drop_page_break_total(r, b"x"))
+        with mock.patch("services.stock_direct_vision._detail_op_qty_val_alignment_signals",
+                        return_value={"soft_reasons": ["header_total_mismatch", "op_copied_into_closing_majority"]}), \
+             mock.patch.object(s, "_ocr_image_to_text", return_value="Continued ..2"):
+            self.assertFalse(s._ssa_qty_value_drop_page_break_total(r, b"x"))
+        self.assertEqual(r["totals"]["sales_value"], 76767.2)
+
+
+class SsaQtyValueCarriedGrandTotalTests(unittest.TestCase):
+    """Header-less last strip: 3 balanced rows under the statement's grand
+    TOTAL (#28906). The total covers earlier pages, so it is cleared."""
+
+    def test_small_balanced_strip_clears_grand_total(self):
+        from unittest import mock
+        import services.sales_statement_extractor as s
+        r = {"line_items": [
+            {"product_name": "SEPTILIN TAB", "opening_qty": -3, "receipts_qty": 90, "sales_qty": 77, "closing_qty": 10, "sales_value": 13006.13, "closing_value": 1715.03},
+            {"product_name": "TENTEX FORTE TAB", "opening_qty": 0, "receipts_qty": 1120, "sales_qty": 140, "closing_qty": 980, "sales_value": 12698.3, "closing_value": 88642.27},
+            {"product_name": "TENTEX ROYAL CAP", "opening_qty": 72, "receipts_qty": 0, "sales_qty": 6, "closing_qty": 66, "sales_value": 1108.29, "closing_value": 11728.75},
+        ], "totals": {"sales_value": 928503.22, "closing_value": 896846.46}}
+        with mock.patch("services.stock_direct_vision._detail_op_qty_val_alignment_signals",
+                        return_value={"soft_reasons": ["header_total_mismatch"]}), \
+             mock.patch.object(s, "_ocr_image_to_text", side_effect=AssertionError("no OCR needed")):
+            self.assertTrue(s._ssa_qty_value_drop_page_break_total(r, b"x"))
+        self.assertIsNone(r["totals"]["sales_value"])
+
+
+class SsaOricGluedPackDuplicateTests(unittest.TestCase):
+    """OCR pass glued the unit onto the name (#26755): same row twice."""
+
+    def test_prefix_name_same_qtys_is_one_row(self):
+        from services.sales_statement_extractor import _ssa_oric_find_near_dup_key
+        merged = {"pilex tab|1": {"product_name": "PILEX TAB", "packing": "1*1", "opening_qty": 334, "receipts_qty": -3, "sales_qty": 134, "closing_qty": 197}}
+        dup = {"product_name": "PILEX TAB L*1 STR", "packing": None, "opening_qty": 334, "receipts_qty": -3, "sales_qty": 134, "closing_qty": 197}
+        self.assertEqual(_ssa_oric_find_near_dup_key(merged, dup), "pilex tab|1")
+        other = dict(dup, sales_qty=4, closing_qty=327)
+        self.assertIsNone(_ssa_oric_find_near_dup_key(merged, other))
+
+
+class SsaOricEchoRowDropTests(unittest.TestCase):
+    """OCR echoes of the same row with typo'd names (#24699)."""
+
+    def test_drops_echoes_keeps_distinct_skus(self):
+        from services.sales_statement_extractor import _ssa_oric_drop_echo_rows
+        r = lambda n, o, rc, s, c: {"product_name": n, "opening_qty": o, "receipts_qty": rc, "sales_qty": s, "closing_qty": c}
+        items = [r("SHALAKHI", 99, 0, 6, 93), r("SHALAKHT uly in", 99, 0, 6, 93),
+                 r("PILEX FORTE OINTMENT 1*306M", 507, 0, 186, 321), r("PILEX FORTE OINTMENT 1*30G6M", 507, 0, 186, 321),
+                 r("QUISTA ACTIVE 200GM CHOC", 5, 0, 5, 0), r("QUISTA ACTIVE 200GM MMF", 5, 0, 5, 0),
+                 r("LIV 52 SYP 100ML", 0, 0, 0, 0), r("LIV 52 SYP 200ML", 0, 0, 0, 0)]
+        out = [i["product_name"] for i in _ssa_oric_drop_echo_rows(items)]
+        self.assertEqual(out, ["SHALAKHI", "PILEX FORTE OINTMENT 1*306M", "QUISTA ACTIVE 200GM CHOC",
+                               "QUISTA ACTIVE 200GM MMF", "LIV 52 SYP 100ML", "LIV 52 SYP 200ML"])

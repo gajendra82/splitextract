@@ -102,7 +102,7 @@ class ExtractionConfig:
     )
     google_cloud_project: str = field(
         default_factory=lambda: os.getenv(
-            "GOOGLE_CLOUD_PROJECT", "pod-ocr-502015"
+            "GOOGLE_CLOUD_PROJECT", "invoice-ai-production"
         ).strip()
     )
     google_cloud_location: str = field(

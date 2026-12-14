@@ -106,6 +106,14 @@ class TestExtractionResultCache(unittest.TestCase):
                 {"error": "failed", "line_items": [{"product_name": "X"}]}
             )
         )
+        self.assertFalse(
+            _cacheable_extraction_result(
+                {
+                    "line_items": [{"product_name": "| vip wl"}],
+                    "totals": {"extra": {"extraction_failed": True}},
+                }
+            )
+        )
         self.assertTrue(
             _cacheable_extraction_result(
                 {"line_items": [{"product_name": "X"}], "totals": {"extra": {}}}

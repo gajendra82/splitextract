@@ -8,6 +8,13 @@ credentials/
 *-a13495addaeb.json
 split-extract-*.json
 
+invoice-ai-production-*.json
+*-b871490c6765.json
+
+# Env backups contain live API keys
+migration-backups/**/env.bak
+env.bak
+
 .venv/
 venv/
 __pycache__/
@@ -43,6 +50,18 @@ _doc_wa0011_inspect/
 _ganpati_inspect/
 
 
+.extraction_cache/
+_audit_*/
+_audit_*
+_tmp_*
+_sas_*
+_mahalaxmi_*/
+_vardhman_*/
+_jt_debug/
+_wps_spike/
+_ocr_r*.png
+_gt_r*.png
+tmp_ocr_header.py
 # Stockist audit run data (downloads, truth, tracker)
 audit_runs/
 

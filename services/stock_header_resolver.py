@@ -969,6 +969,8 @@ def normalize_header(text: Any) -> str:
     # so it does not collapse into the free-out alias "sale free".
     s = s.replace("+", " plus ")
     # Grid/OCR chrome often prefixes headers (|, —, ~, §, *, <==OPENING==> bands).
+    # Grid/OCR chrome often prefixes headers (|, —, ~, §, *, <==OPENING==>).
+    # Lead/trail compiled patterns already include < / > for banner chrome.
     s = _NORM_HDR_LEAD_RE.sub("", s)
     s = _NORM_HDR_TRAIL_RE.sub("", s)
     s = _NORM_HDR_SEP_RE.sub(" ", s)
@@ -978,6 +980,29 @@ def normalize_header(text: Any) -> str:
 
 def _tokens(norm: str) -> List[str]:
     return [t for t in norm.split() if t]
+
+
+def _build_precomputed_alias_rows() -> Tuple[Tuple[str, str, str, bool, Any], ...]:
+    rows: List[Tuple[str, str, str, bool, Any]] = []
+    for group, aliases in ALIASES.items():
+        if group == "value_marker":
+            continue
+        for alias in aliases:
+            a_norm = normalize_header(alias)
+            if not a_norm:
+                continue
+            a_compact = re.sub(r"\s+", "", a_norm)
+            is_short = len(a_norm) <= 3 or a_norm in _SHORT_TOKEN_ALIASES
+            word_re = (
+                None
+                if is_short
+                else re.compile(rf"(?:^|\s){re.escape(a_norm)}(?:\s|$)")
+            )
+            rows.append((group, a_norm, a_compact, is_short, word_re))
+    return tuple(rows)
+
+
+_PRECOMPUTED_ALIAS_ROWS = _build_precomputed_alias_rows()
 
 
 # Pre-normalized (group, a_norm, a_compact) — avoid re-normalizing 682 aliases
@@ -1024,26 +1049,29 @@ def _normalized_aliases() -> List[Tuple[str, str, str]]:
 
 
 def _alias_hits(norm: str) -> List[Tuple[str, str, float]]:
-    """Return (group, matched_alias, confidence) sorted by alias length desc."""
+    """Return (group, matched_alias, confidence) sorted by alias length desc.
+
+    Uses precomputed alias rows (L.M.S. dotted-initial support). When
+    STOCK_HEADER_ALIAS_HITS_FAST is off, falls back to prerana's on-the-fly
+    ALIASES walk for kill-switch parity.
+    """
     global _ALIAS_HITS_FAST_LOGGED
     hits: List[Tuple[str, str, float]] = []
     tokens = set(_tokens(norm))
     compact = re.sub(r"\s+", "", norm)
-    ignore_non_qty = not _ignore_non_qty_headers_enabled()
+    ignore_non_qty_on = _ignore_non_qty_headers_enabled()
 
     if _alias_hits_fast_enabled():
         if not _ALIAS_HITS_FAST_LOGGED:
             _ALIAS_HITS_FAST_LOGGED = True
             logger.info("STOCK_HEADER_ALIAS_HITS_FAST enabled=true")
-        padded = f" {norm} "
-        for group, a_norm, a_compact in _normalized_aliases():
-            if group == "non_stock_qty" and ignore_non_qty:
+        # Prefer precomputed rows (includes L.M.S. compact match).
+        for group, a_norm, a_compact, is_short, word_re in _PRECOMPUTED_ALIAS_ROWS:
+            if group == "non_stock_qty" and not ignore_non_qty_on:
                 continue
-            conf = 0.95
-            if len(a_norm) <= 3 or a_norm in _SHORT_TOKEN_ALIASES:
+            if is_short:
                 # Whole-token only for short aliases. Also allow dotted
                 # initials whose compact form equals the alias (L.M.S. → lms).
-                a_compact = re.sub(r"\s+", "", a_norm)
                 if (
                     a_norm not in tokens
                     and a_norm != norm
@@ -1056,9 +1084,7 @@ def _alias_hits(norm: str) -> List[Tuple[str, str, float]]:
                     conf = 1.0
                 elif a_norm in tokens:
                     conf = 0.9
-                # Equivalent to re.search(r'(?:^|\s)alias(?:\s|$)', norm)
-                # on already-normalised headers (no leading/trailing spaces).
-                elif f" {a_norm} " in padded:
+                elif a_norm in norm and word_re is not None and word_re.search(norm):
                     conf = 0.9
                 elif a_compact and a_compact in compact and len(a_compact) >= 4:
                     conf = 0.75
@@ -1066,6 +1092,8 @@ def _alias_hits(norm: str) -> List[Tuple[str, str, float]]:
                     continue
             hits.append((group, a_norm, conf))
     else:
+        # Kill-switch: prerana legacy walk over ALIASES.
+        ignore_non_qty = not ignore_non_qty_on
         for group, aliases in ALIASES.items():
             if group == "value_marker":
                 continue
@@ -1077,7 +1105,6 @@ def _alias_hits(norm: str) -> List[Tuple[str, str, float]]:
                     continue
                 conf = 0.95
                 if len(a_norm) <= 3 or a_norm in _SHORT_TOKEN_ALIASES:
-                    # Whole-token only for short aliases.
                     if a_norm not in tokens and a_norm != norm:
                         continue
                     conf = 0.85
@@ -1996,6 +2023,8 @@ def _promote_adjacent_same_group_qty_to_value(
                 "close",
                 "clos",
                 "cls",
+                "sales",
+                "sale",
             }
         )
         if (

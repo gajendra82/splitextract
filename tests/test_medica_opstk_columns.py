@@ -42,6 +42,7 @@ def _qty(x1, y, text, width=5):
 
 class TestMedicaOpstkHeaderKind(unittest.TestCase):
     def test_header_resolves_kind_without_nameerror(self):
+        """Regression: merge left elif kind==... without defining kind → 500."""
         header = _medica_opstk_header(_HEADER)
         self.assertIsNotNone(header)
         anchors = header["anchors"]
@@ -52,6 +53,7 @@ class TestMedicaOpstkHeaderKind(unittest.TestCase):
         self.assertIn("in_ot", anchors)
         self.assertIn("closing_qty", anchors)
         self.assertIn("closing_value", anchors)
+        # STOCK right-edge, not the trailing STK fragment before VAL.
         self.assertEqual(anchors["closing_qty"], 419.0)
         self.assertEqual(anchors["closing_value"], 459.0)
         self.assertIn("y", header)
