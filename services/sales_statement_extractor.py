@@ -10481,6 +10481,47 @@ def _promote_rejected_footer_qty_as_values(
     if sales_money is None and closing_money is None:
         return False
 
+    # Wider-than-ORIC detection: when Vision returns only 4 numbers from a
+    # 10-column layout (e.g. STOCK & SALES ANALYSIS), the numbers are from
+    # the right side of the table [Sales, PurchReturn, Closing, Reorder],
+    # not [Opening, Receipt, Issue, Closing].  Validate with stock identity:
+    # closing ≈ opening + receipts − sales.  A gross failure means the ORIC
+    # column assignment is wrong; shift so nums[0]→sales, nums[2]→closing.
+    _open = opening_money or 0
+    _recv = receipts_money or 0
+    _sale = sales_money or 0
+    _clos = closing_money or 0
+    if (
+        opening_money is not None
+        and sales_money is not None
+        and closing_money is not None
+        and fmt == "opening_receipt_issue_closing"
+    ):
+        expected_closing = _open + _recv - _sale
+        identity_err = abs(expected_closing - _clos)
+        threshold = max(abs(_clos), abs(_open), 1) * 0.5
+        if identity_err > threshold:
+            shifted_sales = opening_money
+            shifted_closing = sales_money
+            sq = float(line_sums.get("sales_qty") or 0)
+            cq = float(line_sums.get("closing_qty") or 0)
+            if sq > 0 and cq > 0 and shifted_sales > 0 and shifted_closing > 0:
+                ratio_s = shifted_sales / sq
+                ratio_c = shifted_closing / cq
+                if ratio_s > 0 and ratio_c > 0:
+                    ratio_spread = max(ratio_s, ratio_c) / min(ratio_s, ratio_c)
+                    if ratio_spread < 5.0:
+                        logger.info(
+                            "STOCK_ORIC_WIDER_TABLE_SHIFT sales=%.0f closing=%.0f "
+                            "identity_err=%.0f ratio_spread=%.2f",
+                            shifted_sales, shifted_closing,
+                            identity_err, ratio_spread,
+                        )
+                        opening_money = None
+                        receipts_money = None
+                        sales_money = shifted_sales
+                        closing_money = shifted_closing
+
     # Always (re)apply ISSUE→sales_value so a later sanitize/second pass
     # cannot leave totals.sales_value null while the UI expects the sale total.
     applied = _apply_oric_footer_to_universal_totals(
@@ -11006,12 +11047,25 @@ def _sanitize_compute_totals(result: Dict[str, Any]) -> Dict[str, Any]:
                 if printed.get(key) not in (None, ""):
                     totals["extra"][key] = printed[key]
 
+    # Vision-table with high error ratio: line sums are unreliable — do not
+    # promote them as authoritative totals.
+    _vt_low_quality = False
+    if _method == "vision_table":
+        _rsc = totals["extra"].get("row_status_counts")
+        if isinstance(_rsc, dict):
+            _cas = int(_rsc.get("COLUMN_ASSIGNMENT_SUSPECTED") or 0)
+            _mv = int(_rsc.get("MISSING_VALUE") or 0)
+            _vt_total = sum(int(v or 0) for v in _rsc.values())
+            if _vt_total > 0 and (_cas + _mv) / _vt_total > 0.30:
+                _vt_low_quality = True
+
     # When a printed Stock Value column exists on rows but no footer money total was
     # captured, surface the line sum at top-level so totals.closing_value is not null.
     if (
         _fill_null_value_totals_from_lines_enabled()
         and not _pharmassist_incomplete_lines
         and not _lock_printed_totals
+        and not _vt_low_quality
     ):
         if totals.get("closing_value") is None and sum_closing_value > 0:
             totals["closing_value"] = round(sum_closing_value, 2)
@@ -11479,6 +11533,109 @@ def _sanitize_compute_totals(result: Dict[str, Any]) -> Dict[str, Any]:
         # Recalculate sales_value line-sum after dedupe; compare to footer without
         # forcing totals.sales_value to the line sum.
         _main_stock_reconcile_line_sums_to_footer(result)
+
+    # ── Post-validation guards ──────────────────────────────────────────
+    # These catch cross-field inconsistencies that individual extraction
+    # methods and the checks above cannot see.
+
+    _post_sv = totals.get("sales_value")
+    _post_cv = totals.get("closing_value")
+    _post_sq = float(totals["extra"].get("sales_qty") or sum_sales_qty or 0)
+    _post_cq = float(totals["extra"].get("closing_qty") or sum_closing_qty or 0)
+    _post_sv_src = str(totals["extra"].get("sales_value_source") or "")
+
+    # Guard 1: Value-is-qty — sales_value ≈ sales_qty means the "value"
+    # column was actually qty.  Clear it so the portal does not use it.
+    if (
+        _post_sv is not None
+        and _post_sq > 10
+        and abs(float(_post_sv) - _post_sq) / max(_post_sq, 1) < 0.05
+        and not _lock_printed_totals
+        and not _total_row_trusted
+    ):
+        logger.info(
+            "STOCK_POST_VALIDATE value_is_qty sv=%s sq=%s", _post_sv, _post_sq,
+        )
+        totals["extra"]["rejected_sales_value_post"] = _post_sv
+        totals["extra"]["rejected_sales_reason_post"] = "value_equals_qty"
+        totals["sales_value"] = None
+        _post_sv = None
+
+    # Guard 2: Extreme unit-price divergence — when avg sales unit price is
+    # more than 10× the avg closing unit price AND the per-unit sale price is
+    # absurdly high (>1000), the sales column is reading wrong data.
+    # Require cv_unit >= 5 so a bogus closing doesn't trigger a false reject
+    # on a correct sales_value.
+    if (
+        _post_sv is not None
+        and _post_cv is not None
+        and float(_post_sv) > 0
+        and float(_post_cv) > 0
+        and _post_sq > 0
+        and _post_cq > 0
+        and not _lock_printed_totals
+    ):
+        _avg_sv_u = float(_post_sv) / _post_sq
+        _avg_cv_u = float(_post_cv) / _post_cq
+        if (
+            _avg_cv_u >= 5.0
+            and _avg_sv_u > 1000.0
+            and _avg_sv_u / _avg_cv_u > 10.0
+        ):
+            logger.info(
+                "STOCK_POST_VALIDATE unit_price_divergence sv_unit=%.2f cv_unit=%.2f ratio=%.1f",
+                _avg_sv_u, _avg_cv_u, _avg_sv_u / _avg_cv_u,
+            )
+            totals["extra"]["rejected_sales_value_post"] = _post_sv
+            totals["extra"]["rejected_sales_reason_post"] = "unit_price_divergence"
+            totals["sales_value"] = None
+            _post_sv = None
+
+    # Guard 3: Sparse coverage — when line_item_sum is the source but fewer
+    # than 50% of items contributed a non-zero sales_value, the sum is
+    # unreliable (missing items make it too low or column misalignment makes
+    # it too high).  Only for line_item_sum source, not printed footers.
+    if (
+        _post_sv is not None
+        and _post_sv_src in ("line_item_sum", "line_sales_value_sum")
+        and len(items) >= 10
+        and not _lock_printed_totals
+    ):
+        _sv_coverage = sum(
+            1 for i in items
+            if isinstance(i, dict) and abs(float(i.get("sales_value") or 0)) > 0.01
+        )
+        if _sv_coverage < len(items) * 0.50:
+            logger.info(
+                "STOCK_POST_VALIDATE sparse_sales_coverage coverage=%d/%d sv=%s",
+                _sv_coverage, len(items), _post_sv,
+            )
+            totals["extra"]["rejected_sales_value_post"] = _post_sv
+            totals["extra"]["rejected_sales_reason_post"] = (
+                "sparse_line_sales_coverage"
+            )
+            totals["sales_value"] = None
+            _post_sv = None
+
+    # Guard 4: Vision-table high-error line sum — when vision_table has
+    # >30% rows with COLUMN_ASSIGNMENT_SUSPECTED or MISSING_VALUE and the
+    # sales_value came from summing those line items, the total is unreliable.
+    if (
+        _post_sv is not None
+        and _vt_low_quality
+        and _post_sv_src in ("line_item_sum", "line_sales_value_sum")
+        and not _lock_printed_totals
+    ):
+        logger.info(
+            "STOCK_POST_VALIDATE vt_low_quality_line_sum sv=%s sv_src=%s",
+            _post_sv, _post_sv_src,
+        )
+        totals["extra"]["rejected_sales_value_post"] = _post_sv
+        totals["extra"]["rejected_sales_reason_post"] = (
+            "vt_low_quality_line_sum"
+        )
+        totals["sales_value"] = None
+        _post_sv = None
 
     return _apply_period_from_fallback(result)
 
@@ -27784,7 +27941,21 @@ def _extract_marg_closing_mexp_photo(
             vals[3] > 0
             and abs(_exp_cq - vals[3]) <= max(1.0, abs(vals[3]) * 0.02)
         )
-        if max(abs(v) for v in vals) >= max(1000.0, qty_close * 20.0) and not _is_qty_identity:
+        # Guard: if footer numbers are close to line qty sums, they are qty
+        # totals (multi-company aggregate) not money — even when the stock
+        # identity fails due to returns/expiry columns the formula ignores.
+        _lq_open = abs(float(line_sums.get("opening_qty") or 0.0))
+        _lq_recv = abs(float(line_sums.get("receipts_qty") or 0.0))
+        _lq_sale = abs(float(line_sums.get("sales_qty") or 0.0))
+        _footer_near_line_qty = (
+            _lq_sale > 0
+            and abs(vals[2]) <= max(_lq_sale * 2.0, _lq_sale + 200)
+            and (
+                _lq_open <= 0
+                or abs(vals[0]) <= max(_lq_open * 2.0, _lq_open + 200)
+            )
+        )
+        if max(abs(v) for v in vals) >= max(1000.0, qty_close * 20.0) and not _is_qty_identity and not _footer_near_line_qty:
             extra["opening_value"] = vals[0]
             extra["receipts_value"] = vals[1]
             extra["purchase_value"] = vals[1]
@@ -27812,7 +27983,7 @@ def _extract_marg_closing_mexp_photo(
                 vals[2],
                 vals[3],
             )
-        elif _is_qty_identity:
+        elif _is_qty_identity or _footer_near_line_qty:
             result["totals"]["opening_qty"] = vals[0]
             result["totals"]["receipts_qty"] = vals[1]
             result["totals"]["sales_qty"] = vals[2]
