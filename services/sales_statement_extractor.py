@@ -35227,7 +35227,6 @@ def _read_printed_footer_totals(
         return None
     try:
         from services.sales_extraction_runtime import (
-            gemini_call_slot,
             sales_gemini_timeout_seconds,
             sales_generate_content_via_vertex as generate_content_via_vertex,
         )
@@ -35250,13 +35249,12 @@ def _read_printed_footer_totals(
             ],
             "generationConfig": {"temperature": 0.0, "maxOutputTokens": 8192},
         }
-        with gemini_call_slot("footer_qty_totals_vision"):
-            response = generate_content_via_vertex(
-                model=model,
-                payload=payload,
-                timeout=sales_gemini_timeout_seconds(180),
-                label="footer_qty_totals_vision",
-            )
+        response = generate_content_via_vertex(
+            model=model,
+            payload=payload,
+            timeout=sales_gemini_timeout_seconds(180),
+            label="footer_qty_totals_vision",
+        )
         parsed = _extract_json_object(_gemini_response_text(response))
         return parsed if isinstance(parsed, dict) else None
     except Exception as exc:
@@ -35299,7 +35297,6 @@ def _repair_op_receipt_slip_from_footer(
         return result
     try:
         from services.sales_extraction_runtime import (
-            gemini_call_slot,
             sales_gemini_timeout_seconds,
             sales_generate_content_via_vertex as generate_content_via_vertex,
         )
@@ -35322,13 +35319,12 @@ def _repair_op_receipt_slip_from_footer(
             ],
             "generationConfig": {"temperature": 0.0, "maxOutputTokens": 8192},
         }
-        with gemini_call_slot("footer_qty_totals_vision"):
-            response = generate_content_via_vertex(
-                model=model,
-                payload=payload,
-                timeout=sales_gemini_timeout_seconds(180),
-                label="footer_qty_totals_vision",
-            )
+        response = generate_content_via_vertex(
+            model=model,
+            payload=payload,
+            timeout=sales_gemini_timeout_seconds(180),
+            label="footer_qty_totals_vision",
+        )
         printed = _extract_json_object(_gemini_response_text(response))
     except Exception as exc:
         logger.info(
@@ -35459,7 +35455,6 @@ def _recover_value_scale_total_row_vision(
         return result
     try:
         from services.sales_extraction_runtime import (
-            gemini_call_slot,
             sales_gemini_timeout_seconds,
             sales_generate_content_via_vertex as generate_content_via_vertex,
         )
@@ -35482,13 +35477,12 @@ def _recover_value_scale_total_row_vision(
             ],
             "generationConfig": {"temperature": 0.0, "maxOutputTokens": 8192},
         }
-        with gemini_call_slot("value_scale_total_row_vision"):
-            response = generate_content_via_vertex(
-                model=model,
-                payload=payload,
-                timeout=sales_gemini_timeout_seconds(180),
-                label="value_scale_total_row_vision",
-            )
+        response = generate_content_via_vertex(
+            model=model,
+            payload=payload,
+            timeout=sales_gemini_timeout_seconds(180),
+            label="value_scale_total_row_vision",
+        )
         parsed = _extract_json_object(_gemini_response_text(response))
     except Exception as exc:
         logger.info(
@@ -35555,7 +35549,6 @@ def _extract_free_return_total_value_vision(
     try:
         from services.sales_extraction_runtime import (
             check_sales_deadline,
-            gemini_call_slot,
             sales_gemini_timeout_seconds,
             sales_generate_content_via_vertex as generate_content_via_vertex,
         )
@@ -35611,10 +35604,9 @@ def _extract_free_return_total_value_vision(
     try:
         check_sales_deadline("gemini_request")
         timeout = sales_gemini_timeout_seconds(90)
-        with gemini_call_slot("free_return_total_value_vision"):
-            response = generate_content_via_vertex(
-                model=model, payload=payload, timeout=timeout
-            )
+        response = generate_content_via_vertex(
+            model=model, payload=payload, timeout=timeout
+        )
         parsed = _extract_json_object(_gemini_response_text(response))
     except Exception as exc:
         logger.info(
@@ -81252,7 +81244,6 @@ def _retry_item_movement_saleamt_vision(
     from services.sales_extraction_runtime import (
         sales_generate_content_via_vertex as generate_content_via_vertex,
         check_sales_deadline,
-        gemini_call_slot,
         sales_gemini_timeout_seconds,
     )
 
@@ -81277,10 +81268,9 @@ def _retry_item_movement_saleamt_vision(
     try:
         check_sales_deadline("gemini_request")
         timeout = sales_gemini_timeout_seconds(120)
-        with gemini_call_slot("gemini_vision_image"):
-            response = generate_content_via_vertex(
-                model=model, payload=retry_payload, timeout=timeout
-            )
+        response = generate_content_via_vertex(
+            model=model, payload=retry_payload, timeout=timeout
+        )
         parsed = _extract_json_object(_gemini_response_text(response))
         if parsed and parsed.get("line_items"):
             corrected = _apply_parsed_sales_json(
@@ -111236,7 +111226,6 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
             SalesExtractionDeadlineExceeded,
             SalesOcrBudgetExceeded,
             check_sales_deadline,
-            gemini_call_slot,
             sales_deadline_remaining_seconds,
             sales_gemini_timeout_seconds,
             sales_ocr_budget_exhausted,
@@ -115201,10 +115190,9 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
                 )
                 break
             timeout = sales_gemini_timeout_seconds(120)
-            with gemini_call_slot("gemini_vision_image"):
-                response = generate_content_via_vertex(
-                    model=model, payload=vision_payload, timeout=timeout
-                )
+            response = generate_content_via_vertex(
+                model=model, payload=vision_payload, timeout=timeout
+            )
             text = _gemini_response_text(response)
             parsed = _extract_json_object(text)
             if parsed and (parsed.get("line_items") or parsed.get("stockist_name")):
@@ -115618,10 +115606,9 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
     try:
         check_sales_deadline("gemini_request")
         timeout = sales_gemini_timeout_seconds(120)
-        with gemini_call_slot("gemini_text_image_fallback"):
-            response = generate_content_via_vertex(
-                model=model, payload=text_payload, timeout=timeout
-            )
+        response = generate_content_via_vertex(
+            model=model, payload=text_payload, timeout=timeout
+        )
         parsed = _extract_json_object(_gemini_response_text(response))
         if parsed and parsed.get("line_items"):
             result = _apply_parsed_sales_json(result, parsed)

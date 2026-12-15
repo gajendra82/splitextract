@@ -1,8 +1,7 @@
-"""Both /extract-sales-statement registrations stay, and the live one takes a slot.
+"""One /extract-sales-statement POST keeps file upload, file_url, and the slot.
 
-FastAPI matches the first POST. origin/dilip 86f1b33 deleted that registration
-so the later handler's admission slot would run. The file upload route now
-acquires the same slot and progress record, and the file_url registration stays.
+The earlier duplicate registration shadowed file_url in OpenAPI. The remaining
+handler still acquires the admission slot and accepts a file or file_url.
 """
 
 from __future__ import annotations
@@ -29,10 +28,15 @@ class ExtractSalesStatementBothRoutesTests(unittest.TestCase):
             and "POST" in (r.methods or set())
         ]
 
-    def test_both_post_routes_remain(self):
+    def test_one_post_route_keeps_file_and_file_url(self):
         routes = self._post_routes()
-        self.assertEqual(len(routes), 2)
-        self.assertIn("file_url", inspect.signature(routes[1].endpoint).parameters)
+        self.assertEqual(len(routes), 1)
+        params = inspect.signature(routes[0].endpoint).parameters
+        self.assertIn("file", params)
+        self.assertIn("file_url", params)
+        self.assertIn("extraction_mode", params)
+        self.assertIn("quality_classification", params)
+        self.assertIn("x_request_id", params)
 
     def test_live_route_takes_the_admission_slot(self):
         live = self._post_routes()[0].endpoint
@@ -42,7 +46,6 @@ class ExtractSalesStatementBothRoutesTests(unittest.TestCase):
         self.assertIn("release_sales_extraction_slot", src)
         self.assertIn("apply_lms_nearexp_pdf_fallback", src)
         self.assertIn("apply_universal_stock_footer_financials", src)
-        self.assertNotIn("file_url", inspect.signature(live).parameters)
 
 
 if __name__ == "__main__":

@@ -156,8 +156,14 @@ def run_callable_with_timeout(fn, timeout: int, *, label: str = "vertex_gemini")
 class GeminiProviderError(Exception):
     """Retryable Gemini provider throttling (429/503)."""
 
-    def __init__(self, code: int, message: str = ""):
+    def __init__(
+        self,
+        code: int,
+        message: str = "",
+        retry_after_seconds: Optional[float] = None,
+    ):
         self.code = code
+        self.retry_after_seconds = retry_after_seconds
         super().__init__(message or f"Gemini provider error {code}")
 
 
@@ -533,6 +539,59 @@ def _vertex_provider_error_diag(exc: Any, model: str) -> Dict[str, Any]:
     return payload
 
 
+def _parse_retry_delay_seconds(value: Any) -> Optional[float]:
+    """Numeric Retry-After or a Google retryDelay like ``33s``. HTTP dates are ignored."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        seconds = float(value)
+        return seconds if seconds > 0 else None
+    text = str(value).strip().lower()
+    if text.endswith("s"):
+        text = text[:-1].strip()
+    try:
+        seconds = float(text)
+    except (TypeError, ValueError):
+        return None
+    return seconds if seconds > 0 else None
+
+
+def _retry_delay_in_details(value: Any) -> Optional[float]:
+    if isinstance(value, dict):
+        for key, raw in value.items():
+            norm = _vertex_error_key_norm(key)
+            if norm in {"retry_delay", "retrydelay", "retry_after"}:
+                parsed = _parse_retry_delay_seconds(raw)
+                if parsed is not None:
+                    return parsed
+            found = _retry_delay_in_details(raw)
+            if found is not None:
+                return found
+    elif isinstance(value, list):
+        for item in value:
+            found = _retry_delay_in_details(item)
+            if found is not None:
+                return found
+    return None
+
+
+def retry_after_seconds_from_api_error(exc: Any) -> Optional[float]:
+    """Provider wait hint. Not applied as a cap; callers bound it by the deadline."""
+    response = getattr(exc, "response", None)
+    headers = getattr(response, "headers", None) if response is not None else None
+    if headers is not None:
+        try:
+            pairs = headers.items() if hasattr(headers, "items") else []
+        except Exception:
+            pairs = []
+        for key, raw in pairs:
+            if str(key).strip().lower() == "retry-after":
+                parsed = _parse_retry_delay_seconds(raw)
+                if parsed is not None:
+                    return parsed
+    return _retry_delay_in_details(getattr(exc, "details", None))
+
+
 def _log_vertex_provider_error(exc: Any, model: str) -> None:
     diag = _vertex_provider_error_diag(exc, model)
     logger.warning(
@@ -774,7 +833,16 @@ def generate_content_via_vertex(
             except genai_errors.APIError as exc:
                 if exc.code in (429, 503):
                     _log_vertex_provider_error(exc, model)
-                    raise GeminiProviderError(exc.code, str(exc)) from exc
+                    delay = (
+                        retry_after_seconds_from_api_error(exc)
+                        if int(exc.code) == 429
+                        else None
+                    )
+                    raise GeminiProviderError(
+                        exc.code,
+                        str(exc),
+                        retry_after_seconds=delay,
+                    ) from exc
                 raise
 
         started = time.monotonic()

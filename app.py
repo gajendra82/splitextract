@@ -61,7 +61,7 @@ import gc
 import tempfile
 import json
 import uuid
-from typing import Any, List, Dict, Optional, Tuple
+from typing import Annotated, Any, List, Dict, Literal, Optional, Tuple
 from contextvars import copy_context
 from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
@@ -72,7 +72,15 @@ import random
 import logging
 from urllib.parse import urlparse, unquote
 
-from fastapi import FastAPI, File, UploadFile, Form, HTTPException, BackgroundTasks
+from fastapi import (
+    FastAPI,
+    File,
+    UploadFile,
+    Form,
+    Header,
+    HTTPException,
+    BackgroundTasks,
+)
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -1174,6 +1182,7 @@ def call_gemini_with_quota(model: str, payload: dict, timeout: int, request_type
                     model=model,
                     label=f"gemini_{request_type}",
                     attempt=provider_429_count,
+                    retry_after_seconds=getattr(e, "retry_after_seconds", None),
                 )
                 if provider_429_count >= int(GEMINI_PROVIDER_429_MAX_RETRIES):
                     logger.error(
@@ -48178,202 +48187,6 @@ def test_extract(
 
 
 
-@app.post("/extract-sales-statement")
-async def extract_sales_statement_endpoint(file: UploadFile = File(...)):
-    """Extract secondary sales / stock statement into the original sales-statement JSON schema.
-
-    Supports text, images, PDF, Word, Excel and HTML formats:
-    .txt, .pdf, .doc, .docx, .jpg, .jpeg, .png, .bmp, .tif, .tiff, .webp,
-    .htm, .html, .xls, .xlsx
-
-    Does not use the invoice OCR / split pipeline.
-    For POD GRN Excel uploads that need /split-and-extract JSON shape, use
-    POST /extract-pod-grn instead.
-    """
-    filename = file.filename or "upload"
-    # Preserve original name; extractor also sniffs magic bytes for txt/images/Word/PDF
-    # when extension is missing or mismatched (e.g. .TXT, octet-stream upload).
-    content_type = (file.content_type or "").lower()
-    if "." not in filename:
-        if content_type.startswith("text/"):
-            filename = f"{filename}.txt"
-        elif content_type == "application/pdf":
-            filename = f"{filename}.pdf"
-        elif content_type in {"image/jpeg", "image/jpg"}:
-            filename = f"{filename}.jpg"
-        elif content_type == "image/png":
-            filename = f"{filename}.png"
-        elif content_type == "image/bmp":
-            filename = f"{filename}.bmp"
-        elif content_type in {"image/tiff", "image/tif"}:
-            filename = f"{filename}.tiff"
-        elif content_type == "image/webp":
-            filename = f"{filename}.webp"
-        elif content_type in {
-            "application/msword",
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        }:
-            filename = (
-                f"{filename}.docx"
-                if "openxmlformats" in content_type
-                else f"{filename}.doc"
-            )
-
-    ext = ("." + filename.rsplit(".", 1)
-           [-1].lower()) if "." in filename else ""
-    word_mime = content_type in {
-        "application/msword",
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        "application/octet-stream",
-    }
-    # Allow through when extension unknown — extractor may sniff bytes
-    if ext and ext not in SALES_STATEMENT_EXTENSIONS:
-        # Still allow if content-type clearly indicates txt/image/Word/PDF
-        if not (
-            content_type.startswith("text/")
-            or content_type.startswith("image/")
-            or content_type == "application/pdf"
-            or word_mime
-            or content_type in {
-                "application/vnd.ms-excel",
-                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            }
-        ):
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    f"Unsupported format '{ext}'. "
-                    f"Supported: {sorted(SALES_STATEMENT_EXTENSIONS)}"
-                ),
-            )
-    # FastAPI matches this registration first. The later file_url registration
-    # stays for direct calls and URL fallback. This handler takes the same
-    # admission slot and progress record the later handler uses, so a file
-    # upload cannot bypass them.
-    slot_acquired = False
-    progress_id = None
-    final_status = "failed"
-    try:
-        file_bytes = await file.read()
-        if not file_bytes:
-            raise HTTPException(status_code=400, detail="Empty file")
-        # Bind the sales deadline/request_id so stock OCR policy cannot
-        # region_shared_reuse another upload's page text.
-        from services.sales_extraction_runtime import (
-            SALES_EXTRACTION_MAX_EXECUTION_SECONDS,
-            SalesExtractionBusy,
-            acquire_sales_extraction_slot,
-            begin_sales_progress,
-            finish_sales_progress,
-            release_sales_extraction_slot,
-            resolve_request_id,
-            run_sales_extract_with_deadline,
-        )
-
-        progress_id = resolve_request_id()
-        begin_sales_progress(progress_id, filename, stage="queued")
-        try:
-            await acquire_sales_extraction_slot()
-            slot_acquired = True
-        except SalesExtractionBusy as busy:
-            final_status = "queue_timeout"
-            raise HTTPException(
-                status_code=429,
-                detail=(
-                    f"Server busy. Queue wait exceeded {busy.timeout}s. "
-                    "Please retry."
-                ),
-            ) from busy
-        result = await asyncio.to_thread(
-            run_sales_extract_with_deadline,
-            extract_sales_statement,
-            file_bytes,
-            filename,
-            progress_id,
-            float(SALES_EXTRACTION_MAX_EXECUTION_SECONDS),
-        )
-        # Force LMS/NEAR-EXPIRY money+batch repair at the HTTP boundary so a
-        # stale parser result (sales_value=qty sum, missing batches) cannot
-        # leave this endpoint.
-        try:
-            from services.stock_native_resolver import apply_lms_nearexp_pdf_fallback
-
-            result = apply_lms_nearexp_pdf_fallback(result, file_bytes=file_bytes)
-        except Exception:
-            logger.exception(
-                "STOCK_LMS_NEAREXP_FALLBACK api_boundary failed file=%s", filename
-            )
-        try:
-            from services.stock_native_resolver import (
-                apply_universal_stock_footer_financials,
-            )
-
-            result = apply_universal_stock_footer_financials(
-                result, file_bytes=file_bytes
-            )
-        except Exception:
-            logger.exception(
-                "STOCK_FOOTER_FINANCIALS api_boundary failed file=%s", filename
-            )
-        try:
-            from services.sales_statement_extractor import (
-                _drop_footer_chrome_line_items,
-            )
-
-            result = _drop_footer_chrome_line_items(result)
-        except Exception:
-            logger.exception(
-                "FOOTER_CHROME_DROP api_boundary failed file=%s", filename
-            )
-        from services.stock_equation_summary import attach_stock_equation_summary
-
-        result = attach_stock_equation_summary(result)
-        try:
-            from services.stock_quality_report import attach_stock_quality_report
-
-            result = attach_stock_quality_report(
-                result, file_bytes=file_bytes, filename=filename
-            )
-        except Exception:
-            logger.exception("STOCK_QUALITY api_boundary failed file=%s", filename)
-            if isinstance(result, dict) and "quality" not in result:
-                result["quality"] = {
-                    "status": None,
-                    "main_reason": None,
-                    "client_message": None,
-                    "technical_reason": None,
-                    "metrics": {},
-                }
-        extra = ((result.get("totals") or {}).get("extra") or {})
-        if extra.get("extraction_failed") and extra.get("photo_quality_rejected"):
-            from services.stock_photo_quality import photo_quality_client_detail
-
-            detail = photo_quality_client_detail(extra, filename) or {
-                "error": "extraction_failed",
-                "message": extra.get("extraction_failed_message")
-                or "Photo is not clear. Please retry.",
-                "reasons": extra.get("extraction_failed_reasons")
-                or ["poor_photo_quality"],
-                "source_file": filename,
-            }
-            final_status = "extraction_failed"
-            raise HTTPException(status_code=422, detail=detail)
-        final_status = "completed"
-        return JSONResponse(content=result)
-    except HTTPException:
-        raise
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    except Exception as e:
-        logger.exception("Sales statement extraction failed for %s", filename)
-        raise HTTPException(status_code=500, detail=str(e))
-    finally:
-        if slot_acquired:
-            release_sales_extraction_slot()
-        if progress_id:
-            finish_sales_progress(progress_id, final_status)
-
-
 @app.post("/extract-pod-grn")
 async def extract_pod_grn_endpoint(
     file: Optional[UploadFile] = File(None),
@@ -48571,11 +48384,34 @@ async def extract_sales_statement_health():
     }
 
 
-@app.get("/extract-sales-statement/status/{request_id}")
-async def extract_sales_statement_status(request_id: str):
-    """Observability progress lookup for sync and async (/submit) extractions."""
-    from services.sales_extraction_runtime import get_sales_progress
+from services.sales_extraction_mode import SalesExtractionStatus
 
+
+@app.get(
+    "/extract-sales-statement/status/{request_id}",
+    response_model=SalesExtractionStatus,
+)
+async def extract_sales_statement_status(
+    request_id: str,
+    x_request_id: Annotated[
+        Optional[str],
+        Header(
+            alias="X-Request-ID",
+            description="When sent, must match the path request_id.",
+        ),
+    ] = None,
+):
+    """Observability progress lookup for sync and async (/submit) extractions."""
+    from services.sales_extraction_runtime import (
+        RequestIdConflict,
+        get_sales_progress,
+        resolve_paired_request_id,
+    )
+
+    try:
+        resolve_paired_request_id(x_request_id, request_id)
+    except RequestIdConflict as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     progress = get_sales_progress(request_id)
     if not progress:
         raise HTTPException(status_code=404, detail="Unknown request_id")
@@ -48593,6 +48429,17 @@ async def extract_sales_statement_status(request_id: str):
             "extraction_duration_seconds"
         ),
     }
+    if progress.get("extraction_mode"):
+        payload["extraction_mode"] = progress.get("extraction_mode")
+        payload["quality_classification"] = progress.get("quality_classification")
+        payload["extraction_route"] = progress.get("extraction_route")
+        payload["gemini_model"] = progress.get("gemini_model")
+        payload["extraction_started_at"] = progress.get("extraction_started_at")
+        payload["extraction_ended_at"] = progress.get("extraction_ended_at")
+        payload["retry_count"] = progress.get("retry_count")
+        payload["fallback_route"] = progress.get("fallback_route")
+        payload["json_validation"] = progress.get("json_validation")
+        payload["route_status"] = progress.get("route_status")
     if progress.get("error") is not None:
         payload["error"] = progress.get("error")
     if progress.get("result") is not None:
@@ -48634,6 +48481,20 @@ async def extract_sales_statement_submit(
     target_invoices_blob_folder: Optional[str] = Form(None),
     split_id: Optional[str] = Form(None),
     file_name: Optional[str] = Form(None),
+    extraction_mode: Optional[
+        Literal["existing", "gemini_bad_quality", "gemini_all"]
+    ] = Form(None),
+    quality_classification: Optional[Literal["poor", "good", "unclassified"]] = Form(
+        None
+    ),
+    request_id: Optional[str] = Form(None),
+    x_request_id: Annotated[
+        Optional[str],
+        Header(
+            alias="X-Request-ID",
+            description="Client request id. Must match form request_id when both are sent.",
+        ),
+    ] = None,
 ):
     """Accept a sales-statement extraction and process it in the background.
 
@@ -48643,10 +48504,32 @@ async def extract_sales_statement_submit(
     Process-local queue only (no Redis/Celery). In-flight jobs are lost if
     the Python process restarts.
     """
+    from services.sales_extraction_mode import (
+        ExtractionModeError,
+        normalize_extraction_request,
+        select_extraction_route,
+    )
     from services.sales_extraction_runtime import (
-        resolve_request_id,
+        RequestIdConflict,
+        resolve_paired_request_id,
         submit_sales_extraction_background,
     )
+
+    try:
+        mode, quality = normalize_extraction_request(
+            extraction_mode, quality_classification
+        )
+    except ExtractionModeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    try:
+        request_id = resolve_paired_request_id(
+            x_request_id
+            if x_request_id is not None
+            else request.headers.get("X-Request-ID"),
+            request_id,
+        )
+    except RequestIdConflict as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     filename = file.filename or "upload"
     content_type = (file.content_type or "").lower()
@@ -48701,7 +48584,6 @@ async def extract_sales_statement_submit(
                 ),
             )
 
-    request_id = resolve_request_id(request.headers.get("X-Request-ID"))
     file_type = ext.lstrip(".") if ext else (content_type or None)
     if not batch_id:
         batch_id = str(uuid.uuid4())
@@ -48721,6 +48603,8 @@ async def extract_sales_statement_submit(
         use_blob_storage=use_blob_storage,
         blob_container=blob_container,
         target_invoices_blob_folder=target_invoices_blob_folder,
+        extraction_mode=mode,
+        quality_classification=quality,
     )
     status_url = f"/extract-sales-statement/status/{request_id}"
     return JSONResponse(
@@ -48732,6 +48616,10 @@ async def extract_sales_statement_submit(
             "stage": accept.get("stage") or "queued",
             "status_url": status_url,
             "already_queued": bool(accept.get("already_queued")),
+            "extraction_mode": accept.get("extraction_mode") or mode,
+            "quality_classification": accept.get("quality_classification") or quality,
+            "extraction_route": accept.get("extraction_route")
+            or select_extraction_route(mode, quality),
             "message": (
                 "Extraction already in progress for this request_id."
                 if accept.get("already_queued")
@@ -48741,7 +48629,7 @@ async def extract_sales_statement_submit(
     )
 
 
-@app.post("/extract-sales-statement")
+@app.post("/extract-sales-statement", operation_id="extract_sales_statement")
 async def extract_sales_statement_endpoint(
     request: Request,
     file: Optional[UploadFile] = File(None),
@@ -48752,6 +48640,20 @@ async def extract_sales_statement_endpoint(
     split_id: Optional[str] = Form(None),
     file_name: Optional[str] = Form(None),
     file_url: Optional[str] = Form(None),
+    extraction_mode: Optional[
+        Literal["existing", "gemini_bad_quality", "gemini_all"]
+    ] = Form(None),
+    quality_classification: Optional[Literal["poor", "good", "unclassified"]] = Form(
+        None
+    ),
+    request_id: Optional[str] = Form(None),
+    x_request_id: Annotated[
+        Optional[str],
+        Header(
+            alias="X-Request-ID",
+            description="Client request id. Must match form request_id when both are sent.",
+        ),
+    ] = None,
 ):
     """Extract stock/sales statement data.
 
@@ -48769,6 +48671,19 @@ async def extract_sales_statement_endpoint(
     document first. A URL string posted in the file field is handled by
     _sales_url_validation_fallback.
     """
+    from services.sales_extraction_mode import (
+        ExtractionModeError,
+        normalize_extraction_request,
+        restore_route_audit,
+        routed_extract_callable,
+    )
+
+    try:
+        mode, quality = normalize_extraction_request(
+            extraction_mode, quality_classification
+        )
+    except ExtractionModeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     if file is None and file_url:
         file = await download_statement_url(file_url)
     if file is None:
@@ -48786,8 +48701,9 @@ async def extract_sales_statement_endpoint(
         log_extraction_deadline_exceeded,
         log_sales_extraction_event,
         release_sales_extraction_slot,
+        RequestIdConflict,
         request_cancel_sales_extraction,
-        resolve_request_id,
+        resolve_paired_request_id,
         run_sales_extract_with_deadline,
         terminate_sales_tesseract_children,
         update_sales_progress,
@@ -48850,7 +48766,15 @@ async def extract_sales_statement_endpoint(
                 ),
             )
 
-    request_id = resolve_request_id(request.headers.get("X-Request-ID"))
+    try:
+        request_id = resolve_paired_request_id(
+            x_request_id
+            if x_request_id is not None
+            else request.headers.get("X-Request-ID"),
+            request_id,
+        )
+    except RequestIdConflict as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     file_type = ext.lstrip(".") if ext else (content_type or None)
     total_started = time.time()
     queue_wait_seconds = 0.0
@@ -48967,7 +48891,7 @@ async def extract_sales_statement_endpoint(
             sales_result = await asyncio.wait_for(
                 asyncio.to_thread(
                     run_sales_extract_with_deadline,
-                    extract_sales_statement,
+                    routed_extract_callable(mode, quality),
                     file_bytes,
                     filename,
                     request_id,
@@ -49074,7 +48998,11 @@ async def extract_sales_statement_endpoint(
                 "gemini_fallback": extra.get("gemini_fallback"),
                 "source_file": filename,
             }
+            route_audit_for_error = extra.get("extraction_route_audit")
+            if isinstance(route_audit_for_error, dict):
+                detail["extraction_route_audit"] = route_audit_for_error
             raise HTTPException(status_code=422, detail=detail)
+        route_audit = extra.get("extraction_route_audit")
         # Force LMS/NEAR-EXPIRY money+batch repair at the HTTP boundary.
         try:
             from services.stock_native_resolver import apply_lms_nearexp_pdf_fallback
@@ -49143,6 +49071,10 @@ async def extract_sales_statement_endpoint(
         # POD hospital GRN workbooks keep the invoice wrapper. Secondary-sales
         # reprocess requires the original statement contract (line_items,
         # stockist_name, period_from, statements).
+        sales_result = restore_route_audit(
+            sales_result, route_audit if isinstance(route_audit, dict) else None
+        )
+        extra = ((sales_result.get("totals") or {}).get("extra") or {})
         if extra.get("extraction_method") == "pod_hospital_wise_sales_xlsx":
             response = build_split_extract_response_from_sales_statement(
                 sales_result=sales_result,
