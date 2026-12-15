@@ -15050,6 +15050,13 @@ def _store_cached_extraction(
 
 def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
     """Dispatch by extension and return unified sales-statement JSON."""
+    try:
+        from services.input_dpi import install_render_dpi_floor
+
+        install_render_dpi_floor()
+    except Exception:
+        pass
+    _orig_image_bytes: Optional[bytes] = None
     name = Path(filename or "upload").name
     ext = _sniff_extension(file_bytes, name)
     if ext not in SUPPORTED_EXTENSIONS:
@@ -15140,6 +15147,15 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
             _photo_reject = None
         if _photo_reject is not None:
             return _photo_reject
+        # Raise low-resolution photos/scans before any reader sees them; the
+        # cache keeps the original upload bytes as its key.
+        _orig_image_bytes = file_bytes
+        try:
+            from services.input_dpi import upscale_low_res_image
+
+            file_bytes = upscale_low_res_image(file_bytes, ext)
+        except Exception:
+            file_bytes = _orig_image_bytes
         result = _parse_image(file_bytes, name, ext)
         result = _fill_printed_report_period_from_ocr(
             result, image_bytes=file_bytes
@@ -15630,7 +15646,9 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
     except Exception:
         logger.exception("PEEL_NAME_MERGED_PACKING failed file=%s", name)
     final = _group_statements_by_stockist_month(result)
-    _store_cached_extraction(file_bytes, name, ext, final)
+    _store_cached_extraction(
+        _orig_image_bytes or file_bytes, name, ext, final
+    )
     return final
 
 
