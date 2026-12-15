@@ -22430,10 +22430,19 @@ def _parse_zl_secondary_xlsx(
                 if _zl_secondary_write_derived_sales_enabled():
                     # Business decision (2026-12): this company template defines
                     # secondary sale as Opening + Primary − Closing. Written as
-                    # derived; value at the printed Secondaryrate.
+                    # derived; value at the printed Mrp (user, 15 Dec), only for
+                    # this template. Secondaryrate value kept in extra.
                     item["sales_qty"] = sales_qty
                     fs["sales_qty"] = "derived"
                     if rate is not None:
+                        item["extra"]["sales_value_at_secondary_rate"] = round(
+                            sales_qty * float(rate), 2
+                        )
+                    if mrp is not None:
+                        item["sales_value"] = round(sales_qty * float(mrp), 2)
+                        fs["sales_value"] = "derived"
+                        item["extra"]["sales_value_basis"] = "mrp"
+                    elif rate is not None:
                         item["sales_value"] = round(sales_qty * float(rate), 2)
                         fs["sales_value"] = "derived"
                     else:
