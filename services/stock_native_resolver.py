@@ -5877,6 +5877,11 @@ def apply_universal_stock_footer_financials(
         if not extra.get("has_printed_sales_value"):
             extra["no_sales_value"] = True
             extra["no_closing_value"] = True
+        else:
+            # Footer captured real money totals — clear qty_only so the portal
+            # uses the extracted sales_value instead of falling back to rate×qty.
+            extra["qty_only"] = False
+            extra["product_rows_qty_only"] = True
         for it in result.get("line_items") or []:
             if not isinstance(it, dict):
                 continue
