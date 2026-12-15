@@ -131,8 +131,13 @@ class TestZlSecondaryParse(unittest.TestCase):
         self.assertEqual(result["period_to"], "2026-08-31")
         self.assertEqual(result["totals"]["extra"].get("customer_code"), "0000700210")
         self.assertEqual(result["totals"]["extra"].get("division"), "ZL")
-        # Business rule (2026-12): sales = Opening + Primary − Closing, derived.
-        self.assertEqual(result["totals"]["sales_value"], round(60 * 77.68, 2))
+        # Business rule (2026-12): sales = Opening + Primary − Closing, derived,
+        # valued at Mrp (15 Dec, this template only).
+        self.assertEqual(result["totals"]["sales_value"], round(60 * 115, 2))
+        self.assertEqual(
+            result["line_items"][0]["extra"].get("sales_value_at_secondary_rate"),
+            round(60 * 77.68, 2),
+        )
         self.assertIsNone(result["totals"]["closing_value"])
         self.assertEqual(len(result["line_items"]), 2)
 
@@ -143,7 +148,7 @@ class TestZlSecondaryParse(unittest.TestCase):
         self.assertEqual(first["receipts_qty"], 0.0)
         self.assertEqual(first["closing_qty"], 0.0)
         self.assertEqual(first["sales_qty"], 60.0)
-        self.assertEqual(first["sales_value"], round(60 * 77.68, 2))
+        self.assertEqual(first["sales_value"], round(60 * 115, 2))
         self.assertEqual(first["extra"]["field_source"]["sales_qty"], "derived")
         cand = next(
             c
@@ -216,8 +221,8 @@ class TestZlSecondaryParse(unittest.TestCase):
         self.assertEqual(
             result["totals"]["extra"].get("extraction_method"), "zl_secondary_xlsx"
         )
-        # CONFIDO 132+0-126=6, LIV.52 1+175-124=52 at Secondaryrate.
-        self.assertEqual(result["totals"]["sales_value"], round(6 * 172.23 + 52 * 158.05, 2))
+        # CONFIDO 132+0-126=6, LIV.52 1+175-124=52 at Mrp.
+        self.assertEqual(result["totals"]["sales_value"], round(6 * 255 + 52 * 234, 2))
         confido = result["line_items"][0]
         self.assertEqual(confido["opening_qty"], 132.0)
         self.assertEqual(confido["receipts_qty"], 0.0)

@@ -9144,6 +9144,12 @@ def issue_closing_rate_prefers_swap(item: Dict[str, Any]) -> bool:
     """
     if not isinstance(item, dict):
         return False
+    # Derived sales (Opening + Primary - Closing, #30397) is not a printed
+    # Issue column, so there is nothing to swap.
+    _ex = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+    _fs = _ex.get("field_source") if isinstance(_ex.get("field_source"), dict) else {}
+    if _fs.get("sales_qty") == "derived":
+        return False
     sales = _guard_as_float(item.get("sales_qty"))
     closing = _guard_as_float(item.get("closing_qty"))
     if sales is None or closing is None:
