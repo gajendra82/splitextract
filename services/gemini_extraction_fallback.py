@@ -588,6 +588,58 @@ def _call_gemini(
     return _extract_json_object(_gemini_response_text(response))
 
 
+def repair_closing_amount_parked_in_sales_value(result: Dict[str, Any]) -> Dict[str, Any]:
+    """Move a closing AMOUNT column that was read into sales_value.
+
+    Layout: OP-ST|RECPT|F_RE|TOTAL|ISSUE|FREE_I|CL STOCK|RATE|AMOUNT (#24868).
+    AMOUNT = CL STOCK x RATE, but vision reads it as sales_value. Only fires
+    when the money matches closing_qty x rate (not sales_qty x rate) on most
+    rows and no closing_value is present.
+    """
+    items = [x for x in (result.get("line_items") or []) if isinstance(x, dict)]
+
+    def _f(v: Any) -> Optional[float]:
+        try:
+            return None if v in (None, "") else float(v)
+        except (TypeError, ValueError):
+            return None
+
+    def _near(a: float, b: float) -> bool:
+        return abs(a - b) <= max(1.0, abs(b) * 0.01)
+
+    if len(items) < 3:
+        return result
+    if any((_f(x.get("closing_value")) or 0) != 0 for x in items):
+        return result
+    close_hits = sales_hits = checked = 0
+    for x in items:
+        rate = _f((x.get("extra") or {}).get("rate"))
+        sv, cq, sq = _f(x.get("sales_value")), _f(x.get("closing_qty")), _f(x.get("sales_qty"))
+        if not rate or sv is None or cq is None or not sv:
+            continue
+        if sq is not None and _near(cq, sq):
+            continue  # ambiguous row
+        checked += 1
+        if _near(sv, cq * rate):
+            close_hits += 1
+        elif sq is not None and _near(sv, sq * rate):
+            sales_hits += 1
+    if checked < 3 or close_hits < 0.8 * checked or sales_hits:
+        return result
+    for x in items:
+        sv = _f(x.get("sales_value"))
+        x["closing_value"] = sv if sv is not None else x.get("closing_value")
+        x["sales_value"] = None
+    totals = result.setdefault("totals", {})
+    if _f(totals.get("sales_value")) and not _f(totals.get("closing_value")):
+        totals["closing_value"] = totals.get("sales_value")
+    totals["sales_value"] = None
+    extra = totals.setdefault("extra", {})
+    if isinstance(extra, dict):
+        extra["closing_amount_unparked_from_sales_value"] = close_hits
+    return result
+
+
 def _finish_gemini_result(
     parsed: Dict[str, Any], filename: str, ext: str
 ) -> Dict[str, Any]:
@@ -643,6 +695,7 @@ def _finish_gemini_result(
                     ):
                         dst_extra[key] = src_extra.get(key)
     result = repair_op_pur_sale_stk_rate_misfile(result)
+    result = repair_closing_amount_parked_in_sales_value(result)
     for item in result.get("line_items") or []:
         if isinstance(item, dict):
             ex = item.get("extra") if isinstance(item.get("extra"), dict) else None

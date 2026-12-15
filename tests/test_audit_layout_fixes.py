@@ -1248,3 +1248,52 @@ class SsaOricEchoRowDropTests(unittest.TestCase):
         out = [i["product_name"] for i in _ssa_oric_drop_echo_rows(items)]
         self.assertEqual(out, ["SHALAKHI", "PILEX FORTE OINTMENT 1*306M", "QUISTA ACTIVE 200GM CHOC",
                                "QUISTA ACTIVE 200GM MMF", "LIV 52 SYP 100ML", "LIV 52 SYP 200ML"])
+
+
+class ClosingAmountParkedInSalesValueTests(unittest.TestCase):
+    """#24868 UMA PHARMA: OP-ST|..|ISSUE|..|CL STOCK|RATE|AMOUNT read AMOUNT as sales_value."""
+
+    def _row(self, name, o, s, c, v, rate):
+        return {"product_name": name, "opening_qty": o, "receipts_qty": 0, "sales_qty": s,
+                "closing_qty": c, "sales_value": v, "closing_value": None, "extra": {"rate": rate}}
+
+    def test_moves_amount_to_closing_value(self):
+        from services.gemini_extraction_fallback import repair_closing_amount_parked_in_sales_value
+        r = {"line_items": [
+            self._row("CYSTONE TAB", 64, 21, 43, 6521.38, 151.66),
+            self._row("CONFIDO TAB", 14, 0, 14, 1763.3, 125.95),
+            self._row("LIV 52 TAB", 100, 42, 58, 9049.74, 156.03),
+            self._row("PILEX TAB", 85, 18, 67, 9673.46, 144.38),
+        ], "totals": {"sales_value": 27007.88, "closing_value": None}}
+        out = repair_closing_amount_parked_in_sales_value(r)
+        self.assertIsNone(out["line_items"][0]["sales_value"])
+        self.assertEqual(out["line_items"][0]["closing_value"], 6521.38)
+        self.assertIsNone(out["totals"]["sales_value"])
+        self.assertEqual(out["totals"]["closing_value"], 27007.88)
+
+    def test_keeps_real_sales_value(self):
+        from services.gemini_extraction_fallback import repair_closing_amount_parked_in_sales_value
+        r = {"line_items": [
+            self._row("A", 64, 21, 43, 21 * 151.66, 151.66),
+            self._row("B", 100, 42, 58, 42 * 156.03, 156.03),
+            self._row("C", 85, 18, 67, 18 * 144.38, 144.38),
+        ], "totals": {"sales_value": 1.0}}
+        out = repair_closing_amount_parked_in_sales_value(r)
+        self.assertEqual(out["line_items"][0]["sales_value"], 21 * 151.66)
+        self.assertIsNone(out["line_items"][0]["closing_value"])
+
+
+class SspRepairJsonTests(unittest.TestCase):
+    """#28234 UMA: Gemini closed the sheets array with } instead of ]."""
+
+    def test_unclosed_sheets_array(self):
+        from services.sales_statement_extractor import _ssp_repair_json
+        raw = '```json\n{"sheets":[{"left":[{"op":2}],"right":[{"cl":0}],\n"footer":{"issue_value":46690.64}}}\n```'
+        out = _ssp_repair_json(raw)
+        self.assertEqual(out["sheets"][0]["footer"]["issue_value"], 46690.64)
+        self.assertEqual(out["sheets"][0]["right"][0]["cl"], 0)
+
+    def test_brace_inside_string(self):
+        from services.sales_statement_extractor import _ssp_repair_json
+        out = _ssp_repair_json('{"sheets":[{"left":[{"name":"PILEX }] KIT"}]}}')
+        self.assertEqual(out["sheets"][0]["left"][0]["name"], "PILEX }] KIT")

@@ -107786,6 +107786,43 @@ def _ssp_align_blocks(left: List[Dict[str, Any]], right: List[Dict[str, Any]]) -
     return best
 
 
+def _ssp_repair_json(text: str) -> Optional[Dict[str, Any]]:
+    """Parse SSP JSON whose closing brackets are wrong, e.g. ...}}} for ...}}]}
+    (#28234: Gemini left the "sheets" array unclosed on every attempt)."""
+    s = str(text or "")
+    start = s.find("{")
+    if start < 0:
+        return None
+    s = s[start:].rstrip().rstrip("`").rstrip()
+    # Drop trailing closers, then re-close from the open-bracket stack.
+    body = s.rstrip("}] \n\r\t")
+    stack: List[str] = []
+    in_str = esc = False
+    for ch in body:
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch in "{[":
+            stack.append(ch)
+        elif ch in "}]" and stack:
+            stack.pop()
+    if in_str:
+        return None
+    fixed = body + "".join("}" if c == "{" else "]" for c in reversed(stack))
+    try:
+        obj = json.loads(fixed)
+    except ValueError:
+        return None
+    return obj if isinstance(obj, dict) else None
+
+
 def _extract_sales_stock_period_shifted(
     file_bytes: bytes, filename: str, ext: str
 ) -> Optional[Dict[str, Any]]:
@@ -107819,7 +107856,8 @@ def _extract_sales_stock_period_shifted(
     for _attempt in range(3):
         try:
             response = generate_content_via_vertex(model=model, payload=payload, timeout=180)
-            parsed = _extract_json_object(_gemini_response_text(response)) or {}
+            _raw = _gemini_response_text(response)
+            parsed = _extract_json_object(_raw) or _ssp_repair_json(_raw) or {}
         except Exception as exc:
             logger.info("SSP_SHIFT file=%s vision_error=%s", filename, exc)
             continue
@@ -107858,10 +107896,28 @@ def _extract_sales_stock_period_shifted(
                 rate = num(rrow.get("rate"))
                 item["sales_qty"] = issue
                 item["closing_qty"] = num(rrow.get("cl"))
+                # CL_STOCK read from the neighbour line (#28724): trust
+                # TOTAL - ISSUE - FREE_I when AMOUNT / RATE agrees with it.
+                r_total = num(rrow.get("total"))
+                r_free = num(rrow.get("free")) or 0.0
+                r_amt = num(rrow.get("amount"))
+                if r_total is not None and item["closing_qty"] is not None:
+                    derived = round(r_total - issue - r_free, 2)
+                    if abs(derived - item["closing_qty"]) > 0.05 and r_amt is not None and (
+                        (rate and abs(r_amt / rate - derived) <= 0.05)
+                        or (abs(r_amt) < 0.01 and abs(derived) < 0.01)
+                    ):
+                        item["closing_qty"] = derived
                 item["rate"] = rate
                 item["sales_value"] = round(issue * rate, 2) if rate else None
                 item["closing_value"] = num(rrow.get("amount"))
-                item.setdefault("extra", {})["free_out_qty"] = num(rrow.get("free")) or 0.0
+                free = num(rrow.get("free")) or 0.0
+                iex = item.setdefault("extra", {})
+                # FREE_I is issued stock: closing = TOTAL - ISSUE - FREE_I (#28724).
+                # Only sales_free: reconciliation also subtracts free_out_qty
+                # (as sample), so setting both double-counts it.
+                iex["sales_free"] = free
+                iex["total_stock"] = item["opening_qty"] + item["receipts_qty"]
                 items.append(item)
         if not items or not total_left:
             continue
@@ -107883,8 +107939,19 @@ def _extract_sales_stock_period_shifted(
     extra = t["extra"]
     extra["extraction_method"] = "sales_stock_period_shifted_vision"
     extra["align_score"] = round(score, 2)
+    # Free-aware identity (TOTAL - ISSUE - FREE_I = CL STOCK).
+    extra["layout"] = "ssa_sales_free_columns"
+    # Rows are re-paired by TOTAL = OP+RECPT+F_RE; do not let the generic
+    # image Gemini pass replace this read (#28724 lost ISSUE / took AMOUNT
+    # as sales value when it did).
+    from services.stock_direct_vision import STOCK_VISION_LOCKED_FLAG
+
+    extra[STOCK_VISION_LOCKED_FLAG] = True
+    extra["stock_image_vision_decided"] = True
     if footer.get("issue_value"):
         extra["printed_sales_value"] = footer["issue_value"]
+        # Per-row issue value is not printed; the division footers are.
+        t["sales_value"] = round(footer["issue_value"], 2)
     logger.info("SSP_SHIFT file=%s rows=%s score=%.2f sales=%s footer_issue=%s",
                 filename, len(items), score, t["sales_value"], footer.get("issue_value"))
     return result
