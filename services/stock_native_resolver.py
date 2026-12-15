@@ -6453,6 +6453,11 @@ def apply_universal_stock_footer_financials(
         if not extra.get("has_printed_sales_value"):
             extra["no_sales_value"] = True
             extra["no_closing_value"] = True
+        else:
+            # Footer captured real money totals — clear qty_only so the portal
+            # uses the extracted sales_value instead of falling back to rate×qty.
+            extra["qty_only"] = False
+            extra["product_rows_qty_only"] = True
         for it in result.get("line_items") or []:
             if not isinstance(it, dict):
                 continue
@@ -9520,6 +9525,12 @@ def issue_closing_rate_prefers_swap(item: Dict[str, Any]) -> bool:
     invents amounts.
     """
     if not isinstance(item, dict):
+        return False
+    # Derived sales (Opening + Primary - Closing, #30397) is not a printed
+    # Issue column, so there is nothing to swap.
+    _ex = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+    _fs = _ex.get("field_source") if isinstance(_ex.get("field_source"), dict) else {}
+    if _fs.get("sales_qty") == "derived":
         return False
     sales = _guard_as_float(item.get("sales_qty"))
     closing = _guard_as_float(item.get("closing_qty"))

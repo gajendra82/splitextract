@@ -6,6 +6,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from openpyxl import Workbook
 
@@ -161,6 +162,25 @@ class TestZlSecondaryParse(unittest.TestCase):
         # Must not use Customer_name as product
         self.assertNotEqual(zero_row["product_name"], "AMBICA AGENCIES")
 
+    def test_derived_sales_write_remains_available_when_enabled(self):
+        """Remote write path stays in the parser. The default gate leaves it off."""
+        with patch(
+            "services.sales_statement_extractor._zl_secondary_write_derived_sales_enabled",
+            return_value=True,
+        ):
+            result = extract_sales_statement(
+                Path(self.path).read_bytes(), "zl_sample.xlsx"
+            )
+        self.assertEqual(result["totals"]["sales_value"], round(60 * 115, 2))
+        first = result["line_items"][0]
+        self.assertEqual(first["sales_qty"], 60.0)
+        self.assertEqual(first["sales_value"], round(60 * 115, 2))
+        self.assertEqual(first["extra"]["field_source"]["sales_qty"], "derived")
+        self.assertEqual(
+            first["extra"].get("sales_value_at_secondary_rate"),
+            round(60 * 77.68, 2),
+        )
+
     def test_closing_value_is_closing_qty_times_secondary_rate(self):
         path = _write_zl_xlsx(
             [
@@ -209,13 +229,21 @@ class TestZlSecondaryParse(unittest.TestCase):
             ]
         )
         try:
-            result = extract_sales_statement(Path(path).read_bytes(), "national.xlsx")
+            raw = Path(path).read_bytes()
+            result = extract_sales_statement(raw, "national.xlsx")
+            with patch(
+                "services.sales_statement_extractor._zl_secondary_write_derived_sales_enabled",
+                return_value=True,
+            ):
+                written = extract_sales_statement(raw, "national.xlsx")
         finally:
             Path(path).unlink(missing_ok=True)
         self.assertEqual(
             result["totals"]["extra"].get("extraction_method"), "zl_secondary_xlsx"
         )
         self.assertIsNone(result["totals"]["sales_value"])
+        # CONFIDO 132+0-126=6, LIV.52 1+175-124=52 at Mrp. Written only when the gate is on.
+        self.assertEqual(written["totals"]["sales_value"], round(6 * 255 + 52 * 234, 2))
         confido = result["line_items"][0]
         self.assertEqual(confido["opening_qty"], 132.0)
         self.assertEqual(confido["receipts_qty"], 0.0)

@@ -102,6 +102,12 @@ except Exception as _fitz_exc:
     except Exception:
         pass
     # #endregion
+try:
+    from services.input_dpi import install_render_dpi_floor as _install_dpi_floor
+
+    _install_dpi_floor(fitz)
+except Exception:
+    pass
 import requests
 import asyncio
 

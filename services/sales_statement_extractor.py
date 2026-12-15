@@ -15234,6 +15234,13 @@ def _store_cached_extraction(
 
 def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
     """Dispatch by extension and return unified sales-statement JSON."""
+    try:
+        from services.input_dpi import install_render_dpi_floor
+
+        install_render_dpi_floor()
+    except Exception:
+        pass
+    _orig_image_bytes: Optional[bytes] = None
     name = Path(filename or "upload").name
     ext = _sniff_extension(file_bytes, name)
     if ext not in SUPPORTED_EXTENSIONS:
@@ -15301,7 +15308,31 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
             file_bytes = recovered
         result = _pdf_maybe_native_resolver(result, file_bytes, name)
     elif ext in {".xls", ".xlsx", ".xlsm"}:
-        result = _parse_xls(file_bytes, name, ext)
+        # Universal Opening | Primary | Closing fallback: only when the normal
+        # Excel readers find no layout or return no sales at all.
+        try:
+            result = _parse_xls(file_bytes, name, ext)
+        except ValueError:
+            _uopc = _universal_opc_xls_fallback(file_bytes, name, ext)
+            if _uopc is None:
+                raise
+            result = _xls_finalize_result(_uopc)
+        else:
+            # A ZL sheet already has stockist, period, and a sales candidate.
+            # Null printed sales are expected there. The universal fallback
+            # stays for every other workbook that came back with no sales.
+            _xls_method = str(
+                ((result.get("totals") or {}).get("extra") or {}).get(
+                    "extraction_method"
+                )
+                or ""
+            )
+            if _xls_method != "zl_secondary_xlsx" and _xls_result_has_no_sales(
+                result
+            ):
+                _uopc = _universal_opc_xls_fallback(file_bytes, name, ext)
+                if _uopc is not None:
+                    result = _xls_finalize_result(_uopc)
     elif ext in IMAGE_EXTENSIONS:
         try:
             from services.stock_photo_quality import apply_stock_photo_quality_gate
@@ -15312,6 +15343,15 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
             _photo_reject = None
         if _photo_reject is not None:
             return _photo_reject
+        # Raise low-resolution photos/scans before any reader sees them; the
+        # cache keeps the original upload bytes as its key.
+        _orig_image_bytes = file_bytes
+        try:
+            from services.input_dpi import upscale_low_res_image
+
+            file_bytes = upscale_low_res_image(file_bytes, ext)
+        except Exception:
+            file_bytes = _orig_image_bytes
         result = _parse_image(file_bytes, name, ext)
         result = _fill_printed_report_period_from_ocr(
             result, image_bytes=file_bytes
@@ -15832,7 +15872,9 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
     # Runs after peel/financials and before cache / HTTP validation summary.
     result = _drop_footer_chrome_line_items(result)
     final = _group_statements_by_stockist_month(result)
-    _store_cached_extraction(file_bytes, name, ext, final)
+    _store_cached_extraction(
+        _orig_image_bytes or file_bytes, name, ext, final
+    )
     return final
 
 
@@ -26585,10 +26627,19 @@ def _parse_zl_secondary_xlsx(
                 if _zl_secondary_write_derived_sales_enabled():
                     # Business decision (2026-12): this company template defines
                     # secondary sale as Opening + Primary − Closing. Written as
-                    # derived; value at the printed Secondaryrate.
+                    # derived; value at the printed Mrp (user, 15 Dec), only for
+                    # this template. Secondaryrate value kept in extra.
                     item["sales_qty"] = sales_qty
                     fs["sales_qty"] = "derived"
                     if rate is not None:
+                        item["extra"]["sales_value_at_secondary_rate"] = round(
+                            sales_qty * float(rate), 2
+                        )
+                    if mrp is not None:
+                        item["sales_value"] = round(sales_qty * float(mrp), 2)
+                        fs["sales_value"] = "derived"
+                        item["extra"]["sales_value_basis"] = "mrp"
+                    elif rate is not None:
                         item["sales_value"] = round(sales_qty * float(rate), 2)
                         fs["sales_value"] = "derived"
                     else:
@@ -26636,6 +26687,139 @@ def _parse_zl_secondary_xlsx(
             filename,
         )
     return result
+
+
+# Universal Opening | Primary/Receipt | Closing Excel fallback (no sales column).
+# Header aliases are compared after _norm_tabular_col_key (lowercase, a-z0-9).
+_UOPC_NAME = (
+    "materialname", "productname", "itemname", "skuname", "product", "item",
+    "particulars", "description", "itemdescription", "productdescription", "name",
+)
+_UOPC_CODE = ("materialcode", "itemcode", "productcode", "skucode", "code")
+_UOPC_OPENING = (
+    "openingbalqty", "openingbalquantity", "openingqty", "openingstock",
+    "openingstk", "openingbalance", "openingbal", "opening", "opstock", "opstk",
+    "opqty", "opbal", "op", "obqty", "ob",
+)
+_UOPC_PRIMARY = (
+    "primaryqty", "primaryquantity", "primary", "receiptqty", "receipts",
+    "receipt", "purchaseqty", "purchases", "purchase", "purqty", "pur",
+    "recdqty", "recd", "received", "inwardqty", "inward",
+)
+_UOPC_CLOSING = (
+    "closingbalqty", "closingbalquantity", "closingqty", "closingstock",
+    "closingstk", "closingbalance", "closingbal", "closing", "clstock", "clstk",
+    "clqty", "clbal", "cl", "cbqty", "cb",
+)
+_UOPC_MRP = ("mrp", "mrprate")
+_UOPC_RATE = ("secondaryrate", "secrate", "ptr", "pts", "rate", "price")
+# Any header containing one of these means sales are printed: not this layout.
+_UOPC_SALE_MARKERS = (
+    "sale", "sold", "issue", "dispatch", "consum", "outward", "billed",
+    "secondaryqty", "secondaryvalue",
+)
+_UOPC_TOTAL_RE = re.compile(r"^\s*(grand\s*)?(sub\s*)?total\b", re.I)
+
+
+def _find_universal_opc_header(
+    rows: List[List[Any]],
+) -> Optional[Tuple[int, Dict[str, int]]]:
+    """Header row with product + Opening + Primary/Receipt + Closing columns and
+    no sales column. Returns (row index, keys in _parse_zl_secondary_xlsx names)."""
+    for ri, row in enumerate(rows[:30]):
+        found: Dict[str, int] = {}
+        for ci, c in enumerate(row or []):
+            if c in (None, ""):
+                continue
+            k = _norm_tabular_col_key(c)
+            if k and k not in found:
+                found[k] = ci
+        if not found or any(m in k for k in found for m in _UOPC_SALE_MARKERS):
+            continue
+
+        def pick(aliases: Tuple[str, ...]) -> Optional[int]:
+            for a in aliases:
+                if a in found:
+                    return found[a]
+            return None
+
+        cols = {
+            "materialname": pick(_UOPC_NAME),
+            "openingbalqty": pick(_UOPC_OPENING),
+            "primaryqty": pick(_UOPC_PRIMARY),
+            "closingbalqty": pick(_UOPC_CLOSING),
+            "materialcode": pick(_UOPC_CODE),
+            "mrp": pick(_UOPC_MRP),
+            "secondaryrate": pick(_UOPC_RATE),
+        }
+        required = ("materialname", "openingbalqty", "primaryqty", "closingbalqty")
+        if any(cols[k] is None for k in required):
+            continue
+        if len({cols[k] for k in required}) < len(required):
+            continue
+        return ri, {k: v for k, v in cols.items() if v is not None}
+    return None
+
+
+def _xls_result_has_no_sales(result: Optional[Dict[str, Any]]) -> bool:
+    if not isinstance(result, dict):
+        return True
+    items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+    qty = sum(abs(_to_float(i.get("sales_qty"))) for i in items)
+    value = _to_float((result.get("totals") or {}).get("sales_value"))
+    return qty == 0 and not value
+
+
+def _universal_opc_xls_fallback(
+    file_bytes: bytes, filename: str, ext: str
+) -> Optional[Dict[str, Any]]:
+    """Universal fallback for Excel stock sheets that print Opening, Primary /
+    Receipt and Closing but no sales column: sales qty = Opening + Primary -
+    Closing, sales value = sales qty x MRP (else the printed rate). Reuses the
+    ZL template reader, so downstream handling is the same as zl_secondary_xlsx."""
+    try:
+        sheets = _xls_iter_sheets(file_bytes, ext)
+    except Exception:
+        return None
+    for sheet_name, rows, _formats, hidden in sheets:
+        if hidden:
+            continue
+        header = _find_universal_opc_header(rows)
+        if header is None:
+            continue
+        ri, cols = header
+        data = [r for r in rows[ri + 1 :] if r and any(c not in (None, "") for c in r)]
+        close_ci = cols["closingbalqty"]
+        filled = sum(1 for r in data if _row_cell_at(r, close_ci) not in (None, ""))
+        # Unfilled template (Closing blank): O + P - C would count all stock as sold.
+        if not data or filled < 0.5 * len(data):
+            logger.info(
+                "UNIVERSAL_OPC_XLS file=%s sheet=%s skip=closing_blank filled=%s rows=%s",
+                filename, sheet_name, filled, len(data),
+            )
+            continue
+        result = _parse_zl_secondary_xlsx(rows, filename, ext, (ri, cols))
+        items = [
+            i for i in (result.get("line_items") or [])
+            if not _UOPC_TOTAL_RE.match(str(i.get("product_name") or ""))
+        ]
+        if len(items) < 2:
+            continue
+        result["line_items"] = items
+        priced = [i["sales_value"] for i in items if i.get("sales_value") is not None]
+        result["totals"]["sales_value"] = round(sum(priced), 2) if priced else None
+        closing = [i["closing_value"] for i in items if i.get("closing_value")]
+        result["totals"]["closing_value"] = round(sum(closing), 2) if closing else None
+        extra = result["totals"]["extra"]
+        extra["universal_opc_fallback"] = True
+        extra["universal_opc_sheet"] = sheet_name
+        result["report_title"] = "Opening / Primary / Closing Stock Statement"
+        logger.info(
+            "UNIVERSAL_OPC_XLS file=%s sheet=%s rows=%s sales_value=%s",
+            filename, sheet_name, len(items), result["totals"]["sales_value"],
+        )
+        return result
+    return None
 
 _XLS_HEADER_ALIASES = {
     "item": "item",
@@ -110910,6 +111094,43 @@ def _ssp_align_blocks(left: List[Dict[str, Any]], right: List[Dict[str, Any]]) -
     return best
 
 
+def _ssp_repair_json(text: str) -> Optional[Dict[str, Any]]:
+    """Parse SSP JSON whose closing brackets are wrong, e.g. ...}}} for ...}}]}
+    (#28234: Gemini left the "sheets" array unclosed on every attempt)."""
+    s = str(text or "")
+    start = s.find("{")
+    if start < 0:
+        return None
+    s = s[start:].rstrip().rstrip("`").rstrip()
+    # Drop trailing closers, then re-close from the open-bracket stack.
+    body = s.rstrip("}] \n\r\t")
+    stack: List[str] = []
+    in_str = esc = False
+    for ch in body:
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch in "{[":
+            stack.append(ch)
+        elif ch in "}]" and stack:
+            stack.pop()
+    if in_str:
+        return None
+    fixed = body + "".join("}" if c == "{" else "]" for c in reversed(stack))
+    try:
+        obj = json.loads(fixed)
+    except ValueError:
+        return None
+    return obj if isinstance(obj, dict) else None
+
+
 def _extract_sales_stock_period_shifted(
     file_bytes: bytes, filename: str, ext: str
 ) -> Optional[Dict[str, Any]]:
@@ -110943,7 +111164,8 @@ def _extract_sales_stock_period_shifted(
     for _attempt in range(3):
         try:
             response = generate_content_via_vertex(model=model, payload=payload, timeout=180)
-            parsed = _extract_json_object(_gemini_response_text(response)) or {}
+            _raw = _gemini_response_text(response)
+            parsed = _extract_json_object(_raw) or _ssp_repair_json(_raw) or {}
         except Exception as exc:
             logger.info("SSP_SHIFT file=%s vision_error=%s", filename, exc)
             continue
@@ -110982,10 +111204,28 @@ def _extract_sales_stock_period_shifted(
                 rate = num(rrow.get("rate"))
                 item["sales_qty"] = issue
                 item["closing_qty"] = num(rrow.get("cl"))
+                # CL_STOCK read from the neighbour line (#28724): trust
+                # TOTAL - ISSUE - FREE_I when AMOUNT / RATE agrees with it.
+                r_total = num(rrow.get("total"))
+                r_free = num(rrow.get("free")) or 0.0
+                r_amt = num(rrow.get("amount"))
+                if r_total is not None and item["closing_qty"] is not None:
+                    derived = round(r_total - issue - r_free, 2)
+                    if abs(derived - item["closing_qty"]) > 0.05 and r_amt is not None and (
+                        (rate and abs(r_amt / rate - derived) <= 0.05)
+                        or (abs(r_amt) < 0.01 and abs(derived) < 0.01)
+                    ):
+                        item["closing_qty"] = derived
                 item["rate"] = rate
                 item["sales_value"] = round(issue * rate, 2) if rate else None
                 item["closing_value"] = num(rrow.get("amount"))
-                item.setdefault("extra", {})["free_out_qty"] = num(rrow.get("free")) or 0.0
+                free = num(rrow.get("free")) or 0.0
+                iex = item.setdefault("extra", {})
+                # FREE_I is issued stock: closing = TOTAL - ISSUE - FREE_I (#28724).
+                # Only sales_free: reconciliation also subtracts free_out_qty
+                # (as sample), so setting both double-counts it.
+                iex["sales_free"] = free
+                iex["total_stock"] = item["opening_qty"] + item["receipts_qty"]
                 items.append(item)
         if not items or not total_left:
             continue
@@ -111007,8 +111247,19 @@ def _extract_sales_stock_period_shifted(
     extra = t["extra"]
     extra["extraction_method"] = "sales_stock_period_shifted_vision"
     extra["align_score"] = round(score, 2)
+    # Free-aware identity (TOTAL - ISSUE - FREE_I = CL STOCK).
+    extra["layout"] = "ssa_sales_free_columns"
+    # Rows are re-paired by TOTAL = OP+RECPT+F_RE; do not let the generic
+    # image Gemini pass replace this read (#28724 lost ISSUE / took AMOUNT
+    # as sales value when it did).
+    from services.stock_direct_vision import STOCK_VISION_LOCKED_FLAG
+
+    extra[STOCK_VISION_LOCKED_FLAG] = True
+    extra["stock_image_vision_decided"] = True
     if footer.get("issue_value"):
         extra["printed_sales_value"] = footer["issue_value"]
+        # Per-row issue value is not printed; the division footers are.
+        t["sales_value"] = round(footer["issue_value"], 2)
     logger.info("SSP_SHIFT file=%s rows=%s score=%.2f sales=%s footer_issue=%s",
                 filename, len(items), score, t["sales_value"], footer.get("issue_value"))
     return result
