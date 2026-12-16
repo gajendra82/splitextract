@@ -5773,6 +5773,20 @@ def apply_universal_stock_footer_financials(
         == "stock_statement_purchase_free_shortage"
     ):
         _mirror_line_value_sums_from_totals(result)
+        _t = result.get("totals") if isinstance(result.get("totals"), dict) else {}
+        _e = _t.get("extra") if isinstance(_t.get("extra"), dict) else {}
+        _sv = _t.get("sales_value")
+        if _sv in (None, "", 0, 0.0):
+            _items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+            _lsv = sum(
+                float(i.get("sales_value") or 0)
+                for i in _items
+                if isinstance(i, dict) and i.get("sales_value") not in (None, "", 0, 0.0)
+            )
+            if _lsv > 0:
+                _t["sales_value"] = _lsv
+                _e["sales_value_source"] = "line_item_sum_fallback"
+                logger.info("STOCK_FOOTER_SALES_FALLBACK mapped_method line_sum=%s", _lsv)
         return result
     # Group Wise Recevied/Issue Value already has printed line + company money.
     _is_qty_only_free_columns = (
@@ -5798,6 +5812,20 @@ def apply_universal_stock_footer_financials(
         and str(extra0.get("total_value_row_source") or "") == "footer_total_as_value"
     ):
         _mirror_line_value_sums_from_totals(result)
+        _t = result.get("totals") if isinstance(result.get("totals"), dict) else {}
+        _e = _t.get("extra") if isinstance(_t.get("extra"), dict) else {}
+        _sv = _t.get("sales_value")
+        if _sv in (None, "", 0, 0.0):
+            _items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+            _lsv = sum(
+                float(i.get("sales_value") or 0)
+                for i in _items
+                if isinstance(i, dict) and i.get("sales_value") not in (None, "", 0, 0.0)
+            )
+            if _lsv > 0:
+                _t["sales_value"] = _lsv
+                _e["sales_value_source"] = "line_item_sum_fallback"
+                logger.info("STOCK_FOOTER_SALES_FALLBACK group_wise line_sum=%s", _lsv)
         return result
     # Op.Bal Dump/Near qty-only: no real money footer — keep secondary ISSUE
     # mirror on sales_value / line_sales_value_sum; skip OCR money peel.
@@ -5830,7 +5858,23 @@ def apply_universal_stock_footer_financials(
     ) and not _is_qty_only_free_columns:
         totals0 = result.get("totals") if isinstance(result.get("totals"), dict) else {}
         if isinstance(totals0, dict):
-            totals0["sales_value"] = None
+            # Before clearing, check if line items have sales_value we can sum.
+            _items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+            _line_sv_sum = sum(
+                float(i.get("sales_value") or 0)
+                for i in _items
+                if isinstance(i, dict) and i.get("sales_value") not in (None, "", 0, 0.0)
+            )
+            if _line_sv_sum > 0:
+                totals0["sales_value"] = _line_sv_sum
+                extra0["sales_value_source"] = "line_item_sum_fallback"
+                logger.info(
+                    "STOCK_FOOTER_SALES_FALLBACK qty_only line_sum=%s items=%d",
+                    _line_sv_sum,
+                    sum(1 for i in _items if i.get("sales_value") not in (None, "", 0, 0.0)),
+                )
+            else:
+                totals0["sales_value"] = None
             totals0["closing_value"] = None
             extra0["line_sales_value_sum"] = None
             extra0["line_closing_value_sum"] = None
@@ -5857,6 +5901,25 @@ def apply_universal_stock_footer_financials(
     if not footer.get("source"):
         # Totals may already hold printed money — still mirror UI sums.
         _mirror_line_value_sums_from_totals(result)
+        # Fallback: compute totals.sales_value from line items when no footer found.
+        _t = result.get("totals") if isinstance(result.get("totals"), dict) else {}
+        _e = _t.get("extra") if isinstance(_t.get("extra"), dict) else {}
+        _sv = _t.get("sales_value")
+        if _sv in (None, "", 0, 0.0):
+            _items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+            _line_sv_sum = sum(
+                float(i.get("sales_value") or 0)
+                for i in _items
+                if isinstance(i, dict) and i.get("sales_value") not in (None, "", 0, 0.0)
+            )
+            if _line_sv_sum > 0:
+                _t["sales_value"] = _line_sv_sum
+                _e["sales_value_source"] = "line_item_sum_fallback"
+                logger.info(
+                    "STOCK_FOOTER_SALES_FALLBACK no_footer line_sum=%s items=%d",
+                    _line_sv_sum,
+                    sum(1 for i in _items if i.get("sales_value") not in (None, "", 0, 0.0)),
+                )
         return result
 
     totals = result.setdefault("totals", {})
@@ -6111,6 +6174,24 @@ def apply_universal_stock_footer_financials(
 
     # UI reads line_*_value_sum — mirror printed footer money when lines are qty-only.
     _mirror_line_value_sums_from_totals(result)
+
+    # Fallback: compute totals.sales_value from line items when footer didn't yield one.
+    if _missing(totals.get("sales_value")) or totals.get("sales_value") in (0, 0.0):
+        items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+        if _line_has_nonzero_money(items, "sales_value"):
+            line_sv_sum = sum(
+                float(i.get("sales_value") or 0)
+                for i in items
+                if isinstance(i, dict) and i.get("sales_value") not in (None, "", 0, 0.0)
+            )
+            if line_sv_sum > 0:
+                totals["sales_value"] = line_sv_sum
+                extra["sales_value_source"] = "line_item_sum_fallback"
+                logger.info(
+                    "STOCK_FOOTER_SALES_FALLBACK line_sum=%s items_with_value=%d",
+                    line_sv_sum,
+                    sum(1 for i in items if i.get("sales_value") not in (None, "", 0, 0.0)),
+                )
 
     logger.info(
         "STOCK_FOOTER_FINANCIALS_APPLIED source=%s opening=%s inward=%s sales=%s "
