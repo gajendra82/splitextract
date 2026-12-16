@@ -1297,3 +1297,68 @@ class SspRepairJsonTests(unittest.TestCase):
         from services.sales_statement_extractor import _ssp_repair_json
         out = _ssp_repair_json('{"sheets":[{"left":[{"name":"PILEX }] KIT"}]}}')
         self.assertEqual(out["sheets"][0]["left"][0]["name"], "PILEX }] KIT")
+
+
+class ZlOpeningBalPhotoTests(unittest.TestCase):
+    """ZA company template photo Mrp|Secondaryrate|Opening|Primary|Closing (#967953, #967950)."""
+
+    def _row(self, opening, mrp, rate, primary=0.0, closing=0.0):
+        return {"product_name": "X", "opening_qty": opening, "receipts_qty": primary,
+                "closing_qty": closing, "extra": {"mrp": mrp, "unit_rate": rate}}
+
+    def test_repairs_mrp_rate_opening_left_shift(self):
+        from services.sales_statement_extractor import _zl_repair_mrp_rate_opening_shift
+        # Read as opening=Mrp, mrp=Secondaryrate, rate=real opening ("66.19 250").
+        rows = [self._row(98, 66.19, 250, -200, 38), self._row(89, 60.1, 66, 0, 47),
+                self._row(159, 107.39, 38, 0, 22), self._row(271, 183.04, 22, 0, 18)]
+        self.assertTrue(_zl_repair_mrp_rate_opening_shift(rows))
+        self.assertEqual(rows[0]["opening_qty"], 250)
+        self.assertEqual(rows[0]["extra"]["mrp"], 98)
+        self.assertEqual(rows[0]["extra"]["unit_rate"], 66.19)
+
+    def test_correct_read_is_left_alone(self):
+        from services.sales_statement_extractor import _zl_repair_mrp_rate_opening_shift
+        rows = [self._row(250, 98, 66.19), self._row(66, 89, 60.1), self._row(38, 159, 107.39)]
+        self.assertFalse(_zl_repair_mrp_rate_opening_shift(rows))
+        self.assertEqual(rows[0]["opening_qty"], 250)
+
+    def test_band_with_mrp_in_opening_is_nulled(self):
+        from services.sales_statement_extractor import _zl_ob_band_mrp_in_opening
+        part = {"line_items": [self._row(266, None, 179.66), self._row(489, None, 330.29),
+                               self._row(394, None, 266.13), self._row(215, None, 145.21)]}
+        self.assertTrue(_zl_ob_band_mrp_in_opening(part, null_out=True))
+        self.assertIsNone(part["line_items"][0]["opening_qty"])
+        self.assertEqual(part["line_items"][0]["extra"]["mrp"], 266)
+
+    def test_band_with_real_openings_kept(self):
+        from services.sales_statement_extractor import _zl_ob_band_mrp_in_opening
+        part = {"line_items": [self._row(57, 98, 66.19, 0, 25), self._row(50, 89, 60.1, 0, 20),
+                               self._row(343, 243, 164.13, 0, 140)]}
+        self.assertFalse(_zl_ob_band_mrp_in_opening(part, null_out=True))
+        self.assertEqual(part["line_items"][0]["opening_qty"], 57)
+
+    def test_row_tail_regex(self):
+        from services.sales_statement_extractor import _ZL_OB_PHOTO_ROW_TAIL_RE
+        self.assertTrue(_ZL_OB_PHOTO_ROW_TAIL_RE.search("MEDICINE POINT 7000114 2026 11 ZA 0000728269"))
+        self.assertTrue(_ZL_OB_PHOTO_ROW_TAIL_RE.search("2026 110A Qo00728269"))
+        self.assertFalse(_ZL_OB_PHOTO_ROW_TAIL_RE.search("LIV 52 DS TAB 115 3000 3022 93"))
+
+
+class ZlOpeningBalPhotoRowGuardTests(unittest.TestCase):
+    def test_opening_equal_to_own_mrp_derives_no_sale(self):
+        from unittest import mock
+        import services.sales_statement_extractor as sse
+        rows = [{"product_name": f"P{i}", "opening_qty": o, "receipts_qty": 0.0, "closing_qty": c,
+                 "extra": {"mrp": m, "unit_rate": r}} for i, (o, c, m, r) in enumerate(
+                     [(57, 25, 98, 66.19), (159, 22, 159, 107.39), (50, 20, 89, 60.1)])]
+        fake = {"line_items": rows, "totals": {"extra": {}}}
+        with mock.patch.object(sse, "_zl_ob_photo_bands", return_value=[b"x"]), \
+             mock.patch.object(sse, "_extract_zl_opening_bal_sheet_vision", return_value=fake), \
+             mock.patch.object(sse, "_exif_upright_jpeg", return_value=None), \
+             mock.patch.object(sse, "_zl_secondary_write_derived_sales_enabled", return_value=True):
+            out = sse._extract_zl_opening_bal_photo(b"x", "t.jpg", ".jpg")
+        by = {i["product_name"]: i for i in out["line_items"]}
+        self.assertEqual(by["P0"]["sales_qty"], 32)
+        self.assertIsNone(by["P1"]["opening_qty"])
+        self.assertIsNone(by["P1"].get("sales_qty"))
+        self.assertEqual(out["totals"]["sales_qty"], 62)

@@ -37719,9 +37719,65 @@ def _extract_zl_opening_bal_sheet_vision(
         return None
     result = empty_result(filename, ext.lstrip(".") or "png")
     result = _apply_parsed_sales_json(result, parsed)
+    _zl_repair_mrp_rate_opening_shift(result.get("line_items") or [], filename)
     return _finalize_zl_opening_bal_sheet(
         result, extraction_method=extraction_method
     )
+
+
+def _zl_repair_mrp_rate_opening_shift(items: List[Dict[str, Any]], filename: str = "") -> bool:
+    """Undo a one-column left shift on Mrp | Secondaryrate | Opening_bal_qty.
+
+    Photos print "66.19 250" (rate, opening) glued together; Vision then reads
+    Mrp as opening_qty, the rate as mrp and the opening as unit_rate (#967953).
+    Mrp is a whole number and Secondaryrate carries paise, so when most rows
+    have a fractional "mrp" and a whole "unit_rate" the whole column is shifted.
+    """
+    rows = []
+    for item in items:
+        extra = item.get("extra") if isinstance(item, dict) else None
+        if not isinstance(extra, dict):
+            continue
+        mrp = _to_nullable_float(extra.get("mrp"))
+        rate = _to_nullable_float(extra.get("unit_rate", extra.get("secondary_rate")))
+        if mrp is None or rate is None:
+            continue
+        rows.append((item, extra, mrp, rate))
+    if len(rows) < 3:
+        return False
+
+    def _is_shifted(item: Dict[str, Any], mrp: float, rate: float) -> bool:
+        # Read opening is the printed Mrp: whole, and ~1.2-1.8x the rate that
+        # landed in "mrp" (Secondaryrate is Mrp less trade margin).
+        opening = _to_nullable_float(item.get("opening_qty"))
+        return bool(
+            abs(mrp - round(mrp)) > 1e-6
+            and abs(rate - round(rate)) < 1e-6
+            and opening is not None
+            and abs(opening - round(opening)) < 1e-6
+            and mrp > 0
+            and 1.2 <= opening / mrp <= 1.8
+        )
+
+    shifted = sum(1 for item, _e, mrp, rate in rows if _is_shifted(item, mrp, rate))
+    normal = sum(
+        1 for _i, _e, mrp, rate in rows
+        if abs(mrp - round(mrp)) < 1e-6 and abs(rate - round(rate)) > 1e-6
+    )
+    if shifted < 3 or shifted < 0.6 * len(rows) or normal > 0.1 * len(rows):
+        return False
+    for item, extra, mrp, rate in rows:
+        old_opening = _to_nullable_float(item.get("opening_qty"))
+        item["opening_qty"] = rate
+        extra["unit_rate"] = mrp
+        extra["secondary_rate"] = mrp
+        extra["mrp"] = old_opening
+        extra["zl_mrp_rate_opening_shift_repaired"] = True
+    logger.info(
+        "ZL_MRP_RATE_OPENING_SHIFT file=%s repaired_rows=%s of=%s",
+        filename, len(rows), len(items),
+    )
+    return True
 
 
 def _zl_opening_bal_sheet_strips(file_bytes: bytes) -> List[bytes]:
@@ -97706,6 +97762,189 @@ def _zl_template_photo_bytes(file_bytes: bytes) -> Optional[bytes]:
     return None
 
 
+def _zl_ob_band_mrp_in_opening(
+    part: Optional[Dict[str, Any]], filename: str = "", *, null_out: bool = False
+) -> bool:
+    """True when a band read put Mrp into opening_qty (mrp empty, opening a
+    whole number 1.2-1.8x the Secondaryrate) on most rows (#967950 lower band:
+    every all-zero product "sold" its Mrp). With null_out the shifted openings
+    are cleared so no sales are derived from them."""
+    items = (part or {}).get("line_items") or []
+    hits = []
+    for item in items:
+        extra = item.get("extra") or {}
+        opening = _to_nullable_float(item.get("opening_qty"))
+        rate = _to_nullable_float(extra.get("unit_rate", extra.get("secondary_rate")))
+        if (
+            _to_nullable_float(extra.get("mrp")) is None
+            and opening and rate
+            and abs(opening - round(opening)) < 1e-6
+            and 1.2 <= opening / rate <= 1.8
+        ):
+            hits.append(item)
+    if len(hits) < 3 or len(hits) < 0.6 * len(items):
+        return False
+    logger.info(
+        "ZL_OB_PHOTO_BAND_MRP_IN_OPENING file=%s rows=%s of=%s null_out=%s",
+        filename, len(hits), len(items), null_out,
+    )
+    if null_out:
+        for item in hits:
+            extra = item.setdefault("extra", {})
+            extra["mrp"] = item.get("opening_qty")
+            extra["zl_ob_opening_was_mrp"] = True
+            item["opening_qty"] = None
+    return True
+
+
+def _zl_ob_photo_bands(image_bytes: bytes, parts: int = 3) -> List[bytes]:
+    """Header strip (top 6% of the page) stacked on each third of the page,
+    with a small overlap so no printed row is cut in half."""
+    try:
+        from PIL import Image
+
+        img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
+    except Exception:
+        return [image_bytes]
+    w, h = img.size
+    head_h = max(1, int(h * 0.06))
+    header = img.crop((0, 0, w, head_h))
+    step = (h - head_h) / parts
+    overlap = int(h * 0.015)
+    bands: List[bytes] = []
+    for i in range(parts):
+        top = int(head_h + i * step) - (overlap if i else 0)
+        bottom = min(h, int(head_h + (i + 1) * step) + overlap)
+        body = img.crop((0, max(head_h, top), w, bottom))
+        piece = Image.new("RGB", (w, head_h + body.height), "white")
+        piece.paste(header, (0, 0))
+        piece.paste(body, (0, head_h))
+        out = io.BytesIO()
+        piece.save(out, format="JPEG", quality=92)
+        bands.append(out.getvalue())
+    return bands
+
+
+_ZL_OB_PHOTO_ROW_TAIL_RE = re.compile(
+    r"\b20\d\d\s+(?:1[0-2]|0?[1-9])\s*[Z2O0]?[AL]\s+[0-9OQo]{8,10}\b"
+)
+
+
+def _zl_opening_bal_photo_header(file_bytes: bytes) -> bool:
+    """Photo of the Customer_name | Material_code | Material_name | Mrp |
+    Secondaryrate | Opening_bal_qty | Primary_qty | Closing_bal_qty | Year |
+    Month | Division | Customer_code printout (#967950, #967953).
+
+    Header OCR is unreliable ("Priman", "Secondanvrate"), but every row ends
+    with Year Month Division Customer_code ("2026 11 ZA 0000728269").
+    """
+    try:
+        from PIL import Image, ImageOps
+
+        img = ImageOps.exif_transpose(Image.open(io.BytesIO(file_bytes))).convert("RGB")
+        w, h = img.size
+        out = io.BytesIO()
+        img.crop((0, 0, w, max(1, int(h * 0.4)))).save(out, format="JPEG", quality=90)
+        text = _ocr_image_to_text(out.getvalue(), psm=6) or ""
+    except Exception:
+        return False
+    # Tesseract garbles "11 ZA", so also accept the Customer_code repeated on
+    # every row (0000728269) next to 7-digit Material_codes (7000080).
+    codes = re.findall(r"[0O]{3,4}\d{6}\b", text)
+    repeated = max((codes.count(c) for c in set(codes)), default=0)
+    materials = len(re.findall(r"\b700\d{4}\b", text))
+    if len(_ZL_OB_PHOTO_ROW_TAIL_RE.findall(text)) < 3 and not (
+        repeated >= 3 and materials >= 5
+    ):
+        return False
+    return bool(
+        re.search(r"Material|Customer|bal[_\s]?[aqg]ty|Opening[_\s]?bal|Closing[_\s]?bal", text, re.I)
+    )
+
+
+def _extract_zl_opening_bal_photo(
+    file_bytes: bytes, filename: str, ext: str
+) -> Optional[Dict[str, Any]]:
+    """Column-locked read of the Opening|Primary|Closing template photo.
+
+    Sales are derived as Opening + Primary − Closing and valued at Mrp, the same
+    business rule as the Excel export of this template (_parse_zl_secondary_xlsx).
+    """
+    vision_bytes = _exif_upright_jpeg(file_bytes) or file_bytes
+    result = None
+    seen: set = set()
+    # Whole-page reads of ~110 dense rows slip numbers onto neighbour rows;
+    # read header + one third of the page at a time and keep first sightings.
+    for band in _zl_ob_photo_bands(vision_bytes):
+        part = None
+        for _try in range(2):
+            part = _extract_zl_opening_bal_sheet_vision(
+                band, filename, ".jpg", extraction_method="zl_opening_bal_photo_vision",
+                max_attempts=2,
+            )
+            if not _zl_ob_band_mrp_in_opening(part, filename, null_out=_try == 1):
+                break
+        for item in (part or {}).get("line_items") or []:
+            key = re.sub(r"[^A-Z0-9]", "", str(item.get("product_name") or "").upper())
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            if result is None:
+                result = part
+                result["line_items"] = []
+            result["line_items"].append(item)
+    if not result or len(result.get("line_items") or []) < 3:
+        return None
+    write = _zl_secondary_write_derived_sales_enabled()
+    total_qty = 0.0
+    total_value = 0.0
+    for item in result["line_items"]:
+        extra = item.setdefault("extra", {})
+        fs = extra.setdefault("field_source", {})
+        _op = _to_nullable_float(item.get("opening_qty"))
+        _mrp = _to_nullable_float(extra.get("mrp"))
+        _rate = _to_nullable_float(extra.get("unit_rate"))
+        if _op and _mrp and _rate and abs(_op - _mrp) < 1e-6 and 1.2 <= _op / _rate <= 1.8:
+            # Opening read as this row's own Mrp (#967950 CYSTONE FORTE 159):
+            # derive nothing rather than invent sales.
+            item["opening_qty"] = None
+            extra["zl_ob_opening_was_mrp"] = True
+            continue
+        sale = _xls_sale_identity_from_op_pur_close(
+            item.get("opening_qty"), item.get("receipts_qty"), item.get("closing_qty")
+        )
+        if not write or sale is None or sale < -1e-9:
+            continue
+        qty = round(max(0.0, float(sale)), 2)
+        mrp = _to_nullable_float(extra.get("mrp"))
+        rate = _to_nullable_float(extra.get("unit_rate"))
+        item["sales_qty"] = qty
+        fs["sales_qty"] = "derived"
+        if rate is not None:
+            extra["sales_value_at_secondary_rate"] = round(qty * rate, 2)
+        price = mrp if mrp is not None else rate
+        if price is not None:
+            item["sales_value"] = round(qty * price, 2)
+            fs["sales_value"] = "derived"
+            extra["sales_value_basis"] = "mrp" if mrp is not None else "secondary_rate"
+            total_value += item["sales_value"]
+        total_qty += qty
+    totals = result.setdefault("totals", {})
+    if write:
+        totals["sales_qty"] = round(total_qty, 2)
+        totals["sales_value"] = round(total_value, 2)
+    totals.setdefault("extra", {}).update(
+        extraction_method="zl_opening_bal_photo_vision",
+        layout="zl_opening_primary_closing",
+        stock_identity_kind="zl_opening_primary_closing",
+    )
+    logger.info(
+        "ZL_OPENING_BAL_PHOTO file=%s rows=%s sales_qty=%s sales_value=%s",
+        filename, len(result["line_items"]), totals.get("sales_qty"), totals.get("sales_value"),
+    )
+    return result
+
+
 def _extract_zl_template_photo_vision(
     file_bytes: bytes, filename: str, ext: str
 ) -> Optional[Dict[str, Any]]:
@@ -97884,6 +98123,14 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
             _zl_photo = None
         if _zl_photo:
             return _zl_photo
+    if _zl_opening_bal_photo_header(file_bytes):
+        try:
+            _zl_ob = _extract_zl_opening_bal_photo(file_bytes, filename, ext)
+        except Exception:
+            logger.exception("ZL_OPENING_BAL_PHOTO file=%s status=error", filename)
+            _zl_ob = None
+        if _zl_ob:
+            return _zl_ob
 
     try:
         from services.vertex_gemini_client import GeminiProviderError, genai as _genai_mod
