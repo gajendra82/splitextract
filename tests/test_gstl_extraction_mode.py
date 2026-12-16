@@ -11,11 +11,12 @@ from services.sales_extraction_mode import (
     ExtractionModeError,
     direct_gemini_client_error,
     extract_sales_statement_routed,
+    normalize_direct_gemini_overrides,
     normalize_extraction_request,
     select_extraction_route,
     should_persist_extraction,
 )
-from services.vertex_gemini_client import GeminiProviderError
+from services.vertex_gemini_client import GeminiModelNotFoundError, GeminiProviderError
 
 
 def _statement(**extra):
@@ -232,7 +233,11 @@ class ExtractionModeRoutingTests(unittest.TestCase):
             GeminiProviderError(429, "RESOURCE_EXHAUSTED"),
             GeminiProviderError(401, "UNAUTHENTICATED"),
         )
-        expected = ("gemini_timeout", "gemini_429", "gemini_auth_failed")
+        expected = (
+            "provider_timeout",
+            "provider_rate_limited",
+            "gemini_auth_failed",
+        )
         for exc, validation in zip(cases, expected):
             with patch(
                 "services.sales_extraction_mode._existing_extractor"
@@ -256,9 +261,11 @@ class ExtractionModeRoutingTests(unittest.TestCase):
             self.assertIsNotNone(direct_gemini_client_error(result))
 
     def test_invalid_gemini_json_is_not_a_statement(self):
+        from services.gemini_extraction_fallback import GeminiInvalidJsonError
+
         with patch(
             "services.gemini_extraction_fallback._call_gemini",
-            return_value="not-json",
+            side_effect=GeminiInvalidJsonError("bad json"),
         ), patch(
             "services.sales_extraction_mode._existing_extractor"
         ) as existing:
@@ -340,7 +347,7 @@ class ExtractionModeRoutingTests(unittest.TestCase):
         self.assertEqual(gemini.call_count, 2)
         self.assertEqual(
             first["totals"]["extra"]["extraction_route_audit"]["json_validation"],
-            "gemini_429",
+            "provider_rate_limited",
         )
         self.assertEqual(second["totals"]["extra"]["extraction_route"], "direct_gemini")
         self.assertEqual(
@@ -417,6 +424,8 @@ class ExtractionModeEndpointTests(unittest.TestCase):
         submit_params = inspect.signature(submit.endpoint).parameters
         self.assertIn("extraction_mode", submit_params)
         self.assertIn("quality_classification", submit_params)
+        self.assertIn("direct_gemini_model", submit_params)
+        self.assertIn("media_resolution", submit_params)
         self.assertIn("x_request_id", submit_params)
         spec = self.app.openapi()
         post = spec["paths"]["/extract-sales-statement"]["post"]
@@ -432,6 +441,15 @@ class ExtractionModeEndpointTests(unittest.TestCase):
             props["quality_classification"]["anyOf"][0]["enum"],
             ["poor", "good", "unclassified"],
         )
+        self.assertIn("direct_gemini_model", props)
+        self.assertIn("media_resolution", props)
+        submit_post = spec["paths"]["/extract-sales-statement/submit"]["post"]
+        submit_schema_name = submit_post["requestBody"]["content"][
+            "multipart/form-data"
+        ]["schema"]["$ref"].rsplit("/", 1)[-1]
+        submit_props = spec["components"]["schemas"][submit_schema_name]["properties"]
+        self.assertIn("direct_gemini_model", submit_props)
+        self.assertIn("media_resolution", submit_props)
         header_names = [p["name"] for p in post["parameters"]]
         self.assertIn("X-Request-ID", header_names)
         status_op = spec["paths"]["/extract-sales-statement/status/{request_id}"]["get"]
@@ -449,6 +467,7 @@ class ExtractionModeEndpointTests(unittest.TestCase):
             "quality_classification",
             "extraction_route",
             "gemini_model",
+            "media_resolution",
             "json_validation",
             "fallback_route",
         ):
@@ -581,6 +600,28 @@ class ExtractionModeEndpointTests(unittest.TestCase):
                 )
                 self.assertEqual(rejected.status_code, 422)
                 self.assertIn("extraction_mode", rejected.text)
+
+                bad_model = await client.post(
+                    "/extract-sales-statement/submit",
+                    data={
+                        "extraction_mode": "gemini_all",
+                        "direct_gemini_model": "gemini-3.5-flash-lite",
+                    },
+                    files={"file": ("ok.png", PNG_HEADER, "image/png")},
+                )
+                self.assertEqual(bad_model.status_code, 400)
+                self.assertIn("direct_gemini_model", bad_model.json()["detail"])
+
+                bad_media = await client.post(
+                    "/extract-sales-statement/submit",
+                    data={
+                        "extraction_mode": "gemini_all",
+                        "media_resolution": "HIGH",
+                    },
+                    files={"file": ("ok.png", PNG_HEADER, "image/png")},
+                )
+                self.assertEqual(bad_media.status_code, 400)
+                self.assertIn("media_resolution", bad_media.json()["detail"])
 
                 conflict = await client.post(
                     "/extract-sales-statement/submit",

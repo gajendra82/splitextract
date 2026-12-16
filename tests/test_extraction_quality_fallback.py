@@ -227,7 +227,7 @@ class FallbackDispatchTests(unittest.TestCase):
         self.assertEqual(kept["totals"]["extra"]["gemini_fallback"], "validation_failed")
         self.assertTrue(kept["totals"]["extra"]["extraction_failed"])
 
-    def test_fallback_uses_split_extract_quota_client(self):
+    def test_fallback_uses_sales_vertex_helper(self):
         response = mock.Mock()
         response.json.return_value = {
             "candidates": [{"content": {"parts": [{"text": "{\"line_items\": []}"}]}}],
@@ -236,28 +236,28 @@ class FallbackDispatchTests(unittest.TestCase):
         with mock.patch(
             "services.gemini_extraction_fallback._document_parts",
             return_value=[{"inline_data": {"mime_type": "image/png", "data": "abc"}}],
-        ), mock.patch.dict(
-            "sys.modules",
-            {
-                "app": mock.Mock(
-                    call_gemini_with_quota=mock.Mock(return_value=response),
-                    get_current_model_config=mock.Mock(
-                        return_value={"name": "gemini-3.5-flash-lite", "timeout": 60, "max_output_tokens": 8192}
-                    ),
-                )
+        ), mock.patch(
+            "app.get_current_model_config",
+            return_value={
+                "name": "gemini-3.5-flash-lite",
+                "timeout": 60,
+                "max_output_tokens": 8192,
             },
-        ):
-            import app as app_module
-
-            parsed = _call_gemini(b"img", ".jpg", [{"inline_data": {"mime_type": "image/png", "data": "abc"}}])
-        app_module.call_gemini_with_quota.assert_called_once()
+        ), mock.patch(
+            "services.sales_extraction_runtime.sales_generate_content_via_vertex",
+            return_value=response,
+        ) as sales_vertex, mock.patch(
+            "app.call_gemini_with_quota"
+        ) as quota:
+            parsed = _call_gemini(
+                b"img",
+                ".jpg",
+                [{"inline_data": {"mime_type": "image/png", "data": "abc"}}],
+            )
+        sales_vertex.assert_called_once()
+        quota.assert_not_called()
         self.assertEqual(
-            app_module.call_gemini_with_quota.call_args.kwargs["request_type"],
-            "vision",
-        )
-        self.assertEqual(
-            app_module.call_gemini_with_quota.call_args.kwargs["model"],
-            "gemini-3.5-flash-lite",
+            sales_vertex.call_args.kwargs["model"], "gemini-3.5-flash-lite"
         )
         self.assertEqual(parsed, {"line_items": []})
 

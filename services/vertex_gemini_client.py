@@ -831,15 +831,22 @@ def generate_content_via_vertex(
                     config=config,
                 )
             except genai_errors.APIError as exc:
-                if exc.code in (429, 503):
+                # Normalize provider HTTP failures so sales retry/exhaustion
+                # sees GeminiProviderError (incl. 504) and Direct Gemini does
+                # not open a second same-model quota-path call.
+                try:
+                    code_i = int(exc.code)
+                except (TypeError, ValueError):
+                    code_i = 0
+                if code_i == 429 or code_i >= 500:
                     _log_vertex_provider_error(exc, model)
                     delay = (
                         retry_after_seconds_from_api_error(exc)
-                        if int(exc.code) == 429
+                        if code_i == 429
                         else None
                     )
                     raise GeminiProviderError(
-                        exc.code,
+                        code_i,
                         str(exc),
                         retry_after_seconds=delay,
                     ) from exc
@@ -912,6 +919,21 @@ def generate_content_via_vertex(
                 )
                 _sleep_vertex_retry(backoff)
                 continue
+            try:
+                code_i = int(getattr(exc, "code", 0) or 0)
+            except (TypeError, ValueError):
+                code_i = 0
+            if code_i == 429 or code_i >= 500:
+                delay = (
+                    retry_after_seconds_from_api_error(exc)
+                    if code_i == 429
+                    else None
+                )
+                raise GeminiProviderError(
+                    code_i,
+                    str(getattr(exc, "message", None) or exc),
+                    retry_after_seconds=delay,
+                ) from exc
             raise
         except TimeoutError as exc:
             _log_vertex_call_diag(

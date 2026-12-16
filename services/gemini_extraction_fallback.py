@@ -496,14 +496,48 @@ def _document_parts(file_bytes: bytes, ext: str) -> List[Dict[str, Any]]:
     return []
 
 
+class GeminiEmptyResponseError(ValueError):
+    """Vertex returned HTTP 200 but no usable response text."""
+
+
+class GeminiInvalidJsonError(ValueError):
+    """Vertex returned HTTP 200 text that is not sales-statement JSON."""
+
+
+def _count_inline_image_parts(document_parts: Optional[List[Dict[str, Any]]]) -> int:
+    """Count inline image parts eligible for request-scoped media resolution."""
+    count = 0
+    for part in document_parts or []:
+        if not isinstance(part, dict):
+            continue
+        inline = part.get("inline_data") or part.get("inlineData")
+        if not isinstance(inline, dict):
+            continue
+        mime = str(
+            inline.get("mime_type") or inline.get("mimeType") or ""
+        ).lower()
+        if mime.startswith("image/") or inline.get("data"):
+            count += 1
+    return count
+
+
 def _call_gemini(
     file_bytes: bytes,
     ext: str,
     document_parts: Optional[List[Dict[str, Any]]] = None,
     *,
     prompt: Optional[str] = None,
+    model_name: Optional[str] = None,
+    media_resolution: Optional[str] = None,
+    timeout_seconds: Optional[int] = None,
 ) -> Optional[Dict[str, Any]]:
-    """One vision read through the same quota client as /split-and-extract."""
+    """One vision read through the same quota client as /split-and-extract.
+
+    Optional ``model_name`` / ``media_resolution`` / ``timeout_seconds`` apply
+    only when callers (Direct Gemini) pass them. Shared vision and quality-gate
+    callers omit them and keep the global model config unchanged. Timeout is
+    never inferred from the resolved model name alone.
+    """
     from services.extraction_logger import log_extraction_event
     from services.sales_statement_extractor import (
         _extract_json_object,
@@ -515,7 +549,7 @@ def _call_gemini(
     try:
         from app import call_gemini_with_quota as _app_call_gemini, get_current_model_config
 
-        model_config = get_current_model_config()
+        model_config = dict(get_current_model_config() or {})
         call_gemini_with_quota = _app_call_gemini
     except Exception:
         model_config = {
@@ -531,50 +565,86 @@ def _call_gemini(
             ),
         }
 
+    override_name = str(model_name or "").strip()
+    if override_name:
+        # Request-scoped Direct Gemini model only. Never rewrite global config.
+        model_config = dict(model_config)
+        model_config["name"] = override_name
+
+    # Request-scoped timeout only when the Direct Gemini caller passes it
+    # (explicit direct_gemini_model=gemini-3.8-flash). Do not infer from name.
+    call_timeout = int(model_config.get("timeout") or 60)
+    if timeout_seconds is not None:
+        try:
+            call_timeout = max(1, int(timeout_seconds))
+        except (TypeError, ValueError):
+            call_timeout = int(model_config.get("timeout") or 60)
+        logger.info(
+            "GSTL_DIRECT_GEMINI_TIMEOUT model=%s timeout_seconds=%s",
+            model_config.get("name"),
+            call_timeout,
+        )
+
     parts = [{"text": prompt or _FALLBACK_PROMPT}]
     parts.extend(
         document_parts if document_parts is not None else _document_parts(file_bytes, ext)
     )
     if len(parts) < 2:
         return None
+    generation_config: Dict[str, Any] = {
+        "temperature": 0.0,
+        "maxOutputTokens": model_config.get("max_output_tokens") or 8192,
+    }
+    applied_media = str(media_resolution or "").strip() or None
+    if applied_media:
+        # Caller already gated to a single eligible image part.
+        generation_config["mediaResolution"] = applied_media
+        logger.info(
+            "GSTL_DIRECT_GEMINI_MEDIA_RESOLUTION model=%s mediaResolution=%s",
+            model_config.get("name"),
+            applied_media,
+        )
     payload = {
         "contents": [{"role": "user", "parts": parts}],
-        "generationConfig": {
-            "temperature": 0.0,
-            "maxOutputTokens": model_config.get("max_output_tokens") or 8192,
-        },
+        "generationConfig": generation_config,
     }
-    response = None
-    _no_fallback_types: tuple = (TimeoutError,)
+    sales_generate = None
     try:
         from services.sales_extraction_runtime import (
-            SalesExtractionDeadlineExceeded,
-            sales_generate_content_via_vertex,
+            sales_generate_content_via_vertex as _sales_generate,
         )
-        from services.vertex_gemini_client import GeminiProviderError
 
-        _no_fallback_types = (
-            TimeoutError,
-            GeminiProviderError,
-            SalesExtractionDeadlineExceeded,
-        )
-        response = sales_generate_content_via_vertex(
+        sales_generate = _sales_generate
+    except Exception:
+        sales_generate = None
+
+    logger.info(
+        "GSTL_DIRECT_GEMINI_CALL model=%s mediaResolution=%s timeout_seconds=%s",
+        model_config.get("name"),
+        applied_media or "-",
+        call_timeout,
+    )
+    if sales_generate is not None:
+        # Sales path owns Vertex retries. On exhaustion propagate the provider
+        # failure — never open a second same-model call via call_gemini_with_quota.
+        response = sales_generate(
             model=model_config["name"],
             payload=payload,
-            timeout=int(model_config.get("timeout") or 60),
+            timeout=call_timeout,
             label="gemini_extraction_fallback",
         )
-    except Exception as exc:
-        if isinstance(exc, _no_fallback_types) or call_gemini_with_quota is None:
-            raise
+    elif call_gemini_with_quota is not None:
         response = call_gemini_with_quota(
             model=model_config["name"],
             payload=payload,
-            timeout=int(model_config.get("timeout") or 60),
+            timeout=call_timeout,
             request_type="vision",
         )
+    else:
+        raise RuntimeError("No Gemini client available for extraction fallback")
+
     if not response:
-        return None
+        raise GeminiEmptyResponseError("empty gemini http response")
     data = response.json() if hasattr(response, "json") else {}
     usage = (data or {}).get("usageMetadata") or {}
     log_extraction_event(
@@ -585,7 +655,13 @@ def _call_gemini(
         input_tokens=int(usage.get("promptTokenCount") or 0),
         output_tokens=int(usage.get("candidatesTokenCount") or 0),
     )
-    return _extract_json_object(_gemini_response_text(response))
+    text = _gemini_response_text(response)
+    if not str(text or "").strip():
+        raise GeminiEmptyResponseError("empty gemini response text")
+    parsed = _extract_json_object(text)
+    if not isinstance(parsed, dict):
+        raise GeminiInvalidJsonError("gemini response is not sales-statement json")
+    return parsed
 
 
 def repair_closing_amount_parked_in_sales_value(result: Dict[str, Any]) -> Dict[str, Any]:

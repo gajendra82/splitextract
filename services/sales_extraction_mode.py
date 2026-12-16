@@ -21,6 +21,19 @@ QUALITY_CLASSIFICATIONS = ("poor", "good", "unclassified")
 ExtractionModeName = Literal["existing", "gemini_bad_quality", "gemini_all"]
 QualityName = Literal["poor", "good", "unclassified"]
 ExtractionRouteName = Literal["existing", "direct_gemini"]
+# Request-scoped Direct Gemini overrides only. Does not change the global default.
+DIRECT_GEMINI_MODEL_OVERRIDES = frozenset({"gemini-3.8-flash"})
+# Vertex call timeout only when the submit explicitly sets direct_gemini_model
+# to gemini-3.8-flash. Does not change GEMINI_MODELS or Lite defaults.
+DIRECT_GEMINI_38_TIMEOUT_SECONDS = 120
+MEDIA_RESOLUTION_VALUES = frozenset(
+    {
+        "MEDIA_RESOLUTION_HIGH",
+        "MEDIA_RESOLUTION_MEDIUM",
+        "MEDIA_RESOLUTION_LOW",
+        "MEDIA_RESOLUTION_UNSPECIFIED",
+    }
+)
 DIRECT_GEMINI_EXTENSIONS = frozenset(
     {
         ".pdf",
@@ -38,14 +51,19 @@ DIRECT_GEMINI_EXTENSIONS = frozenset(
 _NON_PERSIST_VALIDATIONS = frozenset(
     {
         "invalid_json",
+        "empty_response",
         "missing_fields",
         "unsupported_file",
         "unreadable_file",
+        "provider_timeout",
+        "provider_rate_limited",
+        "provider_unavailable",
         "gemini_timeout",
         "gemini_429",
         "gemini_auth_failed",
         "gemini_budget_exhausted",
         "gemini_disabled",
+        "gemini_model_unsupported",
         "gemini_error",
     }
 )
@@ -62,8 +80,21 @@ _FAILURE_MESSAGES = {
         "Gemini returned JSON that does not match the sales-statement schema. "
         "The statement was not saved."
     ),
+    "empty_response": (
+        "Gemini returned an empty response. The statement was not saved."
+    ),
     "missing_fields": (
         "Gemini JSON is missing line items. The statement was not saved."
+    ),
+    "provider_timeout": (
+        "Gemini provider timed out or returned HTTP 504. "
+        "The statement was not saved."
+    ),
+    "provider_rate_limited": (
+        "Gemini returned HTTP 429 (rate limited). The statement was not saved."
+    ),
+    "provider_unavailable": (
+        "Gemini provider was unavailable. The statement was not saved."
     ),
     "gemini_timeout": "Gemini timed out. The statement was not saved.",
     "gemini_429": "Gemini returned HTTP 429. The statement was not saved.",
@@ -76,6 +107,10 @@ _FAILURE_MESSAGES = {
     ),
     "gemini_disabled": (
         "Direct Gemini is turned off. The statement was not saved."
+    ),
+    "gemini_model_unsupported": (
+        "The requested Direct Gemini model is unavailable. "
+        "The statement was not saved."
     ),
     "gemini_error": "Gemini extraction failed. The statement was not saved.",
 }
@@ -110,6 +145,13 @@ class SalesExtractionStatus(BaseModel):
     gemini_model: Optional[str] = Field(
         None, description="Model id when Direct Gemini ran. Null on the existing route."
     )
+    media_resolution: Optional[str] = Field(
+        None,
+        description=(
+            "Request-scoped media resolution applied to a single-image "
+            "Direct Gemini call. Null when unused or skipped."
+        ),
+    )
     extraction_started_at: Optional[float] = None
     extraction_ended_at: Optional[float] = None
     retry_count: Optional[int] = None
@@ -119,10 +161,11 @@ class SalesExtractionStatus(BaseModel):
     json_validation: Optional[str] = Field(
         None,
         description=(
-            "not_applicable, pass, invalid_json, missing_fields, "
-            "unsupported_file, unreadable_file, gemini_timeout, gemini_429, "
-            "gemini_auth_failed, gemini_budget_exhausted, gemini_disabled, "
-            "or gemini_error."
+            "not_applicable, pass, invalid_json, empty_response, missing_fields, "
+            "unsupported_file, unreadable_file, provider_timeout, "
+            "provider_rate_limited, provider_unavailable, gemini_timeout, "
+            "gemini_429, gemini_auth_failed, gemini_budget_exhausted, "
+            "gemini_disabled, gemini_model_unsupported, or gemini_error."
         ),
     )
     route_status: Optional[str] = None
@@ -157,6 +200,48 @@ def normalize_extraction_request(
     return mode, quality
 
 
+def normalize_direct_gemini_overrides(
+    direct_gemini_model: Optional[str] = None,
+    media_resolution: Optional[str] = None,
+) -> Tuple[Optional[str], Optional[str]]:
+    """Validate optional Direct Gemini overrides. Omitted values stay None."""
+    model = None
+    if direct_gemini_model is not None and str(direct_gemini_model).strip() != "":
+        model = str(direct_gemini_model).strip()
+        if model not in DIRECT_GEMINI_MODEL_OVERRIDES:
+            raise ExtractionModeError(
+                "Unsupported direct_gemini_model "
+                f"'{direct_gemini_model}'. Supported: "
+                f"{', '.join(sorted(DIRECT_GEMINI_MODEL_OVERRIDES))}."
+            )
+    media = None
+    if media_resolution is not None and str(media_resolution).strip() != "":
+        media = str(media_resolution).strip()
+        if media not in MEDIA_RESOLUTION_VALUES:
+            raise ExtractionModeError(
+                "Unsupported media_resolution "
+                f"'{media_resolution}'. Supported: "
+                f"{', '.join(sorted(MEDIA_RESOLUTION_VALUES))}."
+            )
+    return model, media
+
+
+def direct_gemini_request_timeout_seconds(
+    direct_gemini_model: Optional[str],
+) -> Optional[int]:
+    """Return a request-scoped Vertex timeout only for an explicit 3.8 override.
+
+    Authorization is the submit field ``direct_gemini_model``, not the final
+    resolved model name from global config.
+    """
+    if direct_gemini_model is None or str(direct_gemini_model).strip() == "":
+        return None
+    name = str(direct_gemini_model).strip()
+    if name == "gemini-3.8-flash":
+        return int(DIRECT_GEMINI_38_TIMEOUT_SECONDS)
+    return None
+
+
 def select_extraction_route(extraction_mode: str, quality_classification: str) -> str:
     """Route name ``existing`` or ``direct_gemini``. Quality is used only for bad-quality mode."""
     if extraction_mode == "gemini_all":
@@ -169,10 +254,16 @@ def select_extraction_route(extraction_mode: str, quality_classification: str) -
 def routed_extract_callable(
     extraction_mode: Optional[str],
     quality_classification: Optional[str],
+    *,
+    direct_gemini_model: Optional[str] = None,
+    media_resolution: Optional[str] = None,
 ) -> Callable[[bytes, str], Dict[str, Any]]:
     """Bind a mode so the deadline runner can still call ``fn(file_bytes, filename)``."""
     mode, quality = normalize_extraction_request(
         extraction_mode, quality_classification
+    )
+    model_override, media_override = normalize_direct_gemini_overrides(
+        direct_gemini_model, media_resolution
     )
 
     def _run(file_bytes: bytes, filename: str) -> Dict[str, Any]:
@@ -181,6 +272,8 @@ def routed_extract_callable(
             filename,
             extraction_mode=mode,
             quality_classification=quality,
+            direct_gemini_model=model_override,
+            media_resolution=media_override,
         )
 
     return _run
@@ -191,20 +284,29 @@ def extract_sales_statement_routed(
     filename: str,
     extraction_mode: Optional[str] = None,
     quality_classification: Optional[str] = None,
+    *,
+    direct_gemini_model: Optional[str] = None,
+    media_resolution: Optional[str] = None,
 ) -> Dict[str, Any]:
     """One routing decision, then either the existing extractor or Direct Gemini."""
     mode, quality = normalize_extraction_request(
         extraction_mode, quality_classification
     )
+    model_override, media_override = normalize_direct_gemini_overrides(
+        direct_gemini_model, media_resolution
+    )
     route = select_extraction_route(mode, quality)
     started = time.time()
     request_id = _current_request_id()
     logger.info(
-        "GSTL_EXTRACTION_MODE request_id=%s mode=%s quality=%s route=%s file=%s",
+        "GSTL_EXTRACTION_MODE request_id=%s mode=%s quality=%s route=%s "
+        "direct_gemini_model=%s media_resolution=%s file=%s",
         request_id or "-",
         mode,
         quality,
         route,
+        model_override or "-",
+        media_override or "-",
         filename or "-",
     )
     _publish_route_progress(
@@ -216,10 +318,17 @@ def extract_sales_statement_routed(
         route_status="running",
         fallback_route=None,
         retry_count=0,
+        gemini_model=model_override,
+        media_resolution=media_override if route == "direct_gemini" else None,
     )
     try:
         if route == "direct_gemini":
-            result, outcome = _run_direct_gemini(file_bytes, filename)
+            result, outcome = _run_direct_gemini(
+                file_bytes,
+                filename,
+                direct_gemini_model=model_override,
+                media_resolution=media_override,
+            )
         else:
             result = _existing_extractor()(file_bytes, filename)
             failed = bool(
@@ -328,7 +437,11 @@ def _existing_extractor():
 
 
 def _run_direct_gemini(
-    file_bytes: bytes, filename: str
+    file_bytes: bytes,
+    filename: str,
+    *,
+    direct_gemini_model: Optional[str] = None,
+    media_resolution: Optional[str] = None,
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """One Direct Gemini read. Failures stay on this route."""
     from services import gemini_extraction_fallback as fallback
@@ -340,7 +453,12 @@ def _run_direct_gemini(
     )
 
     ext = _sniff_extension(file_bytes or b"", filename or "upload")
-    model_name = _configured_gemini_model()
+    model_name = (
+        str(direct_gemini_model).strip()
+        if direct_gemini_model
+        else _configured_gemini_model()
+    )
+    media_applied: Optional[str] = None
     if ext not in DIRECT_GEMINI_EXTENSIONS:
         return _direct_failure(
             filename, ext, "unsupported_file", gemini_model=None, retry_count=0
@@ -373,8 +491,27 @@ def _run_direct_gemini(
             gemini_model=model_name,
             retry_count=_retry_count(),
         )
+    image_parts = fallback._count_inline_image_parts(parts)
+    if media_resolution and image_parts == 1:
+        media_applied = media_resolution
+    elif media_resolution:
+        logger.info(
+            "GSTL_DIRECT_GEMINI_MEDIA_RESOLUTION_SKIPPED file=%s "
+            "requested=%s image_parts=%s reason=not_single_image",
+            filename or "-",
+            media_resolution,
+            image_parts,
+        )
     try:
-        parsed = fallback._call_gemini(file_bytes, ext, parts)
+        call_kwargs = {}
+        if direct_gemini_model:
+            call_kwargs["model_name"] = model_name
+        if media_applied:
+            call_kwargs["media_resolution"] = media_applied
+        request_timeout = direct_gemini_request_timeout_seconds(direct_gemini_model)
+        if request_timeout is not None:
+            call_kwargs["timeout_seconds"] = request_timeout
+        parsed = fallback._call_gemini(file_bytes, ext, parts, **call_kwargs)
     except Exception as exc:
         kind = _classify_gemini_exception(exc)
         logger.warning(
@@ -389,6 +526,8 @@ def _run_direct_gemini(
             kind,
             gemini_model=model_name,
             retry_count=_retry_count(),
+            media_resolution=media_applied,
+            provider_error=exc,
         )
         bump_gemini_calls(failed, 1)
         outcome["retry_count"] = _retry_count()
@@ -398,9 +537,10 @@ def _run_direct_gemini(
         failed, outcome = _direct_failure(
             filename,
             ext,
-            "invalid_json",
+            "empty_response",
             gemini_model=model_name,
             retry_count=_retry_count(),
+            media_resolution=media_applied,
         )
         bump_gemini_calls(failed, 1)
         return failed, outcome
@@ -415,6 +555,7 @@ def _run_direct_gemini(
             "missing_fields",
             gemini_model=model_name,
             retry_count=_retry_count(),
+            media_resolution=media_applied,
         )
         bump_gemini_calls(failed, 1)
         return failed, outcome
@@ -432,6 +573,7 @@ def _run_direct_gemini(
             "gemini_error",
             gemini_model=model_name,
             retry_count=_retry_count(),
+            media_resolution=media_applied,
         )
     if not isinstance(result, dict):
         return _direct_failure(
@@ -440,11 +582,13 @@ def _run_direct_gemini(
             "invalid_json",
             gemini_model=model_name,
             retry_count=_retry_count(),
+            media_resolution=media_applied,
         )
     bump_gemini_calls(result, get_gemini_calls(shell) or 1)
     return result, {
         "json_validation": "pass",
         "gemini_model": model_name,
+        "media_resolution": media_applied,
         "retry_count": _retry_count(),
         "status": "completed",
     }
@@ -457,6 +601,8 @@ def _direct_failure(
     *,
     gemini_model: Optional[str],
     retry_count: int,
+    media_resolution: Optional[str] = None,
+    provider_error: Optional[BaseException] = None,
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     from services.sales_statement_extractor import empty_result
 
@@ -468,38 +614,97 @@ def _direct_failure(
         validation, _FAILURE_MESSAGES["gemini_error"]
     )
     extra["extraction_failed_reasons"] = [validation]
+    if provider_error is not None:
+        code = getattr(provider_error, "code", None)
+        try:
+            code_i = int(code) if code is not None else None
+        except (TypeError, ValueError):
+            code_i = None
+        if code_i is not None:
+            extra["provider_http_status"] = code_i
+        extra["provider_error"] = str(provider_error)[:500]
+        extra["provider_error_type"] = type(provider_error).__name__
     logger.info(
-        "GSTL_EXTRACTION_MODE direct_gemini_result file=%s validation=%s",
+        "GSTL_EXTRACTION_MODE direct_gemini_result file=%s validation=%s "
+        "provider_http_status=%s",
         filename or "-",
         validation,
+        extra.get("provider_http_status", "-"),
     )
     return failed, {
         "json_validation": validation,
         "gemini_model": gemini_model,
+        "media_resolution": media_resolution,
         "retry_count": retry_count,
         "status": "failed",
+        "provider_http_status": extra.get("provider_http_status"),
     }
 
 
 def _classify_gemini_exception(exc: BaseException) -> str:
     try:
-        from services.vertex_gemini_client import GeminiProviderError
+        from services.gemini_extraction_fallback import (
+            GeminiEmptyResponseError,
+            GeminiInvalidJsonError,
+        )
     except Exception:
+        GeminiEmptyResponseError = ()  # type: ignore
+        GeminiInvalidJsonError = ()  # type: ignore
+    try:
+        from services.vertex_gemini_client import (
+            GeminiModelNotFoundError,
+            GeminiProviderError,
+            is_gemini_model_not_found_error,
+        )
+    except Exception:
+        GeminiModelNotFoundError = ()  # type: ignore
         GeminiProviderError = ()  # type: ignore
+
+        def is_gemini_model_not_found_error(exc: BaseException) -> bool:  # type: ignore
+            return False
+
+    if GeminiEmptyResponseError and isinstance(exc, GeminiEmptyResponseError):
+        return "empty_response"
+    if GeminiInvalidJsonError and isinstance(exc, GeminiInvalidJsonError):
+        return "invalid_json"
     if isinstance(exc, TimeoutError):
-        return "gemini_timeout"
+        return "provider_timeout"
+    if GeminiModelNotFoundError and isinstance(exc, GeminiModelNotFoundError):
+        return "gemini_model_unsupported"
+    if is_gemini_model_not_found_error(exc):
+        return "gemini_model_unsupported"
     if GeminiProviderError and isinstance(exc, GeminiProviderError):
         code = int(getattr(exc, "code", 0) or 0)
         if code == 429:
-            return "gemini_429"
+            return "provider_rate_limited"
         if code in (401, 403):
             return "gemini_auth_failed"
+        if code == 504:
+            return "provider_timeout"
+        if 500 <= code <= 599:
+            return "provider_unavailable"
         return "gemini_error"
+    # Raw google-genai APIError (if not wrapped) — classify by code/message.
+    code = getattr(exc, "code", None)
+    try:
+        code_i = int(code) if code is not None else 0
+    except (TypeError, ValueError):
+        code_i = 0
+    if code_i == 504:
+        return "provider_timeout"
+    if code_i == 429:
+        return "provider_rate_limited"
+    if 500 <= code_i <= 599:
+        return "provider_unavailable"
     text = str(exc).lower()
-    if "timed out" in text or "timeout" in text:
-        return "gemini_timeout"
+    if (
+        "deadline expired" in text
+        or "timed out" in text
+        or "timeout" in text
+    ):
+        return "provider_timeout"
     if "429" in text or "resource_exhausted" in text or "quota" in text:
-        return "gemini_429"
+        return "provider_rate_limited"
     if (
         "401" in text
         or "403" in text
@@ -545,6 +750,7 @@ def _audit_payload(
         "quality_classification": quality,
         "extraction_route": route,
         "gemini_model": outcome.get("gemini_model"),
+        "media_resolution": outcome.get("media_resolution"),
         "started_at": started,
         "ended_at": ended,
         "status": outcome.get("status") or "failed",
@@ -576,6 +782,7 @@ def _progress_fields(audit: Dict[str, Any]) -> Dict[str, Any]:
         "quality_classification": audit.get("quality_classification"),
         "extraction_route": audit.get("extraction_route"),
         "gemini_model": audit.get("gemini_model"),
+        "media_resolution": audit.get("media_resolution"),
         "extraction_started_at": audit.get("started_at"),
         "extraction_ended_at": audit.get("ended_at"),
         "retry_count": audit.get("retry_count"),

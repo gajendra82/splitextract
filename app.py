@@ -48440,6 +48440,7 @@ async def extract_sales_statement_status(
         payload["quality_classification"] = progress.get("quality_classification")
         payload["extraction_route"] = progress.get("extraction_route")
         payload["gemini_model"] = progress.get("gemini_model")
+        payload["media_resolution"] = progress.get("media_resolution")
         payload["extraction_started_at"] = progress.get("extraction_started_at")
         payload["extraction_ended_at"] = progress.get("extraction_ended_at")
         payload["retry_count"] = progress.get("retry_count")
@@ -48493,6 +48494,20 @@ async def extract_sales_statement_submit(
     quality_classification: Optional[Literal["poor", "good", "unclassified"]] = Form(
         None
     ),
+    direct_gemini_model: Optional[str] = Form(
+        None,
+        description=(
+            "Optional Direct Gemini model override for this request only "
+            "(e.g. gemini-3.8-flash). Omitted callers keep the global default."
+        ),
+    ),
+    media_resolution: Optional[str] = Form(
+        None,
+        description=(
+            "Optional media resolution for a single-image Direct Gemini call "
+            "(e.g. MEDIA_RESOLUTION_HIGH). Ignored for multi-image requests."
+        ),
+    ),
     request_id: Optional[str] = Form(None),
     x_request_id: Annotated[
         Optional[str],
@@ -48512,6 +48527,7 @@ async def extract_sales_statement_submit(
     """
     from services.sales_extraction_mode import (
         ExtractionModeError,
+        normalize_direct_gemini_overrides,
         normalize_extraction_request,
         select_extraction_route,
     )
@@ -48524,6 +48540,9 @@ async def extract_sales_statement_submit(
     try:
         mode, quality = normalize_extraction_request(
             extraction_mode, quality_classification
+        )
+        model_override, media_override = normalize_direct_gemini_overrides(
+            direct_gemini_model, media_resolution
         )
     except ExtractionModeError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -48611,6 +48630,8 @@ async def extract_sales_statement_submit(
         target_invoices_blob_folder=target_invoices_blob_folder,
         extraction_mode=mode,
         quality_classification=quality,
+        direct_gemini_model=model_override,
+        media_resolution=media_override,
     )
     status_url = f"/extract-sales-statement/status/{request_id}"
     return JSONResponse(
@@ -48626,6 +48647,12 @@ async def extract_sales_statement_submit(
             "quality_classification": accept.get("quality_classification") or quality,
             "extraction_route": accept.get("extraction_route")
             or select_extraction_route(mode, quality),
+            "direct_gemini_model": accept.get("direct_gemini_model")
+            if "direct_gemini_model" in accept
+            else model_override,
+            "media_resolution": accept.get("media_resolution")
+            if "media_resolution" in accept
+            else media_override,
             "message": (
                 "Extraction already in progress for this request_id."
                 if accept.get("already_queued")
@@ -48651,6 +48678,20 @@ async def extract_sales_statement_endpoint(
     ] = Form(None),
     quality_classification: Optional[Literal["poor", "good", "unclassified"]] = Form(
         None
+    ),
+    direct_gemini_model: Optional[str] = Form(
+        None,
+        description=(
+            "Optional Direct Gemini model override for this request only "
+            "(e.g. gemini-3.8-flash). Omitted callers keep the global default."
+        ),
+    ),
+    media_resolution: Optional[str] = Form(
+        None,
+        description=(
+            "Optional media resolution for a single-image Direct Gemini call "
+            "(e.g. MEDIA_RESOLUTION_HIGH). Ignored for multi-image requests."
+        ),
     ),
     request_id: Optional[str] = Form(None),
     x_request_id: Annotated[
@@ -48679,6 +48720,7 @@ async def extract_sales_statement_endpoint(
     """
     from services.sales_extraction_mode import (
         ExtractionModeError,
+        normalize_direct_gemini_overrides,
         normalize_extraction_request,
         restore_route_audit,
         routed_extract_callable,
@@ -48687,6 +48729,9 @@ async def extract_sales_statement_endpoint(
     try:
         mode, quality = normalize_extraction_request(
             extraction_mode, quality_classification
+        )
+        model_override, media_override = normalize_direct_gemini_overrides(
+            direct_gemini_model, media_resolution
         )
     except ExtractionModeError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -48897,7 +48942,12 @@ async def extract_sales_statement_endpoint(
             sales_result = await asyncio.wait_for(
                 asyncio.to_thread(
                     run_sales_extract_with_deadline,
-                    routed_extract_callable(mode, quality),
+                    routed_extract_callable(
+                        mode,
+                        quality,
+                        direct_gemini_model=model_override,
+                        media_resolution=media_override,
+                    ),
                     file_bytes,
                     filename,
                     request_id,

@@ -617,6 +617,8 @@ async def _run_sales_background_job(
     extract_fn = routed_extract_callable(
         job.get("extraction_mode"),
         job.get("quality_classification"),
+        direct_gemini_model=job.get("direct_gemini_model"),
+        media_resolution=job.get("media_resolution"),
     )
 
     request_id = str(job.get("request_id") or "")
@@ -936,6 +938,8 @@ async def submit_sales_extraction_background(
     target_invoices_blob_folder: Optional[str] = None,
     extraction_mode: Optional[str] = None,
     quality_classification: Optional[str] = None,
+    direct_gemini_model: Optional[str] = None,
+    media_resolution: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Schedule extraction for already-buffered bytes; return accept metadata.
 
@@ -944,12 +948,16 @@ async def submit_sales_extraction_background(
     extraction_mode is the value used for that resubmit, with no route switch.
     """
     from services.sales_extraction_mode import (
+        normalize_direct_gemini_overrides,
         normalize_extraction_request,
         select_extraction_route,
     )
 
     mode, quality = normalize_extraction_request(
         extraction_mode, quality_classification
+    )
+    model_override, media_override = normalize_direct_gemini_overrides(
+        direct_gemini_model, media_resolution
     )
     route = select_extraction_route(mode, quality)
     with _bg_scheduled_lock:
@@ -985,7 +993,8 @@ async def submit_sales_extraction_background(
         quality_classification=quality,
         extraction_route=route,
         fallback_route=None,
-        gemini_model=None,
+        gemini_model=model_override,
+        media_resolution=media_override if route == "direct_gemini" else None,
         retry_count=0,
         json_validation=None,
         route_status="queued",
@@ -1007,6 +1016,8 @@ async def submit_sales_extraction_background(
         "target_invoices_blob_folder": target_invoices_blob_folder,
         "extraction_mode": mode,
         "quality_classification": quality,
+        "direct_gemini_model": model_override,
+        "media_resolution": media_override,
     }
     try:
         await enqueue_sales_background_job(job)
@@ -1029,6 +1040,8 @@ async def submit_sales_extraction_background(
         "extraction_mode": mode,
         "quality_classification": quality,
         "extraction_route": route,
+        "direct_gemini_model": model_override,
+        "media_resolution": media_override,
     }
 
 
@@ -1759,6 +1772,8 @@ def note_gemini_provider_success() -> None:
 def note_gemini_provider_transient(code: str) -> None:
     if code == "503":
         _bump_gemini_metric("gemini_503_count")
+    elif code == "504":
+        _bump_gemini_metric("gemini_timeout_count")
     elif code == "timeout":
         _bump_gemini_metric("gemini_timeout_count")
 
@@ -2047,12 +2062,29 @@ def sales_generate_content_via_vertex(
                         ),
                     ) from exc
                 continue
-            if code == 503:
+            # 5xx (incl. 504 Deadline expired) share the transient budget with
+            # TimeoutError. Exhaustion re-raises the original provider error —
+            # callers must not open a second same-model quota-path call.
+            if 500 <= code <= 599:
                 attempt_transient += 1
-                note_gemini_provider_transient("503")
+                note_gemini_provider_transient(str(code))
                 _bump_gemini_metric("gemini_retry_count")
                 note_sales_gemini_retry()
                 if attempt_transient >= max_retries:
+                    logger.warning(
+                        "gemini_provider_retry_exhausted request_id=%s "
+                        "gemini_label=%s model=%s attempt=%s provider_status=%s "
+                        "max_retries=%s remaining_deadline=%s",
+                        request_id,
+                        label,
+                        model,
+                        attempt_transient,
+                        code,
+                        max_retries,
+                        None
+                        if sales_deadline_remaining_seconds() is None
+                        else round(sales_deadline_remaining_seconds() or 0.0, 1),
+                    )
                     raise
                 backoff = min(
                     float(GEMINI_PROVIDER_429_MAX_COOLDOWN_SECONDS),
