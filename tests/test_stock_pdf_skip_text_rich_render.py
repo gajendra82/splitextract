@@ -173,7 +173,7 @@ class TestExtractionResultCache(unittest.TestCase):
             )
         )
 
-    def test_v37_key_bypasses_v36_entries_and_keeps_failed_uncacheable(self):
+    def test_v38_key_bypasses_v37_and_v36_entries_and_keeps_failed_uncacheable(self):
         from services.extraction_cache import ExtractionCache, build_cache_key, sha256_bytes
         from services.sales_statement_extractor import (
             _EXTRACTION_RESULT_CACHE_VERSION,
@@ -184,13 +184,17 @@ class TestExtractionResultCache(unittest.TestCase):
         )
         from services.config import ExtractionConfig
 
-        self.assertEqual(_EXTRACTION_RESULT_CACHE_VERSION, "ss-extract-v37")
-        file_bytes = b"%PDF-1.4 v37-bypass-fixture"
+        self.assertEqual(_EXTRACTION_RESULT_CACHE_VERSION, "ss-extract-v38")
+        file_bytes = b"%PDF-1.4 v38-bypass-fixture"
         current = _extraction_result_cache_key(file_bytes, "stmt.pdf", ".pdf")
         previous = build_cache_key(
             sha256_bytes(file_bytes), suffix="ss-extract-v36:.pdf:.pdf"
         )
+        previous_v37 = build_cache_key(
+            sha256_bytes(file_bytes), suffix="ss-extract-v37:.pdf:.pdf"
+        )
         self.assertNotEqual(current, previous)
+        self.assertNotEqual(current, previous_v37)
         stale = {
             "line_items": [{"product_name": "STALE V36", "sales_qty": 1.0}],
             "totals": {"extra": {}},
@@ -218,12 +222,13 @@ class TestExtractionResultCache(unittest.TestCase):
                     "services.extraction_cache.ExtractionCache", side_effect=_temp_cache
                 ):
                     ExtractionCache(cfg).set(previous, stale)
+                    ExtractionCache(cfg).set(previous_v37, stale)
                     self.assertIsNone(
                         _try_load_cached_extraction(file_bytes, "stmt.pdf", ".pdf")
                     )
                     fresh = {
                         "line_items": [
-                            {"product_name": "FRESH V37", "sales_qty": 3.0}
+                            {"product_name": "FRESH V38", "sales_qty": 3.0}
                         ],
                         "totals": {
                             "extra": {
@@ -234,10 +239,10 @@ class TestExtractionResultCache(unittest.TestCase):
                     }
                     _store_cached_extraction(file_bytes, "stmt.pdf", ".pdf", fresh)
                     hit = _try_load_cached_extraction(file_bytes, "stmt.pdf", ".pdf")
-                    self.assertEqual(hit["line_items"][0]["product_name"], "FRESH V37")
+                    self.assertEqual(hit["line_items"][0]["product_name"], "FRESH V38")
                     self.assertEqual(
                         hit["totals"]["extra"]["extraction_cache_version"],
-                        "ss-extract-v37",
+                        "ss-extract-v38",
                     )
                     self.assertFalse(
                         hit["totals"]["extra"]["others_out_sales_candidate"][
