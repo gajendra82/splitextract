@@ -15320,6 +15320,9 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
         if recovered:
             file_bytes = recovered
         result = _pdf_maybe_native_resolver(result, file_bytes, name)
+        from services.stock_format_fallbacks import pdf_format_fallback
+
+        result = pdf_format_fallback(result, file_bytes, name)
     elif ext in {".xls", ".xlsx", ".xlsm"}:
         # Universal Opening | Primary | Closing fallback: only when the normal
         # Excel readers find no layout or return no sales at all.
@@ -15346,6 +15349,10 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
                 _uopc = _universal_opc_xls_fallback(file_bytes, name, ext)
                 if _uopc is not None:
                     result = _xls_finalize_result(_uopc)
+        # Exact-header layouts only, and only when nothing above read a line.
+        from services.stock_format_fallbacks import spreadsheet_format_fallback
+
+        result = spreadsheet_format_fallback(result, file_bytes, name, ext)
     elif ext in IMAGE_EXTENSIONS:
         try:
             from services.stock_photo_quality import apply_stock_photo_quality_gate
