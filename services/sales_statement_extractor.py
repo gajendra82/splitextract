@@ -14468,7 +14468,12 @@ def _marg_sale_purchase_analysis_rows_from_text(
         if not stripped or set(stripped) <= {"-"}:
             continue
         if re.match(r"^LAST\s+MONTH\s+SALE\b", stripped, re.I):
-            break
+            # MARG prints LAST MONTH SALE at the foot of EVERY page; breaking here
+            # drops later pages/sections and their cumulative grand-total footers
+            # (#28079: only page-1 sales 14464 of grand 124605). Skip it instead —
+            # the trailing QUANTITY/VALUE last-month rows are single-number and
+            # rejected by the len(qty)<5 guard below.
+            continue
         cells = [part for part in re.split(r"\s{2,}", stripped) if part]
         if not cells:
             continue
