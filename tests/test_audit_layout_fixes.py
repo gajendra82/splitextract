@@ -1362,3 +1362,26 @@ class ZlOpeningBalPhotoRowGuardTests(unittest.TestCase):
         self.assertIsNone(by["P1"]["opening_qty"])
         self.assertIsNone(by["P1"].get("sales_qty"))
         self.assertEqual(out["totals"]["sales_qty"], 62)
+
+
+class SsaOricSidewaysTests(unittest.TestCase):
+    """#42220 KASTURI: sideways dot-matrix ORIC print read as one upright page."""
+
+    def _jpeg(self, w, h):
+        import io
+        from PIL import Image
+        buf = io.BytesIO()
+        Image.new("RGB", (w, h), "white").save(buf, format="JPEG")
+        return buf.getvalue()
+
+    def test_landscape_page_is_not_split_into_bands(self):
+        from services.sales_statement_extractor import _ssa_oric_qty_only_band_jpegs
+        self.assertEqual(_ssa_oric_qty_only_band_jpegs(self._jpeg(2886, 2062)), [])
+
+    def test_tall_page_still_banded(self):
+        from services.sales_statement_extractor import _ssa_oric_qty_only_band_jpegs
+        self.assertEqual(len(_ssa_oric_qty_only_band_jpegs(self._jpeg(1200, 2600))), 2)
+
+    def test_landscape_input_is_not_rotated(self):
+        from services.sales_statement_extractor import _ssa_oric_sideways_vision
+        self.assertIsNone(_ssa_oric_sideways_vision(self._jpeg(2886, 2062), "x.jpg"))

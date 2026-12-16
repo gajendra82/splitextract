@@ -4262,6 +4262,10 @@ def _ssa_oric_qty_only_band_jpegs(file_bytes: bytes) -> List[bytes]:
     width, height = image.size
     if width < 400 or height < 600:
         return []
+    # Landscape pages (sideways shots turned upright) hold few rows; an
+    # upper/lower split only duplicates and misaligns them (#42220).
+    if width > height * 1.15:
+        return []
     header = image.crop((0, int(height * 0.02), width, int(height * 0.18)))
     # Compact phone screenshots of a full ORIC page (~25 SKUs) need less
     # mid-crease overlap than dense ~46-SKU sheets.
@@ -5464,8 +5468,12 @@ def _extract_ssa_oric_qty_only_vision(
     ext: str = ".jpg",
     *,
     ocr_items: Optional[Sequence[Dict[str, Any]]] = None,
+    ocr_overlay: bool = True,
 ) -> Optional[Dict[str, Any]]:
     """Vision for qty-only OPENING|RECEIPT|ISSUE|CLOSING photos.
+
+    ocr_overlay=False skips the OCR geometry anchor (dot-matrix prints where
+    OCR word boxes are worse than Vision, #42220).
 
     Tall phone photos use two header+body bands (≤2 Gemini calls). Never
     invents VALUE columns. Optional OCR rows overlay collapsed Vision qtys.
@@ -5590,7 +5598,7 @@ def _extract_ssa_oric_qty_only_vision(
         dict(row) for row in ocr_seed_rows if isinstance(row, dict)
     ]
     try:
-        geom = _ssa_oric_geometry_parse(file_bytes, filename)
+        geom = _ssa_oric_geometry_parse(file_bytes, filename) if ocr_overlay else None
     except Exception:
         geom = None
     geom_rows: List[Dict[str, Any]] = []
@@ -75616,6 +75624,43 @@ def _ssa_dump_portrait_noise_candidate(file_bytes: bytes, peek: str) -> bool:
     return True
 
 
+def _ssa_oric_sideways_vision(file_bytes: bytes, filename: str) -> Optional[Dict[str, Any]]:
+    """Sideways phone photo of a qty-only OPENING|RECEIPT|ISSUE|CLOSING print.
+
+    The portrait buffer OCRs as noise, so the ORIC gates never fire and the
+    generic table reader drops a column (#42220 KASTURI: unlabeled pack column
+    shifted every qty right, CLOSING lost, 3,000 receipt gone). Turn it upright,
+    confirm the ORIC header by OCR, then read it as one landscape page.
+    """
+    try:
+        from PIL import Image, ImageOps
+
+        img = ImageOps.exif_transpose(Image.open(io.BytesIO(file_bytes))).convert("RGB")
+    except Exception:
+        return None
+    if img.width >= img.height:
+        return None
+    for angle in (90, 270):
+        out = io.BytesIO()
+        img.rotate(angle, expand=True).save(out, format="JPEG", quality=92)
+        turned = out.getvalue()
+        try:
+            text = _ocr_image_to_text(turned, psm=6) or ""
+        except Exception:
+            continue
+        if not (_is_ssa_oric_qty_only_text(text) or _is_ssa_oric_qty_only_text_fuzzy(text)):
+            continue
+        logger.info("SSA_ORIC_SIDEWAYS file=%s rotated=%s", filename, angle)
+        result = _extract_ssa_oric_qty_only_vision(
+            turned, filename, ".jpg", ocr_overlay=False
+        )
+        if result and len(result.get("line_items") or []) >= 3:
+            result.setdefault("totals", {}).setdefault("extra", {})["ssa_oric_sideways_rotated"] = angle
+            return result
+        return None
+    return None
+
+
 def _ssa_dump_ensure_landscape_bytes(file_bytes: bytes) -> Tuple[bytes, bool]:
     """Rotate portrait buffers 90° CCW so the grid is landscape for Vision."""
     if not _ssa_dump_landscape_upright_enabled() or not file_bytes:
@@ -99201,6 +99246,9 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
                 "reason=ssa_portrait_noise",
                 filename,
             )
+            _oric_side = _ssa_oric_sideways_vision(file_bytes, filename)
+            if _oric_side:
+                return _oric_side
         _sale_period_peek = bool(
             _ssa_peek_exclude_sale_period_enabled()
             and _peek_has_sale_period_movement_headers(_op_stk_peek or "")
