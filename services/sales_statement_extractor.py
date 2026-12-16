@@ -29001,7 +29001,14 @@ def _marg_sale_purchase_analysis_rows_from_text(
         if not stripped or set(stripped) <= {"-"}:
             continue
         if re.match(r"^LAST\s+MONTH\s+SALE\b", stripped, re.I):
-            break
+            # MARG prints LAST MONTH SALE at the foot of EVERY page, so breaking
+            # here drops all later pages/sections — their cumulative Total
+            # Quantity / Value in Rs. footers (the grand total) never get read
+            # (#28079 K.N.: only page-1 sales 14464 of grand 124605). Skip the
+            # line instead; the trailing QUANTITY / VALUE last-month totals are
+            # single-number rows that the >=11-field guard below rejects, and
+            # the footer handler keeps the last (grand-total) Value-in-Rs row.
+            continue
         # Skip repeated page chrome / section banners with no qty run.
         if re.match(
             r"(?i)^(?:continued|page\s*no|holly\s+drugs|himalaya\s+drug|"
