@@ -5594,10 +5594,20 @@ def _sniff_extension(file_bytes: bytes, filename: str) -> str:
     """Resolve extension from filename, with magic-byte fallback for images/text/Word."""
     name = Path(filename or "upload").name
     ext = Path(name).suffix.lower()
+    head = file_bytes[:16] if file_bytes else b""
+    # Disambiguate misnamed spreadsheets by content: a file named .xls that is
+    # really OOXML (PK zip) must route to the .xlsx reader, else _parse_xls hands
+    # it to the BIFF/HTML path and fails (method=None). Ritesh secondary-gap:
+    # PARSHAVA Report.xls was actually xlsx. Keep HTML-disguised .xls as-is.
+    if ext in {".xls", ".xlsx", ".xlsm"}:
+        if head.startswith(b"PK\x03\x04"):
+            return ".xlsx"
+        if head.startswith(b"\xd0\xcf\x11\xe0"):
+            return ".xls"
+        return ext
     if ext in SUPPORTED_EXTENSIONS:
         return ext
 
-    head = file_bytes[:16] if file_bytes else b""
     if head.startswith(b"%PDF"):
         return ".pdf"
     if head.startswith(b"\xff\xd8\xff"):
