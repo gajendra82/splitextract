@@ -13032,6 +13032,119 @@ def _normalized_sheet_headers(row: Tuple[Any, ...]) -> set:
     }
 
 
+def _parse_converted_summary_workbook(
+    workbook: Any, filename: str
+) -> Optional[Dict[str, Any]]:
+    """Read AI-converted stock-statement workbooks (``Stock & Sale`` / ``PDF Extract``
+    / ``Summary`` sheets) whose Summary tab prints labelled totals.
+
+    The generic reader mis-picked ``Closing Stock (as printed) = 537`` as the
+    sales value instead of ``Sales Value (as printed) = 74860`` (Ritesh
+    secondary-gap scan). Require both a Summary sheet and a PDF Extract sheet so
+    normal workbooks that merely contain a 'Summary' tab are untouched.
+    """
+    try:
+        names = [str(s) for s in workbook.sheetnames]
+    except Exception:
+        return None
+    low = {n.lower(): n for n in names}
+    summary_name = next((low[k] for k in low if "summary" in k), None)
+    has_pdf_extract = any("pdf extract" in k or "pdf_extract" in k for k in low)
+    if not summary_name or not has_pdf_extract:
+        return None
+
+    def _num(value: Any) -> Optional[float]:
+        try:
+            return float(str(value).replace(",", "").strip())
+        except (TypeError, ValueError):
+            return None
+
+    metrics: List[Tuple[str, Any]] = []
+    try:
+        for row in workbook[summary_name].iter_rows(values_only=True):
+            if not row or len(row) < 2:
+                continue
+            label = str(row[0] or "").strip().lower()
+            if label:
+                metrics.append((label, row[1]))
+    except Exception:
+        return None
+
+    def mget(*subs: str) -> Optional[float]:
+        for label, value in metrics:
+            if any(s in label for s in subs):
+                return _num(value)
+        return None
+
+    sales_val = mget("sales value", "sales (as print")
+    if sales_val is None or sales_val <= 0:
+        return None
+    purchase_val = mget("purchase value")
+    closing_val = mget("closing value")
+
+    result = empty_result(filename, "xlsx")
+    extra = result["totals"]["extra"]
+    extra["extraction_method"] = "converted_summary_workbook"
+    extra["summary_worksheet"] = summary_name
+    extra["has_printed_sales_value"] = True
+    extra["printed_values_authoritative"] = True
+    extra["total_row_source"] = "converted_summary_sheet"
+    result["totals"]["sales_value"] = round(sales_val, 2)
+    if closing_val is not None:
+        result["totals"]["closing_value"] = round(closing_val, 2)
+    if purchase_val is not None:
+        result["totals"]["purchase_value"] = round(purchase_val, 2)
+
+    # Line items from the Stock & Sale sheet (best-effort; printed totals rule).
+    ss_name = next((low[k] for k in low if "stock" in k and "sale" in k), None)
+    items: List[Dict[str, Any]] = []
+    if ss_name:
+        try:
+            rows = list(workbook[ss_name].iter_rows(values_only=True))
+        except Exception:
+            rows = []
+        hdr_idx = None
+        hdr: List[str] = []
+        for i, r in enumerate(rows[:10]):
+            cells = [str(c or "").strip().lower() for c in r]
+            if "item name" in cells:
+                hdr_idx, hdr = i, cells
+                break
+        if hdr_idx is not None:
+            idx = {h: j for j, h in enumerate(hdr) if h}
+
+            def col(r: Tuple[Any, ...], *keys: str) -> Any:
+                for k in keys:
+                    j = idx.get(k)
+                    if j is not None and j < len(r):
+                        return r[j]
+                return None
+
+            for r in rows[hdr_idx + 1:]:
+                name = str(col(r, "item name") or "").strip()
+                if not name or name.lower() in ("none", "total", "grand total"):
+                    continue
+                items.append({
+                    "product_name": name,
+                    "product_code": (str(col(r, "item code")).strip()
+                                     if col(r, "item code") else None),
+                    "packing": (str(col(r, "packing")).strip()
+                                if col(r, "packing") else None),
+                    "opening_qty": _num(col(r, "opening stock")),
+                    "receipts_qty": _num(col(r, "purchase qty")),
+                    "sales_qty": _num(col(r, "sales qty")),
+                    "sales_value": _num(col(r, "sales value")),
+                    "closing_qty": _num(col(r, "closing qty", "closing stock")),
+                    "extra": {},
+                })
+    result["line_items"] = items
+    logger.info(
+        "CONVERTED_SUMMARY_WORKBOOK file=%s sales_value=%s closing_value=%s items=%s",
+        filename, sales_val, closing_val, len(items),
+    )
+    return result
+
+
 def _parse_pod_hospital_sales_xlsx(
     workbook: Any, filename: str
 ) -> Optional[Dict[str, Any]]:
@@ -16156,7 +16269,9 @@ def _parse_xls(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
 
             pod_wb = load_workbook(io.BytesIO(file_bytes), data_only=True, read_only=True)
             try:
-                pod_result = _parse_pod_hospital_sales_xlsx(pod_wb, filename)
+                pod_result = _parse_converted_summary_workbook(pod_wb, filename)
+                if pod_result is None:
+                    pod_result = _parse_pod_hospital_sales_xlsx(pod_wb, filename)
             finally:
                 pod_wb.close()
             if pod_result is not None:
