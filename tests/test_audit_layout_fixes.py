@@ -1406,3 +1406,14 @@ class SsaOricSidewaysTests(unittest.TestCase):
     def test_landscape_input_is_not_rotated(self):
         from services.sales_statement_extractor import _ssa_oric_sideways_vision
         self.assertIsNone(_ssa_oric_sideways_vision(self._jpeg(2886, 2062), "x.jpg"))
+
+
+class SspExcelHeaderAliasTests(unittest.TestCase):
+    """#39192 MANIT: SALES & STOCK STATEMENT Excel OP-ST. / RECPT headers."""
+
+    def test_op_st_and_recpt_headers_map(self):
+        from services.sales_statement_extractor import _xls_norm_header
+        self.assertEqual(_xls_norm_header("OP-ST."), "op")
+        self.assertEqual(_xls_norm_header("RECPT"), "pur")
+        self.assertEqual(_xls_norm_header("ISSUE"), "sale")
+        self.assertEqual(_xls_norm_header("CL_STOCK"), "bal")

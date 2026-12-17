@@ -13040,10 +13040,20 @@ def _sniff_extension(file_bytes: bytes, filename: str) -> str:
     """Resolve extension from filename, with magic-byte fallback for images/text/Word."""
     name = Path(filename or "upload").name
     ext = Path(name).suffix.lower()
+    head = file_bytes[:16] if file_bytes else b""
+    # Disambiguate misnamed spreadsheets by content: a file named .xls that is
+    # really OOXML (PK zip) must route to the .xlsx reader, else _parse_xls hands
+    # it to the BIFF/HTML path and fails (method=None). Ritesh secondary-gap:
+    # PARSHAVA Report.xls was actually xlsx. Keep HTML-disguised .xls as-is.
+    if ext in {".xls", ".xlsx", ".xlsm"}:
+        if head.startswith(b"PK\x03\x04"):
+            return ".xlsx"
+        if head.startswith(b"\xd0\xcf\x11\xe0"):
+            return ".xls"
+        return ext
     if ext in SUPPORTED_EXTENSIONS:
         return ext
 
-    head = file_bytes[:16] if file_bytes else b""
     if head.startswith(b"%PDF"):
         return ".pdf"
     if head.startswith(b"\xff\xd8\xff"):
@@ -26878,6 +26888,12 @@ _XLS_HEADER_ALIASES = {
     "op.stock": "op",
     "opstk": "op",
     "op.stk": "op",
+    # SALES & STOCK STATEMENT Excel: OP-ST. | RECPT | F_RE | TOTAL | ISSUE |
+    # FREE_I | CL_STOCK (#39192 MANIT: opening/receipts read as 0 on every row).
+    "op-st": "op",
+    "op-st.": "op",
+    "opst": "op",
+    "recpt": "pur",
     # OStk / O.Stk — opening stock qty (same as stock_header_resolver).
     "ostk": "op",
     "o.stk": "op",
@@ -27323,6 +27339,119 @@ def _normalized_sheet_headers(row: Tuple[Any, ...]) -> set:
         for value in row
         if value is not None and str(value).strip()
     }
+
+
+def _parse_converted_summary_workbook(
+    workbook: Any, filename: str
+) -> Optional[Dict[str, Any]]:
+    """Read AI-converted stock-statement workbooks (``Stock & Sale`` / ``PDF Extract``
+    / ``Summary`` sheets) whose Summary tab prints labelled totals.
+
+    The generic reader mis-picked ``Closing Stock (as printed) = 537`` as the
+    sales value instead of ``Sales Value (as printed) = 74860`` (Ritesh
+    secondary-gap scan). Require both a Summary sheet and a PDF Extract sheet so
+    normal workbooks that merely contain a 'Summary' tab are untouched.
+    """
+    try:
+        names = [str(s) for s in workbook.sheetnames]
+    except Exception:
+        return None
+    low = {n.lower(): n for n in names}
+    summary_name = next((low[k] for k in low if "summary" in k), None)
+    has_pdf_extract = any("pdf extract" in k or "pdf_extract" in k for k in low)
+    if not summary_name or not has_pdf_extract:
+        return None
+
+    def _num(value: Any) -> Optional[float]:
+        try:
+            return float(str(value).replace(",", "").strip())
+        except (TypeError, ValueError):
+            return None
+
+    metrics: List[Tuple[str, Any]] = []
+    try:
+        for row in workbook[summary_name].iter_rows(values_only=True):
+            if not row or len(row) < 2:
+                continue
+            label = str(row[0] or "").strip().lower()
+            if label:
+                metrics.append((label, row[1]))
+    except Exception:
+        return None
+
+    def mget(*subs: str) -> Optional[float]:
+        for label, value in metrics:
+            if any(s in label for s in subs):
+                return _num(value)
+        return None
+
+    sales_val = mget("sales value", "sales (as print")
+    if sales_val is None or sales_val <= 0:
+        return None
+    purchase_val = mget("purchase value")
+    closing_val = mget("closing value")
+
+    result = empty_result(filename, "xlsx")
+    extra = result["totals"]["extra"]
+    extra["extraction_method"] = "converted_summary_workbook"
+    extra["summary_worksheet"] = summary_name
+    extra["has_printed_sales_value"] = True
+    extra["printed_values_authoritative"] = True
+    extra["total_row_source"] = "converted_summary_sheet"
+    result["totals"]["sales_value"] = round(sales_val, 2)
+    if closing_val is not None:
+        result["totals"]["closing_value"] = round(closing_val, 2)
+    if purchase_val is not None:
+        result["totals"]["purchase_value"] = round(purchase_val, 2)
+
+    # Line items from the Stock & Sale sheet (best-effort; printed totals rule).
+    ss_name = next((low[k] for k in low if "stock" in k and "sale" in k), None)
+    items: List[Dict[str, Any]] = []
+    if ss_name:
+        try:
+            rows = list(workbook[ss_name].iter_rows(values_only=True))
+        except Exception:
+            rows = []
+        hdr_idx = None
+        hdr: List[str] = []
+        for i, r in enumerate(rows[:10]):
+            cells = [str(c or "").strip().lower() for c in r]
+            if "item name" in cells:
+                hdr_idx, hdr = i, cells
+                break
+        if hdr_idx is not None:
+            idx = {h: j for j, h in enumerate(hdr) if h}
+
+            def col(r: Tuple[Any, ...], *keys: str) -> Any:
+                for k in keys:
+                    j = idx.get(k)
+                    if j is not None and j < len(r):
+                        return r[j]
+                return None
+
+            for r in rows[hdr_idx + 1:]:
+                name = str(col(r, "item name") or "").strip()
+                if not name or name.lower() in ("none", "total", "grand total"):
+                    continue
+                items.append({
+                    "product_name": name,
+                    "product_code": (str(col(r, "item code")).strip()
+                                     if col(r, "item code") else None),
+                    "packing": (str(col(r, "packing")).strip()
+                                if col(r, "packing") else None),
+                    "opening_qty": _num(col(r, "opening stock")),
+                    "receipts_qty": _num(col(r, "purchase qty")),
+                    "sales_qty": _num(col(r, "sales qty")),
+                    "sales_value": _num(col(r, "sales value")),
+                    "closing_qty": _num(col(r, "closing qty", "closing stock")),
+                    "extra": {},
+                })
+    result["line_items"] = items
+    logger.info(
+        "CONVERTED_SUMMARY_WORKBOOK file=%s sales_value=%s closing_value=%s items=%s",
+        filename, sales_val, closing_val, len(items),
+    )
+    return result
 
 
 def _parse_pod_hospital_sales_xlsx(
@@ -30203,7 +30332,14 @@ def _marg_sale_purchase_analysis_rows_from_text(
         if not stripped or set(stripped) <= {"-"}:
             continue
         if re.match(r"^LAST\s+MONTH\s+SALE\b", stripped, re.I):
-            break
+            # MARG prints LAST MONTH SALE at the foot of EVERY page, so breaking
+            # here drops all later pages/sections — their cumulative Total
+            # Quantity / Value in Rs. footers (the grand total) never get read
+            # (#28079 K.N.: only page-1 sales 14464 of grand 124605). Skip the
+            # line instead; the trailing QUANTITY / VALUE last-month totals are
+            # single-number rows that the >=11-field guard below rejects, and
+            # the footer handler keeps the last (grand-total) Value-in-Rs row.
+            continue
         # Skip repeated page chrome / section banners with no qty run.
         if re.match(
             r"(?i)^(?:continued|page\s*no|holly\s+drugs|himalaya\s+drug|"
@@ -34059,7 +34195,9 @@ def _parse_xls(
         try:
             pod_wb = _load_ooxml_workbook(file_bytes, data_only=True, read_only=True)
             try:
-                pod_result = _parse_pod_hospital_sales_xlsx(pod_wb, filename)
+                pod_result = _parse_converted_summary_workbook(pod_wb, filename)
+                if pod_result is None:
+                    pod_result = _parse_pod_hospital_sales_xlsx(pod_wb, filename)
             finally:
                 pod_wb.close()
             if pod_result is not None:
@@ -111498,6 +111636,10 @@ def _zl_opening_bal_photo_header(file_bytes: bytes) -> bool:
         repeated >= 3 and materials >= 5
     ):
         return False
+    # Header band often OCRs as junk ("ry_aty", "tual_aty", #967217); the
+    # same Customer_code on many rows plus many Material_codes is enough.
+    if repeated >= 5 and materials >= 10:
+        return True
     return bool(
         re.search(r"Material|Customer|bal[_\s]?[aqg]ty|Opening[_\s]?bal|Closing[_\s]?bal", text, re.I)
     )
