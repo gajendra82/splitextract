@@ -26247,6 +26247,12 @@ _XLS_HEADER_ALIASES = {
     "op.stock": "op",
     "opstk": "op",
     "op.stk": "op",
+    # SALES & STOCK STATEMENT Excel: OP-ST. | RECPT | F_RE | TOTAL | ISSUE |
+    # FREE_I | CL_STOCK (#39192 MANIT: opening/receipts read as 0 on every row).
+    "op-st": "op",
+    "op-st.": "op",
+    "opst": "op",
+    "recpt": "pur",
     # OStk / O.Stk — opening stock qty (same as stock_header_resolver).
     "ostk": "op",
     "o.stk": "op",
@@ -108485,6 +108491,10 @@ def _zl_opening_bal_photo_header(file_bytes: bytes) -> bool:
         repeated >= 3 and materials >= 5
     ):
         return False
+    # Header band often OCRs as junk ("ry_aty", "tual_aty", #967217); the
+    # same Customer_code on many rows plus many Material_codes is enough.
+    if repeated >= 5 and materials >= 10:
+        return True
     return bool(
         re.search(r"Material|Customer|bal[_\s]?[aqg]ty|Opening[_\s]?bal|Closing[_\s]?bal", text, re.I)
     )
