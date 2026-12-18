@@ -29,30 +29,22 @@ HARD_FLAGS = {"stock_identity", "value_in_qty_column", "rate_mismatch", "totals_
               "sales_value_missing"}
 
 _print_lock = threading.Lock()
-_fallback_cache: dict | None = None
+_agm_loaded = False
 
 
-def _load_fallbacks() -> dict:
-    """Load stockist fallback rules (suppress_flags, known formats, etc.)."""
-    global _fallback_cache
-    if _fallback_cache is not None:
-        return _fallback_cache
-    import os
-    path = os.path.join(os.path.dirname(__file__), "stockist_fallbacks.json")
-    if os.path.exists(path):
-        with open(path, encoding="utf-8") as fh:
-            _fallback_cache = json.load(fh)
-    else:
-        _fallback_cache = {}
-    return _fallback_cache
+def _ensure_agm_loaded():
+    global _agm_loaded
+    if not _agm_loaded:
+        from audit.agm import load_all
+        load_all()
+        _agm_loaded = True
 
 
-def get_suppress_flags(stockist_name: str) -> set:
-    """Return flags that are OK to suppress for this stockist."""
-    fb = _load_fallbacks()
-    key = (stockist_name or "").strip().upper()
-    entry = fb.get(key, {})
-    return set(entry.get("suppress_flags", []))
+def get_suppress_flags(stockist_name: str, agm_name: str = "") -> set:
+    """Return flags that are OK to suppress for this stockist (from AGM-wise rules)."""
+    _ensure_agm_loaded()
+    from audit.agm import get_suppress_flags as _agm_suppress
+    return _agm_suppress(agm_name, stockist_name)
 
 
 def say(msg: str) -> None:
@@ -142,9 +134,9 @@ def team_gaps(gap_explorer_url: str) -> Dict[str, dict]:
     return out
 
 
-def auto_verdict(site_json: dict, month_key: str, stockist_name: str = "") -> dict:
+def auto_verdict(site_json: dict, month_key: str, stockist_name: str = "", agm_name: str = "") -> dict:
     san = checks.sanity(site_json, month_key)
-    suppress = get_suppress_flags(stockist_name)
+    suppress = get_suppress_flags(stockist_name, agm_name=agm_name)
     flags = sorted({i["kind"] for i in san["issues"] if i["kind"] in HARD_FLAGS and i["kind"] not in suppress})
     items = checks._api_items(site_json)
     checked = sum(1 for it in items if checks._identity(it) is not None)
@@ -181,7 +173,8 @@ def sweep_one(run, client, e: dict, fetch_fn) -> str:
         run.update(sid, reprocess_attempt="portal: original file no longer available (stored extraction checked)")
     stage = "after reprocess" if finished else "NOT reprocessable (portal lost file; re-upload needed after fix)"
     site = fetch_fn(run, sid, quiet=True)
-    v = auto_verdict(site, run.data.get("month_key"), stockist_name=e.get("stockist", ""))
+    v = auto_verdict(site, run.data.get("month_key"), stockist_name=e.get("stockist", ""),
+                      agm_name=run.data.get("agm", ""))
     if v["pass"]:
         run.update(sid, status="PASS", note=f"{v['basis']} ({stage})", truth_result="auto")
         return f"#{sid} PASS  ({v['basis']})  {e.get('stockist')}"
