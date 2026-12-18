@@ -626,7 +626,7 @@ def cmd_recheck(a):
         sp = run.statement_dir(e["id"]) / "site.json"
         if not sp.exists():
             continue
-        v = auto_verdict(_load(sp), run.data.get("month_key"))
+        v = auto_verdict(_load(sp), run.data.get("month_key"), stockist_name=e.get("stockist", ""))
         stage = "after reprocess" if e.get("reprocessed_at") else "stored extraction"
         if v["pass"]:
             run.update(e["id"], status="PASS", note=f"{v['basis']} ({stage})", truth_result="auto")
@@ -681,7 +681,7 @@ def cmd_localsweep(a):
             run.update(e["id"], local_result=f"HTTP {r.status_code}")
             print(f"[{n}] #{e['id']} HTTP {r.status_code}")
             continue
-        v = auto_verdict(body, run.data.get("month_key"))
+        v = auto_verdict(body, run.data.get("month_key"), stockist_name=e.get("stockist", ""))
         if v["pass"]:
             fixed += 1
             run.update(e["id"], status="FIXED_LOCAL", local_result="auto PASS",
