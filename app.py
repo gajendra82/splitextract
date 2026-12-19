@@ -8,6 +8,10 @@ from services.sales_statement_extractor import (
     extract_sales_statement,
 )
 from services.file_type_detector import FileKind, FileTypeDetector
+from services.document_quality_gate import (
+    QualityGateConfig,
+    validate_document,
+)
 from services.excel_invoice_extract import (
     build_excel_ocr_text,
     extract_invoices_from_excel,
@@ -45050,6 +45054,40 @@ def split_and_extract_invoices(
         print(f"💾 File size: {file_size_mb:.2f}MB")
 
         # ------------------------------------------------------------------
+        # Document quality gate — reject before wasting OCR / Gemini credits
+        # ------------------------------------------------------------------
+        if not is_excel_file:
+            _qg_cfg = QualityGateConfig(
+                enabled=EXTRACTION_CONFIG.quality_gate_enabled,
+                min_dpi=EXTRACTION_CONFIG.quality_gate_min_dpi,
+                min_sharpness=EXTRACTION_CONFIG.quality_gate_min_sharpness,
+                min_contrast_stddev=EXTRACTION_CONFIG.quality_gate_min_contrast,
+            )
+            quality_report = validate_document(temp_path, file_extension, _qg_cfg)
+            if not quality_report.valid:
+                logger.warning(
+                    "🚫 Quality gate REJECTED %s — score=%d: %s",
+                    source_filename, quality_report.overall_score, quality_report.message,
+                )
+                with request_queue_lock:
+                    active_requests = max(0, active_requests - 1)
+                request_processing_semaphore.release()
+                return JSONResponse(
+                    status_code=422,
+                    content={
+                        "status": "rejected",
+                        "reason": "document_quality",
+                        "quality_report": quality_report.to_dict(),
+                        "message": quality_report.message,
+                        "suggestions": quality_report.suggestions,
+                    },
+                )
+            logger.info(
+                "✅ Quality gate PASSED %s — score=%d",
+                source_filename, quality_report.overall_score,
+            )
+
+        # ------------------------------------------------------------------
         # Excel path — structured parse only (no OCR / no fitz). PDF & Image
         # continue through the existing pipeline unchanged below.
         # ------------------------------------------------------------------
@@ -48224,6 +48262,56 @@ async def root():
             "✅ MRP vs RATE validation"
         ]
     }
+
+
+@app.post("/validate-document")
+def validate_document_quality(
+    file: UploadFile = File(...),
+):
+    """
+    Standalone quality check — call before uploading to /split-and-extract.
+    Returns quality report without running OCR or extraction.
+    """
+    source_filename = file.filename or "uploaded_file"
+    filename_lower = source_filename.lower()
+
+    supported = ['.pdf', '.png', '.jpg', '.jpeg', '.tiff', '.tif', '.bmp',
+                 '.xlsx', '.xls']
+    file_extension = None
+    for ext in supported:
+        if filename_lower.endswith(ext):
+            file_extension = ext
+            break
+    if not file_extension:
+        raise HTTPException(status_code=400, detail="Unsupported file format.")
+
+    fd, temp_path = tempfile.mkstemp(suffix=file_extension)
+    os.close(fd)
+    try:
+        with open(temp_path, "wb") as buf:
+            while chunk := file.file.read(5 * 1024 * 1024):
+                buf.write(chunk)
+
+        _qg_cfg = QualityGateConfig(
+            enabled=True,
+            min_dpi=EXTRACTION_CONFIG.quality_gate_min_dpi,
+            min_sharpness=EXTRACTION_CONFIG.quality_gate_min_sharpness,
+            min_contrast_stddev=EXTRACTION_CONFIG.quality_gate_min_contrast,
+        )
+        report = validate_document(temp_path, file_extension, _qg_cfg)
+        status_code = 200 if report.valid else 422
+        return JSONResponse(
+            status_code=status_code,
+            content={
+                "filename": source_filename,
+                "quality_report": report.to_dict(),
+            },
+        )
+    finally:
+        try:
+            os.unlink(temp_path)
+        except OSError:
+            pass
 
 
 @app.get("/health")

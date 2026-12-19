@@ -1,0 +1,580 @@
+"""
+Pre-upload document quality validation gate.
+
+Checks image/PDF quality BEFORE the OCR pipeline runs.
+Rejects documents that are too low-quality for reliable extraction,
+saving Gemini API credits and preventing garbage results.
+"""
+
+import logging
+import os
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional, Tuple
+
+import cv2
+import numpy as np
+
+logger = logging.getLogger(__name__)
+
+try:
+    import fitz as _fitz
+except Exception:
+    _fitz = None
+
+try:
+    from PIL import Image as PILImage
+except ImportError:
+    PILImage = None
+
+
+# ---------------------------------------------------------------------------
+# Config
+# ---------------------------------------------------------------------------
+
+@dataclass
+class QualityGateConfig:
+    enabled: bool = True
+    min_dpi: int = 300
+    target_dpi: int = 300
+    min_sharpness: float = 50.0
+    min_contrast_stddev: float = 30.0
+    min_brightness: int = 50
+    max_brightness: int = 230
+    min_file_size_bytes: int = 10_240        # 10 KB
+    max_file_size_bytes: int = 52_428_800    # 50 MB
+    blank_white_threshold: float = 0.95
+    # Minimum pixel dimensions (roughly A4 at 150 DPI)
+    # A4 at 300 DPI = 2480x3508px
+    min_width_px: int = 2400
+    min_height_px: int = 3400
+
+
+DEFAULT_GATE_CONFIG = QualityGateConfig()
+
+
+# ---------------------------------------------------------------------------
+# Individual check results
+# ---------------------------------------------------------------------------
+
+@dataclass
+class CheckResult:
+    name: str
+    passed: bool
+    value: Optional[str] = None
+    minimum: Optional[str] = None
+    message: Optional[str] = None
+
+
+@dataclass
+class QualityReport:
+    valid: bool
+    overall_score: int
+    checks: List[CheckResult] = field(default_factory=list)
+    message: str = ""
+    suggestions: List[str] = field(default_factory=list)
+    page_reports: Optional[List[dict]] = None
+
+    def to_dict(self) -> dict:
+        result = {
+            "valid": self.valid,
+            "overall_score": self.overall_score,
+            "checks": {
+                c.name: {
+                    "pass": c.passed,
+                    **({"value": c.value} if c.value is not None else {}),
+                    **({"minimum": c.minimum} if c.minimum is not None else {}),
+                    **({"message": c.message} if c.message else {}),
+                }
+                for c in self.checks
+            },
+            "message": self.message,
+            "suggestions": self.suggestions,
+        }
+        if self.page_reports:
+            result["page_reports"] = self.page_reports
+        return result
+
+
+# ---------------------------------------------------------------------------
+# Core quality checks
+# ---------------------------------------------------------------------------
+
+def _check_file_size(file_path: str, cfg: QualityGateConfig, file_ext: str = "") -> CheckResult:
+    size = os.path.getsize(file_path)
+    # Typed PDFs can be very small (1-5KB) and still be valid
+    min_size = 1024 if file_ext.lower() == ".pdf" else cfg.min_file_size_bytes
+    if size < min_size:
+        return CheckResult(
+            name="file_size",
+            passed=False,
+            value=f"{size} bytes",
+            minimum=f"{cfg.min_file_size_bytes} bytes",
+            message="File is too small — likely blank or corrupt.",
+        )
+    if size > cfg.max_file_size_bytes:
+        return CheckResult(
+            name="file_size",
+            passed=False,
+            value=f"{size / (1024*1024):.1f} MB",
+            minimum=f"max {cfg.max_file_size_bytes / (1024*1024):.0f} MB",
+            message="File is too large. Please reduce file size or split into smaller documents.",
+        )
+    return CheckResult(name="file_size", passed=True, value=f"{size / 1024:.0f} KB")
+
+
+def _estimate_dpi(width_px: int, height_px: int) -> int:
+    """Estimate DPI assuming the page is roughly A4 (8.27 x 11.69 inches).
+    Handles both portrait and landscape orientation."""
+    short_side = min(width_px, height_px)
+    long_side = max(width_px, height_px)
+    dpi_short = short_side / 8.27   # A4 short edge
+    dpi_long = long_side / 11.69    # A4 long edge
+    return int(min(dpi_short, dpi_long))
+
+
+def _check_resolution(
+    image: np.ndarray, cfg: QualityGateConfig, explicit_dpi: Optional[int] = None,
+) -> CheckResult:
+    h, w = image.shape[:2]
+    dpi = explicit_dpi or _estimate_dpi(w, h)
+
+    # Support landscape: check that the larger dimension meets the larger min
+    dims = sorted([w, h])
+    min_dims = sorted([cfg.min_width_px, cfg.min_height_px])
+    if dims[0] < min_dims[0] or dims[1] < min_dims[1]:
+        return CheckResult(
+            name="resolution",
+            passed=False,
+            value=f"{w}x{h}px (~{dpi} DPI)",
+            minimum=f"{cfg.min_width_px}x{cfg.min_height_px}px ({cfg.min_dpi} DPI)",
+            message=(
+                f"Image resolution too low for OCR ({w}x{h}px, ~{dpi} DPI). "
+                f"Please scan at {cfg.target_dpi} DPI or higher."
+            ),
+        )
+    # Allow 2% tolerance for rounding in DPI estimation
+    dpi_threshold = int(cfg.min_dpi * 0.98)
+    if dpi < dpi_threshold:
+        return CheckResult(
+            name="resolution",
+            passed=False,
+            value=f"{w}x{h}px (~{dpi} DPI)",
+            minimum=f"{cfg.min_dpi} DPI",
+            message=f"Estimated DPI ({dpi}) is below minimum ({cfg.min_dpi}). Scan at {cfg.target_dpi} DPI.",
+        )
+    return CheckResult(
+        name="resolution", passed=True,
+        value=f"{w}x{h}px (~{dpi} DPI)",
+    )
+
+
+def _check_sharpness(image: np.ndarray, cfg: QualityGateConfig) -> CheckResult:
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if len(image.shape) == 3 else image
+    laplacian_var = cv2.Laplacian(gray, cv2.CV_64F).var()
+    passed = laplacian_var >= cfg.min_sharpness
+    return CheckResult(
+        name="sharpness",
+        passed=passed,
+        value=f"{laplacian_var:.1f}",
+        minimum=f"{cfg.min_sharpness}",
+        message=None if passed else (
+            f"Image is too blurry (sharpness score {laplacian_var:.1f}, minimum {cfg.min_sharpness}). "
+            "Please retake the photo with a steady hand or use a scanner."
+        ),
+    )
+
+
+def _check_contrast(image: np.ndarray, cfg: QualityGateConfig) -> CheckResult:
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if len(image.shape) == 3 else image
+    mean_val = float(np.mean(gray))
+    std_val = float(np.std(gray))
+
+    issues = []
+    if mean_val < cfg.min_brightness:
+        issues.append(f"too dark (brightness {mean_val:.0f})")
+    if mean_val > cfg.max_brightness:
+        issues.append(f"too washed out (brightness {mean_val:.0f})")
+    if std_val < cfg.min_contrast_stddev:
+        issues.append(f"low contrast (stddev {std_val:.1f})")
+
+    passed = len(issues) == 0
+    return CheckResult(
+        name="contrast",
+        passed=passed,
+        value=f"brightness={mean_val:.0f}, contrast={std_val:.1f}",
+        minimum=f"brightness {cfg.min_brightness}-{cfg.max_brightness}, contrast>={cfg.min_contrast_stddev}",
+        message=None if passed else (
+            f"Image quality issue: {'; '.join(issues)}. "
+            "Please use better lighting or adjust scanner settings."
+        ),
+    )
+
+
+def _check_blank(image: np.ndarray, cfg: QualityGateConfig) -> CheckResult:
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if len(image.shape) == 3 else image
+    white_ratio = float(np.sum(gray > 240)) / max(gray.size, 1)
+    passed = white_ratio < cfg.blank_white_threshold
+    return CheckResult(
+        name="blank_check",
+        passed=passed,
+        value=f"{white_ratio*100:.1f}% white",
+        message=None if passed else (
+            "Page appears to be blank or nearly blank. "
+            "Please upload a document with visible content."
+        ),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Image validation (single image)
+# ---------------------------------------------------------------------------
+
+def validate_image(
+    image_bgr: np.ndarray,
+    cfg: QualityGateConfig = DEFAULT_GATE_CONFIG,
+    explicit_dpi: Optional[int] = None,
+) -> List[CheckResult]:
+    checks = []
+    checks.append(_check_resolution(image_bgr, cfg, explicit_dpi))
+    checks.append(_check_sharpness(image_bgr, cfg))
+    checks.append(_check_contrast(image_bgr, cfg))
+    checks.append(_check_blank(image_bgr, cfg))
+    return checks
+
+
+# ---------------------------------------------------------------------------
+# PDF validation
+# ---------------------------------------------------------------------------
+
+def _validate_pdf_page(
+    doc, page_idx: int, cfg: QualityGateConfig,
+) -> Tuple[List[CheckResult], Optional[np.ndarray]]:
+    """Validate a single PDF page. Returns (checks, rendered_image_or_None)."""
+    page = doc[page_idx]
+
+    text = page.get_text("text").strip()
+    has_text = len(text) > 20
+    images = page.get_images(full=True)
+
+    # Render at high zoom so quality checks run on a detailed image
+    zoom = 300.0 / 72.0  # render at 300 DPI equivalent
+    mat = _fitz.Matrix(zoom, zoom)
+    pix = page.get_pixmap(matrix=mat)
+    img_array = np.frombuffer(pix.samples, dtype=np.uint8).reshape(
+        pix.height, pix.width, pix.n,
+    )
+    if pix.n == 4:
+        img_bgr = cv2.cvtColor(img_array, cv2.COLOR_RGBA2BGR)
+    elif pix.n == 1:
+        img_bgr = cv2.cvtColor(img_array, cv2.COLOR_GRAY2BGR)
+    else:
+        img_bgr = cv2.cvtColor(img_array, cv2.COLOR_RGB2BGR)
+
+    # For scanned PDFs, check the embedded image resolution
+    effective_dpi = 300  # rendered at 300 DPI
+    if images and not has_text:
+        # Scanned page — check actual embedded image DPI
+        try:
+            xref = images[0][0]
+            img_info = doc.extract_image(xref)
+            img_w = img_info.get("width", 0)
+            img_h = img_info.get("height", 0)
+            page_rect = page.rect
+            if page_rect.width > 0 and page_rect.height > 0:
+                img_dpi_w = img_w / (page_rect.width / 72.0)
+                img_dpi_h = img_h / (page_rect.height / 72.0)
+                effective_dpi = int(min(img_dpi_w, img_dpi_h))
+        except Exception:
+            pass
+
+    checks = validate_image(img_bgr, cfg, explicit_dpi=effective_dpi)
+
+    # Typed/digital PDFs have directly extractable text — image quality is irrelevant
+    if has_text:
+        for c in checks:
+            if not c.passed:
+                c.passed = True
+                c.message = None
+                c.value = (c.value or "") + " (typed PDF — text extractable)"
+
+    return checks, img_bgr
+
+
+def _validate_pdf(file_path: str, cfg: QualityGateConfig) -> QualityReport:
+    if _fitz is None:
+        return QualityReport(
+            valid=True, overall_score=50,
+            message="PyMuPDF not available — skipping PDF quality checks.",
+        )
+
+    try:
+        doc = _fitz.open(file_path)
+    except Exception as exc:
+        return QualityReport(
+            valid=False, overall_score=0,
+            checks=[CheckResult(
+                name="readable", passed=False,
+                message=f"Cannot open PDF: {exc}. File may be corrupt.",
+            )],
+            message="PDF file is corrupt or unreadable. Please upload a valid PDF.",
+            suggestions=["Re-download or re-scan the document"],
+        )
+
+    if doc.is_encrypted:
+        doc.close()
+        return QualityReport(
+            valid=False, overall_score=0,
+            checks=[CheckResult(
+                name="readable", passed=False,
+                message="PDF is password-protected.",
+            )],
+            message="PDF is password-protected. Please upload an unlocked PDF.",
+            suggestions=["Remove the PDF password before uploading"],
+        )
+
+    page_count = len(doc)
+    if page_count == 0:
+        doc.close()
+        return QualityReport(
+            valid=False, overall_score=0,
+            checks=[CheckResult(
+                name="readable", passed=False,
+                message="PDF has 0 pages.",
+            )],
+            message="PDF has no pages. File may be corrupt.",
+            suggestions=["Re-scan or re-export the document"],
+        )
+
+    max_pages_to_check = min(page_count, 5)
+    all_page_checks = []
+    worst_score = 100
+    all_suggestions = []
+    page_reports = []
+
+    for i in range(max_pages_to_check):
+        try:
+            page_checks, _ = _validate_pdf_page(doc, i, cfg)
+        except Exception as exc:
+            logger.warning("Quality gate: page %d render failed: %s", i + 1, exc)
+            page_checks = [CheckResult(
+                name="readable", passed=False,
+                message=f"Page {i+1} could not be rendered: {exc}",
+            )]
+
+        page_score = _compute_score(page_checks)
+        worst_score = min(worst_score, page_score)
+        all_page_checks.extend(page_checks)
+
+        failed = [c for c in page_checks if not c.passed]
+        page_reports.append({
+            "page": i + 1,
+            "score": page_score,
+            "passed": len(failed) == 0,
+            "issues": [c.message for c in failed if c.message],
+        })
+
+    doc.close()
+
+    failed_checks = [c for c in all_page_checks if not c.passed]
+    unique_failed = {}
+    for c in failed_checks:
+        if c.name not in unique_failed:
+            unique_failed[c.name] = c
+
+    suggestions = _build_suggestions(list(unique_failed.values()), cfg)
+    valid = worst_score >= 50
+
+    if not valid:
+        message = (
+            "Document quality is too low for accurate extraction. "
+            + "; ".join(c.message for c in unique_failed.values() if c.message)
+        )
+    else:
+        message = "Document quality is acceptable."
+
+    return QualityReport(
+        valid=valid,
+        overall_score=worst_score,
+        checks=list(unique_failed.values()) if not valid else [
+            c for c in all_page_checks[:len(page_checks)]
+        ],
+        message=message,
+        suggestions=suggestions,
+        page_reports=page_reports if page_count > 1 else None,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Image file validation
+# ---------------------------------------------------------------------------
+
+def _validate_image_file(file_path: str, cfg: QualityGateConfig) -> QualityReport:
+    image = cv2.imread(file_path)
+    if image is None:
+        return QualityReport(
+            valid=False, overall_score=0,
+            checks=[CheckResult(
+                name="readable", passed=False,
+                message="Cannot read image file. It may be corrupt or in an unsupported format.",
+            )],
+            message="Image file is unreadable. Please upload a valid image.",
+            suggestions=["Try converting to PNG or JPEG before uploading"],
+        )
+
+    explicit_dpi = None
+    ext_lower = os.path.splitext(file_path)[1].lower()
+    if PILImage is not None:
+        try:
+            pil = PILImage.open(file_path)
+            info = pil.info
+            dpi_info = info.get("dpi")
+            if dpi_info and isinstance(dpi_info, (tuple, list)) and len(dpi_info) >= 2:
+                dpi_val = int(min(dpi_info[0], dpi_info[1]))
+                # BMP defaults to 96 DPI in Windows — unreliable; use pixel estimation
+                if dpi_val > 0 and not (ext_lower == ".bmp" and dpi_val == 96):
+                    explicit_dpi = dpi_val
+        except Exception:
+            pass
+
+    checks = validate_image(image, cfg, explicit_dpi)
+    score = _compute_score(checks)
+    failed = [c for c in checks if not c.passed]
+    suggestions = _build_suggestions(failed, cfg)
+    valid = score >= 50
+
+    if not valid:
+        message = (
+            "Image quality is too low for accurate OCR extraction. "
+            + "; ".join(c.message for c in failed if c.message)
+        )
+    else:
+        message = "Image quality is acceptable."
+
+    return QualityReport(
+        valid=valid,
+        overall_score=score,
+        checks=checks,
+        message=message,
+        suggestions=suggestions,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Score computation & suggestions
+# ---------------------------------------------------------------------------
+
+def _compute_score(checks: List[CheckResult]) -> int:
+    if not checks:
+        return 100
+    # Hard blockers: any of these failing = instant reject (score 0)
+    hard_blockers = {"resolution", "readable", "blank_check", "contrast"}
+    for c in checks:
+        if c.name in hard_blockers and not c.passed:
+            return 0
+
+    weights = {
+        "resolution": 35,
+        "sharpness": 30,
+        "contrast": 20,
+        "blank_check": 10,
+        "readable": 5,
+    }
+    total_weight = 0
+    earned = 0
+    for c in checks:
+        w = weights.get(c.name, 10)
+        total_weight += w
+        if c.passed:
+            earned += w
+    return int(round(earned / max(total_weight, 1) * 100))
+
+
+def _build_suggestions(
+    failed: List[CheckResult], cfg: QualityGateConfig,
+) -> List[str]:
+    suggestions = []
+    names = {c.name for c in failed}
+
+    if "resolution" in names:
+        suggestions.append(
+            f"Scan the document at {cfg.target_dpi} DPI or higher "
+            f"(minimum {cfg.min_dpi} DPI)"
+        )
+        suggestions.append(
+            "If using a phone camera, hold it steady and closer to the document"
+        )
+    if "sharpness" in names:
+        suggestions.append(
+            "Use a flatbed scanner instead of a phone camera for sharper results"
+        )
+        suggestions.append(
+            "If using a phone, ensure good lighting and hold the phone steady"
+        )
+    if "contrast" in names:
+        suggestions.append(
+            "Ensure the document is well-lit with even lighting (no shadows)"
+        )
+        suggestions.append(
+            "Adjust scanner brightness/contrast settings"
+        )
+    if "blank_check" in names:
+        suggestions.append("Check that you are uploading the correct page")
+        suggestions.append("Ensure the scanner lid is closed properly")
+    if "readable" in names:
+        suggestions.append("Re-download or re-export the document")
+        suggestions.append("Try saving as a different format (PDF or PNG)")
+
+    return suggestions
+
+
+# ---------------------------------------------------------------------------
+# Main entry point
+# ---------------------------------------------------------------------------
+
+def validate_document(
+    file_path: str,
+    file_extension: str,
+    cfg: QualityGateConfig = DEFAULT_GATE_CONFIG,
+) -> QualityReport:
+    """
+    Validate document quality before OCR processing.
+
+    Args:
+        file_path: Path to the file on disk.
+        file_extension: Lowercase extension like '.pdf', '.png', '.jpg'.
+        cfg: Quality thresholds.
+
+    Returns:
+        QualityReport with pass/fail, score, checks, and suggestions.
+    """
+    if not cfg.enabled:
+        return QualityReport(valid=True, overall_score=100, message="Quality gate disabled.")
+
+    file_size_check = _check_file_size(file_path, cfg, file_ext=file_extension)
+    if not file_size_check.passed:
+        return QualityReport(
+            valid=False, overall_score=0,
+            checks=[file_size_check],
+            message=file_size_check.message or "File size check failed.",
+            suggestions=_build_suggestions([file_size_check], cfg),
+        )
+
+    ext = file_extension.lower()
+
+    if ext == ".pdf":
+        report = _validate_pdf(file_path, cfg)
+    elif ext in {".png", ".jpg", ".jpeg", ".tiff", ".tif", ".bmp"}:
+        report = _validate_image_file(file_path, cfg)
+    elif ext in {".xlsx", ".xls"}:
+        return QualityReport(
+            valid=True, overall_score=100,
+            message="Excel files do not require image quality validation.",
+        )
+    else:
+        return QualityReport(
+            valid=True, overall_score=75,
+            message=f"No quality checks available for {ext} files.",
+        )
+
+    report.checks.insert(0, file_size_check)
+    return report
