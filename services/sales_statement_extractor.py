@@ -43524,6 +43524,15 @@ def _is_footer_chrome_product_name(name: Any) -> bool:
         return False
     if _FOOTER_CHROME_PRODUCT_NAME_RE.match(text):
         return True
+    # Label-only names: a bare "Rs." / "Total", a name ending in a colon label
+    # ("STYPLON TAB Bills:", "Qty:"), or a "Software @Vendor" banner. Real
+    # products never end in a colon or are just a currency label.
+    if re.fullmatch(r"(?i)\s*(?:rs\.?|inr|totals?|grand\s+total)\s*[:.]?\s*", text):
+        return True
+    if re.search(r"(?i)\b(?:bills?|totals?|amount|value|qty|quantity|rs\.?)\s*:\s*$", text):
+        return True
+    if re.match(r"(?i)^\s*software\s*@", text):
+        return True
     # Also drop printed TOTAL footers already classified elsewhere (bare TOTAL).
     try:
         if _is_statement_total_product_name(text):
@@ -43531,6 +43540,68 @@ def _is_footer_chrome_product_name(name: Any) -> bool:
     except Exception:
         pass
     return False
+
+
+_QTY_SANITY_KEYS = ("opening_qty", "receipts_qty", "sales_qty", "closing_qty")
+_QTY_ABSURD_LIMIT = 1_000_000.0
+
+
+def _reject_absurd_line_quantities(result: Dict[str, Any]) -> Dict[str, Any]:
+    """A single product row never holds >= 1,000,000 units (phone numbers, HSN
+    codes and invoice numbers read as quantities). Reject that value (None, not 0)
+    and keep the row."""
+    items = result.get("line_items") if isinstance(result, dict) else None
+    if not items:
+        return result
+    rejected = 0
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        for key in _QTY_SANITY_KEYS:
+            val = item.get(key)
+            if isinstance(val, (int, float)) and not isinstance(val, bool) and abs(val) >= _QTY_ABSURD_LIMIT:
+                item[key] = None
+                rejected += 1
+    if rejected:
+        result.setdefault("totals", {}).setdefault("extra", {})["absurd_qty_rejected"] = rejected
+        logger.info("ABSURD_QTY_REJECTED count=%d", rejected)
+    return result
+
+
+def _reject_amount_in_closing_qty(result: Dict[str, Any]) -> Dict[str, Any]:
+    """When most rows carry a fractional closing 'quantity' that is bigger than
+    opening + receipts (a rupee stock amount), while the other three quantity
+    columns are whole numbers, the closing column holds an amount. Leave those
+    closing quantities null instead of using the amount."""
+    items = result.get("line_items") if isinstance(result, dict) else None
+    if not items or len(items) < 5:
+        return result
+
+    def _num(v):
+        return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+    def _frac(v):
+        return v is not None and abs(v - round(v)) > 1e-9
+
+    rows = [i for i in items if isinstance(i, dict)]
+    frac_rows = []
+    over = 0
+    for item in rows:
+        o, r, s_, c = (_num(item.get(k)) for k in _QTY_SANITY_KEYS)
+        if any(_frac(v) for v in (o, r, s_)):
+            return result
+        if _frac(c):
+            frac_rows.append(item)
+            if c > (o or 0.0) + (r or 0.0) + 0.5:
+                over += 1
+    n = len(rows)
+    if len(frac_rows) < 0.5 * n or over < 0.3 * n:
+        return result
+    for item in frac_rows:
+        item["closing_qty"] = None
+    result.setdefault("totals", {}).setdefault("extra", {})["closing_qty_amount_rejected"] = len(frac_rows)
+    logger.info("CLOSING_QTY_AMOUNT_REJECTED rows=%d of %d", len(frac_rows), n)
+    return result
 
 
 def _drop_footer_chrome_line_items(result: Dict[str, Any]) -> Dict[str, Any]:
@@ -43566,6 +43637,8 @@ def _drop_footer_chrome_line_items(result: Dict[str, Any]) -> Dict[str, Any]:
                 extra["footer_chrome_rows_dropped"] = int(
                     extra.get("footer_chrome_rows_dropped") or 0
                 ) + dropped
+    result = _reject_absurd_line_quantities(result)
+    result = _reject_amount_in_closing_qty(result)
     for stmt in result.get("statements") or []:
         if isinstance(stmt, dict):
             _drop_footer_chrome_line_items(stmt)
@@ -51224,6 +51297,14 @@ def _product_wise_header_centers(
     words: List,
 ) -> Optional[Dict[str, float]]:
     found: Dict[str, float] = {}
+    on_header_row: set = set()
+    # The column header row is the one holding "Opening". A page title such as
+    # "Closing / amount" printed above it must not claim the Closing column.
+    header_y = None
+    for w in words or []:
+        if re.fullmatch(r"Opening", str(w[4]).strip(), re.I):
+            header_y = float(w[1])
+            break
     for w in words or []:
         token = str(w[4]).strip()
         xc = (float(w[0]) + float(w[2])) / 2.0
@@ -51238,8 +51319,16 @@ def _product_wise_header_centers(
             key = "closing_qty"
         elif re.fullmatch(r"Packing", token, re.I):
             key = "pack"
-        if key and key not in found:
+        if not key:
+            continue
+        row_hit = header_y is not None and abs(float(w[1]) - header_y) <= 4.0
+        if key not in found:
             found[key] = xc
+            if row_hit:
+                on_header_row.add(key)
+        elif key == "closing_qty" and row_hit and key not in on_header_row:
+            found[key] = xc
+            on_header_row.add(key)
     needed = {"opening_qty", "receipts_qty", "sales_qty", "closing_qty"}
     if not needed.issubset(found):
         return None
@@ -51702,9 +51791,27 @@ def _parse_product_wise_qty_only_stock_statement(
                 header_y = float(w[1])
                 break
 
+        # Liquidation layout ("17 Days 28/07/2026" + a rupee stock amount): the
+        # days figure (can be the 9999 sentinel) and the amount are not quantities.
+        liq_layout = len(re.findall(r"\d+\s+Days?\s+\d{1,2}/\d{1,2}/\d{4}", text)) >= 3
+        skip_idx: set = set()
+        if liq_layout:
+            for wi, w0 in enumerate(words):
+                tok0 = str(w0[4]).strip()
+                if re.fullmatch(r"Days?", tok0, re.I) and wi > 0:
+                    prev = words[wi - 1]
+                    if abs(float(prev[1]) - float(w0[1])) <= 3.0 and re.fullmatch(
+                        r"-?[\d,]+(?:\.\d+)?", str(prev[4]).strip()
+                    ):
+                        skip_idx.add(wi - 1)
+                elif re.fullmatch(r"-?\d{1,3}(?:,\d{3})*\.\d+|-?\d+\.\d+", tok0):
+                    skip_idx.add(wi)
+
         rows: List[Dict[str, Any]] = []
-        for w in words:
+        for wi, w in enumerate(words):
             x0, y0, x1, _y1, token = w[0], w[1], w[2], w[3], str(w[4])
+            if wi in skip_idx:
+                continue
             if header_y is not None and y0 <= header_y + 6:
                 continue
             if not token.strip():
