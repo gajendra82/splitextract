@@ -26500,6 +26500,38 @@ def _year_month_period(year: int, month: int) -> Tuple[Optional[str], Optional[s
         return None, None
 
 
+_ZL_MONTH_LABEL_RE = re.compile(
+    r"^\s*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[\s.\-/']*((?:20)?\d{2})\s*$",
+    re.I,
+)
+_ZL_MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+
+
+def _zl_secondary_period_above_header(
+    head_rows: List[List[Any]],
+) -> Tuple[Optional[str], Optional[str]]:
+    """Month label in the rows above the header: 'NOV.2026', 'Nov26' or a date."""
+    for row in head_rows[:6]:
+        for cell in row or []:
+            if cell is None:
+                continue
+            if isinstance(cell, (datetime, date)):
+                try:
+                    return _year_month_period(int(cell.year), int(cell.month))
+                except (TypeError, ValueError):
+                    continue
+            m = _ZL_MONTH_LABEL_RE.match(str(cell))
+            if m:
+                year = int(m.group(2))
+                if year < 100:
+                    year += 2000
+                try:
+                    return _year_month_period(year, _ZL_MONTHS.index(m.group(1).lower()) + 1)
+                except (TypeError, ValueError):
+                    continue
+    return None, None
+
+
 def _parse_zl_secondary_xlsx(
     rows: List[List[Any]],
     filename: str,
@@ -26547,6 +26579,12 @@ def _parse_zl_secondary_xlsx(
 
     items: List[Dict[str, Any]] = []
     derived_sales_rows = 0
+    if col_year is None or col_month is None:
+        # Variant with the stockist name and a month label (NOV.2026, Nov26, or
+        # a date) in the rows above the header instead of Year/Month columns.
+        _zl_pf, _zl_pt = _zl_secondary_period_above_header(rows[:header_idx])
+        if _zl_pf:
+            result["period_from"], result["period_to"] = _zl_pf, _zl_pt
     for row in rows[header_idx + 1 :]:
         if not row or all(c is None or str(c).strip() == "" for c in row):
             continue
@@ -56492,6 +56530,24 @@ _SSA_ORI_PACK_RE = re.compile(
 )
 
 
+_SSA_ORI_NO_DUMP_ROW_RE = re.compile(
+    r"\s(?:-|-?\d+)\s+-?[\d,]*\d\.\d{2}\s+(?:-|-?\d+)\s+-?[\d,]*\d\.\d{2}\s+"
+    r"(?:-|-?\d+)\s+-?[\d,]*\d\.\d{2}\s+(?:-|-?\d+)\s+-?[\d,]*\d\.\d{2}"
+    r"(?:\s+\d{1,2}/\d{2})?\s*$"
+)
+
+
+def _ssa_ori_no_dump_layout(text: str) -> bool:
+    """STOCK & SALES ANALYSIS with Opening/Receipt/Issue/Closing qty+value, an
+    M.EXP column and no DUMP column (rows end in 8 numbers, then an expiry)."""
+    if not text or re.search(r"\bDUMP\b", text, re.I):
+        return False
+    if not re.search(r"\bM\.EXP\b", text, re.I):
+        return False
+    hits = sum(1 for ln in text.splitlines() if _SSA_ORI_NO_DUMP_ROW_RE.search(ln))
+    return hits >= 5
+
+
 def _is_ssa_opening_receipt_issue_value_text(text: str) -> bool:
     """STOCK & SALES ANALYSIS with Opening/Receipt/Issue/Closing qty+value + DUMP."""
     if not text:
@@ -56506,7 +56562,7 @@ def _is_ssa_opening_receipt_issue_value_text(text: str) -> bool:
         return False
     if not re.search(r"\bCLOSING\b", text, re.I):
         return False
-    if not re.search(r"\bDUMP\b", text, re.I):
+    if not re.search(r"\bDUMP\b", text, re.I) and not _ssa_ori_no_dump_layout(text):
         return False
     if not re.search(r"\bVALUE\b", text, re.I):
         return False
@@ -56618,6 +56674,27 @@ def _ssa_ori_is_qty_value_dump_tail(tail: Sequence[str]) -> bool:
         elif not _ssa_ori_token_is_qty(tok):
             return False
     return True
+
+
+def _ssa_ori_no_dump_tail(tokens: Sequence[str]) -> Optional[Tuple[List[str], int]]:
+    """Opening..Closing qty+value tokens of a row that has no DUMP column.
+
+    Returns (8 numbers + a '-' placeholder in the DUMP slot, tokens consumed).
+    A trailing M.EXP date (m/yy) is consumed but never read as a number.
+    """
+    toks = [str(t) for t in tokens]
+    drop = 0
+    if toks and re.match(r"^\d{1,2}/\d{2}$", toks[-1]):
+        toks = toks[:-1]
+        drop = 1
+    if len(toks) < 9:
+        return None
+    last8 = toks[-8:]
+    if not all(_SSA_ORI_TOKEN_RE.match(t.replace(",", "")) for t in last8):
+        return None
+    if not all(re.search(r"\.\d{2}$", last8[i]) for i in (1, 3, 5, 7)):
+        return None
+    return [t.replace(",", "") for t in last8] + ["-"], 8 + drop
 
 
 def _ssa_ori_select_qty_value_tail(
@@ -56756,12 +56833,60 @@ def _ssa_ori_header_stockist(text: str) -> Optional[str]:
     return None
 
 
+_SSA_ORI_WRAP_CONT_RE = re.compile(
+    r"^\s*(?:(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{2,8}\s+)?(?:\d{1,2}/\d{2}\s*)?:\s+(?P<rest>(?:-|\d).*\S)\s*$"
+)
+_SSA_ORI_TRAIL_EXP_RE = re.compile(r"\s+\d{1,2}/\d{2}\s*$")
+# Item header of a wrapped row: name, a wide gap, then the unit word (PCS, Tube,
+# BOLT, POT). Page chrome, rules and division lines have no such gap + unit.
+_SSA_ORI_WRAP_HEAD_RE = re.compile(
+    r"^(?!\s*(?:Continued|Page\s+No|ITEM\s+DESCRIPTION|QTY\.|STOCK\s*&))"
+    r"[A-Za-z0-9][^\n]*?\S\s{3,}[A-Za-z]{2,}\.?\s*$"
+)
+
+
+def _ssa_ori_join_wrapped_rows(text: str) -> str:
+    """Join product rows printed over two lines into one line.
+
+    Layout: the item name and unit on one line, then a continuation line with
+    an optional batch code, an expiry ("3/29 :") and the Opening..DUMP numbers
+    and a trailing expiry. Applied only when at least three such continuation
+    lines exist, so single-line prints are returned untouched.
+    """
+    lines = text.splitlines()
+    cont = [
+        i for i, ln in enumerate(lines)
+        if i > 0 and _SSA_ORI_WRAP_CONT_RE.match(ln.replace("\xa0", " "))
+    ]
+    if len(cont) < 3:
+        return text
+    cont_set = set(cont)
+    out: List[str] = []
+    head = ""  # item name + unit line that the batch lines below belong to
+    for i, ln in enumerate(lines):
+        if i in cont_set and head:
+            m = _SSA_ORI_WRAP_CONT_RE.match(ln.replace("\xa0", " "))
+            rest = _SSA_ORI_TRAIL_EXP_RE.sub("", m.group("rest"))
+            out.append(head + "   " + rest)
+            continue
+        nxt = i + 1 in cont_set or (
+            i + 2 in cont_set and not lines[i + 1].strip()
+        )
+        if nxt and i not in cont_set and _SSA_ORI_WRAP_HEAD_RE.match(ln):
+            head = ln.strip()
+            continue  # the header line itself is replaced by its batch rows
+        out.append(ln)
+    return "\n".join(out)
+
+
 def _parse_ssa_opening_receipt_issue_value(
     text: str, filename: str, source_format: str = "pdf"
 ) -> Optional[Dict[str, Any]]:
     """Parse STOCK & SALES ANALYSIS Opening/Receipt/Issue/Closing qty+value."""
     if not _is_ssa_opening_receipt_issue_value_text(text):
         return None
+    text = _ssa_ori_join_wrapped_rows(text)
+    no_dump_layout = _ssa_ori_no_dump_layout(text)
 
     result = empty_result(filename, source_format)
     result["report_title"] = "STOCK & SALES ANALYSIS"
@@ -56769,6 +56894,8 @@ def _parse_ssa_opening_receipt_issue_value(
     in_purchase_detail = False
     # Multiple TOTAL / GRAND TOTAL bands: keep candidates; prefer last GRAND TOTAL.
     total_candidates: List[Tuple[bool, List[str]]] = []
+    value_only_grand: List[List[str]] = []
+    last_total_kind = ""  # "full" (8 numbers) or "value_only", whichever printed last
     header_stockist = _ssa_ori_header_stockist(text)
     if header_stockist:
         result["stockist_name"] = header_stockist
@@ -56824,12 +56951,25 @@ def _parse_ssa_opening_receipt_issue_value(
             if len(nums) >= 8:
                 is_grand = bool(re.match(r"^GRAND\s+TOTAL\b", stripped, re.I))
                 total_candidates.append((is_grand, nums))
+                last_total_kind = "full"
+            elif (
+                len(nums) == 4
+                and not raw[:1].isspace()
+                and all(re.search(r"\.\d{2}$", t) for t in nums)
+            ):
+                # Unindented page TOTAL with money only (Opening|Receipt|Issue|
+                # Closing value). It is the running grand total; the last wins.
+                value_only_grand.append(nums)
+                last_total_kind = "value_only"
             continue
 
         # Fixed-width print with no gap before the last column glues two
         # 2-decimal cells ("33889.63239.00" = closing value 33889.63 + dump
         # qty 239.00). One number never holds two decimal points.
         stripped = re.sub(r"(\d\.\d{2})(?=-?\d+\.\d{2}(?:\s|$))", r"\1 ", stripped)
+        # Some prints show whole-unit qty as "N:0" (units:loose). Read N when the
+        # loose part is 0; the other columns are untouched.
+        stripped = re.sub(r"(?<![\w:.])(-?\d+):0(?=\s|$)", r"\1", stripped)
         tokens = stripped.split()
         if len(tokens) < 10:
             if (
@@ -56840,6 +56980,8 @@ def _parse_ssa_opening_receipt_issue_value(
                 result["company_name"] = _clean_name(stripped)
             continue
         selected = _ssa_ori_select_qty_value_tail(tokens)
+        if not selected and no_dump_layout:
+            selected = _ssa_ori_no_dump_tail(tokens)
         if not selected:
             continue
         tail, drop_n = selected
@@ -56869,7 +57011,10 @@ def _parse_ssa_opening_receipt_issue_value(
             extra["opening_value"] = _ssa_ori_number(tail[1])
             extra["receipts_value"] = _ssa_ori_number(tail[3])
             extra["purchase_value"] = _ssa_ori_number(tail[3])
-            extra["dump_qty"] = _ssa_ori_number(tail[8])
+            if no_dump_layout:
+                extra.pop("dump_qty", None)
+            else:
+                extra["dump_qty"] = _ssa_ori_number(tail[8])
         items.append(item)
 
     if not items:
@@ -56896,6 +57041,22 @@ def _parse_ssa_opening_receipt_issue_value(
             result["totals"].get("sales_value"),
             result["totals"].get("closing_value"),
         )
+    if (
+        value_only_grand
+        and last_total_kind == "value_only"
+        and not any(is_grand for is_grand, _ in total_candidates)
+    ):
+        # Money-only grand total printed under the last page; it replaces the
+        # last division subtotal that would otherwise be taken as the footer.
+        vo = value_only_grand[-1]
+        extra = result["totals"]["extra"]
+        for k in ("opening_qty", "receipts_qty", "sales_qty", "closing_qty"):
+            extra.pop(k, None)
+        extra["opening_value"] = _ssa_ori_number(vo[0])
+        extra["receipts_value"] = _ssa_ori_number(vo[1])
+        result["totals"]["sales_value"] = _ssa_ori_number(vo[2])
+        result["totals"]["closing_value"] = _ssa_ori_number(vo[3])
+        extra["total_row_source"] = "ssa_ori_value_only_grand_total"
     result["line_items"] = items
     extra = result["totals"]["extra"]
     extra["extraction_method"] = "ssa_opening_receipt_issue_value"
@@ -56930,6 +57091,8 @@ _SSA_MEXP_BUCKETS = (
 def _is_ssa_mexp_stock_sales_text(text: str) -> bool:
     """Landscape STOCK & SALES ANALYSIS with DUMP + M.EXP (not Prakash dash-DUMP)."""
     if not _is_ssa_opening_receipt_issue_value_text(text):
+        return False
+    if _ssa_ori_no_dump_layout(text):
         return False
     return bool(re.search(r"\bM\.EXP\b", text, re.I))
 
@@ -64713,17 +64876,34 @@ def _is_medica_opstk_statement(text: str) -> bool:
 def _medica_word_y_tol(words: Sequence[Any]) -> float:
     """PDF word space uses ~2.4; phone OCR pixels need a wider band."""
     tops: List[float] = []
+    heights: List[float] = []
     for word in words or []:
         if not isinstance(word, (list, tuple)) or len(word) < 2:
             continue
         try:
             tops.append(float(word[1]))
+            if len(word) >= 4:
+                heights.append(float(word[3]) - float(word[1]))
         except (TypeError, ValueError):
             continue
         if len(tops) >= 40:
             break
     if tops and max(tops) >= 200.0:
-        return 16.0
+        # Phone-photo OCR words are tall pixel boxes. A short text PDF can also
+        # reach y >= 200 within its first 40 words, but its words are ~10 pt
+        # high and rows ~12 pt apart; a 16 pt band would merge neighbouring rows.
+        heights.sort()
+        median_h = heights[len(heights) // 2] if heights else 99.0
+        page_bottom = 0.0
+        for word in words or []:
+            try:
+                page_bottom = max(page_bottom, float(word[3]))
+            except (TypeError, ValueError, IndexError):
+                continue
+        # Only native PDF text qualifies (page no taller than ~A4 in points).
+        if median_h >= 14.0 or page_bottom > 900.0:
+            return 16.0
+        return 2.4
     return 2.4
 
 
@@ -64815,7 +64995,7 @@ def _medica_is_chrome_product_name(name: str) -> bool:
         re.search(
             r"HIMALAYA\s+WELLNESS|\bCOMPANY\b|PRODUCT\s+DESCRIPTION|"
             r"PAGE\s+NO|END\s+OF\s+REPORT|DIVISION|STOCK\s+STATEMENT|"
-            r"From\s*Date|To\s*Date",
+            r"From\s*Date|To\s*Date|Continu\w*\s+To\s+Page",
             str(name or ""),
             re.I,
         )

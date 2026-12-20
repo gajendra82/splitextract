@@ -10375,6 +10375,8 @@ def repair_missing_closing_from_identity(result: Dict[str, Any]) -> Dict[str, An
     items = result.get("line_items")
     if not items or not isinstance(items, list):
         return result
+    if _is_no_sales_column_zl_layout(((result.get("totals") or {}).get("extra"))):
+        return result
 
     def _fl(v):
         try:
@@ -11005,6 +11007,21 @@ def repair_opening_leaked_into_name(result: Dict[str, Any]) -> Dict[str, Any]:
     return result
 
 
+def _is_no_sales_column_zl_layout(extra: Any) -> bool:
+    """True for the ZL Opening|Primary|Closing sheet, which prints no sales column.
+
+    Sales are blank on those lines, so an identity built with sales = 0 would
+    rewrite printed Primary/Opening values. Those printed values must reach the
+    portal unchanged so it can derive sales itself.
+    """
+    if not isinstance(extra, dict):
+        return False
+    return (
+        extra.get("layout") == "zl_opening_primary_closing"
+        or str(extra.get("extraction_method") or "").startswith("zl_secondary")
+    )
+
+
 def repair_missing_opening_receipts(result: Dict[str, Any]) -> Dict[str, Any]:
     """Infer opening_qty when O/R are all None but S and C are populated.
 
@@ -11111,8 +11128,12 @@ def repair_sparse_identity_failures(result: Dict[str, Any]) -> Dict[str, Any]:
     items = result.get("line_items")
     if not items or not isinstance(items, list):
         return result
+    if _is_no_sales_column_zl_layout(((result.get("totals") or {}).get("extra"))):
+        return result
     totals = result.get("totals") or {}
     extra = totals.get("extra") if isinstance(totals.get("extra"), dict) else {}
+    if _is_no_sales_column_zl_layout(extra):
+        return result
 
     recon_pass = extra.get("stock_reconciliation_pass_count", 0) or 0
     recon_fail = extra.get("stock_reconciliation_fail_count", 0) or 0
@@ -12677,6 +12698,22 @@ def parse_pdf_free_column_statement(
     result["line_items"] = _drop_consecutive_duplicate_zero_rows(
         list(parsed["line_items"] or [])
     )
+    if re.search(r"STOCK\s*&\s*SALES\s+ANALYSIS", peek, re.I) and re.search(
+        r"ITEM\s+DESCRIPTION", peek, re.I
+    ):
+        # Supplier / purchase-detail lines under the TOTAL row ("NAME  05-02-2022
+        # 87753.00 ...") are not products.
+        # A supplier line ends its name with a licence/party id such as "*RL03296".
+        _ssa_date = re.compile(
+            r"\b\d{1,2}[-/.]\d{1,2}[-/.]\d{4}\b|\*[A-Z]{1,3}\d{4,}\b"
+        )
+        _kept = []
+        for _it in result["line_items"]:
+            _nm = str((_it or {}).get("product_name") or "")
+            if _ssa_date.search(_nm):
+                continue
+            _kept.append(_it)
+        result["line_items"] = _kept
     if re.search(r"Sale\s+And\s+Stock\s+Statement", peek, re.I):
         result["report_title"] = "Sale And Stock Statement"
     elif re.search(r"STOCK\s*&\s*SALES\s+ANALYSIS", peek, re.I):
@@ -13608,6 +13645,8 @@ def repair_missing_closing_from_identity(result: Dict[str, Any]) -> Dict[str, An
     items = result.get("line_items")
     if not items or not isinstance(items, list):
         return result
+    if _is_no_sales_column_zl_layout(((result.get("totals") or {}).get("extra"))):
+        return result
 
     def _fl(v):
         try:
@@ -14343,8 +14382,12 @@ def repair_sparse_identity_failures(result: Dict[str, Any]) -> Dict[str, Any]:
     items = result.get("line_items")
     if not items or not isinstance(items, list):
         return result
+    if _is_no_sales_column_zl_layout(((result.get("totals") or {}).get("extra"))):
+        return result
     totals = result.get("totals") or {}
     extra = totals.get("extra") if isinstance(totals.get("extra"), dict) else {}
+    if _is_no_sales_column_zl_layout(extra):
+        return result
 
     recon_pass = extra.get("stock_reconciliation_pass_count", 0) or 0
     recon_fail = extra.get("stock_reconciliation_fail_count", 0) or 0
