@@ -350,6 +350,424 @@ _PDF_FORMATS = (
 )
 
 
+# --------------------------------------------------------------------------- header-driven text tables
+#
+# Text PDFs whose columns are all printed. The reader is gated on the printed
+# header line, word for word and in order. Quantities and money are taken from
+# the printed column order, never from arithmetic; the stock identity is only a
+# sanity check, and a statement that fails it is left to the normal readers.
+
+_NUMBER = re.compile(r"^-?\d[\d,]*(?:\.\d+)?$")
+_PACK_TOKEN = re.compile(
+    r"^(?:\d+(?:\.\d+)?[`'\u2019]?(?:S|ML|GM|GMS|G|TAB|TABS|CAP|CAPS|KG|MG|LTR|LT|PCS|STRIP)"
+    r"|\d+[*xX]\d+[A-Za-z]*|\d+ ?[`'\u2019]S)$",
+    re.IGNORECASE,
+)
+
+# role -> line-item field; anything else is kept under extra.
+_ROLE_FIELDS = {
+    "opening": "opening_qty", "receipts": "receipts_qty", "sales": "sales_qty",
+    "sales_value": "sales_value", "closing": "closing_qty", "closing_value": "closing_value",
+}
+
+
+class _TableFormat:
+    def __init__(self, method, header, roles, *, required=None, lead=None, plus=(),
+                 minus=(), footer=None, header_also=(), join=None,
+                 tail=None, footer_roles=None, identity=True, columns=None):
+        self.method = method
+        self.header = header            # flat key of the whole printed header line
+        self.roles = tuple(roles)       # one per printed numeric column, in order
+        # Columns that are always printed; the trailing ones may be blank.
+        self.required = len(self.roles) if required is None else required
+        self.lead = lead                # "serial": first token is a row number
+        self.plus = tuple(plus)         # roles that add to the stock identity
+        self.minus = tuple(minus)       # roles that take away (besides sales)
+        self.footer = footer            # regex of a printed qty totals row, or "numeric"
+        self.header_also = tuple(header_also)  # flat keys that must appear elsewhere
+        # (flat key of a continuation heading line, roles): the columns that did not fit
+        # on the first page are printed later, one 2-number line per product, in row order,
+        # ending with their total.
+        self.join = join
+        # Tokens that must follow the numeric columns (None: not checked). Keeps a numeric
+        # word at the end of a product name from being read as a column.
+        self.tail = tail
+        # Roles of the printed totals row, in printed order (None skips a column).
+        self.footer_roles = footer_roles
+        # False: no opening column is printed, so the rows can only be checked against
+        # the printed totals row, which is then required.
+        self.identity = identity
+        # (leading header words, packing header word): numbers are assigned to the printed
+        # column whose right edge they sit under, so blank cells stay blank.
+        self.columns = columns
+
+
+_TABLE_FORMATS = (
+    # "Stock And Sale Report(Month)": Oct2026 is last month's sale, not this month's.
+    _TableFormat(
+        "pdf_table_opstk_rcpt_lms_sales_adj",
+        "productnamepackopstkrcptoct2026salesadjclsstkstockvalsalevalueorderexpstkexp",
+        ("opening", "receipts", "lms", "sales", "adj", "closing", "closing_value",
+         "sales_value", "order", "exp_stock"),
+        required=8, minus=("adj",),
+    ),
+    # "Stock & Sales Report": serial number, Sep/Oct month sales before this month's Sale.
+    _TableFormat(
+        "pdf_table_serial_opstk_pur_sep_oct_sale",
+        "noproductnamepackopstkpurpurretsepoctsalesretcurstkstkvalsalvalexp",
+        ("opening", "receipts", "purchase_return", "lms_sep", "lms_oct", "sales",
+         "sales_return", "closing", "closing_value", "sales_value", "exp"),
+        required=10, lead="serial", plus=("sales_return",), minus=("purchase_return",),
+        footer=r"^Total\b",
+    ),
+    # "STOCK AND SALES": barcode, then Opening, Purchase, Sale, Other, Closing and values.
+    _TableFormat(
+        "pdf_table_barcode_opening_sale_other_closing",
+        "barcodenamepackopeningpurchasaleotherclosingpvaluesvalueclsvaluelsalelsale",
+        ("opening", "receipts", "sales", "other", "closing", "purchase_value",
+         "sales_value", "closing_value", "last_sale", "last_sale_value"),
+        required=8, lead="code", minus=("other",),
+    ),
+    # "STOCK REGISTER": AMOUNT-II is the sale value, AMOUNT-I the closing value.
+    _TableFormat(
+        "pdf_table_item_opening_purchase_sale_amount",
+        "itemopeningpurchasesaleamountiiclstockamountinearexpnevalue" "sale",
+        ("opening", "receipts", "sales", "sales_value", "closing", "closing_value"),
+        footer="numeric",
+    ),
+    # Stacked-cell MediVision sheet printed row by row: Op Purc Scm S.R. Sale Scm Sa val Cl qty Cl val ...
+    _TableFormat(
+        "pdf_table_op_purc_scm_sr_sale_saval",
+        "productnameunitoppurcscmsrsalescmsavalclqtyclvalnm60dnm90dnmvalneexqty",
+        ("opening", "receipts", "scheme_in", "sales_return", "sales", "scheme_out",
+         "sales_value", "closing", "closing_value"),
+        required=9, plus=("sales_return", "scheme_in"), minus=("scheme_out",),
+    ),
+    # Wide statement: Opening, Receive and Issue (qty, value) on page 1; the Closing
+    # columns follow on the next page, one line per product in the same order.
+    _TableFormat(
+        "pdf_table_opening_receive_issue_closing_next_page",
+        "productdescriptionopeningopeningreceivereceiveissueissue",
+        ("opening", "opening_value", "receipts", "receipts_value", "sales", "sales_value"),
+        footer=r"^TOTAL\b",
+        join=("closingclosing", ("closing", "closing_value")),
+    ),
+    # MediVision "Stock and Sales Statement" with WSale and P.R. columns.
+    _TableFormat(
+        "pdf_table_op_purc_scm_sr_sale_scm_wsale_pr",
+        "productnameunitopopvalpurcscmpurcvalsrqtysalescmwsalesavalprqtyclqtyclval",
+        ("opening", "opening_value", "receipts", "scheme_in", "receipts_value", "sales_return",
+         "sales", "scheme_out", "wholesale", "sales_value", "purchase_return", "closing",
+         "closing_value"),
+        tail=0, plus=("scheme_in", "sales_return"), minus=("scheme_out", "wholesale", "purchase_return"),
+    ),
+    # "Sales & Stock Statement": Op.Bal. Receipt Total Issue Closing MSR price.
+    _TableFormat(
+        "pdf_table_opbal_receipt_total_issue_closing_msr",
+        "productnamepackingopbalreceipttotalissueclosingmsr",
+        ("opening", "receipts", "total", "sales", "closing", "msr"),
+        tail=0,
+    ),
+    # "Sales && Stock Statement Company [Summary]": quantities and amounts, then NOD and expiry.
+    _TableFormat(
+        "pdf_table_no_product_op_in_out_cl_nod",
+        "noproductcompanypackingopqtyopamtnqtyinamtopinqtyopinamtoutqtyoutamtclqtyclamtnodexpdatprofit",
+        ("opening", "opening_value", "receipts", "receipts_value", "total", "total_value",
+         "sales", "sales_value", "closing", "closing_value"),
+        lead="serial", tail=3,
+        footer=r"^TOTAL\b",
+        footer_roles=(None, "opening_value", "receipts_value", "total_value", "sales_value",
+                      "closing_value", None),
+    ),
+    # "Stock Statment": Code, Item, Packing, then blank-able columns (Sep and Oct are earlier months).
+    _TableFormat(
+        "pdf_table_code_item_opening_purchase_stockout_sales_stockin",
+        "codeitemdescriptionpackingopeningpurchasestockoutsepoctsalesstockinclosingstockvaluesalesvalue",
+        ("opening", "receipts", "stock_out", "lms_sep", "lms_oct", "sales", "stock_in",
+         "closing", "closing_value", "sales_value"),
+        lead="code", columns=(4, "Packing"), plus=("stock_in",), minus=("stock_out",),
+        footer=r"^TOTALS\b", footer_roles=("closing_value", "sales_value"),
+    ),
+    # "STOCK & SALES ANALYSIS": ITEM DESCRIPTION, OPENING, RECEIPT, ISSUE, CLOSING (dash = zero).
+    _TableFormat(
+        "pdf_table_item_description_opening_receipt_issue_closing",
+        "itemdescriptionopeningreceiptissueclosing",
+        ("opening", "receipts", "sales", "closing"),
+        tail=0, footer=r"^TOTAL\b",
+    ),
+    # Sayan-style "Stock & Sales Statement": nine stock columns per product.
+    _TableFormat(
+        "pdf_table_opening_purchased_salesret_replfrom_sold_closing",
+        "openingpurchasedsalesreplsoldpurchaserepltogodownclosing",
+        ("opening", "receipts", "sales_return", "repl_from", "sales", "purchase_return",
+         "repl_to", "breakage", "closing"),
+        tail=0, plus=("sales_return", "repl_from"), minus=("purchase_return", "repl_to", "breakage"),
+        footer=r"^Value based on Net Rate", footer_roles=(None,) * 9,
+    ),
+    # "STOCK & SALES ANALYSIS" with only SALE and CLOSING (qty, value) and a re-order column.
+    _TableFormat(
+        "pdf_table_item_sale_closing_reorder",
+        "itemdescriptionqtyvalueqtyvalueorder",
+        ("sales", "sales_value", "closing", "closing_value", "reorder"),
+        tail=0, identity=False, footer=r"^Total\b",
+    ),
+    # "Sales & Stock Statement": Op Bal, Pur, Total, Sales, Cl Bal and one more column.
+    _TableFormat(
+        "pdf_table_name_pack_op_pur_total_sales_cl",
+        "productnamepackopbalpurtotalsalescl" "bal",
+        ("opening", "receipts", "total", "sales", "closing", "last"),
+        lead="serial", tail=0,
+    ),
+)
+
+
+def _lines(page) -> List[List[str]]:
+    """Words of a page grouped into printed lines, left to right."""
+    words = sorted(page.get_text("words"), key=lambda w: (w[1], w[0]))
+    lines: List[List[Tuple[float, str, float]]] = []
+    anchor = None
+    for x0, y0, _x1, y1, text, *_ in words:
+        mid = (y0 + y1) / 2
+        if anchor is None or abs(mid - anchor) > 3.0:
+            lines.append([])
+            anchor = mid
+        lines[-1].append((x0, text, mid))
+    return [[t for _, t, _ in sorted(line)] for line in lines]
+
+
+def _lines_xy(page) -> List[List[Tuple[float, float, str]]]:
+    """Like _lines, keeping each word's left and right edge."""
+    words = sorted(page.get_text("words"), key=lambda w: (w[1], w[0]))
+    lines: List[List[Tuple[float, float, float, str]]] = []
+    anchor = None
+    for x0, y0, x1, y1, text, *_ in words:
+        mid = (y0 + y1) / 2
+        if anchor is None or abs(mid - anchor) > 3.0:
+            lines.append([])
+            anchor = mid
+        lines[-1].append((x0, x1, text))
+    return [sorted(line) for line in lines]
+
+
+def _split_row_columns(line, fmt: "_TableFormat", edges, pack_x):
+    """(name, packing, {role: value}) for a row whose cells may be blank, or None."""
+    if fmt.lead == "code":
+        if not line or not re.search(r"\d", line[0][2]) or len(line[0][2]) < 3:
+            return None
+        line = line[1:]
+    zone = edges[0] - 35
+    name, pack, cells = [], [], {}
+    for x0, x1, text in line:
+        if x0 >= zone and _token_value(text) is not None:
+            col = min(range(len(edges)), key=lambda i: abs(edges[i] - x1))
+            if abs(edges[col] - x1) > 6 or fmt.roles[col] in cells:
+                return False
+            cells[fmt.roles[col]] = _token_value(text)
+        elif x0 >= zone:
+            return False
+        else:
+            (pack if x0 >= pack_x else name).append(text)
+    if not any(re.search(r"[A-Za-z]{2,}", t) for t in name):
+        return None
+    return " ".join(name), " ".join(pack) or None, {r: cells.get(r, 0.0) for r in fmt.roles}
+
+
+def _token_value(token: str) -> Optional[float]:
+    if token == "-":
+        return 0.0  # a printed dash is a printed zero
+    return float(token.replace(",", "")) if _NUMBER.match(token) else None
+
+
+def _split_row(tokens: List[str], fmt: _TableFormat):
+    """(name, packing, {role: value}) or None."""
+    if fmt.lead == "serial":
+        if not tokens or not tokens[0].isdigit():
+            return None
+        tokens = tokens[1:]
+    elif fmt.lead == "code":  # item code or barcode: letters and digits, one word
+        if not tokens or not re.search(r"\d", tokens[0]) or len(tokens[0]) < 3:
+            return None
+        tokens = tokens[1:]
+    for start in range(1, len(tokens) - fmt.required + 1):
+        cells = []
+        for token in tokens[start:start + len(fmt.roles)]:
+            value = _token_value(token)
+            if value is None:
+                break
+            cells.append(value)
+        if len(cells) < fmt.required:
+            continue
+        if fmt.tail is not None and len(tokens) - start - len(cells) != fmt.tail:
+            continue
+        cells += [0.0] * (len(fmt.roles) - len(cells))
+        name_tokens = tokens[:start]
+        if not any(re.search(r"[A-Za-z]{2,}", t) for t in name_tokens):
+            continue
+        packing = None
+        if len(name_tokens) > 2 and _NUMBER.match(name_tokens[-2]) and re.fullmatch(
+            r"(?i)GM|GMS|G|ML|TAB|TABS|CAP|CAPS|KG|MG|LTR", name_tokens[-1]
+        ):
+            packing = " ".join(name_tokens[-2:])
+            name_tokens = name_tokens[:-2]
+        elif len(name_tokens) > 1 and _PACK_TOKEN.match(name_tokens[-1]):
+            packing = name_tokens[-1]
+            name_tokens = name_tokens[:-1]
+        return " ".join(name_tokens), packing, dict(zip(fmt.roles, cells))
+    # A product with nothing in any column is printed with a few dashes only.
+    end = len(tokens)
+    while end > 1 and tokens[end - 1] == "-":
+        end -= 1
+    if end < len(tokens) and end >= 2 and any(re.search(r"[A-Za-z]{2,}", t) for t in tokens[:end]):
+        name_tokens = tokens[:end]
+        packing = None
+        if len(name_tokens) > 1 and _PACK_TOKEN.match(name_tokens[-1]):
+            packing = name_tokens[-1]
+            name_tokens = name_tokens[:-1]
+        return " ".join(name_tokens), packing, {role: 0.0 for role in fmt.roles}
+    return None
+
+
+def _identity_ok(values: Dict[str, float], fmt: _TableFormat) -> bool:
+    expected = values["opening"] + values["receipts"] - values["sales"]
+    expected += sum(values.get(r, 0.0) for r in fmt.plus)
+    expected -= sum(values.get(r, 0.0) for r in fmt.minus)
+    return abs(expected - values["closing"]) <= 0.5
+
+
+def _read_table(doc, fmt: _TableFormat, new_item):
+    pages = [_lines(page) for page in doc]
+    pages_xy = [_lines_xy(page) for page in doc] if fmt.columns else None
+    edges, pack_x = None, None
+    flat_all = _key(" ".join(" ".join(line) for lines in pages for line in lines))
+    if not all(token in flat_all for token in fmt.header_also):
+        return None
+    items, rows, footer_tokens = [], [], None
+    seen_header = False
+    joined, in_join = [], False
+    for page_no, lines in enumerate(pages):
+        for line_no, tokens in enumerate(lines):
+            key = _key(" ".join(tokens))
+            if key == fmt.header:
+                seen_header = True
+                if fmt.columns:
+                    xy = pages_xy[page_no][line_no]
+                    lead_words, pack_word = fmt.columns
+                    edges = [x1 for _, x1, _ in xy[lead_words:]]
+                    pack_x = [x0 for x0, _, t in xy if t == pack_word][0] - 3
+                continue
+            if fmt.join and key == fmt.join[0]:
+                in_join = True
+                continue
+            if in_join:
+                cells = [_token_value(t) for t in tokens]
+                if len(cells) == len(fmt.join[1]) and None not in cells:
+                    joined.append(cells)
+                continue
+            if not seen_header:
+                continue
+            if fmt.footer and fmt.footer != "numeric" and re.match(fmt.footer, " ".join(tokens), re.I):
+                if fmt.footer_roles:
+                    nums = [_token_value(t) for t in tokens]
+                    footer_tokens = [v for v in nums if v is not None]
+                else:
+                    footer_tokens = [None if t == "-" else _token_value(t) for t in tokens[1:]]
+                continue
+            if fmt.footer == "numeric" and len(tokens) >= 3 and all(_token_value(t) is not None for t in tokens):
+                footer_tokens = [_token_value(t) for t in tokens]
+                continue
+            if fmt.columns:
+                row = _split_row_columns(pages_xy[page_no][line_no], fmt, edges, pack_x)
+                if row is False:
+                    return None
+            else:
+                row = _split_row(tokens, fmt)
+            if row is None:
+                continue
+            name, packing, values = row
+            item = new_item()
+            item["product_name"] = name
+            item["packing"] = packing
+            for role, value in values.items():
+                field = _ROLE_FIELDS.get(role)
+                if field:
+                    item[field] = value
+                else:
+                    item["extra"][role] = value
+            items.append(item)
+            rows.append(values)
+    if fmt.join:
+        # Every product has a line, plus the total line; anything else is a misread.
+        if len(joined) != len(items) + 1:
+            return None
+        for item, values, cells in zip(items, rows, joined):
+            for role, value in zip(fmt.join[1], cells):
+                values[role] = value
+                item[_ROLE_FIELDS[role]] = value
+        footer_tokens = (footer_tokens or []) + joined[-1]
+    identity_ok = sum(_identity_ok(v, fmt) for v in rows) if fmt.identity else len(rows)
+    if not seen_header or len(items) < 5 or identity_ok < 0.95 * len(items):
+        return None
+    if not fmt.identity and not footer_tokens:
+        return None
+    # A printed totals row, when there is one, has to agree with the rows.
+    if footer_tokens:
+        all_roles = fmt.footer_roles or fmt.roles + (tuple(fmt.join[1]) if fmt.join else ())
+        for role, printed in zip(all_roles, footer_tokens):
+            if printed is None:
+                continue
+            if role is None:
+                continue
+            field = _ROLE_FIELDS.get(role)
+            total = sum(
+                (i[field] if field else i["extra"].get(role, 0.0)) or 0.0 for i in items
+            )
+            if abs(total - printed) > max(1.0, 0.005 * abs(printed)):
+                return None
+    return items
+
+
+def _differs(old: List[Dict[str, Any]], new: List[Dict[str, Any]]) -> bool:
+    def totals(rows):
+        return tuple(
+            round(sum(_num(r.get(k)) or 0.0 for r in rows), 2)
+            for k in ("opening_qty", "receipts_qty", "sales_qty", "sales_value", "closing_qty", "closing_value")
+        )
+    return totals(old) != totals(new)
+
+
+def _table_format_fallback(result, doc, filename, new_item):
+    for fmt in _TABLE_FORMATS:
+        if not any(
+            _key(" ".join(line)) == fmt.header for page in doc for line in _lines(page)
+        ):
+            continue
+        items = _read_table(doc, fmt, new_item)
+        old = result.get("line_items") or []
+        if items is None or not _differs(old, items):
+            logger.info(
+                "STOCK_FORMAT_FALLBACK format=%s file=%s skipped rows=%s",
+                fmt.method, filename, None if items is None else len(items),
+            )
+            return result
+        out = dict(result)
+        out["line_items"] = items
+        totals = dict(out.get("totals") or {})
+        totals["sales_value"] = round(sum(i["sales_value"] or 0.0 for i in items), 2)
+        totals["closing_value"] = round(sum(i["closing_value"] or 0.0 for i in items), 2) or None
+        totals["extra"] = {
+            "extraction_method": fmt.method, "format_fallback": fmt.method,
+            "sales_qty": round(sum(i["sales_qty"] or 0.0 for i in items), 2),
+            "closing_qty": round(sum(i["closing_qty"] or 0.0 for i in items), 2),
+        }
+        out["totals"] = totals
+        logger.info(
+            "STOCK_FORMAT_FALLBACK format=%s file=%s rows=%s sales_value=%s",
+            fmt.method, filename, len(items), totals["sales_value"],
+        )
+        return out
+    return result
+
+
 def _value_sum(items) -> float:
     return sum(_num(i.get("sales_value")) or 0.0 for i in items)
 
@@ -405,6 +823,7 @@ def pdf_format_fallback(
                     method, filename, len(items), printed,
                 )
                 return out
+            return _table_format_fallback(result, doc, filename, empty_line_item)
     except Exception:
         logger.exception("STOCK_FORMAT_FALLBACK failed file=%s", filename)
     return result

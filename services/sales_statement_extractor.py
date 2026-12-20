@@ -15124,7 +15124,7 @@ def _log_sales_reader(filename: str, ext: str, result: Dict[str, Any]) -> None:
 # v21 (origin/dilip): invalidate caches from before the remote reader add-ons.
 # v38: both are in this tree, so a v37 or v21 hit must not hide the other side.
 # v39: format-specific fallbacks (stock_format_fallbacks).
-_EXTRACTION_RESULT_CACHE_VERSION = "ss-extract-v39"
+_EXTRACTION_RESULT_CACHE_VERSION = "ss-extract-v40"
 
 
 def _extraction_result_cache_active() -> bool:

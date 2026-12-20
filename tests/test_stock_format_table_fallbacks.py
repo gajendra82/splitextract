@@ -1,0 +1,94 @@
+"""Gates for the header-driven PDF table reader in services/stock_format_fallbacks.py."""
+
+import fitz
+
+from services.stock_format_fallbacks import pdf_format_fallback
+
+HEADER = ("PRODUCT NAME PACK OPSTK RCPT OCT2026 SALES ADJ CLSSTK "
+          "STOCKVAL SALEVALUE ORDER EXPSTK EXP").split()
+# product, pack, op, rcpt, lms, sales, adj, cls, stockval, saleval, order, exp
+ROWS = [
+    ("ALPHA", "10TAB", 10, 5, 2, 4, 0, 11, 1100, 400, 0, 0),
+    ("BETA", "15ML", 8, 0, 1, 3, 0, 5, 500, 300, 0, 0),
+    ("GAMMA", "30CAP", 6, 6, 0, 2, 0, 10, 2000, 400, 0, 0),
+    ("DELTA", "1VL", 0, 9, 0, 5, 0, 4, 400, 500, 0, 0),
+    ("OMEGA", "5GM", 3, 0, 0, 1, 0, 2, 20, 10, 0, 0),
+]
+
+
+def _pdf(rows, footer=True):
+    doc = fitz.open()
+    page = doc.new_page()
+    xs = [10 + 38 * i for i in range(14)]
+    for x, text in zip(xs, HEADER):
+        page.insert_text((x, 60), text, fontsize=6)
+    y = 75
+    for r in rows:
+        for x, text in zip(xs, [r[0], r[1], *[str(v) for v in r[2:]]]):
+            page.insert_text((x, y), text, fontsize=6)
+        y += 12
+    if footer:
+        tot = [sum(r[i] for r in rows) for i in (8, 9)]
+        page.insert_text((30, y + 6), "TOTAL", fontsize=6)
+        page.insert_text((xs[8], y + 6), str(tot[0]), fontsize=6)
+        page.insert_text((xs[9], y + 6), str(tot[1]), fontsize=6)
+    return doc.tobytes()
+
+
+def test_header_gated_table_is_read_when_rows_tie():
+    out = pdf_format_fallback({"line_items": []}, _pdf(ROWS), "a.pdf")
+    items = out.get("line_items") or []
+    assert [i["sales_qty"] for i in items] == [4, 3, 2, 5, 1]
+    assert out["totals"]["sales_value"] == 1610
+
+
+def test_unknown_header_leaves_result_untouched():
+    doc = fitz.open()
+    page = doc.new_page()
+    page.insert_text((30, 60), "SOMETHING ELSE ENTIRELY 1 2 3", fontsize=6)
+    result = {"line_items": [{"product_name": "kept"}]}
+    assert pdf_format_fallback(result, doc.tobytes(), "a.pdf") is result
+
+
+def test_rows_that_break_identity_are_rejected():
+    bad = [r[:7] + (99,) + r[8:] for r in ROWS]
+    result = {"line_items": []}
+    out = pdf_format_fallback(result, _pdf(bad), "a.pdf")
+    assert not out.get("line_items")
+
+
+# Real statements from the GPT fallback pack. Skipped when the pack is absent.
+import glob
+import os
+
+import pytest
+
+_PACK = os.environ.get("GPT_FALLBACK_PACK_DIR", "/root/extraction_issues/gpt_astra_fallback_pack")
+_REAL = {  # statement id: (sales qty, sales value) read and balanced against GPT / printed totals
+    "34598": (1018, 129530),
+    "34822": (470, 58586),
+    "34964": (99, 15812),
+    "35069": (306, 28222),
+    "35084": (5161, 724253),
+    "42317": (989, 139984),   # closing columns on the next page
+    "34696": (2055, 317935),
+    "41879": (15399, 2577055),
+    "35106": (215, 34661),
+    "34989": (3807, 542597),  # blank cells stay blank
+    "41968": (11752, None),   # quantity-only statements
+    "41744": (1632, None),
+    "43213": (332, None),
+}
+
+
+@pytest.mark.parametrize("sid", sorted(_REAL))
+def test_real_statement(sid):
+    paths = glob.glob(os.path.join(_PACK, "F*", sid, "original_*.pdf"))
+    if not paths:
+        pytest.skip("pack not available")
+    data = open(paths[0], "rb").read()
+    out = pdf_format_fallback({"line_items": []}, data, os.path.basename(paths[0]))
+    qty, value = _REAL[sid]
+    assert round(sum(i["sales_qty"] or 0 for i in out["line_items"])) == qty
+    if value is not None:
+        assert round(out["totals"]["sales_value"]) == value
