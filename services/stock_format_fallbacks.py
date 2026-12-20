@@ -341,12 +341,127 @@ def _read_without_batch_pages(doc, text, result, new_item):
     return items, printed
 
 
+_CLS_STOCK_HEADER = (
+    "particularspkgopenpurchsalessalesmisccls" "closingsales",
+    "qtyret" "dcoutstockvaluevalue",
+)
+_CLS_STOCK_ROLES = (
+    "opening", "receipts", "sales_return", "sales", "misc_out", "closing",
+    "closing_value", "sales_value",
+)
+
+
+def _read_cls_stock_columns(doc, text, result, new_item):
+    """"Stock and sales Statement" printed as Particulars | Pkg | Open. Qty |
+    Purch. | Sales Ret. | Sales & DC | Misc. Out | Cls. Stock | Closing Value |
+    Sales Value. The general reader takes Sales & DC from the Cls. Stock column
+    and swaps the two printed totals; here every column is read where it is printed."""
+    pages = []
+    for page in doc:
+        rows: Dict[int, list] = {}
+        for x0, y0, x1, y1, word, *_ in page.get_text("words"):
+            rows.setdefault(round((y0 + y1) / 6), []).append((x0, x1, (y0 + y1) / 2, word))
+        pages.append([sorted(rows[k]) for k in sorted(rows)])
+    # The second header line may print one of its words a hair lower (its own line).
+    second = sorted(("qty", "ret", "dc", "out", "stock", "value", "value"))
+    def _second(lines):
+        return sorted(
+            t for line in lines for t in (_key(w) for _, _, _, w in line) if t
+        )
+    header_ok = any(
+        _key(" ".join(w for _, _, _, w in lines[i])) == _CLS_STOCK_HEADER[0]
+        and any(
+            _second(lines[i + 1:i + 1 + n]) == second
+            for n in (1, 2)
+        )
+        for lines in pages for i in range(len(lines) - 1)
+    )
+    if not header_ok:
+        return None
+    # A blank cell prints nothing, so a column is told by where the number ends.
+    def _ends(line):
+        return [x1 for x0, x1, _y, w in line if x0 >= 195 and _token_value(w) is not None]
+
+    full = [e for lines in pages for line in lines for e in [_ends(line)]
+            if len(e) == 8 and all(x0 >= 195 for x0, _x1, _y, _w in line[-8:])]
+    if len(full) < 3:
+        return None
+    edges = [sorted(col)[len(col) // 2] for col in zip(*full)]
+    items, grand, category = [], None, 0.0
+    for lines in pages:
+        last_row = None  # (y, item) of the row a wrapped name continues
+        pending = []     # name-only lines seen before the next row
+        for line in lines:
+            words = [w for _, _, _, w in line]
+            flat = _key(" ".join(words))
+            nums = [(x0, x1, y, w) for x0, x1, y, w in line if x0 >= 195 and _token_value(w) is not None]
+            if flat.startswith("grandtotal") and len(nums) == 2:
+                grand = _token_value(nums[1][3])
+                continue
+            if flat.startswith("categorytotal") and len(nums) == 2:
+                category += _token_value(nums[1][3]) or 0.0
+                continue
+            if "expirybetween" in flat:
+                break
+            left = [(x0, y, w) for x0, _x1, y, w in line if x0 < 195]
+            right_other = [1 for x0, _x1, _y, w in line if x0 >= 195 and _token_value(w) is None]
+            if nums and not right_other and left:
+                name = " ".join(w for x, _, w in left if x < 148)
+                pack = " ".join(w for x, _, w in left if x >= 148)
+                if not re.search(r"[A-Za-z]{2,}", name):
+                    continue
+                cells = {}
+                for _x0, x1, _y, w in nums:
+                    col = min(range(8), key=lambda i: abs(edges[i] - x1))
+                    if abs(edges[col] - x1) > 14 or col in cells:
+                        return None
+                    cells[col] = _token_value(w)
+                values = {role: cells.get(i, 0.0) for i, role in enumerate(_CLS_STOCK_ROLES)}
+                item = new_item()
+                item["product_name"] = name
+                item["packing"] = pack or None
+                for role, field in (
+                    ("opening", "opening_qty"), ("receipts", "receipts_qty"),
+                    ("sales", "sales_qty"), ("closing", "closing_qty"),
+                    ("closing_value", "closing_value"), ("sales_value", "sales_value"),
+                ):
+                    item[field] = values[role]
+                item["extra"]["sales_return"] = values["sales_return"]
+                item["extra"]["misc_out"] = values["misc_out"]
+                gap = (
+                    values["opening"] + values["receipts"] + values["sales_return"]
+                    - values["sales"] - values["misc_out"] - values["closing"]
+                )
+                if abs(gap) > 0.5:
+                    return None
+                y = sum(n[2] for n in nums) / len(nums)
+                # A wrapped name prints its second line above or below the row.
+                for cy, cname in pending:
+                    if abs(cy - y) <= 9 and (last_row is None or abs(cy - y) < abs(cy - last_row[0])):
+                        item["product_name"] = f"{name} {cname}".strip()
+                    elif last_row is not None and abs(cy - last_row[0]) <= 9:
+                        last_row[1]["product_name"] = f"{last_row[1]['product_name']} {cname}".strip()
+                pending = []
+                items.append(item)
+                last_row = (y, item)
+            elif left and not nums and not right_other and all(x < 148 for x, _, _ in left):
+                if len(words) <= 3 and re.search(r"[A-Za-z]", " ".join(words)):
+                    y = sum(y for _, y, _ in left) / len(left)
+                    if last_row is None or abs(y - last_row[0]) <= 9 or True:
+                        pending.append((y, " ".join(words)))
+    printed = grand if grand is not None else (category or None)
+    if not items or printed is None:
+        return None
+    return items, printed
+
+
 _PDF_FORMATS = (
     ("pdf_bluefox_stock_sales", ("bluefoxsystems", "stockandsalesfrom", "slno", "salevalue", "balval"), _read_bluefox),
     ("pdf_image_row_sales_stock", ("salesstockstatmentfrom", "totalsaleofperiod"), _read_image_rows),
     ("pdf_stock_report_batch_pages",
      ("particularopqntpurqntslqntselfbrekslvalueissqntclqntclvalue",),
      _read_without_batch_pages),
+    ("pdf_cls_stock_sales_dc_columns", ("particulars", "categorytotal", "grandtotal"), _read_cls_stock_columns),
 )
 
 
@@ -768,6 +883,107 @@ def _table_format_fallback(result, doc, filename, new_item):
     return result
 
 
+# --------------------------------------------------------------------------- open/pur/return/sales/close
+
+_OPEN_PUR_RETURN_HEADER = "productopenpurreturnpurretsalesclose"
+_OPEN_PUR_RETURN_ROLES = ("opening", "receipts", "purchase_return", "purchase_return_2", "sales", "closing")
+
+
+def _read_open_pur_return_close(doc, new_item):
+    """"STOCK STATEMENT" printed PRODUCT | OPEN | PUR. | RETURN | PUR.RET | SALES | CLOSE.
+
+    Blank cells print nothing, so the general reader loses rows. A number belongs to
+    the printed heading that starts to its left (numbers are right-aligned under it).
+    Every row has to satisfy open + pur - return - pur.ret - sales = close."""
+    items = []
+    for page in doc:
+        rows: Dict[int, list] = {}
+        for x0, y0, x1, y1, word, *_ in page.get_text("words"):
+            rows.setdefault(round((y0 + y1) / 6), []).append((x0, x1, word))
+        lines = [sorted(rows[k]) for k in sorted(rows)]
+        starts = None
+        for at, line in enumerate(lines):
+            if _key(" ".join(w for _, _, w in line)) == _OPEN_PUR_RETURN_HEADER:
+                starts = [x0 for x0, _, w in line[1:]]
+                break
+        if starts is None or len(starts) != 6:
+            return None
+        for line in lines[at + 1:]:
+            name = [w for x0, _, w in line if x0 < 150]
+            pack = [w for x0, _, w in line if 150 <= x0 < 195]
+            tail = [(x0, x1, w) for x0, x1, w in line if x0 >= 195]
+            if not name or not re.search(r"[A-Za-z]{2,}", " ".join(name)):
+                continue
+            cells: Dict[int, float] = {}
+            for _x0, x1, w in tail:
+                value = _token_value(w)
+                if value is None:
+                    return None
+                col = max((i for i, st in enumerate(starts) if st <= x1 - 15), default=None)
+                if col is None or col in cells:
+                    return None
+                cells[col] = value
+            values = {role: cells.get(i, 0.0) for i, role in enumerate(_OPEN_PUR_RETURN_ROLES)}
+            gap = (
+                values["opening"] + values["receipts"] - values["purchase_return"]
+                - values["purchase_return_2"] - values["sales"] - values["closing"]
+            )
+            if abs(gap) > 0.5:
+                return None
+            item = new_item()
+            item["product_name"] = " ".join(name)
+            item["packing"] = " ".join(pack) or None
+            item["opening_qty"] = values["opening"]
+            item["receipts_qty"] = values["receipts"]
+            item["sales_qty"] = values["sales"]
+            item["closing_qty"] = values["closing"]
+            item["extra"]["purchase_return"] = values["purchase_return"]
+            item["extra"]["purchase_return_2"] = values["purchase_return_2"]
+            items.append(item)
+    return items if len(items) >= 5 else None
+
+
+def _open_pur_return_fallback(result, doc, filename, new_item):
+    """Replace the old rows only when this layout is printed, every row reconciles and
+    the old reader read a different quantity total."""
+    if not any(
+        _key(" ".join(line)) == _OPEN_PUR_RETURN_HEADER for page in doc for line in _lines(page)
+    ):
+        return None
+    items = _read_open_pur_return_close(doc, new_item)
+    if items is None:
+        return None
+    old = result.get("line_items") or []
+    def qty(rows):
+        return tuple(
+            round(sum(_num(r.get(k)) or 0.0 for r in rows), 2)
+            for k in ("opening_qty", "receipts_qty", "sales_qty", "closing_qty")
+        )
+    if len(items) < len(old) or qty(items) == qty(old):
+        logger.info(
+            "STOCK_FORMAT_FALLBACK format=open_pur_return_close file=%s skipped rows=%s old=%s",
+            filename, len(items), len(old),
+        )
+        return None
+    out = dict(result)
+    out["line_items"] = items
+    totals = dict(out.get("totals") or {})
+    totals["sales_value"] = None
+    totals["closing_value"] = None
+    totals["extra"] = {
+        "extraction_method": "pdf_table_open_pur_return_pur_ret_sales_close",
+        "format_fallback": "pdf_table_open_pur_return_pur_ret_sales_close",
+        "sales_qty": round(sum(i["sales_qty"] or 0.0 for i in items), 2),
+        "closing_qty": round(sum(i["closing_qty"] or 0.0 for i in items), 2),
+    }
+    out["totals"] = totals
+    logger.info(
+        "STOCK_FORMAT_FALLBACK format=open_pur_return_close file=%s rows=%s sales_qty=%s",
+        filename, len(items), totals["extra"]["sales_qty"],
+    )
+    return out
+
+
 def _value_sum(items) -> float:
     return sum(_num(i.get("sales_value")) or 0.0 for i in items)
 
@@ -823,6 +1039,9 @@ def pdf_format_fallback(
                     method, filename, len(items), printed,
                 )
                 return out
+            qty_read = _open_pur_return_fallback(result, doc, filename, empty_line_item)
+            if qty_read is not None:
+                return qty_read
             return _table_format_fallback(result, doc, filename, empty_line_item)
     except Exception:
         logger.exception("STOCK_FORMAT_FALLBACK failed file=%s", filename)
