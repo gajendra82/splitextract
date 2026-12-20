@@ -455,6 +455,93 @@ def _read_cls_stock_columns(doc, text, result, new_item):
     return items, printed
 
 
+_SEP_AUG_HEADER = "productnameunitcomppackdescopopvalpurcpurcvalsrqtysalesepsaleaugsalesavalclqtyclvalnm60dqty"
+_SEP_AUG_ROLES = (
+    "opening", "opening_value", "receipts", "receipts_value", "sales_return", "sales",
+    "sep_sale", "aug_sale", "sales_value", "closing", "closing_value", "nm60d",
+)
+
+
+def _read_sep_aug_sale_columns(doc, text, result, new_item):
+    """"Stock and Sales Statement": Op, Op val, Purc, Purc val, S.R. qty, Sale, Sep sale,
+    Aug sale, Sa val, Cl qty, Cl val, NM 60D qty (statement 38884).
+
+    A product's money cells print a few points lower than its quantities and a blank
+    cell prints nothing, so a number belongs to the column whose right edge it ends on
+    and to the product row (words within one line pitch). Every row has to satisfy
+    Op + Purc + S.R. - Sale = Cl and the rows must tie to the printed Totals Sa val."""
+    rows_all = []   # (page, [(y, x0, x1, word)]) one per printed product line
+    for page_no, page in enumerate(doc):
+        words = sorted(
+            ((((y0 + y1) / 2), x0, x1, word) for x0, y0, x1, y1, word, *_ in page.get_text("words")),
+        )
+        rows, anchor = [], None
+        for c in words:
+            if anchor is None or c[0] - anchor > 6.0:
+                rows.append([])
+            rows[-1].append(c)
+            anchor = c[0]
+        rows_all.extend((page_no, sorted(r, key=lambda c: c[1])) for r in rows)
+    product_rows, printed = [], None
+    for page_no, tokens in rows_all:
+        name = [c[3] for c in tokens if c[1] < 175]
+        nums = [c for c in tokens if c[1] >= 300 and _token_value(c[3]) is not None]
+        if name and name[0].lower() == "totals":
+            product_rows.append((None, tokens))
+        elif name and len(nums) >= 3 and re.search(r"[A-Za-z]{2,}", " ".join(name)):
+            product_rows.append((name, tokens))
+    ends = sorted(
+        c[2] for name, tokens in product_rows if name is not None
+        for c in tokens if c[1] >= 300 and _token_value(c[3]) is not None
+    )
+    if not ends:
+        return None
+    groups = [[ends[0]]]
+    for e in ends[1:]:
+        if e - groups[-1][-1] > 15:
+            groups.append([])
+        groups[-1].append(e)
+    if len(groups) != len(_SEP_AUG_ROLES):
+        return None
+    edges = [sorted(g)[len(g) // 2] for g in groups]
+    items = []
+    for name, tokens in product_rows:
+        nums = [c for c in tokens if c[1] >= 300]
+        if name is None:
+            for c in nums:
+                if abs(c[2] - edges[8]) <= 8 and _token_value(c[3]) is not None:
+                    printed = _token_value(c[3])
+            continue
+        values = {}
+        for _y, _x0, x1, w in nums:
+            value = _token_value(w)
+            if value is None:
+                return None
+            col = min(range(len(edges)), key=lambda i: abs(edges[i] - x1))
+            if abs(edges[col] - x1) > 8 or col in values:
+                return None
+            values[col] = value
+        v = {role: values.get(i, 0.0) for i, role in enumerate(_SEP_AUG_ROLES)}
+        gap = v["opening"] + v["receipts"] + v["sales_return"] - v["sales"] - v["closing"]
+        if abs(gap) > 0.5:
+            return None
+        item = new_item()
+        item["product_name"] = " ".join(name)
+        item["packing"] = " ".join(c[3] for c in tokens if 175 <= c[1] < 215) or None
+        item["opening_qty"] = v["opening"]
+        item["receipts_qty"] = v["receipts"]
+        item["sales_qty"] = v["sales"]
+        item["sales_value"] = v["sales_value"]
+        item["closing_qty"] = v["closing"]
+        item["closing_value"] = v["closing_value"]
+        for key in ("opening_value", "receipts_value", "sales_return", "sep_sale", "aug_sale", "nm60d"):
+            item["extra"][key] = v[key]
+        items.append(item)
+    if len(items) < 5 or printed is None:
+        return None
+    return items, printed
+
+
 _PDF_FORMATS = (
     ("pdf_bluefox_stock_sales", ("bluefoxsystems", "stockandsalesfrom", "slno", "salevalue", "balval"), _read_bluefox),
     ("pdf_image_row_sales_stock", ("salesstockstatmentfrom", "totalsaleofperiod"), _read_image_rows),
@@ -462,6 +549,7 @@ _PDF_FORMATS = (
      ("particularopqntpurqntslqntselfbrekslvalueissqntclqntclvalue",),
      _read_without_batch_pages),
     ("pdf_cls_stock_sales_dc_columns", ("particulars", "categorytotal", "grandtotal"), _read_cls_stock_columns),
+    ("pdf_sep_aug_sale_columns", (_SEP_AUG_HEADER, "totals"), _read_sep_aug_sale_columns),
 )
 
 
