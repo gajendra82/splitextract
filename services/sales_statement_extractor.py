@@ -3164,7 +3164,11 @@ def _ssa_oric_ocr_bands_enabled() -> bool:
 
 
 def _ssa_oric_prepare_image(file_bytes: bytes):
-    """EXIF-orient a sales-statement photo for Tesseract (PIL Image)."""
+    """EXIF-orient and auto-rotate a sales-statement photo for Tesseract (PIL Image).
+
+    Handles both EXIF orientation tags and content-rotated images (e.g. landscape
+    statements photographed in portrait mode without EXIF metadata).
+    """
     from PIL import Image, ImageOps
 
     image = Image.open(io.BytesIO(file_bytes))
@@ -3176,6 +3180,30 @@ def _ssa_oric_prepare_image(file_bytes: bytes):
         pass
     if image.mode not in ("RGB", "L"):
         image = image.convert("RGB")
+    image = _ssa_oric_auto_rotate_content(image)
+    return image
+
+
+def _ssa_oric_auto_rotate_content(image):
+    """Detect and fix content rotation using Tesseract OSD.
+
+    Phone photos of landscape statements sometimes have correct EXIF but the
+    content itself is rotated 90/270 degrees, causing OCR to produce garbled
+    text and the column parser to miss QTY/VALUE columns.
+    """
+    try:
+        pytesseract = _a2z_tesseract()
+        osd = pytesseract.image_to_osd(image)
+        rotation = 0
+        for line in osd.splitlines():
+            if line.startswith("Rotate:"):
+                rotation = int(line.split(":", 1)[1].strip())
+                break
+        if rotation in {90, 180, 270}:
+            logger.info("SSA_ORIC_AUTO_ROTATE content_rotation=%d", rotation)
+            image = image.rotate(rotation, expand=True)
+    except Exception as exc:
+        logger.debug("SSA_ORIC_AUTO_ROTATE skipped: %s", exc)
     return image
 
 
@@ -30890,10 +30918,30 @@ def _parse_marg_closing_mexp_xls(
 
     items: List[Dict[str, Any]] = []
     skipped_junk = 0
+    marg_mexp_footer_values: Optional[Dict[str, float]] = None
     for row in rows[header_idx + 1 :]:
         raw_name = str(row[0] or "").strip() if row else ""
         if not raw_name:
             continue
+        if re.match(r"\s*TOTAL\b", raw_name, re.I):
+            vals = []
+            for ci in range(1, min(len(row), 5)):
+                cell = row[ci]
+                if isinstance(cell, (int, float)) and not isinstance(cell, bool):
+                    vals.append(float(cell))
+                else:
+                    t = str(cell or "").strip().replace(",", "")
+                    try:
+                        vals.append(float(t))
+                    except (TypeError, ValueError):
+                        vals.append(0.0)
+            if len(vals) >= 4 and any(v > 0 for v in vals):
+                marg_mexp_footer_values = {
+                    "opening_value": vals[0],
+                    "purchase_value": vals[1],
+                    "sales_value": vals[2],
+                    "closing_value": vals[3],
+                }
         if _is_marg_closing_mexp_junk_row(raw_name, row or []):
             skipped_junk += 1
             continue
@@ -30937,6 +30985,22 @@ def _parse_marg_closing_mexp_xls(
     result["totals"]["extra"]["extraction_method"] = "marg_closing_mexp_xls"
     result["totals"]["extra"]["layout"] = "marg_closing_mexp"
     result["totals"]["extra"]["sheet"] = sheet_name
+    if marg_mexp_footer_values:
+        result["totals"]["extra"]["printed_total_row"] = {
+            "label": "TOTAL",
+            **marg_mexp_footer_values,
+        }
+        result["totals"]["extra"]["printed_values_authoritative"] = True
+        result["totals"]["sales_value"] = marg_mexp_footer_values["sales_value"]
+        result["totals"]["closing_value"] = marg_mexp_footer_values["closing_value"]
+        result["totals"]["extra"]["opening_value"] = marg_mexp_footer_values["opening_value"]
+        result["totals"]["extra"]["purchase_value"] = marg_mexp_footer_values["purchase_value"]
+        logger.info(
+            "MARG_CLOSING_MEXP_FOOTER file=%s sales_value=%s closing_value=%s",
+            filename,
+            marg_mexp_footer_values["sales_value"],
+            marg_mexp_footer_values["closing_value"],
+        )
     if skipped_junk:
         result["totals"]["extra"]["marg_mexp_junk_rows_skipped"] = skipped_junk
         logger.info(
@@ -84941,7 +85005,8 @@ def _phone_document_viewer_content_jpeg(file_bytes: bytes) -> Optional[bytes]:
 
 
 def _exif_upright_jpeg(file_bytes: bytes) -> Optional[bytes]:
-    """Re-encode a phone photo stored sideways (EXIF Orientation != 1).
+    """Re-encode a phone photo stored sideways (EXIF Orientation != 1), or
+    content-rotated (OSD detects rotation even when EXIF says upright).
 
     Vision gets raw bytes; a landscape-stored portrait sheet came back with
     only its last few rows. None when already upright, so upright bytes stay
@@ -84952,9 +85017,17 @@ def _exif_upright_jpeg(file_bytes: bytes) -> Optional[bytes]:
 
         img = Image.open(io.BytesIO(file_bytes))
         oriented, applied = safe_exif_transpose_image(img)
-        if not applied:
-            return None
-        img = oriented.convert("RGB")
+        if applied:
+            img = oriented.convert("RGB")
+        else:
+            # EXIF says upright: a landscape sheet photographed in portrait can
+            # still be content-rotated; Tesseract OSD detects that case only.
+            if int(img.getexif().get(274) or 1) != 1:
+                return None
+            rotated = _osd_detect_content_rotation(img)
+            if rotated is None:
+                return None
+            img = rotated.convert("RGB")
         out = io.BytesIO()
         img.save(out, format="JPEG", quality=92)
         return out.getvalue()
@@ -84968,6 +85041,28 @@ def _ssa_qty_value_vision_bytes(file_bytes: bytes) -> bytes:
     if not cropped:
         cropped = _phone_document_viewer_content_jpeg(file_bytes)
     return cropped or _exif_upright_jpeg(file_bytes) or file_bytes
+
+
+def _osd_detect_content_rotation(image) -> "Optional[Image]":
+    """Use Tesseract OSD to detect content rotation in an upright-EXIF image.
+
+    Returns rotated PIL Image if rotation detected, None otherwise.
+    Handles landscape statements photographed in portrait mode.
+    """
+    try:
+        pytesseract = _a2z_tesseract()
+        osd = pytesseract.image_to_osd(image)
+        rotation = 0
+        for line in osd.splitlines():
+            if line.startswith("Rotate:"):
+                rotation = int(line.split(":", 1)[1].strip())
+                break
+        if rotation in {90, 180, 270}:
+            logger.info("OSD_CONTENT_ROTATION detected=%d", rotation)
+            return image.rotate(rotation, expand=True)
+    except Exception as exc:
+        logger.debug("OSD_CONTENT_ROTATION skipped: %s", exc)
+    return None
 
 
 def _ssa_peek_exclude_sale_period_enabled() -> bool:
