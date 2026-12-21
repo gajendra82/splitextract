@@ -145,6 +145,20 @@ class ExtractionConfig:
 
     preprocessing: PreprocessingConfig = field(default_factory=PreprocessingConfig)
 
+    # Document quality gate
+    quality_gate_enabled: bool = field(
+        default_factory=lambda: _env_bool("QUALITY_GATE_ENABLED", True)
+    )
+    quality_gate_min_dpi: int = field(
+        default_factory=lambda: _env_int("QUALITY_GATE_MIN_DPI", 300)
+    )
+    quality_gate_min_sharpness: float = field(
+        default_factory=lambda: _env_float("QUALITY_GATE_MIN_SHARPNESS", 50.0)
+    )
+    quality_gate_min_contrast: float = field(
+        default_factory=lambda: _env_float("QUALITY_GATE_MIN_CONTRAST", 30.0)
+    )
+
 
 # Singleton used across services
 EXTRACTION_CONFIG = ExtractionConfig()
