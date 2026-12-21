@@ -14235,6 +14235,13 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
         pass
     result = _product_wise_drop_banner_items(result)
     result = _drop_promotional_footer_line_items(result)
+    try:
+        from services.agm_parsers import drop_header_junk_line_items, pdf_sparse_text_fallback
+        result = drop_header_junk_line_items(result)
+        if ext == ".pdf":
+            result = pdf_sparse_text_fallback(result, file_bytes, name)
+    except Exception:
+        pass
 
     # Shared id joins ROW_CLASSIFY_SHADOW / FALLBACK_DECISION_CURRENT / FINAL.
     request_id = "-"
