@@ -25,11 +25,13 @@ import re
 import threading
 import time
 import uuid
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 import requests
+
+from services import openai_sales_prompt_v2 as v2
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +46,8 @@ IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"}
 SUPPORTED_EXTENSIONS = IMAGE_EXTENSIONS | {".pdf"}
 MAX_FILE_BYTES = 50 * 1024 * 1024
 MAX_BACKOFF_SECONDS = 60.0
+DEFAULT_PROMPT_VERSION = "v1"
+PROMPT_VERSIONS = ("v1", "v2")
 
 # 429 codes that will not clear by retrying.
 QUOTA_ERROR_CODES = {
@@ -77,6 +81,8 @@ class OpenAISalesConfig:
     reasoning_effort: str
     image_detail: str
     api_key: str = field(repr=False, default="")
+    prompt_version: str = DEFAULT_PROMPT_VERSION
+    rerun: bool = False  # a forced re-run of a file that may already be completed
 
     def snapshot(self) -> Dict[str, Any]:
         """Run configuration for storage. The API key is never included."""
@@ -85,7 +91,12 @@ class OpenAISalesConfig:
         data.pop("enabled", None)  # turning the provider on must not invalidate a run
         data["provider"] = PROVIDER
         data["service_tier"] = REQUESTED_SERVICE_TIER
-        data["prompt_schema_sha256"] = prompt_schema_fingerprint()
+        data["prompt_schema_sha256"] = prompt_schema_fingerprint(self.prompt_version)
+        # Absent at their defaults, so runs stored before these existed still match.
+        if data["prompt_version"] == DEFAULT_PROMPT_VERSION:
+            data.pop("prompt_version")
+        if not data["rerun"]:
+            data.pop("rerun")
         return data
 
 
@@ -114,6 +125,16 @@ def load_config(env: Optional[Mapping[str, str]] = None) -> OpenAISalesConfig:
         image_detail=text("OPENAI_SALES_IMAGE_DETAIL", "high"),
         api_key=text("OPENAI_API_KEY"),
     )
+
+
+def versioned(config: OpenAISalesConfig, prompt_version: str, rerun: bool = False) -> OpenAISalesConfig:
+    """``config`` as used for one run with the given prompt version."""
+    if prompt_version not in PROMPT_VERSIONS:
+        raise ValueError(f"unknown prompt_version '{prompt_version}'")
+    tokens = config.max_output_tokens
+    if prompt_version == v2.PROMPT_VERSION:
+        tokens = max(tokens, v2.MIN_OUTPUT_TOKENS)
+    return replace(config, prompt_version=prompt_version, rerun=rerun, max_output_tokens=tokens)
 
 
 _slots_lock = threading.Lock()
@@ -198,6 +219,13 @@ STATEMENT_SCHEMA: Dict[str, Any] = _obj(
 )
 
 
+STATEMENT_SCHEMA_V2 = v2.build_schema(STATEMENT_SCHEMA, _nullable, _obj)
+
+
+def schema_for(prompt_version: str) -> Dict[str, Any]:
+    return STATEMENT_SCHEMA_V2 if prompt_version == v2.PROMPT_VERSION else STATEMENT_SCHEMA
+
+
 def validate_against_schema(value: Any, schema: Dict[str, Any], path: str = "$") -> List[str]:
     """Check the subset of JSON Schema used by ``STATEMENT_SCHEMA``."""
     kinds = schema.get("type")
@@ -211,6 +239,8 @@ def validate_against_schema(value: Any, schema: Dict[str, Any], path: str = "$")
     }
     if not any(checks[k](value) for k in kinds):
         return [f"{path}: expected {'|'.join(kinds)}"]
+    if "enum" in schema and value not in schema["enum"]:
+        return [f"{path}: not one of {schema['enum']}"]
     errors: List[str] = []
     if isinstance(value, dict):
         properties = schema.get("properties", {})
@@ -226,14 +256,16 @@ def validate_against_schema(value: Any, schema: Dict[str, Any], path: str = "$")
     return errors[:20]
 
 
-def _prompt() -> str:
+def _prompt(prompt_version: str = DEFAULT_PROMPT_VERSION) -> str:
     from services.gemini_extraction_fallback import _FALLBACK_PROMPT
 
+    if prompt_version == v2.PROMPT_VERSION:
+        return v2.build_prompt(_FALLBACK_PROMPT)
     return _FALLBACK_PROMPT
 
 
-def prompt_schema_fingerprint() -> str:
-    blob = _prompt() + json.dumps(STATEMENT_SCHEMA, sort_keys=True)
+def prompt_schema_fingerprint(prompt_version: str = DEFAULT_PROMPT_VERSION) -> str:
+    blob = _prompt(prompt_version) + json.dumps(schema_for(prompt_version), sort_keys=True)
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
 
@@ -322,7 +354,7 @@ def build_request_payload(config: OpenAISalesConfig, content: List[Dict[str, Any
         "input": [
             {
                 "role": "user",
-                "content": [{"type": "input_text", "text": _prompt()}] + content,
+                "content": [{"type": "input_text", "text": _prompt(config.prompt_version)}] + content,
             }
         ],
         "text": {
@@ -330,7 +362,7 @@ def build_request_payload(config: OpenAISalesConfig, content: List[Dict[str, Any
                 "type": "json_schema",
                 "name": "secondary_sales_statement",
                 "strict": True,
-                "schema": STATEMENT_SCHEMA,
+                "schema": schema_for(config.prompt_version),
             }
         },
         "reasoning": {"effort": config.reasoning_effort},
@@ -675,20 +707,67 @@ def _final_answer(body: Dict[str, Any]) -> Tuple[str, Optional[str]]:
     return with_text[-1], None
 
 
+def _restore_model_figures(source: Dict[str, Any], statement: Dict[str, Any]) -> None:
+    """Put the model's quantities, money and totals back after normalisation.
+
+    The shared normaliser applies layout rules written for the other parsers. One
+    of them nulls every amount when the title says "Group Wise Sales", even when
+    the amounts are printed. For GPT it may clean names, headers and heading
+    rows, but it may not change a figure. A null from the model stays null.
+    """
+    rows = source.get("line_items") or []
+    for row in statement.get("line_items") or []:
+        index = (row.get("extra") or {}).get(_ROW_MARKER)
+        if not isinstance(index, int) or not 0 <= index < len(rows):
+            continue
+        raw = rows[index]
+        for name in (*_QTY_FIELDS, *_MONEY_FIELDS):
+            if name in raw or name in row:
+                row[name] = raw.get(name)
+        extra = row.setdefault("extra", {})
+        for name, value in (raw.get("extra") or {}).items():
+            if value is not None or name in extra:
+                extra[name] = value
+    raw_totals = source.get("totals") or {}
+    totals = statement.setdefault("totals", {})
+    for name in ("sales_value", "closing_value"):
+        totals[name] = raw_totals.get(name)
+    extra = totals.setdefault("extra", {})
+    for name, value in (raw_totals.get("extra") or {}).items():
+        if value is not None or name in extra:
+            extra[name] = value
+
+
 def _normalise(candidate: Dict[str, Any], filename: str, ext: str) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """Return ``(statement, normalisation report)`` using the existing normaliser."""
     from services.gemini_extraction_fallback import _finish_gemini_result
 
     # The normaliser mutates nested dicts; keep the model's JSON untouched. The
     # marker travels in each row's ``extra`` so rows can be matched afterwards.
-    working = json.loads(json.dumps(candidate))
+    version = candidate.get("prompt_version")
+    working = v2.for_normaliser(candidate) if version else json.loads(json.dumps(candidate))
     for index, row in enumerate(working.get("line_items") or []):
         row["extra"][_ROW_MARKER] = index
     statement = _finish_gemini_result(working, filename, ext)
-    report = compare_normalisation(candidate, statement)
+    source_json = v2.for_normaliser(candidate) if version else candidate
+    attempted = compare_normalisation(source_json, statement)["flags"]
+    _restore_model_figures(source_json, statement)
+    # The report describes the statement that is returned; flags the restore
+    # undid are listed separately.
+    report = compare_normalisation(source_json, statement)
+    report["overridden_flags"] = sorted(set(attempted) - set(report["flags"]))
     for row in statement.get("line_items") or []:
-        (row.get("extra") or {}).pop(_ROW_MARKER, None)
+        index = (row.get("extra") or {}).pop(_ROW_MARKER, None)
+        if version and isinstance(index, int):
+            source = candidate["line_items"][index]
+            for name in ("free_qty", "sales_return_qty", "purchase_return_qty", "rate", "unit_basis",
+                         "pack_size", "line_check", "line_check_reason"):
+                row[name] = source.get(name)
     extra = statement.setdefault("totals", {}).setdefault("extra", {})
+    if version:
+        for name in ("prompt_version", "column_headers", "page_row_counts", "total_check"):
+            statement[name] = candidate.get(name)
+        statement["server_checks"] = v2.server_checks(candidate)
     extra["extraction_method"] = "openai_sales_extraction"
     return statement, report
 
@@ -959,7 +1038,7 @@ def _read_response(
         candidate = json.loads(text)
     except ValueError:
         return _fail(outcome, "failed", "invalid_json", "output_is_not_json", config)
-    errors = validate_against_schema(candidate, STATEMENT_SCHEMA)
+    errors = validate_against_schema(candidate, schema_for(config.prompt_version))
     if errors:
         outcome.validation = "; ".join(errors)
         return _fail(outcome, "failed", "schema_validation_failed", errors[0], config)

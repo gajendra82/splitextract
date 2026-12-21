@@ -297,6 +297,14 @@ class ResubmissionTests(StoreBase):
 
 
 class DiagnosticsTests(Base):
+    """The report on what the shared normaliser does, with the figure restore off."""
+
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.object(gpt, "_restore_model_figures", lambda source, statement: None)
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def report(self, payload):
         outcome, _, _ = self.extract(ok(payload))
         self.assertEqual(outcome.candidate_json, payload, "model JSON must be untouched")

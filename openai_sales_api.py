@@ -26,7 +26,7 @@ import threading  # noqa: E402
 import uuid  # noqa: E402
 from concurrent.futures import ThreadPoolExecutor, wait  # noqa: E402
 from contextlib import asynccontextmanager  # noqa: E402
-from datetime import datetime, timezone  # noqa: E402
+from datetime import datetime, timedelta, timezone  # noqa: E402
 from pathlib import Path  # noqa: E402
 from typing import Any, Callable, Dict, Mapping, Optional  # noqa: E402
 
@@ -49,6 +49,9 @@ CLAIM_STALE_SECONDS = 300  # claimed, never sent, no worker: back to pending
 SEND_MARGIN_SECONDS = 120  # added to the run's timeout before "uncertain"
 UNSENT_REVIEW_SECONDS = 300  # pending this long with no job is flagged
 MAX_WORKER_ERRORS = 3
+# Spend limit for forced re-runs over the last 24 hours. Ordinary requests are not affected.
+DEFAULT_RERUN_BUDGET_USD = 10.0
+RERUN_RESERVE_USD = 1.5  # held for a re-run whose cost is not yet known
 _STATEMENT_ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
 _IDEMPOTENCY_KEY = re.compile(r"[A-Za-z0-9._:-]{8,128}")
 _REQUEST_ID = re.compile(r"openai-\d{14}-[0-9a-f]{8}")
@@ -127,7 +130,9 @@ class SalesService:
         config: provider.OpenAISalesConfig,
         db_path: Optional[os.PathLike],
         post: Optional[Callable[..., Any]] = None,
+        rerun_budget_usd: float = DEFAULT_RERUN_BUDGET_USD,
     ):
+        self.rerun_budget_usd = rerun_budget_usd
         self.config = config
         self.db_path = db_path
         self.post = post
@@ -209,11 +214,12 @@ class SalesService:
     def _process(self, run_id: str) -> None:
         try:
             run = self.store.run(run_id)
-            if json.loads(run["config_json"]) != self.config.snapshot():
+            config = candidates.config_for_run(self.config, run["config_json"])
+            if json.loads(run["config_json"]) != config.snapshot():
                 # Never sent, and its recorded settings no longer apply.
                 self.store.abandon_pending(run_id, "configuration_changed")
             else:
-                candidates.process_run(self.store, run_id, config=self.config, post=self.post)
+                candidates.process_run(self.store, run_id, config=config, post=self.post)
             self._discard_upload(run_id)
             self._worker_errors.pop(run_id, None)
         except Exception as exc:  # the item keeps its protected or pending state
@@ -258,7 +264,35 @@ class SalesService:
             "duplicate": duplicate,
         }
 
-    def submit(self, data: bytes, client_name: str, statement_id: str, key: str) -> Dict[str, Any]:
+    def rerun_spend(self) -> float:
+        """USD spent or reserved by forced re-runs created in the last 24 hours."""
+        since = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat(timespec="seconds")
+        with self.store._db() as db:
+            rows = db.execute(
+                "SELECT i.status, i.total_cost_usd, i.submitted_at, r.config_json FROM openai_items i"
+                " JOIN openai_runs r ON r.run_id = i.run_id WHERE i.created_at >= ?", (since,)
+            ).fetchall()
+        total = 0.0
+        for row in rows:
+            if not json.loads(row["config_json"]).get("rerun"):
+                continue
+            if row["total_cost_usd"] is not None:
+                total += row["total_cost_usd"]
+            elif row["submitted_at"] or row["status"] in ("pending", "processing"):
+                total += RERUN_RESERVE_USD
+        return total
+
+    def submit(
+        self,
+        data: bytes,
+        client_name: str,
+        statement_id: str,
+        key: str,
+        prompt_version: str = provider.DEFAULT_PROMPT_VERSION,
+        force: bool = False,
+    ) -> Dict[str, Any]:
+        if prompt_version not in provider.PROMPT_VERSIONS:
+            raise ApiError(422, "invalid_prompt_version", allowed=list(provider.PROMPT_VERSIONS))
         if not _STATEMENT_ID.fullmatch(statement_id or ""):
             raise ApiError(422, "invalid_statement_id")
         if not _IDEMPOTENCY_KEY.fullmatch(key or ""):
@@ -283,12 +317,18 @@ class SalesService:
                 raise ApiError(503, "openai_not_configured")
             if len(self._jobs) >= MAX_QUEUED:
                 raise ApiError(503, "queue_full")
-            return self._create(data, ext, digest, statement_id, key)
+            config = provider.versioned(self.config, prompt_version, force)
+            return self._create(data, ext, digest, statement_id, key, config)
 
-    def _create(self, data: bytes, ext: str, digest: str, statement_id: str, key: str) -> Dict[str, Any]:
+    def _create(
+        self, data: bytes, ext: str, digest: str, statement_id: str, key: str,
+        config: provider.OpenAISalesConfig,
+    ) -> Dict[str, Any]:
         path = self.uploads / f"{uuid.uuid4().hex}{ext}"
         with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as handle:
             handle.write(data)
+
+        spent = self.rerun_spend() if config.rerun else 0.0  # before this run exists
 
         def claim_key(db, run_id: str, source_sha256: str) -> None:
             # Same transaction as the new run, so both exist or neither does.
@@ -297,7 +337,10 @@ class SalesService:
             ).fetchone()
             if taken:
                 raise _KeyTaken()
-            states = (*candidates.PROTECTED_STATES, "pending", "completed")
+            # A forced re-run ignores a finished result, never one still in flight.
+            states = (*candidates.PROTECTED_STATES, "pending")
+            if not config.rerun:
+                states += ("completed",)
             earlier = db.execute(
                 "SELECT i.run_id, i.statement_id, EXISTS(SELECT 1 FROM openai_api_requests a"
                 " WHERE a.run_id = i.run_id) AS from_api FROM openai_items i"
@@ -307,6 +350,10 @@ class SalesService:
             ).fetchone()
             if earlier:
                 raise _Duplicate(earlier["run_id"], earlier["statement_id"], bool(earlier["from_api"]))
+            # Checked after the duplicate test: a replay of a run in flight costs nothing.
+            if config.rerun and spent + RERUN_RESERVE_USD > self.rerun_budget_usd:
+                raise ApiError(429, "rerun_budget_exceeded", budget_usd=self.rerun_budget_usd,
+                               spent_or_reserved_usd=round(spent, 4))
             db.execute(
                 "INSERT INTO openai_api_requests VALUES (?,?,?,?,?)",
                 (key, statement_id, source_sha256, run_id, candidates._now()),
@@ -314,7 +361,7 @@ class SalesService:
 
         try:
             run_id = self.store.create_run(
-                [(statement_id, str(path))], self.config, in_transaction=claim_key
+                [(statement_id, str(path))], config, in_transaction=claim_key
             )
         except _Duplicate as dup:
             path.unlink(missing_ok=True)
@@ -392,8 +439,10 @@ class SalesService:
         def load(column: str) -> Any:
             return json.loads(item[column]) if item[column] else None
 
+        run_config = json.loads(self.store.run(request_id)["config_json"])
         return {
             "label": candidates.NOT_PROMOTED_LABEL,
+            "prompt_version": run_config.get("prompt_version", provider.DEFAULT_PROMPT_VERSION),
             "request_id": request_id,
             "statement_id": item["statement_id"],
             "status": item["status"],
@@ -489,7 +538,11 @@ def create_app(
     if token and (len(token) < MIN_TOKEN_CHARS or token == config.api_key):
         logger.error("GPT_SERVICE_API_TOKEN is too short or equals the OpenAI key; refusing all requests")
         token = ""
-    service = SalesService(config, db_path, post)
+    try:
+        budget = float(env.get("OPENAI_SALES_RERUN_BUDGET_USD", DEFAULT_RERUN_BUDGET_USD))
+    except (TypeError, ValueError):
+        budget = DEFAULT_RERUN_BUDGET_USD
+    service = SalesService(config, db_path, post, budget)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -523,10 +576,12 @@ def create_app(
         file: UploadFile = File(...),
         statement_id: str = Form(...),
         idempotency_key: str = Header(..., alias="Idempotency-Key"),
+        prompt_version: str = Form(provider.DEFAULT_PROMPT_VERSION),
+        force: bool = Form(False),
     ):
         data = await file.read(MAX_FILE_BYTES + 1)
         return await run_in_threadpool(
-            service.submit, data, file.filename or "", statement_id, idempotency_key
+            service.submit, data, file.filename or "", statement_id, idempotency_key, prompt_version, force
         )
 
     @app.get("/openai-sales-candidates/{request_id}/status")

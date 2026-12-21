@@ -507,6 +507,14 @@ class StoreJournal(provider.RequestJournal):
             )
 
 
+def config_for_run(config: provider.OpenAISalesConfig, stored_json: str) -> provider.OpenAISalesConfig:
+    """``config`` with the prompt version and re-run flag the run was created with."""
+    stored = json.loads(stored_json)
+    return provider.versioned(
+        config, stored.get("prompt_version", provider.DEFAULT_PROMPT_VERSION), bool(stored.get("rerun"))
+    )
+
+
 def process_run(
     store: CandidateStore,
     run_id: str,
@@ -528,6 +536,8 @@ def process_run(
         raise RuntimeError("OPENAI_SALES_ENABLED is not true; nothing was submitted")
     if not config.api_key:
         raise RuntimeError("OPENAI_API_KEY is empty; nothing was submitted")
+    config = config_for_run(config, run["config_json"])
+    allow_resubmit = allow_resubmit or config.rerun
     if json.loads(run["config_json"]) != config.snapshot():
         raise RuntimeError("configuration changed since the run was created; create a new run")
     while True:

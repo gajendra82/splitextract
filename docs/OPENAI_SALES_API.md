@@ -122,3 +122,20 @@ Spreadsheets are refused and are not converted.
   uploads are deleted when an item finishes, and kept when `uncertain`.
 - Duplicate detection needs identical bytes; a re-saved image counts as new.
 - No check that every row or page was extracted.
+
+## Prompt v2 and forced re-runs
+
+Two optional form fields on `POST /extract-sales-statement-openai`:
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `prompt_version` | `v1` | `v2` uses the packs / line-check / column-header prompt and schema (`services/openai_sales_prompt_v2.py`). |
+| `force` | `false` | Run again even if this file already has a completed result. A new `Idempotency-Key` is still required, and a run already in flight is never sent twice. |
+
+Forced re-runs are limited to `OPENAI_SALES_RERUN_BUDGET_USD` (default 10) over the
+last 24 hours; past it the request gets `429 rerun_budget_exceeded`. Ordinary
+requests are not counted or limited by this.
+
+A v2 result adds `column_headers`, `page_row_counts`, `total_check`, `prompt_version`
+and `server_checks` (the line and total checks recomputed by this service) to
+`normalised_statement`.
