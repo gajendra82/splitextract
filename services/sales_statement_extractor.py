@@ -74297,6 +74297,248 @@ def _parse_opening_closing_stock_balance_text(
     return result
 
 
+# ---------------------------------------------------------------------------
+# "Stock And Sales Statement" column-sequential text PDF (SARAS PHARMA style)
+# ---------------------------------------------------------------------------
+_SARAS_ROW_RE = re.compile(r"^\s*(\d+)\s+(.+)$")
+_SARAS_DIVISION_RE = re.compile(r"^HIMALAYA[-\s]", re.I)
+
+
+def _parse_saras_stock_and_sales_text(
+    text: str, filename: str
+) -> Optional[Dict[str, Any]]:
+    """Column-sequential 'Stock And Sales Statement' text PDF.
+
+    Headers sit on individual lines (TotPurQty, TotSalQty, etc.);
+    each product is "{slno} {name}\\n{pack}\\n{14 values, one per line}".
+    """
+    if not text:
+        return None
+    if not re.search(r"Stock\s+And\s+Sales\s+Statement", text, re.I):
+        return None
+    if not re.search(r"TotPurQty", text) or not re.search(r"TotSalQty", text):
+        return None
+
+    result = empty_result(filename, "pdf")
+    result["report_title"] = "Stock And Sales Statement"
+
+    lines = text.splitlines()
+    for ln in lines[:3]:
+        s = ln.strip()
+        if s:
+            result["stockist_name"] = _clean_name(s)
+            break
+
+    m = re.search(
+        r"Period\s+(\d{1,2}/\d{1,2}/\d{2,4})\s+To\s+(\d{1,2}/\d{1,2}/\d{2,4})",
+        text, re.I,
+    )
+    if m:
+        result["period_from"] = _normalize_date(m.group(1))
+        result["period_to"] = _normalize_date(m.group(2))
+
+    items: List[Dict[str, Any]] = []
+    i = 0
+    n_lines = len(lines)
+
+    while i < n_lines:
+        ln = lines[i].strip()
+        if _SARAS_DIVISION_RE.match(ln) or not ln:
+            i += 1
+            continue
+        rm = _SARAS_ROW_RE.match(ln)
+        if not rm:
+            i += 1
+            continue
+        product_name = rm.group(2).strip()
+        i += 1
+        if i >= n_lines:
+            break
+        pack_line = lines[i].strip() if i < n_lines else ""
+        try:
+            float(pack_line.replace(",", ""))
+            packing = None
+        except ValueError:
+            packing = pack_line if pack_line else None
+            i += 1
+
+        vals: List[float] = []
+        while len(vals) < 14 and i < n_lines:
+            vl = lines[i].strip()
+            if not vl or _SARAS_DIVISION_RE.match(vl) or _SARAS_ROW_RE.match(vl):
+                break
+            try:
+                vals.append(float(vl.replace(",", "")))
+            except ValueError:
+                break
+            i += 1
+
+        if len(vals) < 14:
+            continue
+
+        item = empty_line_item()
+        item.update(
+            product_name=_clean_name(product_name),
+            packing=packing,
+            opening_qty=vals[0],
+            receipts_qty=vals[1],
+            sales_qty=vals[4],
+            sales_value=vals[7],
+            closing_qty=vals[12],
+            closing_value=vals[13],
+        )
+        item["extra"].update(
+            layout="saras_stock_and_sales",
+            tot_sr_qty=vals[2],
+            sr_amt=vals[3],
+            sales_free=vals[5],
+            tot_sal_qty=vals[6],
+            lm_qty=vals[8],
+            blm_qty=vals[9],
+        )
+        items.append(item)
+
+    if len(items) < 3:
+        return None
+
+    result["line_items"] = items
+    totals = result.setdefault("totals", {})
+    totals["sales_value"] = round(
+        sum(_to_float(it.get("sales_value")) for it in items), 2
+    )
+    totals["closing_value"] = round(
+        sum(_to_float(it.get("closing_value")) for it in items), 2
+    )
+    extra = totals.setdefault("extra", {})
+    extra.update(
+        extraction_method="saras_stock_and_sales_text",
+        layout="saras_stock_and_sales",
+    )
+    logger.info(
+        "SARAS_STOCK_AND_SALES_TEXT file=%s rows=%s sales_value=%s",
+        filename, len(items), totals["sales_value"],
+    )
+    return result
+
+
+# ---------------------------------------------------------------------------
+# "STOCK STATEMENT FROM" division-based text PDF (SITARAM AGENCY style)
+# ---------------------------------------------------------------------------
+_SITARAM_HEADER_RE = re.compile(
+    r"\*{2}\s*STOCK\s+STATEMENT\s+FROM\s+(\d{1,2}/\d{1,2}/\d{2,4})\s+"
+    r"TO\s+(\d{1,2}/\d{1,2}/\d{2,4})\s*\*{2}",
+    re.I,
+)
+_SITARAM_SEP_RE = re.compile(r"^=+\s*$")
+
+
+def _parse_sitaram_stock_statement_from_text(
+    text: str, filename: str
+) -> Optional[Dict[str, Any]]:
+    """Multi-division 'STOCK STATEMENT FROM dd/mm/yyyy TO dd/mm/yyyy' text PDF.
+
+    Each division section has: Product na | Op-Bal | Recpts | Sale |
+    Sale(Val) | Adjust | Cl-Bal | ClBal(Val), one value per line.
+    """
+    if not text:
+        return None
+    hm = _SITARAM_HEADER_RE.search(text)
+    if not hm:
+        return None
+    if not re.search(r"Op-Bal", text):
+        return None
+
+    result = empty_result(filename, "pdf")
+    result["report_title"] = "Stock Statement"
+    result["period_from"] = _normalize_date(hm.group(1))
+    result["period_to"] = _normalize_date(hm.group(2))
+
+    lines = text.splitlines()
+    items: List[Dict[str, Any]] = []
+    i = 0
+    n_lines = len(lines)
+
+    skip_words = {
+        "product na", "op-bal", "recpts", "sale", "sale(val)",
+        "adjust", "cl-bal", "clbal(val)",
+    }
+
+    while i < n_lines:
+        ln = lines[i].strip()
+        if (
+            not ln
+            or _SITARAM_SEP_RE.match(ln)
+            or _SITARAM_HEADER_RE.search(ln)
+            or re.match(r"DIVISION\s*:", ln, re.I)
+            or ln.lower() in skip_words
+        ):
+            i += 1
+            continue
+
+        name = ln
+        try:
+            float(name.replace(",", "").replace("-", "0"))
+            i += 1
+            continue
+        except ValueError:
+            pass
+
+        vals: List[float] = []
+        j = i + 1
+        while len(vals) < 7 and j < n_lines:
+            vl = lines[j].strip()
+            if not vl or _SITARAM_SEP_RE.match(vl):
+                j += 1
+                continue
+            try:
+                vals.append(float(vl.replace(",", "")))
+            except ValueError:
+                break
+            j += 1
+
+        if len(vals) == 7:
+            item = empty_line_item()
+            item.update(
+                product_name=_clean_name(name),
+                opening_qty=vals[0],
+                receipts_qty=vals[1],
+                sales_qty=vals[2],
+                sales_value=vals[3],
+                closing_qty=vals[5],
+                closing_value=vals[6],
+            )
+            item["extra"].update(
+                layout="sitaram_stock_statement_from",
+                adjust=vals[4],
+            )
+            items.append(item)
+            i = j
+        else:
+            i += 1
+
+    if len(items) < 3:
+        return None
+
+    result["line_items"] = items
+    totals = result.setdefault("totals", {})
+    totals["sales_value"] = round(
+        sum(_to_float(it.get("sales_value")) for it in items), 2
+    )
+    totals["closing_value"] = round(
+        sum(_to_float(it.get("closing_value")) for it in items), 2
+    )
+    extra = totals.setdefault("extra", {})
+    extra.update(
+        extraction_method="sitaram_stock_statement_from_text",
+        layout="sitaram_stock_statement_from",
+    )
+    logger.info(
+        "SITARAM_STOCK_STATEMENT_FROM file=%s rows=%s sales_value=%s",
+        filename, len(items), totals["sales_value"],
+    )
+    return result
+
+
 def _parse_pdf(file_bytes: bytes, filename: str) -> Dict[str, Any]:
     """Split multi-stockist PDFs into statements, then extract each."""
     import os
@@ -74391,6 +74633,26 @@ def _parse_pdf(file_bytes: bytes, filename: str) -> Dict[str, Any]:
         if ocsb and ocsb.get("line_items"):
             ocsb["totals"]["extra"]["statement_count"] = 1
             return ocsb
+
+        # SARAS PHARMA "Stock And Sales Statement" column-sequential text PDF
+        try:
+            saras = _parse_saras_stock_and_sales_text(marg_analysis_text, filename)
+        except Exception:
+            logger.exception("SARAS_STOCK_AND_SALES failed file=%s", filename)
+            saras = None
+        if saras and saras.get("line_items"):
+            saras["totals"]["extra"]["statement_count"] = 1
+            return saras
+
+        # SITARAM AGENCY "STOCK STATEMENT FROM" division-based text PDF
+        try:
+            sitaram = _parse_sitaram_stock_statement_from_text(marg_analysis_text, filename)
+        except Exception:
+            logger.exception("SITARAM_STOCK_STATEMENT_FROM failed file=%s", filename)
+            sitaram = None
+        if sitaram and sitaram.get("line_items"):
+            sitaram["totals"]["extra"]["statement_count"] = 1
+            return sitaram
 
         # PKS Data "Stock Statement for Company: X" (Opening|Purchase|Sale
         # Return|Total Receipt|Sale Qty|Purchase Return|Closing|Cost|Value).

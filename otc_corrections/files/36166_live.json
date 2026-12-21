@@ -1,0 +1,436 @@
+{
+ "source_file": "Gayatri November .pdf",
+ "source_format": "pdf",
+ "stockist_name": "GAYATRI MEDICAL DISTRIBUTORS PVT LTD",
+ "stockist_address": null,
+ "company_name": null,
+ "period_from": "2026-11-01",
+ "period_to": "2026-11-30",
+ "report_title": "Stock and Sales Statement",
+ "line_items": [
+  {
+   "product_code": null,
+   "product_name": "1ST FLOOR SHOP, SR.NO.7/1, KADAM PLAZAPUNESATARAROAD, OPP.BHARTIHOSPITAL KATRAJ, PUNE411046",
+   "packing": null,
+   "opening_qty": 1,
+   "opening_value": null,
+   "receipts_qty": 0,
+   "receipts_value": null,
+   "sales_qty": 7,
+   "sales_value": 0,
+   "closing_qty": 1,
+   "closing_value": 411046,
+   "extra": {
+    "field_source": [],
+    "expected_total": 1,
+    "expected_closing": -6,
+    "stock_identity_ok": false,
+    "row_status": "OCR_VALUE_SUSPECTED",
+    "reconciliation": {
+     "expected_total_qty": 1,
+     "expected_closing_qty": -6,
+     "actual_closing_qty": 1,
+     "quantity_difference": 7,
+     "total_ok": true,
+     "closing_ok": false,
+     "valid": false,
+     "opening_qty": 1,
+     "purchase_qty": 0,
+     "sales_qty": 7,
+     "extracted_closing_qty": 1,
+     "base_source": "opening_plus_purchase_plus_returns",
+     "sales_return_in_total": false,
+     "base_qty": 1,
+     "adjustments": {
+      "sales_return_qty": 0,
+      "sales_qty": 7,
+      "sales_free_qty": 0,
+      "wholesale_qty": 0,
+      "purchase_return_qty": 0,
+      "expiry_damage_qty": 0,
+      "sample_qty": 0,
+      "other_outward_qty": 0,
+      "others_qty": 0,
+      "br_trf_qty": 0
+     },
+     "formula_variant": "opening_plus_purchase_minus_sales",
+     "br_trf_in_identity": false,
+     "expected_closing_with_br_trf": -6,
+     "expected_closing_without_br_trf": -6
+    },
+    "br_trf_in_identity": false,
+    "candidates": [
+     {
+      "source": "br_trf_adaptive_identity",
+      "fields": [],
+      "reason": "printed_closing_matches_neither_br_trf_variant",
+      "would_balance": false,
+      "expected_with_br_trf": -6,
+      "expected_without_br_trf": -6
+     }
+    ],
+    "reconciliation_failed": true
+   },
+   "product_mapping_status": "unmapped"
+  },
+  {
+   "product_code": null,
+   "product_name": "1/11/2026 to",
+   "packing": null,
+   "opening_qty": 1,
+   "opening_value": null,
+   "receipts_qty": 11,
+   "receipts_value": null,
+   "sales_qty": 30,
+   "sales_value": 2026,
+   "closing_qty": 11,
+   "closing_value": 2026,
+   "extra": {
+    "field_source": {
+     "sales_qty": "printed",
+     "sales_value": "printed"
+    },
+    "flags": [
+     "UNIVERSAL_SALES_QTY_VALUE_GUARD"
+    ],
+    "expected_total": 12,
+    "expected_closing": -18,
+    "stock_identity_ok": false,
+    "row_status": "OCR_VALUE_SUSPECTED",
+    "reconciliation": {
+     "expected_total_qty": 12,
+     "expected_closing_qty": -18,
+     "actual_closing_qty": 11,
+     "quantity_difference": 29,
+     "total_ok": true,
+     "closing_ok": false,
+     "valid": false,
+     "opening_qty": 1,
+     "purchase_qty": 11,
+     "sales_qty": 30,
+     "extracted_closing_qty": 11,
+     "base_source": "opening_plus_purchase_plus_returns",
+     "sales_return_in_total": false,
+     "base_qty": 12,
+     "adjustments": {
+      "sales_return_qty": 0,
+      "sales_qty": 30,
+      "sales_free_qty": 0,
+      "wholesale_qty": 0,
+      "purchase_return_qty": 0,
+      "expiry_damage_qty": 0,
+      "sample_qty": 0,
+      "other_outward_qty": 0,
+      "others_qty": 0,
+      "br_trf_qty": 0
+     },
+     "formula_variant": "opening_plus_purchase_minus_sales",
+     "br_trf_in_identity": false,
+     "expected_closing_with_br_trf": -18,
+     "expected_closing_without_br_trf": -18
+    },
+    "br_trf_in_identity": false,
+    "candidates": [
+     {
+      "source": "br_trf_adaptive_identity",
+      "fields": [],
+      "reason": "printed_closing_matches_neither_br_trf_variant",
+      "would_balance": false,
+      "expected_with_br_trf": -18,
+      "expected_without_br_trf": -18
+     }
+    ],
+    "reconciliation_failed": true
+   },
+   "product_mapping_status": "unmapped"
+  }
+ ],
+ "totals": {
+  "sales_value": 6280,
+  "closing_value": 413072,
+  "extra": {
+   "extraction_method": "tesseract_heuristic",
+   "split_pages": [
+    1,
+    2
+   ],
+   "stockist_key": "STATEMENT_1",
+   "statement_period_source": null,
+   "statement_month": null,
+   "statement_period_confidence": null,
+   "line_item_page_corroboration": "ok",
+   "statement_count": 1,
+   "line_sales_value_sum": 2026,
+   "line_closing_value_sum": 413072,
+   "closing_value_source": "line_item_sum",
+   "sales_value_source": "lms_nearexp_money_footer",
+   "sales_qty": 37,
+   "closing_qty": 12,
+   "stock_identity_kind": "opening_receipts_sales_closing",
+   "stock_identity_formula": "closing=opening+receipts-sales",
+   "stock_identity_fail_count": 2,
+   "stock_validation": {
+    "opening_plus_purchase": 13,
+    "expected_total": 13,
+    "calculated_closing": -24,
+    "extracted_closing": 12,
+    "credit_qty": 0,
+    "adj_qty": 0,
+    "is_valid": false,
+    "extracted_opening": 2,
+    "extracted_purchase": 11,
+    "extracted_sales_qty": 37,
+    "aggregate_qty_variance": 36,
+    "closing_qty_variance": 36,
+    "row_discrepancy_count": 2,
+    "row_reconciled_count": 0,
+    "row_skipped_count": 0,
+    "row_reconciliation_valid": false,
+    "printed_values_authoritative": false,
+    "footer_qty_valid": false,
+    "footer_vs_line_mismatch": true,
+    "footer_line_qty_mismatch_fields": [
+     "sales_qty"
+    ]
+   },
+   "stock_reconciliation_fail_count": 2,
+   "stock_reconciliation_pass_count": 0,
+   "stock_reconciliation_skip_count": 0,
+   "stock_reconciliation_discrepancy_count": 2,
+   "stock_reconciliation_reconciled_count": 0,
+   "aggregate_qty_variance": 36,
+   "arithmetic_validation": {
+    "kind": "opening_plus_purchase_minus_sales_vs_closing",
+    "line_opening_qty_sum": 2,
+    "line_receipts_qty_sum": 11,
+    "line_sales_qty_sum": 37,
+    "line_closing_qty_sum": 12,
+    "expected_closing_qty": -24,
+    "aggregate_qty_variance": 36,
+    "closing_qty_variance": 36,
+    "is_valid": false,
+    "overwrites_printed_values": false
+   },
+   "line_sales_qty_sum": 37,
+   "line_closing_qty_sum": 12,
+   "line_opening_qty_sum": 2,
+   "line_receipts_qty_sum": 11,
+   "footer_qty_validation": {
+    "kind": "printed_footer_vs_line_qty_sums",
+    "is_valid": false,
+    "mismatch_fields": [
+     "sales_qty"
+    ],
+    "printed_values_authoritative": true,
+    "row_reconciliation_independent": true
+   },
+   "footer_line_qty_mismatch_fields": [
+    "sales_qty"
+   ],
+   "total_mismatch": true,
+   "TOTAL_MISMATCH": true,
+   "total_mismatch_reason": "footer_vs_line_qty_mismatch",
+   "source_reconciliation": {
+    "kind": "printed_footer_vs_line_sums",
+    "printed_values_authoritative": true,
+    "qty_mismatch_fields": [
+     "sales_qty"
+    ],
+    "qty_explained_fields": [],
+    "qty_unexplained_fields": [
+     "sales_qty"
+    ],
+    "mismatch_count": 3,
+    "is_valid": false,
+    "corrected_values": false,
+    "note": "Source reconciliation compares extracted values to the printed footer/company totals. Qty gaps explained by negative stock rows and sub-rupee line-sum drift are diagnostic only; printed values are never overwritten. Arithmetic pass does not imply source success.",
+    "money_line_sum_diagnostics": [
+     {
+      "field": "sales_value",
+      "line_item_sum": 2026,
+      "printed_total": 30,
+      "difference": 1996
+     }
+    ],
+    "money_mismatches": [],
+    "money_mismatch_fields": [],
+    "missing_footer_fields": [
+     "opening_value",
+     "purchase_value"
+    ],
+    "company_total_validation": {
+     "kind": "printed_company_totals",
+     "printed_values_authoritative": true,
+     "is_valid": true,
+     "mismatch_count": 0,
+     "applicable": false,
+     "corrected_values": false
+    },
+    "arithmetic_validation_is_valid": false
+   },
+   "vision_footer_mismatch": true,
+   "stock_image_vision_decided": false,
+   "financial_validation": {
+    "kind": "printed_footer_vs_line_sums",
+    "printed_values_authoritative": true,
+    "value_identity_enforced": false,
+    "value_identity_applicable": true,
+    "line_sums": {
+     "opening_value": null,
+     "purchase_value": null,
+     "total_value": null,
+     "sales_value": 2026,
+     "closing_value": 413072,
+     "profit": null
+    },
+    "printed_totals": {
+     "opening_value": null,
+     "purchase_value": null,
+     "total_value": null,
+     "sales_value": 30,
+     "closing_value": 413072,
+     "profit": null
+    },
+    "mismatches": [
+     {
+      "field": "sales_value",
+      "line_item_sum": 2026,
+      "printed_total": 30,
+      "difference": 1996
+     }
+    ],
+    "mismatch_count": 1,
+    "line_sum_diagnostics": [
+     {
+      "field": "sales_value",
+      "line_item_sum": 2026,
+      "printed_total": 30,
+      "difference": 1996
+     }
+    ],
+    "line_sum_diagnostic_count": 1,
+    "line_sum_reconcile_ok": false,
+    "row_value_identity_break_count": 0,
+    "printed_footer_complete": false,
+    "is_valid": false,
+    "validity_scope": "printed_footer_totals",
+    "corrected_values": false,
+    "status": "printed_footer_incomplete"
+   },
+   "company_total_validation": {
+    "kind": "printed_company_totals",
+    "printed_values_authoritative": true,
+    "is_valid": true,
+    "mismatch_count": 0,
+    "applicable": false,
+    "corrected_values": false
+   },
+   "request_id": "e9b4f964020c",
+   "shadow_row_classification": {
+    "row_status_counts": {
+     "VALID": 0,
+     "MINOR_DISCREPANCY": 0,
+     "CLOSING_DERIVED": 0,
+     "COLUMN_ASSIGNMENT_SUSPECTED": 0,
+     "OCR_VALUE_SUSPECTED": 2,
+     "MISSING_VALUE": 0,
+     "STRUCTURAL_ERROR": 0
+    },
+    "valid_ratio": 0,
+    "classified_rows": 2,
+    "valid_like_ratio": 0
+   },
+   "gemini_calls": 1,
+   "identity_veto_unresolved": true,
+   "extraction_quality": {
+    "quality": "poor",
+    "score": 40,
+    "reasons": [
+     "IDENTITY_VETO",
+     "missing_footer_financials",
+     "footer_totals_mismatch",
+     "column_assignment_suspected",
+     "footer_vs_line_qty_mismatch",
+     "source_reconciliation_failed",
+     "stock_identity_failure",
+     "low_valid_row_rate",
+     "low_ocr_quality_score"
+    ],
+    "threshold": 75
+   },
+   "gemini_fallback": "validation_failed",
+   "has_printed_sales_value": true,
+   "sales_value": 6280,
+   "closing_value": 413072,
+   "outward_value": 6280,
+   "lms_value": 575420,
+   "footer_financials": {
+    "opening_value": null,
+    "inward_value": null,
+    "outward_value": 6280,
+    "other_value": null,
+    "sales_value": 6280,
+    "closing_value": 3189,
+    "lms_value": 575420,
+    "source": "lms_nearexp_money_footer",
+    "detected_columns": [
+     "lms_value",
+     "sales_value",
+     "closing_value"
+    ],
+    "raw_amounts": [
+     575420,
+     6280,
+     3189
+    ],
+    "standalone_amounts": []
+   },
+   "footer_financial_source": "lms_nearexp_money_footer",
+   "footer_detected_columns": [
+    "lms_value",
+    "sales_value",
+    "closing_value"
+   ],
+   "footer_financial_missing_columns": [],
+   "footer_financial_complete": true,
+   "total_row_source": "lms_nearexp_money_footer",
+   "sales_total_value_recovery": {
+    "status": "skipped",
+    "reason": "printed_money_footer_locked"
+   },
+   "universal_sales_qty_value_fallback": {
+    "status": "not_needed",
+    "recovery_methods": [],
+    "original_sales_qty": null,
+    "original_sales_value": 6280,
+    "recovered_sales_qty": null,
+    "recovered_sales_value": null,
+    "receipt_rows_fixed": 0,
+    "validation": {
+     "line_sales_qty_sum": 37,
+     "line_sales_value_sum": 6280,
+     "totals_sales_qty": 37,
+     "totals_sales_value": 6280,
+     "printed_sales_qty": null,
+     "printed_sales_value": null,
+     "sales_qty_mismatch": false,
+     "sales_value_mismatch": false,
+     "unresolved": false
+    }
+   },
+   "product_line_sales_value_sum": 2026,
+   "line_sales_value_sum_source": "product_line_items"
+  },
+  "lms_value": 575420
+ },
+ "date_source": "selected_fallback",
+ "stockist_mapping_status": "matched",
+ "stockist_mapping_source": "fuzzy_name",
+ "stockist_mapping_score": 91.23,
+ "stockist_mapping_normalized_selected": "gayatri medical distributors pvt lt",
+ "stockist_mapping_normalized_extracted": "gayatri medical distributors",
+ "has_unmapped_products": true,
+ "unmapped_product_count": 2,
+ "extracted_sales_value": 6280,
+ "calculated_sales_value": 2026
+}

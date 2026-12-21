@@ -1,0 +1,304 @@
+{
+ "source_file": "967279_Stock Statement - Murli Pharmaceuticals.pdf",
+ "source_format": "pdf",
+ "stockist_name": "MURLI PHARMACEUTICALS",
+ "stockist_address": null,
+ "company_name": null,
+ "period_from": null,
+ "period_to": null,
+ "report_title": null,
+ "line_items": [
+  {
+   "product_code": null,
+   "product_name": "LIV.",
+   "packing": null,
+   "opening_qty": 0.0,
+   "opening_value": null,
+   "receipts_qty": 0.0,
+   "receipts_value": null,
+   "sales_qty": 0.0,
+   "sales_value": 0.0,
+   "closing_qty": 0.0,
+   "closing_value": 0.0,
+   "extra": {
+    "raw_numbers": [
+     52.0,
+     3.0,
+     10.0
+    ],
+    "field_source": {},
+    "expected_total": 0.0,
+    "expected_closing": 0.0,
+    "stock_identity_ok": true,
+    "row_status": "VALID",
+    "reconciliation": {
+     "expected_total_qty": 0.0,
+     "expected_closing_qty": 0.0,
+     "actual_closing_qty": 0.0,
+     "quantity_difference": 0.0,
+     "total_ok": true,
+     "closing_ok": true,
+     "valid": true,
+     "opening_qty": 0.0,
+     "purchase_qty": 0.0,
+     "sales_qty": 0.0,
+     "extracted_closing_qty": 0.0,
+     "base_source": "opening_plus_purchase_plus_returns",
+     "sales_return_in_total": false,
+     "base_qty": 0.0,
+     "adjustments": {
+      "sales_return_qty": 0.0,
+      "sales_qty": 0.0,
+      "sales_free_qty": 0.0,
+      "wholesale_qty": 0.0,
+      "purchase_return_qty": 0.0,
+      "expiry_damage_qty": 0.0,
+      "sample_qty": 0.0,
+      "other_outward_qty": 0.0,
+      "others_qty": 0.0,
+      "br_trf_qty": 0.0
+     },
+     "formula_variant": "opening_plus_purchase_minus_sales",
+     "br_trf_in_identity": false,
+     "expected_closing_with_br_trf": 0.0,
+     "expected_closing_without_br_trf": 0.0
+    },
+    "br_trf_in_identity": false
+   }
+  }
+ ],
+ "totals": {
+  "sales_value": 220.63,
+  "closing_value": 203.66,
+  "extra": {
+   "extraction_method": "tesseract_heuristic",
+   "total_row_raw": "Total Quantity (78 Items) 20 300.00 70",
+   "total_row_numbers": [
+    78.0,
+    20.0,
+    300.0,
+    70.0
+   ],
+   "total_row_format": "qty4_generic",
+   "total_row_labels": [
+    "OPENING",
+    "RECEIPT",
+    "ISSUE",
+    "CLOSING"
+   ],
+   "total_row_source": "footer_total",
+   "opening_qty": 78.0,
+   "line_opening_qty_sum": 0.0,
+   "receipts_qty": 20.0,
+   "line_receipts_qty_sum": 0.0,
+   "sales_qty": 300.0,
+   "line_sales_qty_sum": 0.0,
+   "closing_qty": 70.0,
+   "line_closing_qty_sum": 0.0,
+   "line_sales_value_sum": 220.63,
+   "line_closing_value_sum": 203.66,
+   "printed_values_authoritative": true,
+   "split_pages": [
+    1,
+    2,
+    3
+   ],
+   "stockist_key": "MURLI PHARMACEUTICALS",
+   "statement_period_source": null,
+   "statement_month": null,
+   "statement_period_confidence": null,
+   "statement_count": 1,
+   "stock_identity_kind": "opening_receipts_sales_closing",
+   "stock_identity_formula": "closing=opening+receipts-sales",
+   "stock_identity_fail_count": 0,
+   "stock_validation": {
+    "opening_plus_purchase": 0.0,
+    "expected_total": 0.0,
+    "calculated_closing": 0.0,
+    "extracted_closing": 70.0,
+    "credit_qty": 0.0,
+    "adj_qty": 0.0,
+    "is_valid": true,
+    "extracted_opening": 0.0,
+    "extracted_purchase": 0.0,
+    "extracted_sales_qty": 300.0,
+    "aggregate_qty_variance": 0.0,
+    "closing_qty_variance": 70.0,
+    "row_discrepancy_count": 0,
+    "row_reconciled_count": 1,
+    "row_skipped_count": 0,
+    "row_reconciliation_valid": true,
+    "printed_values_authoritative": true,
+    "footer_qty_valid": false,
+    "footer_vs_line_mismatch": true,
+    "footer_line_qty_mismatch_fields": [
+     "opening_qty",
+     "receipts_qty",
+     "sales_qty",
+     "closing_qty"
+    ]
+   },
+   "stock_reconciliation_fail_count": 0,
+   "stock_reconciliation_pass_count": 1,
+   "stock_reconciliation_skip_count": 0,
+   "stock_reconciliation_discrepancy_count": 0,
+   "stock_reconciliation_reconciled_count": 1,
+   "aggregate_qty_variance": 0.0,
+   "arithmetic_validation": {
+    "kind": "opening_plus_purchase_minus_sales_vs_closing",
+    "line_opening_qty_sum": 0.0,
+    "line_receipts_qty_sum": 0.0,
+    "line_sales_qty_sum": 0.0,
+    "line_closing_qty_sum": 0.0,
+    "expected_closing_qty": 0.0,
+    "aggregate_qty_variance": 0.0,
+    "closing_qty_variance": 70.0,
+    "is_valid": true,
+    "overwrites_printed_values": false
+   },
+   "footer_qty_validation": {
+    "kind": "printed_footer_vs_line_qty_sums",
+    "is_valid": true,
+    "mismatch_fields": [
+     "opening_qty",
+     "receipts_qty",
+     "sales_qty",
+     "closing_qty"
+    ],
+    "printed_values_authoritative": true,
+    "row_reconciliation_independent": true,
+    "informational_mismatch_fields": [
+     "opening_qty",
+     "receipts_qty",
+     "sales_qty",
+     "closing_qty"
+    ]
+   },
+   "footer_vs_visible_line_sums": true,
+   "total_mismatch_reason": "footer_vs_visible_line_sums_kept",
+   "source_reconciliation": {
+    "kind": "printed_footer_vs_line_sums",
+    "printed_values_authoritative": true,
+    "qty_mismatch_fields": [
+     "opening_qty",
+     "receipts_qty",
+     "sales_qty",
+     "closing_qty"
+    ],
+    "qty_explained_fields": [],
+    "qty_unexplained_fields": [
+     "opening_qty",
+     "receipts_qty",
+     "sales_qty",
+     "closing_qty"
+    ],
+    "mismatch_count": 4,
+    "is_valid": true,
+    "corrected_values": false,
+    "note": "Printed TOTAL footer is authoritative on totals; visible line sums may be lower when zero-movement rows carry no stock or were not fully populated — not rewritten."
+   },
+   "request_id": "d38178564e98",
+   "shadow_row_classification": {
+    "row_status_counts": {
+     "VALID": 1,
+     "MINOR_DISCREPANCY": 0,
+     "CLOSING_DERIVED": 0,
+     "COLUMN_ASSIGNMENT_SUSPECTED": 0,
+     "OCR_VALUE_SUSPECTED": 0,
+     "MISSING_VALUE": 0,
+     "STRUCTURAL_ERROR": 0
+    },
+    "valid_ratio": 1.0,
+    "classified_rows": 1,
+    "valid_like_ratio": 1.0
+   },
+   "gemini_calls": 1,
+   "extraction_quality": {
+    "quality": "poor",
+    "score": 80,
+    "reasons": [
+     "too_few_product_rows"
+    ],
+    "threshold": 75.0
+   },
+   "gemini_fallback": "validation_failed",
+   "sales_value_source": "lms_nearexp_money_footer",
+   "has_printed_sales_value": true,
+   "sales_value": 220.63,
+   "closing_value_source": "lms_nearexp_money_footer",
+   "closing_value": 203.66,
+   "outward_value": 220.63,
+   "lms_value": 105.17,
+   "footer_financials": {
+    "opening_value": null,
+    "inward_value": null,
+    "outward_value": 220.63,
+    "other_value": null,
+    "sales_value": 220.63,
+    "closing_value": 203.66,
+    "lms_value": 105.17,
+    "source": "lms_nearexp_money_footer",
+    "detected_columns": [
+     "lms_value",
+     "sales_value",
+     "closing_value"
+    ],
+    "raw_amounts": [
+     105.17,
+     220.63,
+     203.66
+    ],
+    "standalone_amounts": []
+   },
+   "footer_financial_source": "lms_nearexp_money_footer",
+   "footer_detected_columns": [
+    "lms_value",
+    "sales_value",
+    "closing_value"
+   ],
+   "footer_financial_missing_columns": [],
+   "footer_financial_complete": true,
+   "line_sales_value_sum_source": "lms_nearexp_money_footer",
+   "line_closing_value_sum_source": "lms_nearexp_money_footer",
+   "sales_total_value_recovery": {
+    "status": "not_needed",
+    "source_format": "pdf",
+    "page_or_sheet": null,
+    "cell_ref": null,
+    "original_sales_value": 220.63,
+    "original_closing_value": 203.66,
+    "recovered_sales_value": null,
+    "recovered_closing_value": null,
+    "recovery_method": null,
+    "column_shift_detected": false,
+    "validation_result": "ok_primary",
+    "reason": null
+   },
+   "universal_sales_qty_value_fallback": {
+    "status": "not_needed",
+    "recovery_methods": [],
+    "original_sales_qty": 300.0,
+    "original_sales_value": 220.63,
+    "recovered_sales_qty": null,
+    "recovered_sales_value": null,
+    "receipt_rows_fixed": 0,
+    "validation": {
+     "line_sales_qty_sum": 0.0,
+     "line_sales_value_sum": 220.63,
+     "totals_sales_qty": 300.0,
+     "totals_sales_value": 220.63,
+     "printed_sales_qty": null,
+     "printed_sales_value": null,
+     "sales_qty_mismatch": false,
+     "sales_value_mismatch": false,
+     "unresolved": false
+    }
+   }
+  },
+  "opening_qty": 78.0,
+  "receipts_qty": 20.0,
+  "sales_qty": 300.0,
+  "closing_qty": 70.0,
+  "lms_value": 105.17
+ }
+}
