@@ -43832,6 +43832,24 @@ async def extract_sales_statement_endpoint(file: UploadFile = File(...)):
             logger.exception(
                 "STOCK_FOOTER_FINANCIALS api_boundary failed file=%s", filename
             )
+        # AGM fallback: when main pipeline returns low/zero sales_value,
+        # try registered AGM fallbacks for better extraction
+        try:
+            from otc_corrections.agm.RAJIV_KUMAR.fallback import AGM_FALLBACKS
+            main_sv = (result.get("totals") or {}).get("sales_value") or 0
+            main_cv = (result.get("totals") or {}).get("closing_value") or 0
+            main_rows = len(result.get("line_items") or [])
+            if main_rows > 0 and main_cv > 1000 and main_sv < main_cv * 0.05:
+                for _slug, _cls in AGM_FALLBACKS.items():
+                    fb_result = _cls().extract(file_bytes, filename)
+                    if fb_result and fb_result.get("line_items"):
+                        fb_sv = (fb_result.get("totals") or {}).get("sales_value") or 0
+                        if fb_sv > main_sv:
+                            result = fb_result
+                            break
+        except Exception:
+            logger.debug("AGM fallback skipped for %s", filename)
+
         extra = ((result.get("totals") or {}).get("extra") or {})
         if extra.get("extraction_failed") and extra.get("photo_quality_rejected"):
             from services.stock_photo_quality import photo_quality_client_detail

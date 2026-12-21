@@ -122,7 +122,7 @@ class RajivKumarFallback:
     """Fallback extraction for Rajiv Kumar AGM stockists."""
 
     # Registry of format methods in priority order
-    FORMATS = ["b23", "b02_ssa_value"]
+    FORMATS = ["b23", "b02_ssa_oric", "b17_product_wise"]
 
     def extract(self, file_bytes: bytes, filename: str) -> Optional[Dict[str, Any]]:
         """Try all registered format fallbacks. Returns result or None."""
@@ -295,15 +295,331 @@ class RajivKumarFallback:
         return result
 
     # ---------------------------------------------------------------- B02
-    # B02: STOCK & SALES ANALYSIS with per-row values
-    # Placeholder — will be filled when format is analyzed
-    def extract_b02_ssa_value(
+    # B02: STOCK & SALES ANALYSIS — OPENING/RECEIPT/ISSUE/CLOSING
+    #
+    # Stockists: GOPAL ENTERPRISES (39077), ANAND PHARMA (38419), etc.
+    # Columns: OPENING | RECEIPT | ISSUE | CLOSING (qty only)
+    # Footer: TOTAL line with value totals (opening_val receipt_val issue_val closing_val)
+    # Fix: parse qty rows + distribute footer ISSUE value as sales_value.
+    # ---------------------------------------------------------------------------
+    def extract_b02_ssa_oric(
         self, file_bytes: bytes, filename: str
     ) -> Optional[Dict[str, Any]]:
-        """B02: STOCK & SALES ANALYSIS with OB+RCPT+SALE+CL values.
-        TODO: implement after examining B02 PDF samples.
-        """
-        return None
+        """B02: STOCK & SALES ANALYSIS with OPENING/RECEIPT/ISSUE/CLOSING."""
+        text = self._pdf_text(file_bytes, filename)
+        if not text:
+            return None
+        if not re.search(r"STOCK\s*&\s*SALES\s+ANALYSIS", text, re.I):
+            return None
+        if "OPENING" not in text.upper() or "ISSUE" not in text.upper():
+            return None
+        # B02 has OPENING/RECEIPT/ISSUE/CLOSING headers (not PURCHASE/SALES like B23)
+        if not re.search(r"RECEIPT\s+ISSUE\s+CLOSING", text, re.I):
+            return None
+
+        result = _empty_result(filename, "pdf")
+        result["report_title"] = "Stock & Sales Analysis"
+
+        hm = re.search(
+            r"STOCK\s*&\s*SALES\s+ANALYSIS\s*\(.*?\)\s*"
+            r"(\d{1,2}-\d{1,2}-\d{2,4})\s*-\s*(\d{1,2}-\d{1,2}-\d{2,4})",
+            text, re.I,
+        )
+        if hm:
+            result["period_from"] = _norm_date(hm.group(1))
+            result["period_to"] = _norm_date(hm.group(2))
+
+        for ln in text.splitlines()[:5]:
+            s = ln.strip()
+            if s and not s.startswith("-") and "STOCK" not in s.upper():
+                result["stockist_name"] = _clean(s)
+                break
+
+        lines = text.splitlines()
+        items: List[Dict[str, Any]] = []
+        footer_opening = footer_receipt = footer_issue = footer_closing = 0.0
+        in_data = False
+
+        for ln in lines:
+            stripped = ln.strip()
+
+            if re.search(r"ITEM\s+DESCRIPTION.*OPENING", stripped, re.I):
+                in_data = True
+                continue
+            if stripped.startswith("---") or stripped.startswith("==="):
+                continue
+            if re.match(r"PURCHASE\s+DETAIL", stripped, re.I):
+                in_data = False
+                continue
+
+            # Footer TOTAL line
+            if re.match(r"\s*TOTAL\b", stripped, re.I):
+                nums = re.findall(r"[\d,]+(?:\.\d+)?", stripped)
+                vals = [float(n.replace(",", "")) for n in nums]
+                if len(vals) >= 4:
+                    footer_opening = vals[0]
+                    footer_receipt = vals[1]
+                    footer_issue = vals[2]
+                    footer_closing = vals[3]
+                continue
+
+            if not in_data:
+                continue
+
+            # Product row: NAME  PACK  opening receipt issue closing
+            # "-" means zero
+            tokens = stripped.split()
+            if len(tokens) < 3:
+                continue
+
+            # Find numeric tokens from the right (replace "-" with 0)
+            nums = []
+            text_end = len(tokens)
+            for idx in range(len(tokens) - 1, 0, -1):
+                tok = tokens[idx]
+                if tok == "-":
+                    nums.insert(0, 0)
+                    text_end = idx
+                else:
+                    try:
+                        nums.insert(0, int(tok.replace(",", "")))
+                        text_end = idx
+                    except ValueError:
+                        try:
+                            nums.insert(0, float(tok.replace(",", "")))
+                            text_end = idx
+                        except ValueError:
+                            break
+
+            if len(nums) < 4:
+                continue
+
+            text_parts = tokens[:text_end]
+            if not text_parts:
+                continue
+
+            if len(text_parts) >= 2:
+                name = " ".join(text_parts[:-1])
+                pack = text_parts[-1]
+            else:
+                name = text_parts[0]
+                pack = None
+
+            item = _empty_item()
+            item["product_name"] = _clean(name)
+            item["packing"] = pack
+            item["opening_qty"] = nums[0]
+            item["receipts_qty"] = nums[1]
+            item["sales_qty"] = nums[2]  # ISSUE = sales
+            item["closing_qty"] = nums[3]
+            item["extra"]["layout"] = "b02_ssa_oric"
+            items.append(item)
+
+        if not items:
+            return None
+
+        # Distribute footer ISSUE value as per-product sales_value
+        total_sq = sum(_to_float(it.get("sales_qty")) for it in items)
+        if footer_issue and total_sq > 0:
+            for it in items:
+                sq = _to_float(it.get("sales_qty"))
+                it["sales_value"] = round(sq / total_sq * footer_issue, 2)
+
+        total_cq = sum(_to_float(it.get("closing_qty")) for it in items)
+        if footer_closing and total_cq > 0:
+            for it in items:
+                cq = _to_float(it.get("closing_qty"))
+                it["closing_value"] = round(cq / total_cq * footer_closing, 2)
+
+        result["line_items"] = items
+        totals = result["totals"]
+        totals["sales_value"] = round(footer_issue, 2)
+        totals["closing_value"] = round(footer_closing, 2)
+        totals["extra"]["extraction_method"] = "agm_fallback_b02"
+        totals["extra"]["footer_opening_val"] = footer_opening
+        totals["extra"]["footer_receipt_val"] = footer_receipt
+        totals["extra"]["footer_issue_val"] = footer_issue
+        totals["extra"]["footer_closing_val"] = footer_closing
+        totals["extra"]["value_distributed"] = True
+
+        logger.info(
+            "AGM_FALLBACK_B02 file=%s rows=%s sv=%s cv=%s",
+            filename, len(items), footer_issue, footer_closing,
+        )
+        return result
+
+    # ---------------------------------------------------------------- B17
+    # B17: STOCK STATEMENT PRODUCT WISE — column-sequential text PDF
+    #
+    # Stockists: Arjun Pharmaceutical (967275), MEERA MEDICAL (38756)
+    # Format: each header word on its own line, then each product's values
+    # on separate lines. Product block: name, opening, sale_qty, closing, stock_value.
+    # Footer: QTY totals then VALUE totals (opening, purc, sale, crnt, drnt, closing).
+    # Fix: parse product blocks + footer sale VALUE.
+    # ---------------------------------------------------------------------------
+    def extract_b17_product_wise(
+        self, file_bytes: bytes, filename: str
+    ) -> Optional[Dict[str, Any]]:
+        """B17: STOCK STATEMENT PRODUCT WISE — column-sequential."""
+        text = self._pdf_text(file_bytes, filename)
+        if not text:
+            return None
+        if not re.search(r"STOCK\s+STATEMENT\s+PRODUCT\s+WISE", text, re.I):
+            return None
+
+        result = _empty_result(filename, "pdf")
+        result["report_title"] = "Stock Statement Product Wise"
+
+        pm = re.search(
+            r"\(From\s+(\d{1,2}-\d{1,2}-\d{2,4})\s+To\s+(\d{1,2}-\d{1,2}-\d{2,4})\)",
+            text, re.I,
+        )
+        if pm:
+            result["period_from"] = _norm_date(pm.group(1))
+            result["period_to"] = _norm_date(pm.group(2))
+
+        for ln in text.splitlines()[:3]:
+            s = ln.strip()
+            if s:
+                result["stockist_name"] = _clean(s)
+                break
+
+        lines = text.splitlines()
+        items: List[Dict[str, Any]] = []
+        footer_sale_val = 0.0
+        footer_closing_val = 0.0
+
+        # Find the data start (after the last header keyword "VALUE")
+        data_start = 0
+        for idx, ln in enumerate(lines):
+            s = ln.strip()
+            if s == "VALUE" and idx < 25:
+                data_start = idx + 1
+
+        # Find footer totals — scan forward: QTY block then VALUE block
+        footer_qty_vals = []
+        footer_val_vals = []
+        section = None  # "qty" or "val"
+        for idx in range(max(0, len(lines) - 25), len(lines)):
+            s = lines[idx].strip()
+            if s == "QTY":
+                section = "qty"
+                footer_qty_vals = []
+                continue
+            if s == "VALUE":
+                section = "val"
+                footer_val_vals = []
+                continue
+            if section:
+                try:
+                    v = float(s.replace(",", ""))
+                    if section == "qty":
+                        footer_qty_vals.append(v)
+                    else:
+                        footer_val_vals.append(v)
+                except ValueError:
+                    section = None
+
+        # Footer vals order: opening, purc, sale, crnt, drnt, closing
+        if len(footer_val_vals) >= 6:
+            footer_sale_val = footer_val_vals[2]
+            footer_closing_val = footer_val_vals[5]
+        elif len(footer_val_vals) >= 3:
+            nz = [v for v in footer_val_vals if v > 0]
+            if len(nz) >= 2:
+                footer_sale_val = nz[-2]
+                footer_closing_val = nz[-1]
+
+        # Parse product blocks: each product is name + N values
+        # Determine values-per-product from header column count (7 typical)
+        # But many columns may be 0 and omitted. Use heuristic: collect
+        # values until next text line (product name).
+        i = data_start
+        while i < len(lines) - 15:
+            ln = lines[i].strip()
+            if not ln or ln.startswith("Page ") or ln in ("QTY", "VALUE"):
+                i += 1
+                continue
+
+            # Check if this is a product name (non-numeric, not a header)
+            try:
+                float(ln.replace(",", ""))
+                i += 1
+                continue
+            except ValueError:
+                pass
+
+            # Division header or sub-header
+            if ln.startswith("HIMALAYA") or ln == "PRODUCT NAME":
+                i += 1
+                continue
+
+            name = ln
+            vals = []
+            j = i + 1
+            while j < len(lines) and len(vals) < 10:
+                vl = lines[j].strip()
+                if not vl:
+                    j += 1
+                    continue
+                try:
+                    vals.append(float(vl.replace(",", "")))
+                    j += 1
+                except ValueError:
+                    break
+
+            if len(vals) >= 3:
+                item = _empty_item()
+                item["product_name"] = _clean(name)
+                # Heuristic: last value is stock_value (closing_value)
+                # Second-to-last is closing_qty
+                # Pattern varies but typically: opening, sale, closing, value
+                if len(vals) == 4:
+                    item["opening_qty"] = vals[0]
+                    item["sales_qty"] = vals[1]
+                    item["closing_qty"] = vals[2]
+                    item["closing_value"] = vals[3]
+                elif len(vals) >= 6:
+                    item["opening_qty"] = vals[0]
+                    item["receipts_qty"] = vals[1]
+                    item["sales_qty"] = vals[2]
+                    item["closing_qty"] = vals[-2]
+                    item["closing_value"] = vals[-1]
+                else:
+                    item["opening_qty"] = vals[0]
+                    item["sales_qty"] = vals[1] if len(vals) > 1 else 0
+                    item["closing_qty"] = vals[-2] if len(vals) >= 3 else vals[-1]
+                    item["closing_value"] = vals[-1]
+                item["extra"]["layout"] = "b17_product_wise"
+                item["extra"]["raw_vals"] = vals
+                items.append(item)
+
+            i = j
+
+        if not items:
+            return None
+
+        # Distribute footer sale value
+        total_sq = sum(_to_float(it.get("sales_qty")) for it in items)
+        if footer_sale_val and total_sq > 0:
+            for it in items:
+                sq = _to_float(it.get("sales_qty"))
+                it["sales_value"] = round(sq / total_sq * footer_sale_val, 2)
+
+        result["line_items"] = items
+        totals = result["totals"]
+        totals["sales_value"] = round(footer_sale_val, 2)
+        totals["closing_value"] = round(footer_closing_val, 2)
+        totals["extra"]["extraction_method"] = "agm_fallback_b17"
+        totals["extra"]["footer_sale_val"] = footer_sale_val
+        totals["extra"]["footer_closing_val"] = footer_closing_val
+        totals["extra"]["value_distributed"] = True
+
+        logger.info(
+            "AGM_FALLBACK_B17 file=%s rows=%s sv=%s cv=%s",
+            filename, len(items), footer_sale_val, footer_closing_val,
+        )
+        return result
 
     # ---------------------------------------------------------------- helpers
     @staticmethod

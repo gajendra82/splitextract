@@ -1,0 +1,280 @@
+{
+  "stockist_name": "M.S. ARJUN PHARMACEUTICAL AGENCIES",
+  "report_title": "Stock Statement Product Wise",
+  "period_from": "01/11/2026",
+  "period_to": "30/11/2026",
+  "source_file": "967275_STOCK_REPORT_68 (1).pdf",
+  "source_format": "pdf",
+  "line_items": [
+    {
+      "product_code": null,
+      "product_name": "ARJUNA TAB C.C",
+      "packing": null,
+      "opening_qty": 38.0,
+      "receipts_qty": null,
+      "sales_qty": 1.0,
+      "sales_value": 146.38,
+      "closing_qty": 37.0,
+      "closing_value": 7714.5,
+      "extra": {
+        "layout": "b17_product_wise",
+        "raw_vals": [
+          38.0,
+          1.0,
+          37.0,
+          7714.5
+        ]
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "ASHVAGANDHA TAB C.C",
+      "packing": null,
+      "opening_qty": 21.0,
+      "receipts_qty": null,
+      "sales_qty": 6.0,
+      "sales_value": 878.27,
+      "closing_qty": 15.0,
+      "closing_value": 2780.1,
+      "extra": {
+        "layout": "b17_product_wise",
+        "raw_vals": [
+          21.0,
+          6.0,
+          15.0,
+          2780.1
+        ]
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "AYURSLIM CAP C.C",
+      "packing": null,
+      "opening_qty": 18.0,
+      "receipts_qty": null,
+      "sales_qty": 2.0,
+      "sales_value": 292.76,
+      "closing_qty": 16.0,
+      "closing_value": 3284.64,
+      "extra": {
+        "layout": "b17_product_wise",
+        "raw_vals": [
+          18.0,
+          2.0,
+          16.0,
+          3284.64
+        ]
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "GASEX SYP GINGER FLAV.",
+      "packing": null,
+      "opening_qty": 29.0,
+      "receipts_qty": null,
+      "sales_qty": 6.0,
+      "sales_value": 878.27,
+      "closing_qty": 23.0,
+      "closing_value": 2446.74,
+      "extra": {
+        "layout": "b17_product_wise",
+        "raw_vals": [
+          29.0,
+          6.0,
+          23.0,
+          2446.74
+        ]
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "GASEX TAB C.C",
+      "packing": null,
+      "opening_qty": 235.0,
+      "receipts_qty": null,
+      "sales_qty": 83.0,
+      "sales_value": 12149.45,
+      "closing_qty": 152.0,
+      "closing_value": 21541.44,
+      "extra": {
+        "layout": "b17_product_wise",
+        "raw_vals": [
+          235.0,
+          83.0,
+          152.0,
+          21541.44
+        ]
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "GOKSHURA TAB",
+      "packing": null,
+      "opening_qty": 1.0,
+      "receipts_qty": null,
+      "sales_qty": 1.0,
+      "sales_value": 146.38,
+      "closing_qty": 1.0,
+      "closing_value": 368.0,
+      "extra": {
+        "layout": "b17_product_wise",
+        "raw_vals": [
+          1.0,
+          1.0,
+          368.0
+        ]
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "HIMCOCID SYP SAUNF",
+      "packing": null,
+      "opening_qty": 44.0,
+      "receipts_qty": null,
+      "sales_qty": 17.0,
+      "sales_value": 2488.44,
+      "closing_qty": 27.0,
+      "closing_value": 2637.63,
+      "extra": {
+        "layout": "b17_product_wise",
+        "raw_vals": [
+          44.0,
+          17.0,
+          27.0,
+          2637.63
+        ]
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "KOFLET SF LINCTUS",
+      "packing": null,
+      "opening_qty": 48.0,
+      "receipts_qty": null,
+      "sales_qty": 5.0,
+      "sales_value": 731.89,
+      "closing_qty": 43.0,
+      "closing_value": 3458.06,
+      "extra": {
+        "layout": "b17_product_wise",
+        "raw_vals": [
+          48.0,
+          5.0,
+          43.0,
+          3458.06
+        ]
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "KOFLET SYP 100 ML",
+      "packing": null,
+      "opening_qty": 161.0,
+      "receipts_qty": null,
+      "sales_qty": 45.0,
+      "sales_value": 6587.05,
+      "closing_qty": 116.0,
+      "closing_value": 8662.88,
+      "extra": {
+        "layout": "b17_product_wise",
+        "raw_vals": [
+          161.0,
+          45.0,
+          116.0,
+          8662.88
+        ]
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "KOFLET-EX LINCTUS",
+      "packing": null,
+      "opening_qty": 32.0,
+      "receipts_qty": null,
+      "sales_qty": 7.0,
+      "sales_value": 1024.65,
+      "closing_qty": 25.0,
+      "closing_value": 2010.5,
+      "extra": {
+        "layout": "b17_product_wise",
+        "raw_vals": [
+          32.0,
+          7.0,
+          25.0,
+          2010.5
+        ]
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "NEEM TAB C.C",
+      "packing": null,
+      "opening_qty": 2.0,
+      "receipts_qty": null,
+      "sales_qty": 1.0,
+      "sales_value": 146.38,
+      "closing_qty": 1.0,
+      "closing_value": 166.8,
+      "extra": {
+        "layout": "b17_product_wise",
+        "raw_vals": [
+          2.0,
+          1.0,
+          1.0,
+          166.8
+        ]
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "RUMALAYA GEL 30 GM",
+      "packing": null,
+      "opening_qty": 56.0,
+      "receipts_qty": null,
+      "sales_qty": 12.0,
+      "sales_value": 1756.55,
+      "closing_qty": 44.0,
+      "closing_value": 4087.16,
+      "extra": {
+        "layout": "b17_product_wise",
+        "raw_vals": [
+          56.0,
+          12.0,
+          44.0,
+          4087.16
+        ]
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "TENTEX ROYAL CAP",
+      "packing": null,
+      "opening_qty": 62.0,
+      "receipts_qty": null,
+      "sales_qty": 4.0,
+      "sales_value": 585.52,
+      "closing_qty": 58.0,
+      "closing_value": 10749.72,
+      "extra": {
+        "layout": "b17_product_wise",
+        "raw_vals": [
+          62.0,
+          4.0,
+          58.0,
+          10749.72
+        ]
+      }
+    }
+  ],
+  "totals": {
+    "sales_value": 27812.0,
+    "closing_value": 69908.0,
+    "extra": {
+      "extraction_method": "agm_fallback_b17",
+      "statement_count": 1,
+      "footer_sale_val": 27812.0,
+      "footer_closing_val": 69908.0,
+      "value_distributed": true
+    }
+  }
+}
