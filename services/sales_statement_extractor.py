@@ -15499,14 +15499,20 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
             repair_sparse_identity_failures,
         )
 
-        result = repair_price_in_opening_column(result)
-        result = repair_opening_leaked_into_name(result)
-        result = repair_phantom_receipts(result)
-        result = repair_zero_sales_from_stock_identity(result)
-        result = repair_missing_closing_from_identity(result)
-        result = repair_sales_column_mismatch(result)
-        result = repair_missing_opening_receipts(result)
-        result = repair_sparse_identity_failures(result)
+        # A printed-table format read holds the page's own quantities (its identity
+        # uses columns such as Stock-Out / Stock-In), so no repair may rewrite them.
+        if not str(
+            ((result.get("totals") or {}).get("extra") or {}).get("format_fallback")
+            or ""
+        ).startswith("pdf_table_"):
+            result = repair_price_in_opening_column(result)
+            result = repair_opening_leaked_into_name(result)
+            result = repair_phantom_receipts(result)
+            result = repair_zero_sales_from_stock_identity(result)
+            result = repair_missing_closing_from_identity(result)
+            result = repair_sales_column_mismatch(result)
+            result = repair_missing_opening_receipts(result)
+            result = repair_sparse_identity_failures(result)
         result = repair_totals_from_line_items(result)
         result = repair_estimate_sales_value(result)
     except Exception:

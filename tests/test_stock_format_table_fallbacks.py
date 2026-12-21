@@ -59,7 +59,10 @@ def test_rows_that_break_identity_are_rejected():
 
 # Real statements from the GPT fallback pack. Skipped when the pack is absent.
 import glob
+import json
 import os
+import subprocess
+import sys
 
 import pytest
 
@@ -92,3 +95,63 @@ def test_real_statement(sid):
     assert round(sum(i["sales_qty"] or 0 for i in out["line_items"])) == qty
     if value is not None:
         assert round(out["totals"]["sales_value"]) == value
+
+
+def _code_item_pdf():
+    """Code/Item layout with right-aligned, blank-able columns including Stock-Out / Stock-In."""
+    heads = ["Opening", "Purchase", "Stock-Out", "Sep", "Oct", "Sales", "Stock-In",
+             "Closing", "Stock-Value", "Sales-Value"]
+    right = [215, 260, 305, 335, 370, 408, 448, 490, 540, 590]
+    doc = fitz.open()
+    page = doc.new_page()
+
+    def put(x, y, text, align_right=False):
+        x = x - fitz.get_text_length(text, fontsize=7) if align_right else x
+        page.insert_text((x, y), text, fontsize=7)
+
+    for x, text in ((5, "Code"), (28, "Item"), (47, "Description"), (150, "Packing")):
+        put(x, 60, text)
+    for x, text in zip(right, heads):
+        put(x, 60, text, True)
+    # opening, purchase, stock_out, sales, stock_in, closing
+    rows = [(26, 0, 27, 0, 1, 0)] + [(10 + i, 5, 0, 4, 0, 11 + i) for i in range(14)]
+    y = 75
+    for n, (op, pur, out, sale, sin, cl) in enumerate(rows):
+        put(5, y, str(1000 + n))
+        put(28, y, "PRODUCT" + "ABCDEFGHIJKLMNO"[n])
+        put(150, y, "10ML")
+        cells = {0: op, 1: pur, 2: out, 5: sale, 6: sin, 7: cl}
+        for col, value in cells.items():
+            if value:
+                put(right[col], y, str(value), True)
+        put(right[8], y, f"{cl * 10:.2f}", True)
+        put(right[9], y, f"{sale * 10:.2f}", True)
+        y += 12
+    put(28, y + 6, "TOTALS")
+    put(right[8], y + 6, f"{sum(r[5] * 10 for r in rows):.2f}", True)
+    put(right[9], y + 6, f"{sum(r[3] * 10 for r in rows):.2f}", True)
+    return doc.tobytes()
+
+
+def test_identity_repairs_do_not_rewrite_printed_opening(tmp_path):
+    """Full extractor in its own process (offline Gemini), so no state leaks into other tests."""
+    pdf = tmp_path / "code_item.pdf"
+    pdf.write_bytes(_code_item_pdf())
+    script = (
+        "import json, sys\n"
+        "from tests import gemini_offline as g\n"
+        "g.install_gemini_offline_guard(force=True)\n"
+        "from services.sales_statement_extractor import extract_sales_statement\n"
+        "r = extract_sales_statement(open(sys.argv[1], 'rb').read(), 'code_item.pdf')\n"
+        "print(json.dumps([r['totals']['extra'].get('format_fallback'), r['line_items'][0]], default=str))\n"
+    )
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = dict(os.environ, ENABLE_EXTRACTION_CACHE="false")
+    done = subprocess.run(
+        [sys.executable, "-c", script, str(pdf)],
+        cwd=root, env=env, capture_output=True, text=True, timeout=600,
+    )
+    assert done.returncode == 0, done.stderr[-2000:]
+    method, first = json.loads(done.stdout.strip().splitlines()[-1])
+    assert method.startswith("pdf_table_code_item")
+    assert (first["opening_qty"], first["receipts_qty"], first["closing_qty"]) == (26, 0, 0)
