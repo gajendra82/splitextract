@@ -15152,7 +15152,7 @@ def _log_sales_reader(filename: str, ext: str, result: Dict[str, Any]) -> None:
 # v21 (origin/dilip): invalidate caches from before the remote reader add-ons.
 # v38: both are in this tree, so a v37 or v21 hit must not hide the other side.
 # v39: format-specific fallbacks (stock_format_fallbacks).
-_EXTRACTION_RESULT_CACHE_VERSION = "ss-extract-v40"
+_EXTRACTION_RESULT_CACHE_VERSION = "ss-extract-v41"
 
 
 def _extraction_result_cache_active() -> bool:
@@ -15930,6 +15930,10 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
     # Final filter: footer/chrome/report-info rows never remain as products.
     # Runs after peel/financials and before cache / HTTP validation summary.
     result = _drop_footer_chrome_line_items(result)
+    if ext == ".pdf":
+        from services.stock_format_fallbacks import pdf_final_value_fallback
+
+        result = pdf_final_value_fallback(result, file_bytes, name)
     final = _group_statements_by_stockist_month(result)
     _store_cached_extraction(
         _orig_image_bytes or file_bytes, name, ext, final

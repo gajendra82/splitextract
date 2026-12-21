@@ -1072,8 +1072,442 @@ def _open_pur_return_fallback(result, doc, filename, new_item):
     return out
 
 
+# --------------------------------------------------------------------------- opening/primary/sale/closing
+
+_OPENING_PRIMARY_SALE_HEADER = "itemdescriptionopeningprimarysaleclosing"
+_QTY_ROLES = ("opening_qty", "receipts_qty", "sales_qty", "closing_qty")
+
+
+def _qty_totals(rows) -> Tuple[float, ...]:
+    return tuple(round(sum(_num(r.get(k)) or 0.0 for r in rows), 2) for k in _QTY_ROLES)
+
+
+def _opening_primary_sale_fallback(result, doc, filename, new_item):
+    """"STOCK & SALES ANALYSIS" printed ITEM DESCRIPTION | OPENING | PRIMARY | SALE |
+    CLOSING, quantities only. All four cells are printed on every row, every row has
+    to satisfy opening + primary - sale = closing and the columns have to add up to
+    the printed TOTAL row."""
+    lines = [line for page in doc for line in _lines(page)]
+    if not any(_key(" ".join(line)) == _OPENING_PRIMARY_SALE_HEADER for line in lines):
+        return None
+    items, printed = [], None
+    for line in lines:
+        tokens = " ".join(line).split()
+        if len(tokens) < 5 or not all(re.fullmatch(r"-?\d+", t) for t in tokens[-4:]):
+            continue
+        values = [float(t) for t in tokens[-4:]]
+        name = " ".join(tokens[:-4])
+        if name.upper() == "TOTAL":
+            printed = tuple(values)
+            continue
+        if abs(values[0] + values[1] - values[2] - values[3]) > 0.5:
+            return None
+        item = new_item()
+        item["product_name"] = name
+        item["packing"] = None
+        item.update(zip(_QTY_ROLES, values))
+        item["sales_value"] = item["closing_value"] = None
+        items.append(item)
+    old = result.get("line_items") or []
+    if not items or printed != _qty_totals(items) or _qty_totals(old) == printed:
+        return None
+    out = dict(result)
+    out["line_items"] = items
+    totals = dict(out.get("totals") or {})
+    totals["sales_value"] = totals["closing_value"] = None
+    totals["extra"] = {
+        "extraction_method": "pdf_table_item_opening_primary_sale_closing_qty",
+        "format_fallback": "pdf_table_item_opening_primary_sale_closing_qty",
+        "qty_only": True,
+        **dict(zip(_QTY_ROLES, printed)),
+    }
+    out["totals"] = totals
+    logger.info(
+        "STOCK_FORMAT_FALLBACK format=item_opening_primary_sale_closing file=%s rows=%s sales_qty=%s",
+        filename, len(items), printed[2],
+    )
+    return out
+
+
+# --------------------------------------------------------------------------- opening/purchase/LMS/sales/closing/nearexp
+
+# the last heading wraps in the text layer ("NEARE" / "XP")
+_LMS_NEAREXP_HEADER = "productopeningpurchaselmssalesclosingneare"
+
+
+def _lms_nearexp_row_repair(result, doc, filename):
+    """PRODUCT | OPENING | PURCHASE | LMS | SALES | CLOSING | NEAREXP prints a dash in
+    every empty cell, so each row has six trailing cells. When a row whose name ends
+    in its pack word ("... Jar Jar") was read one column off, take that row's cells
+    from the print. Every printed row has to balance and match the old rows one to one."""
+    extra = (result.get("totals") or {}).get("extra") or {}
+    old = result.get("line_items") or []
+    if extra.get("extraction_method") != "pdf_words_lms_qty" or not old:
+        return None
+    lines = [line for page in doc for line in _lines(page)]
+    if not any(_key(" ".join(line)).startswith(_LMS_NEAREXP_HEADER) for line in lines):
+        return None
+    printed = []
+    for line in lines:
+        tokens = " ".join(line).split()
+        if len(tokens) < 7 or not all(re.fullmatch(r"-|-?\d+", t) for t in tokens[-6:]):
+            continue
+        opening, receipts, _lms, sales, closing, _near = (_token_value(t) for t in tokens[-6:])
+        if abs(opening + receipts - sales - closing) > 0.5:
+            return None
+        printed.append((tokens[:-6], (opening, receipts, sales, closing)))
+    if len(printed) != len(old):
+        return None
+    fixed = {}
+    for at, ((name, cells), item) in enumerate(zip(printed, old)):
+        got = tuple(_num(item.get(k)) or 0.0 for k in _QTY_ROLES)
+        if got == cells:
+            continue
+        # only the shifted-row shape; any other disagreement means leave the file alone
+        if len(name) < 2 or name[-1] != name[-2] or _key(item.get("product_name")) != _key(name[-1]):
+            return None
+        row = dict(item)
+        row.update(zip(_QTY_ROLES, cells))
+        row["product_name"], row["packing"] = " ".join(name[:-1]), name[-1]
+        fixed[at] = row
+    if not fixed:
+        return None
+    out = dict(result)
+    out["line_items"] = [fixed.get(at, item) for at, item in enumerate(old)]
+    totals = dict(out.get("totals") or {})
+    sums = dict(zip(_QTY_ROLES, _qty_totals(out["line_items"])))
+    totals.update({k: v for k, v in sums.items() if k in totals})
+    totals["extra"] = {**extra, **{k: v for k, v in sums.items() if k in extra}}
+    if "line_sales_qty_sum" in extra:
+        totals["extra"]["line_sales_qty_sum"] = sums["sales_qty"]
+    out["totals"] = totals
+    logger.info("STOCK_FORMAT_FALLBACK format=lms_nearexp_row_repair file=%s rows=%s", filename, len(fixed))
+    return out
+
+
+# --------------------------------------------------------------------------- opening/receipt/issue/closing rows
+
+_ORIC_HEADERS = {
+    "itemdescriptionopeningreceiptissueclosing",
+    "itemdescriptionopeningreceiptissueclosingmexp",
+}
+_ORIC_METHODS = {"pdf_words_free_columns", "pack_opening_receipt_issue_mexp"}
+_ORIC_CELL = re.compile(r"^(?:-|-?\d+(?:\.\d+)?)$")
+
+
+def _oric_missing_rows(result, doc, filename, new_item):
+    """"STOCK & SALES ANALYSIS" printed ITEM DESCRIPTION | OPENING | RECEIPT | ISSUE |
+    CLOSING [M.EXP] drops some rows in the general reader (negative closing, all zero).
+    Adds them: every printed row has to balance and every row already read that has a
+    quantity has to match a printed row, in order. Those are kept as they are."""
+    extra = (result.get("totals") or {}).get("extra") or {}
+    old = result.get("line_items") or []
+    if extra.get("extraction_method") not in _ORIC_METHODS or not old:
+        return None
+    lines = [" ".join(line).split() for page in doc for line in _lines(page)]
+    if not any(_key("".join(tokens)) in _ORIC_HEADERS for tokens in lines):
+        return None
+    printed = []
+    for tokens in lines:
+        if tokens and re.fullmatch(r"\d{1,2}/\d{2}", tokens[-1]):
+            tokens = tokens[:-1]
+        if len(tokens) < 5 or tokens[0] == "TOTAL" or not all(_ORIC_CELL.match(t) for t in tokens[-4:]):
+            continue
+        cells = tuple(_token_value(t) for t in tokens[-4:])
+        if not re.search(r"[A-Za-z]", " ".join(tokens[:-4])):
+            continue
+        if abs(cells[0] + cells[1] - cells[2] - cells[3]) > 0.5:
+            return None
+        printed.append((tokens[:-4], cells))
+    # A repeated page heading read as a row: blank cells, no quantity, and no printed
+    # product line starts with it. A real product with a blank cell stays.
+    names = [_key(" ".join(name)) for name, _ in printed]
+    old = [
+        r for r in old
+        if any(r.get(k) for k in _QTY_ROLES)
+        or all(r.get(k) is not None for k in _QTY_ROLES)
+        or any(name.startswith(_key(r.get("product_name"))) for name in names)
+    ]
+    if len(printed) <= len(old):
+        return None
+    rows, at = [], 0
+    for name, cells in printed:
+        item = old[at] if at < len(old) else None
+        if (
+            item is not None
+            and tuple(_num(item.get(k)) or 0.0 for k in _QTY_ROLES) == cells
+            and _key(" ".join(name)).startswith(_key(item.get("product_name")))
+        ):
+            rows.append(item)
+            at += 1
+            continue
+        row = new_item()
+        pack = name[-1] if len(name) > 1 and _PACK_TOKEN.match(name[-1]) else None
+        row["product_name"] = " ".join(name[:-1] if pack else name)
+        row["packing"] = pack
+        row.update(zip(_QTY_ROLES, cells))
+        row["sales_value"] = row["closing_value"] = None
+        rows.append(row)
+    if at != len(old):
+        return None
+    # A later step splits a pack off the name once half the rows carry one. Added
+    # rows must not tip rows already read over that line and rename them.
+    if sum(1 for r in old if r.get("packing")) < 0.5 * len(old):
+        for row in old:
+            if not row.get("packing"):
+                row["extra"] = {**(row.get("extra") or {}), "packing_printed_blank": True}
+    out = dict(result)
+    out["line_items"] = rows
+    totals = dict(out.get("totals") or {})
+    sums = dict(zip(_QTY_ROLES, _qty_totals(rows)))
+    totals.update({k: v for k, v in sums.items() if k in totals})
+    totals["extra"] = {**extra, **{k: v for k, v in sums.items() if k in extra}}
+    if "line_sales_qty_sum" in extra:
+        totals["extra"]["line_sales_qty_sum"] = sums["sales_qty"]
+    out["totals"] = totals
+    logger.info(
+        "STOCK_FORMAT_FALLBACK format=oric_missing_rows file=%s added=%s", filename, len(rows) - len(old)
+    )
+    return out
+
+
+# --------------------------------------------------------------------------- "Stock and Sale" value columns
+
+_PUR_SALE_STOCK_HEADER = "productpackoppurgdintotinsaleclosingpurchasesalestock"
+_MONEY_CELL = re.compile(r"^-?\d[\d,]*\.\d{2}$")
+
+
+def _pur_sale_stock_values(result, doc, filename):
+    """"Stock and Sale" printed Product | Pack | Op ... Sale | Closing, then the money
+    columns Purchase | Sale | Stock, blank when empty. A lone purchase or stock value
+    was read as the sale value; put each amount back under its own heading. Quantities
+    are not touched. The Sale column has to add up to the printed Total row."""
+    old = result.get("line_items") or []
+    ends, rows, printed = None, [], None
+    for page in doc:
+        for line in _lines_xy(page):
+            key = _key("".join(w for _, _, w in line))
+            if key == _PUR_SALE_STOCK_HEADER:
+                named = {_key(w): x1 for _, x1, w in line}
+                sale_x1 = [x1 for _, x1, w in line if _key(w) == "sale"][-1]
+                ends = [named.get("purchase") or named["closingpurchase"], sale_x1, named["stock"]]
+                continue
+            if ends is None:
+                continue
+            money = [(x1, _num(w)) for _, x1, w in line if _MONEY_CELL.match(w)]
+            if key.startswith("total") and len(money) == 3:
+                printed = money[1][1]
+                continue
+            qty = [w for x0, _, w in line if x0 > 140 and x0 < ends[0] - 40 and re.fullmatch(r"-?\d+", w)]
+            if len(qty) < 6:
+                continue
+            cells = [None, None, None]
+            for x1, value in money:
+                col = min(range(3), key=lambda i: abs(ends[i] + 6 - x1))
+                if cells[col] is not None:
+                    return None
+                cells[col] = value
+            rows.append((float(qty[-1]), cells))
+    if printed is None or len(rows) != len(old):
+        return None
+    if abs(sum(c[1] or 0.0 for _, c in rows) - printed) > 1.0 or abs(_value_sum(old) - printed) <= 1.0:
+        return None
+    items = []
+    for (closing, (purchase, sale, stock)), item in zip(rows, old):
+        if (_num(item.get("closing_qty")) or 0.0) != closing:
+            return None
+        row = dict(item)
+        row["sales_value"], row["closing_value"] = sale, stock
+        row["extra"] = {**(item.get("extra") or {}), "purchase_value": purchase}
+        items.append(row)
+    out = dict(result)
+    out["line_items"] = items
+    totals = dict(out.get("totals") or {})
+    totals["sales_value"] = printed
+    totals["closing_value"] = round(sum(i["closing_value"] or 0.0 for i in items), 2) or None
+    out["totals"] = totals
+    logger.info("STOCK_FORMAT_FALLBACK format=pur_sale_stock_values file=%s sales_value=%s", filename, printed)
+    return out
+
+
+# --------------------------------------------------------------------------- MediVision "Sa val / Cl val" sheets
+
+def _medivision_columns(line):
+    """{role or label: right edge} for a MediVision heading line, else None."""
+    words = [(x0, x1, _key(w)) for x0, x1, w in line]
+    keys = [k for _, _, k in words]
+    if not keys or keys[0] != "product" or "op" not in keys:
+        return None
+    columns, unit_x0 = {}, None
+    at = keys.index("op")
+    unit_x0 = next((x0 for x0, _, k in words if k == "unit"), None)
+    pairs = {("sa", "val"): "sales_value", ("cl", "qty"): "closing", ("cl", "val"): "closing_value"}
+    names = {"op": "opening", "purc": "receipts", "sale": "sales"}
+    while at < len(words):
+        _, x1, key = words[at]
+        follow = words[at + 1] if at + 1 < len(words) else None
+        if follow and (key, follow[2]) in pairs:
+            columns[pairs[key, follow[2]]] = follow[1]
+            at += 2
+            continue
+        if follow and follow[2] == "sale" and key in _MONTHS:
+            columns["lms_" + key] = follow[1]
+            at += 2
+            continue
+        label = names.get(key, key)
+        columns[label if label not in columns else f"{label}_{at}"] = x1
+        at += 1
+    wanted = {"opening", "sales", "sales_value", "closing", "closing_value"}
+    if unit_x0 is None or not wanted <= set(columns):
+        return None
+    return unit_x0, columns
+
+
+_MEDIVISION_MOVEMENTS = {
+    "wsale": "wholesale_qty", "sr": "sales_return_qty", "pr": "purchase_return_qty",
+}
+_MONTHS = {"jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"}
+
+
+def _medivision_sa_cl_values(result, doc, filename, new_item):
+    """"Product Name | Unit | ... | Op | Purc | ... | Sale | ... | Sa val | ... | Cl qty |
+    Cl val": blank cells print nothing and every number ends under its own heading.
+    Used only when the sales values and closing values both add up to the printed
+    Totals row and the old rows' sales values do not."""
+    layout, items, printed = None, [], None
+    for page in doc:
+        for line in _lines_xy(page):
+            found = _medivision_columns(line)
+            if found:
+                layout = found
+                continue
+            if layout is None:
+                continue
+            unit_x0, columns = layout
+            first = columns["opening"]
+            money = [_num(w) for _, _, w in line if _num(w) is not None]
+            if line and _key(line[0][2]) == "totals":
+                if len(money) >= 2:
+                    printed = (money[0], money[1])
+                continue
+            name = [w for x0, _, w in line if x0 < unit_x0 - 4]
+            unit = [w for x0, x1, w in line if x0 >= unit_x0 - 4 and x1 < first - 16]
+            if not name or not unit or not re.search(r"[A-Za-z]{2,}", " ".join(name)):
+                continue
+            cells: Dict[str, float] = {}
+            for x0, x1, word in line:
+                if x1 < first - 16:
+                    continue
+                value = _num(word)
+                label = min(columns, key=lambda k: abs(columns[k] - x1))
+                if value is None or abs(columns[label] - x1) > 8 or label in cells:
+                    return None
+                cells[label] = value
+            item = new_item()
+            item["product_name"] = " ".join(name)
+            item["packing"] = unit[0]
+            item["opening_value"] = item["receipts_value"] = None
+            for role in ("opening", "receipts", "sales", "closing"):
+                item[_ROLE_FIELDS[role]] = cells.pop(role, 0.0)
+            item["sales_value"] = cells.pop("sales_value", 0.0)
+            item["closing_value"] = cells.pop("closing_value", 0.0)
+            # the names the later identity repairs read
+            for label, value in cells.items():
+                if label.split("_")[0] == "scm":
+                    label = "free_out_qty" if columns[label] > columns["sales"] else "free_in_qty"
+                label = _MEDIVISION_MOVEMENTS.get(label, label)
+                item["extra"][label] = value
+            items.append(item)
+    old = result.get("line_items") or []
+    if printed is None or len(items) < len(old) or not items or printed[0] <= 0:
+        return None
+    closing = sum(i["closing_value"] for i in items)
+    if (
+        abs(_value_sum(items) - printed[0]) > 1.0
+        or abs(closing - printed[1]) > 1.0
+        or abs(_value_sum(old) - printed[0]) <= 1.0
+    ):
+        return None
+    if not _keep_read_rows(old, items):
+        return None
+    out = dict(result)
+    out["line_items"] = items
+    totals = dict(out.get("totals") or {})
+    totals["sales_value"], totals["closing_value"] = printed
+    # the rest of the finished result's notes (period, request id, method) stay
+    totals["extra"] = {
+        **(totals.get("extra") or {}),
+        "format_fallback": "pdf_table_medivision_sa_cl_values",
+        **dict(zip(_QTY_ROLES, _qty_totals(items))),
+        "line_sales_value_sum": round(_value_sum(items), 2),
+    }
+    out["totals"] = totals
+    logger.info(
+        "STOCK_FORMAT_FALLBACK format=medivision_sa_cl_values file=%s rows=%s sales_value=%s",
+        filename, len(items), printed[0],
+    )
+    return out
+
+
+def _keep_read_rows(old, items) -> bool:
+    """Carry what was already right from ``old`` into the re-read ``items``.
+
+    A matched row keeps its name, pack and code. If its quantities already balance
+    they are kept too (the earlier reader adds wholesale issues into sales), so
+    only the money changes. False when a row read before has no counterpart.
+    """
+    def exact(name):
+        return _key(name)
+
+    def letters(name):
+        return re.sub(r"[0-9]|ml|gm", "", _key(name))
+
+    unused, matched = list(items), []
+    for key, same_closing in ((exact, True), (letters, True), (exact, False)):
+        for row in old:
+            if any(row is done for done, _ in matched):
+                continue
+            for at, item in enumerate(unused):
+                if key(row.get("product_name")) == key(item["product_name"]) and (
+                    not same_closing or (_num(row.get("closing_qty")) or 0.0) == item["closing_qty"]
+                ):
+                    matched.append((row, item))
+                    del unused[at]
+                    break
+    if len(matched) != len(old):
+        return False
+    for row, item in matched:
+        for field in ("product_code", "product_name", "packing"):
+            item[field] = row.get(field)
+        opening, receipts, sales, closing = (_num(row.get(k)) or 0.0 for k in _QTY_ROLES)
+        read = any(row.get(k) for k in _QTY_ROLES)  # an empty old row balances trivially
+        if read and abs(opening + receipts - sales - closing) <= 0.5:
+            for field in _QTY_ROLES:
+                item[field] = row.get(field)
+            item["extra"] = dict(row.get("extra") or {})
+    return True
+
+
 def _value_sum(items) -> float:
     return sum(_num(i.get("sales_value")) or 0.0 for i in items)
+
+
+def pdf_final_value_fallback(
+    result: Dict[str, Any], file_bytes: bytes, filename: str
+) -> Dict[str, Any]:
+    """Runs after every repair, so printed cells stay as printed and a statement the
+    finished result already ties is left alone."""
+    if result.get("statements"):
+        return result
+    try:
+        import fitz
+        from services.sales_statement_extractor import empty_line_item
+
+        with fitz.open(stream=file_bytes, filetype="pdf") as doc:
+            return _medivision_sa_cl_values(result, doc, filename, empty_line_item) or result
+    except Exception:
+        logger.exception("STOCK_FORMAT_FALLBACK failed file=%s", filename)
+    return result
 
 
 def pdf_format_fallback(
@@ -1130,6 +1564,16 @@ def pdf_format_fallback(
             qty_read = _open_pur_return_fallback(result, doc, filename, empty_line_item)
             if qty_read is not None:
                 return qty_read
+            qty_read = _opening_primary_sale_fallback(result, doc, filename, empty_line_item)
+            if qty_read is not None:
+                return qty_read
+            repaired = (
+                _lms_nearexp_row_repair(result, doc, filename)
+                or _oric_missing_rows(result, doc, filename, empty_line_item)
+                or _pur_sale_stock_values(result, doc, filename)
+            )
+            if repaired is not None:
+                return repaired
             return _table_format_fallback(result, doc, filename, empty_line_item)
     except Exception:
         logger.exception("STOCK_FORMAT_FALLBACK failed file=%s", filename)
