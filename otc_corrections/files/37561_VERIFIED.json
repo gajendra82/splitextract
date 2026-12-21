@@ -1,0 +1,2755 @@
+{
+ "source_file": "37561_November-2026 Shree Maa Secondary Statement.pdf",
+ "source_format": "pdf",
+ "stockist_name": "SHREE MAA DRUG DISTRIBUTORS",
+ "stockist_address": "1st,FLOOR, C-6,MEERA NAGAR",
+ "company_name": "HIMALAYA DRUG (ZEAL)",
+ "period_from": "2026-11-01",
+ "period_to": "2026-11-30",
+ "report_title": "Sales & Stock Statement(From 01/11/2026 Upto 30/11/2026)",
+ "line_items": [
+  {
+   "product_code": null,
+   "product_name": "HZZ1 AACTARIL SOAP",
+   "packing": "75GM",
+   "opening_qty": 10.0,
+   "opening_value": null,
+   "receipts_qty": 0.0,
+   "receipts_value": null,
+   "sales_qty": 6.0,
+   "sales_value": 0.0,
+   "closing_qty": 0.0,
+   "closing_value": 0.0,
+   "extra": {
+    "total_stock_qty": 10.0,
+    "field_source": {
+     "opening_qty": "printed",
+     "receipts_qty": "printed",
+     "sales_qty": "printed",
+     "closing_qty": "printed",
+     "total_stock_qty": "printed"
+    },
+    "expected_total": 10.0,
+    "expected_closing": 4.0,
+    "stock_identity_ok": true,
+    "row_status": "MINOR_DISCREPANCY",
+    "row_status_reason": "printed_source_closing_identity_imbalance",
+    "reconciliation": {
+     "expected_total_qty": 10.0,
+     "expected_closing_qty": 4.0,
+     "actual_closing_qty": 0.0,
+     "quantity_difference": -4.0,
+     "total_ok": true,
+     "closing_ok": false,
+     "valid": false,
+     "opening_qty": 10.0,
+     "purchase_qty": 0.0,
+     "sales_qty": 6.0,
+     "extracted_closing_qty": 0.0,
+     "base_source": "opening_plus_purchase_plus_returns",
+     "sales_return_in_total": false,
+     "base_qty": 10.0,
+     "adjustments": {
+      "sales_return_qty": 0.0,
+      "sales_qty": 6.0,
+      "sales_free_qty": 0.0,
+      "wholesale_qty": 0.0,
+      "purchase_return_qty": 0.0,
+      "expiry_damage_qty": 0.0,
+      "sample_qty": 0.0,
+      "other_outward_qty": 0.0,
+      "others_qty": 0.0,
+      "br_trf_qty": 0.0
+     },
+     "formula_variant": "opening_plus_purchase_minus_sales",
+     "br_trf_in_identity": false,
+     "expected_closing_with_br_trf": 4.0,
+     "expected_closing_without_br_trf": 4.0
+    },
+    "values_source": "printed",
+    "printed_source_identity_imbalance": true,
+    "br_trf_in_identity": false,
+    "candidates": [
+     {
+      "source": "br_trf_adaptive_identity",
+      "fields": {},
+      "reason": "printed_closing_matches_neither_br_trf_variant",
+      "would_balance": false,
+      "expected_with_br_trf": 4.0,
+      "expected_without_br_trf": 4.0
+     }
+    ]
+   }
+  },
+  {
+   "product_code": null,
+   "product_name": "ZZ13 AMALAKI CAP.",
+   "packing": "1*60",
+   "opening_qty": 8.0,
+   "opening_value": null,
+   "receipts_qty": 0.0,
+   "receipts_value": null,
+   "sales_qty": 0.0,
+   "sales_value": 0.0,
+   "closing_qty": 0.0,
+   "closing_value": 0.0,
+   "extra": {
+    "total_stock_qty": 8.0,
+    "field_source": {
+     "opening_qty": "printed",
+     "receipts_qty": "printed",
+     "sales_qty": "printed",
+     "closing_qty": "printed",
+     "total_stock_qty": "printed"
+    },
+    "candidates": [
+     {
+      "source": "opbal_missing_issue",
+      "fields": {
+       "sales_qty": 8.0
+      },
+      "reason": "opening_receipt_minus_closing",
+      "would_balance": true
+     },
+     {
+      "source": "br_trf_adaptive_identity",
+      "fields": {},
+      "reason": "printed_closing_matches_neither_br_trf_variant",
+      "would_balance": false,
+      "expected_with_br_trf": 8.0,
+      "expected_without_br_trf": 8.0
+     },
+     {
+      "source": "opbal_missing_issue",
+      "fields": {
+       "sales_qty": 8.0
+      },
+      "reason": "opening_receipt_minus_closing",
+      "would_balance": true
+     },
+     {
+      "source": "opbal_missing_issue",
+      "fields": {
+       "sales_qty": 8.0
+      },
+      "reason": "opening_receipt_minus_closing",
+      "would_balance": true
+     }
+    ],
+    "row_status": "MINOR_DISCREPANCY",
+    "flags": [
+     "MISSING_ISSUE_CANDIDATE_ONLY"
+    ],
+    "expected_total": 8.0,
+    "expected_closing": 8.0,
+    "stock_identity_ok": true,
+    "row_status_reason": "printed_source_closing_identity_imbalance",
+    "reconciliation": {
+     "expected_total_qty": 8.0,
+     "expected_closing_qty": 8.0,
+     "actual_closing_qty": 0.0,
+     "quantity_difference": -8.0,
+     "total_ok": true,
+     "closing_ok": false,
+     "valid": false,
+     "opening_qty": 8.0,
+     "purchase_qty": 0.0,
+     "sales_qty": 0.0,
+     "extracted_closing_qty": 0.0,
+     "base_source": "opening_plus_purchase_plus_returns",
+     "sales_return_in_total": false,
+     "base_qty": 8.0,
+     "adjustments": {
+      "sales_return_qty": 0.0,
+      "sales_qty": 0.0,
+      "sales_free_qty": 0.0,
+      "wholesale_qty": 0.0,
+      "purchase_return_qty": 0.0,
+      "expiry_damage_qty": 0.0,
+      "sample_qty": 0.0,
+      "other_outward_qty": 0.0,
+      "others_qty": 0.0,
+      "br_trf_qty": 0.0
+     },
+     "formula_variant": "opening_plus_purchase_minus_sales",
+     "br_trf_in_identity": false,
+     "expected_closing_with_br_trf": 8.0,
+     "expected_closing_without_br_trf": 8.0
+    },
+    "values_source": "printed",
+    "printed_source_identity_imbalance": true,
+    "br_trf_in_identity": false
+   }
+  },
+  {
+   "product_code": null,
+   "product_name": "REWFAYUR SLIM CAP.",
+   "packing": "1*60",
+   "opening_qty": 1.0,
+   "opening_value": null,
+   "receipts_qty": 0.0,
+   "receipts_value": null,
+   "sales_qty": 1.0,
+   "sales_value": 0.0,
+   "closing_qty": 0.0,
+   "closing_value": 0.0,
+   "extra": {
+    "total_stock_qty": 1.0,
+    "field_source": {
+     "opening_qty": "printed",
+     "receipts_qty": "printed",
+     "sales_qty": "printed",
+     "closing_qty": "printed",
+     "total_stock_qty": "printed"
+    },
+    "expected_total": 1.0,
+    "expected_closing": 0.0,
+    "stock_identity_ok": true,
+    "row_status": "VALID",
+    "reconciliation": {
+     "expected_total_qty": 1.0,
+     "expected_closing_qty": 0.0,
+     "actual_closing_qty": 0.0,
+     "quantity_difference": 0.0,
+     "total_ok": true,
+     "closing_ok": true,
+     "valid": true,
+     "opening_qty": 1.0,
+     "purchase_qty": 0.0,
+     "sales_qty": 1.0,
+     "extracted_closing_qty": 0.0,
+     "base_source": "opening_plus_purchase_plus_returns",
+     "sales_return_in_total": false,
+     "base_qty": 1.0,
+     "adjustments": {
+      "sales_return_qty": 0.0,
+      "sales_qty": 1.0,
+      "sales_free_qty": 0.0,
+      "wholesale_qty": 0.0,
+      "purchase_return_qty": 0.0,
+      "expiry_damage_qty": 0.0,
+      "sample_qty": 0.0,
+      "other_outward_qty": 0.0,
+      "others_qty": 0.0,
+      "br_trf_qty": 0.0
+     },
+     "formula_variant": "opening_plus_purchase_minus_sales",
+     "br_trf_in_identity": false,
+     "expected_closing_with_br_trf": 0.0,
+     "expected_closing_without_br_trf": 0.0
+    },
+    "br_trf_in_identity": false
+   }
+  },
+  {
+   "product_code": null,
+   "product_name": "HHL2 BLEMINOR ANTI",
+   "packing": "30ML",
+   "opening_qty": 10.0,
+   "opening_value": null,
+   "receipts_qty": 0.0,
+   "receipts_value": null,
+   "sales_qty": 10.0,
+   "sales_value": 0.0,
+   "closing_qty": 0.0,
+   "closing_value": 0.0,
+   "extra": {
+    "total_stock_qty": 10.0,
+    "field_source": {
+     "opening_qty": "printed",
+     "receipts_qty": "printed",
+     "sales_qty": "printed",
+     "closing_qty": "printed",
+     "total_stock_qty": "printed"
+    },
+    "expected_total": 10.0,
+    "expected_closing": 0.0,
+    "stock_identity_ok": true,
+    "row_status": "VALID",
+    "reconciliation": {
+     "expected_total_qty": 10.0,
+     "expected_closing_qty": 0.0,
+     "actual_closing_qty": 0.0,
+     "quantity_difference": 0.0,
+     "total_ok": true,
+     "closing_ok": true,
+     "valid": true,
+     "opening_qty": 10.0,
+     "purchase_qty": 0.0,
+     "sales_qty": 10.0,
+     "extracted_closing_qty": 0.0,
+     "base_source": "opening_plus_purchase_plus_returns",
+     "sales_return_in_total": false,
+     "base_qty": 10.0,
+     "adjustments": {
+      "sales_return_qty": 0.0,
+      "sales_qty": 10.0,
+      "sales_free_qty": 0.0,
+      "wholesale_qty": 0.0,
+      "purchase_return_qty": 0.0,
+      "expiry_damage_qty": 0.0,
+      "sample_qty": 0.0,
+      "other_outward_qty": 0.0,
+      "others_qty": 0.0,
+      "br_trf_qty": 0.0
+     },
+     "formula_variant": "opening_plus_purchase_minus_sales",
+     "br_trf_in_identity": false,
+     "expected_closing_with_br_trf": 0.0,
+     "expected_closing_without_br_trf": 0.0
+    },
+    "br_trf_in_identity": false
+   }
+  },
+  {
+   "product_code": null,
+   "product_name": "HH4 CLARINA CREAM",
+   "packing": "30GM",
+   "opening_qty": 19.0,
+   "opening_value": null,
+   "receipts_qty": 0.0,
+   "receipts_value": null,
+   "sales_qty": 10.0,
+   "sales_value": 0.0,
+   "closing_qty": 0.0,
+   "closing_value": 0.0,
+   "extra": {
+    "total_stock_qty": 19.0,
+    "field_source": {
+     "opening_qty": "printed",
+     "receipts_qty": "printed",
+     "sales_qty": "printed",
+     "closing_qty": "printed",
+     "total_stock_qty": "printed"
+    },
+    "expected_total": 19.0,
+    "expected_closing": 9.0,
+    "stock_identity_ok": false,
+    "row_status": "OCR_VALUE_SUSPECTED",
+    "reconciliation": {
+     "expected_total_qty": 19.0,
+     "expected_closing_qty": 9.0,
+     "actual_closing_qty": 0.0,
+     "quantity_difference": -9.0,
+     "total_ok": true,
+     "closing_ok": false,
+     "valid": false,
+     "opening_qty": 19.0,
+     "purchase_qty": 0.0,
+     "sales_qty": 10.0,
+     "extracted_closing_qty": 0.0,
+     "base_source": "opening_plus_purchase_plus_returns",
+     "sales_return_in_total": false,
+     "base_qty": 19.0,
+     "adjustments": {
+      "sales_return_qty": 0.0,
+      "sales_qty": 10.0,
+      "sales_free_qty": 0.0,
+      "wholesale_qty": 0.0,
+      "purchase_return_qty": 0.0,
+      "expiry_damage_qty": 0.0,
+      "sample_qty": 0.0,
+      "other_outward_qty": 0.0,
+      "others_qty": 0.0,
+      "br_trf_qty": 0.0
+     },
+     "formula_variant": "opening_plus_purchase_minus_sales",
+     "br_trf_in_identity": false,
+     "expected_closing_with_br_trf": 9.0,
+     "expected_closing_without_br_trf": 9.0
+    },
+    "br_trf_in_identity": false,
+    "candidates": [
+     {
+      "source": "br_trf_adaptive_identity",
+      "fields": {},
+      "reason": "printed_closing_matches_neither_br_trf_variant",
+      "would_balance": false,
+      "expected_with_br_trf": 9.0,
+      "expected_without_br_trf": 9.0
+     }
+    ],
+    "reconciliation_failed": true
+   }
+  },
+  {
+   "product_code": null,
+   "product_name": "HH5 CONFIDO TAB.",
+   "packing": null,
+   "opening_qty": 89.0,
+   "opening_value": null,
+   "receipts_qty": 0.0,
+   "receipts_value": null,
+   "sales_qty": 19.0,
+   "sales_value": 0.0,
+   "closing_qty": 0.0,
+   "closing_value": 0.0,
+   "extra": {
+    "total_stock_qty": 89.0,
+    "field_source": {
+     "opening_qty": "printed",
+     "receipts_qty": "printed",
+     "sales_qty": "printed",
+     "closing_qty": "printed",
+     "total_stock_qty": "printed"
+    },
+    "expected_total": 89.0,
+    "expected_closing": 70.0,
+    "stock_identity_ok": true,
+    "row_status": "MINOR_DISCREPANCY",
+    "row_status_reason": "printed_source_closing_identity_imbalance",
+    "reconciliation": {
+     "expected_total_qty": 89.0,
+     "expected_closing_qty": 70.0,
+     "actual_closing_qty": 0.0,
+     "quantity_difference": -70.0,
+     "total_ok": true,
+     "closing_ok": false,
+     "valid": false,
+     "opening_qty": 89.0,
+     "purchase_qty": 0.0,
+     "sales_qty": 19.0,
+     "extracted_closing_qty": 0.0,
+     "base_source": "opening_plus_purchase_plus_returns",
+     "sales_return_in_total": false,
+     "base_qty": 89.0,
+     "adjustments": {
+      "sales_return_qty": 0.0,
+      "sales_qty": 19.0,
+      "sales_free_qty": 0.0,
+      "wholesale_qty": 0.0,
+      "purchase_return_qty": 0.0,
+      "expiry_damage_qty": 0.0,
+      "sample_qty": 0.0,
+      "other_outward_qty": 0.0,
+      "others_qty": 0.0,
+      "br_trf_qty": 0.0
+     },
+     "formula_variant": "opening_plus_purchase_minus_sales",
+     "br_trf_in_identity": false,
+     "expected_closing_with_br_trf": 70.0,
+     "expected_closing_without_br_trf": 70.0
+    },
+    "values_source": "printed",
+    "printed_source_identity_imbalance": true,
+    "br_trf_in_identity": false,
+    "candidates": [
+     {
+      "source": "br_trf_adaptive_identity",
+      "fields": {},
+      "reason": "printed_closing_matches_neither_br_trf_variant",
+      "would_balance": false,
+      "expected_with_br_trf": 70.0,
+      "expected_without_br_trf": 70.0
+     }
+    ]
+   }
+  },
+  {
+   "product_code": null,
+   "product_name": "HH23 DIABECONE-DS TAB.1*60",
+   "packing": null,
+   "opening_qty": 10.0,
+   "opening_value": null,
+   "receipts_qty": 0.0,
+   "receipts_value": null,
+   "sales_qty": 0.0,
+   "sales_value": 0.0,
+   "closing_qty": 0.0,
+   "closing_value": 0.0,
+   "extra": {
+    "total_stock_qty": 10.0,
+    "field_source": {
+     "opening_qty": "printed",
+     "receipts_qty": "printed",
+     "sales_qty": "printed",
+     "closing_qty": "printed",
+     "total_stock_qty": "printed"
+    },
+    "candidates": [
+     {
+      "source": "opbal_missing_issue",
+      "fields": {
+       "sales_qty": 10.0
+      },
+      "reason": "opening_receipt_minus_closing",
+      "would_balance": true
+     },
+     {
+      "source": "br_trf_adaptive_identity",
+      "fields": {},
+      "reason": "printed_closing_matches_neither_br_trf_variant",
+      "would_balance": false,
+      "expected_with_br_trf": 10.0,
+      "expected_without_br_trf": 10.0
+     },
+     {
+      "source": "opbal_missing_issue",
+      "fields": {
+       "sales_qty": 10.0
+      },
+      "reason": "opening_receipt_minus_closing",
+      "would_balance": true
+     },
+     {
+      "source": "opbal_missing_issue",
+      "fields": {
+       "sales_qty": 10.0
+      },
+      "reason": "opening_receipt_minus_closing",
+      "would_balance": true
+     }
+    ],
+    "row_status": "MINOR_DISCREPANCY",
+    "flags": [
+     "MISSING_ISSUE_CANDIDATE_ONLY"
+    ],
+    "expected_total": 10.0,
+    "expected_closing": 10.0,
+    "stock_identity_ok": true,
+    "row_status_reason": "printed_source_closing_identity_imbalance",
+    "reconciliation": {
+     "expected_total_qty": 10.0,
+     "expected_closing_qty": 10.0,
+     "actual_closing_qty": 0.0,
+     "quantity_difference": -10.0,
+     "total_ok": true,
+     "closing_ok": false,
+     "valid": false,
+     "opening_qty": 10.0,
+     "purchase_qty": 0.0,
+     "sales_qty": 0.0,
+     "extracted_closing_qty": 0.0,
+     "base_source": "opening_plus_purchase_plus_returns",
+     "sales_return_in_total": false,
+     "base_qty": 10.0,
+     "adjustments": {
+      "sales_return_qty": 0.0,
+      "sales_qty": 0.0,
+      "sales_free_qty": 0.0,
+      "wholesale_qty": 0.0,
+      "purchase_return_qty": 0.0,
+      "expiry_damage_qty": 0.0,
+      "sample_qty": 0.0,
+      "other_outward_qty": 0.0,
+      "others_qty": 0.0,
+      "br_trf_qty": 0.0
+     },
+     "formula_variant": "opening_plus_purchase_minus_sales",
+     "br_trf_in_identity": false,
+     "expected_closing_with_br_trf": 10.0,
+     "expected_closing_without_br_trf": 10.0
+    },
+    "values_source": "printed",
+    "printed_source_identity_imbalance": true,
+    "br_trf_in_identity": false
+   }
+  },
+  {
+   "product_code": null,
+   "product_name": "HV1 DIAREX SYP.",
+   "packing": "100ML",
+   "opening_qty": 50.0,
+   "opening_value": null,
+   "receipts_qty": 0.0,
+   "receipts_value": null,
+   "sales_qty": 0.0,
+   "sales_value": 0.0,
+   "closing_qty": 0.0,
+   "closing_value": 0.0,
+   "extra": {
+    "total_stock_qty": 50.0,
+    "field_source": {
+     "opening_qty": "printed",
+     "receipts_qty": "printed",
+     "sales_qty": "printed",
+     "closing_qty": "printed",
+     "total_stock_qty": "printed"
+    },
+    "candidates": [
+     {
+      "source": "opbal_missing_issue",
+      "fields": {
+       "sales_qty": 50.0
+      },
+      "reason": "opening_receipt_minus_closing",
+      "would_balance": true
+     },
+     {
+      "source": "br_trf_adaptive_identity",
+      "fields": {},
+      "reason": "printed_closing_matches_neither_br_trf_variant",
+      "would_balance": false,
+      "expected_with_br_trf": 50.0,
+      "expected_without_br_trf": 50.0
+     },
+     {
+      "source": "opbal_missing_issue",
+      "fields": {
+       "sales_qty": 50.0
+      },
+      "reason": "opening_receipt_minus_closing",
+      "would_balance": true
+     },
+     {
+      "source": "opbal_missing_issue",
+      "fields": {
+       "sales_qty": 50.0
+      },
+      "reason": "opening_receipt_minus_closing",
+      "would_balance": true
+     }
+    ],
+    "row_status": "MINOR_DISCREPANCY",
+    "flags": [
+     "MISSING_ISSUE_CANDIDATE_ONLY"
+    ],
+    "expected_total": 50.0,
+    "expected_closing": 50.0,
+    "stock_identity_ok": true,
+    "row_status_reason": "printed_source_closing_identity_imbalance",
+    "reconciliation": {
+     "expected_total_qty": 50.0,
+     "expected_closing_qty": 50.0,
+     "actual_closing_qty": 0.0,
+     "quantity_difference": -50.0,
+     "total_ok": true,
+     "closing_ok": false,
+     "valid": false,
+     "opening_qty": 50.0,
+     "purchase_qty": 0.0,
+     "sales_qty": 0.0,
+     "extracted_closing_qty": 0.0,
+     "base_source": "opening_plus_purchase_plus_returns",
+     "sales_return_in_total": false,
+     "base_qty": 50.0,
+     "adjustments": {
+      "sales_return_qty": 0.0,
+      "sales_qty": 0.0,
+      "sales_free_qty": 0.0,
+      "wholesale_qty": 0.0,
+      "purchase_return_qty": 0.0,
+      "expiry_damage_qty": 0.0,
+      "sample_qty": 0.0,
+      "other_outward_qty": 0.0,
+      "others_qty": 0.0,
+      "br_trf_qty": 0.0
+     },
+     "formula_variant": "opening_plus_purchase_minus_sales",
+     "br_trf_in_identity": false,
+     "expected_closing_with_br_trf": 50.0,
+     "expected_closing_without_br_trf": 50.0
+    },
+    "values_source": "printed",
+    "printed_source_identity_imbalance": true,
+    "br_trf_in_identity": false
+   }
+  },
+  {
+   "product_code": null,
+   "product_name": "HH40 DIAREX TAB.",
+   "packing": "1*30",
+   "opening_qty": 0.0,
+   "opening_value": null,
+   "receipts_qty": 0.0,
+   "receipts_value": null,
+   "sales_qty": 0.0,
+   "sales_value": 0.0,
+   "closing_qty": 0.0,
+   "closing_value": 0.0,
+   "extra": {
+    "total_stock_qty": 0.0,
+    "field_source": {
+     "opening_qty": "printed",
+     "receipts_qty": "printed",
+     "sales_qty": "printed",
+     "closing_qty": "printed",
+     "total_stock_qty": "printed"
+    },
+    "expected_total": 0.0,
+    "expected_closing": 0.0,
+    "stock_identity_ok": true,
+    "row_status": "VALID",
+    "reconciliation": {
+     "expected_total_qty": 0.0,
+     "expected_closing_qty": 0.0,
+     "actual_closing_qty": 0.0,
+     "quantity_difference": 0.0,
+     "total_ok": true,
+     "closing_ok": true,
+     "valid": true,
+     "opening_qty": 0.0,
+     "purchase_qty": 0.0,
+     "sales_qty": 0.0,
+     "extracted_closing_qty": 0.0,
+     "base_source": "opening_plus_purchase_plus_returns",
+     "sales_return_in_total": false,
+     "base_qty": 0.0,
+     "adjustments": {
+      "sales_return_qty": 0.0,
+      "sales_qty": 0.0,
+      "sales_free_qty": 0.0,
+      "wholesale_qty": 0.0,
+      "purchase_return_qty": 0.0,
+      "expiry_damage_qty": 0.0,
+      "sample_qty": 0.0,
+      "other_outward_qty": 0.0,
+      "others_qty": 0.0,
+      "br_trf_qty": 0.0
+     },
+     "formula_variant": "opening_plus_purchase_minus_sales",
+     "br_trf_in_identity": false,
+     "expected_closing_with_br_trf": 0.0,
+     "expected_closing_without_br_trf": 0.0
+    },
+    "br_trf_in_identity": false
+   }
+  },
+  {
+   "product_code": null,
+   "product_name": "HH13 HERBOLEX TAB.",
+   "packing": null,
+   "opening_qty": 10.0,
+   "opening_value": null,
+   "receipts_qty": 0.0,
+   "receipts_value": null,
+   "sales_qty": 8.0,
+   "sales_value": 0.0,
+   "closing_qty": 0.0,
+   "closing_value": 0.0,
+   "extra": {
+    "total_stock_qty": 10.0,
+    "field_source": {
+     "opening_qty": "printed",
+     "receipts_qty": "printed",
+     "sales_qty": "printed",
+     "closing_qty": "printed",
+     "total_stock_qty": "printed"
+    },
+    "expected_total": 10.0,
+    "expected_closing": 2.0,
+    "stock_identity_ok": false,
+    "row_status": "MINOR_DISCREPANCY",
+    "reconciliation": {
+     "expected_total_qty": 10.0,
+     "expected_closing_qty": 2.0,
+     "actual_closing_qty": 0.0,
+     "quantity_difference": -2.0,
+     "total_ok": true,
+     "closing_ok": false,
+     "valid": false,
+     "opening_qty": 10.0,
+     "purchase_qty": 0.0,
+     "sales_qty": 8.0,
+     "extracted_closing_qty": 0.0,
+     "base_source": "opening_plus_purchase_plus_returns",
+     "sales_return_in_total": false,
+     "base_qty": 10.0,
+     "adjustments": {
+      "sales_return_qty": 0.0,
+      "sales_qty": 8.0,
+      "sales_free_qty": 0.0,
+      "wholesale_qty": 0.0,
+      "purchase_return_qty": 0.0,
+      "expiry_damage_qty": 0.0,
+      "sample_qty": 0.0,
+      "other_outward_qty": 0.0,
+      "others_qty": 0.0,
+      "br_trf_qty": 0.0
+     },
+     "formula_variant": "opening_plus_purchase_minus_sales",
+     "br_trf_in_identity": false,
+     "expected_closing_with_br_trf": 2.0,
+     "expected_closing_without_br_trf": 2.0
+    },
+    "br_trf_in_identity": false,
+    "candidates": [
+     {
+      "source": "br_trf_adaptive_identity",
+      "fields": {},
+      "reason": "printed_closing_matches_neither_br_trf_variant",
+      "would_balance": false,
+      "expected_with_br_trf": 2.0,
+      "expected_without_br_trf": 2.0
+     }
+    ],
+    "reconciliation_failed": true
+   }
+  },
+  {
+   "product_code": null,
+   "product_name": "HH15 HIMCOLIN GEL",
+   "packing": "30GM",
+   "opening_qty": 57.0,
+   "opening_value": null,
+   "receipts_qty": 0.0,
+   "receipts_value": null,
+   "sales_qty": 8.0,
+   "sales_value": 0.0,
+   "closing_qty": 0.0,
+   "closing_value": 0.0,
+   "extra": {
+    "total_stock_qty": 57.0,
+    "field_source": {
+     "opening_qty": "printed",
+     "receipts_qty": "printed",
+     "sales_qty": "printed",
+     "closing_qty": "printed",
+     "total_stock_qty": "printed"
+    },
+    "expected_total": 57.0,
+    "expected_closing": 49.0,
+    "stock_identity_ok": false,
+    "row_status": "OCR_VALUE_SUSPECTED",
+    "reconciliation": {
+     "expected_total_qty": 57.0,
+     "expected_closing_qty": 49.0,
+     "actual_closing_qty": 0.0,
+     "quantity_difference": -49.0,
+     "total_ok": true,
+     "closing_ok": false,
+     "valid": false,
+     "opening_qty": 57.0,
+     "purchase_qty": 0.0,
+     "sales_qty": 8.0,
+     "extracted_closing_qty": 0.0,
+     "base_source": "opening_plus_purchase_plus_returns",
+     "sales_return_in_total": false,
+     "base_qty": 57.0,
+     "adjustments": {
+      "sales_return_qty": 0.0,
+      "sales_qty": 8.0,
+      "sales_free_qty": 0.0,
+      "wholesale_qty": 0.0,
+      "purchase_return_qty": 0.0,
+      "expiry_damage_qty": 0.0,
+      "sample_qty": 0.0,
+      "other_outward_qty": 0.0,
+      "others_qty": 0.0,
+      "br_trf_qty": 0.0
+     },
+     "formula_variant": "opening_plus_purchase_minus_sales",
+     "br_trf_in_identity": false,
+     "expected_closing_with_br_trf": 49.0,
+     "expected_closing_without_br_trf": 49.0
+    },
+    "br_trf_in_identity": false,
+    "candidates": [
+     {
+      "source": "br_trf_adaptive_identity",
+      "fields": {},
+      "reason": "printed_closing_matches_neither_br_trf_variant",
+      "would_balance": false,
+      "expected_with_br_trf": 49.0,
+      "expected_without_br_trf": 49.0
+     }
+    ],
+    "reconciliation_failed": true
+   }
+  },
+  {
+   "product_code": null,
+   "product_name": "HH58 INTIMA 100ML",
+   "packing": "1*100ML",
+   "opening_qty": 14.0,
+   "opening_value": null,
+   "receipts_qty": 0.0,
+   "receipts_value": null,
+   "sales_qty": 2.0,
+   "sales_value": 0.0,
+   "closing_qty": 0.0,
+   "closing_value": 0.0,
+   "extra": {
+    "total_stock_qty": 14.0,
+    "field_source": {
+     "opening_qty": "printed",
+     "receipts_qty": "printed",
+     "sales_qty": "printed",
+     "closing_qty": "printed",
+     "total_stock_qty": "printed"
+    },
+    "expected_total": 14.0,
+    "expected_closing": 12.0,
+    "stock_identity_ok": false,
+    "row_status": "COLUMN_ASSIGNMENT_SUSPECTED",
+    "reconciliation": {
+     "expected_total_qty": 14.0,
+     "expected_closing_qty": 12.0,
+     "actual_closing_qty": 0.0,
+     "quantity_difference": -12.0,
+     "total_ok": true,
+     "closing_ok": false,
+     "valid": false,
+     "opening_qty": 14.0,
+     "purchase_qty": 0.0,
+     "sales_qty": 2.0,
+     "extracted_closing_qty": 0.0,
+     "base_source": "opening_plus_purchase_plus_returns",
+     "sales_return_in_total": false,
+     "base_qty": 14.0,
+     "adjustments": {
+      "sales_return_qty": 0.0,
+      "sales_qty": 2.0,
+      "sales_free_qty": 0.0,
+      "wholesale_qty": 0.0,
+      "purchase_return_qty": 0.0,
+      "expiry_damage_qty": 0.0,
+      "sample_qty": 0.0,
+      "other_outward_qty": 0.0,
+      "others_qty": 0.0,
+      "br_trf_qty": 0.0
+     },
+     "formula_variant": "opening_plus_purchase_minus_sales",
+     "br_trf_in_identity": false,
+     "expected_closing_with_br_trf": 12.0,
+     "expected_closing_without_br_trf": 12.0
+    },
+    "br_trf_in_identity": false,
+    "candidates": [
+     {
+      "source": "br_trf_adaptive_identity",
+      "fields": {},
+      "reason": "printed_closing_matches_neither_br_trf_variant",
+      "would_balance": false,
+      "expected_with_br_trf": 12.0,
+      "expected_without_br_trf": 12.0
+     }
+    ],
+    "reconciliation_failed": true
+   }
+  },
+  {
+   "product_code": null,
+   "product_name": "HH22 LIV-52 100ML SYP.",
+   "packing": "100ML",
+   "opening_qty": 49.0,
+   "opening_value": null,
+   "receipts_qty": 0.0,
+   "receipts_value": null,
+   "sales_qty": 37.0,
+   "sales_value": 0.0,
+   "closing_qty": 0.0,
+   "closing_value": 0.0,
+   "extra": {
+    "total_stock_qty": 49.0,
+    "field_source": {
+     "opening_qty": "printed",
+     "receipts_qty": "printed",
+     "sales_qty": "printed",
+     "closing_qty": "printed",
+     "total_stock_qty": "printed"
+    },
+    "expected_total": 49.0,
+    "expected_closing": 12.0,
+    "stock_identity_ok": false,
+    "row_status": "COLUMN_ASSIGNMENT_SUSPECTED",
+    "reconciliation": {
+     "expected_total_qty": 49.0,
+     "expected_closing_qty": 12.0,
+     "actual_closing_qty": 0.0,
+     "quantity_difference": -12.0,
+     "total_ok": true,
+     "closing_ok": false,
+     "valid": false,
+     "opening_qty": 49.0,
+     "purchase_qty": 0.0,
+     "sales_qty": 37.0,
+     "extracted_closing_qty": 0.0,
+     "base_source": "opening_plus_purchase_plus_returns",
+     "sales_return_in_total": false,
+     "base_qty": 49.0,
+     "adjustments": {
+      "sales_return_qty": 0.0,
+      "sales_qty": 37.0,
+      "sales_free_qty": 0.0,
+      "wholesale_qty": 0.0,
+      "purchase_return_qty": 0.0,
+      "expiry_damage_qty": 0.0,
+      "sample_qty": 0.0,
+      "other_outward_qty": 0.0,
+      "others_qty": 0.0,
+      "br_trf_qty": 0.0
+     },
+     "formula_variant": "opening_plus_purchase_minus_sales",
+     "br_trf_in_identity": false,
+     "expected_closing_with_br_trf": 12.0,
+     "expected_closing_without_br_trf": 12.0
+    },
+    "br_trf_in_identity": false,
+    "candidates": [
+     {
+      "source": "br_trf_adaptive_identity",
+      "fields": {},
+      "reason": "printed_closing_matches_neither_br_trf_variant",
+      "would_balance": false,
+      "expected_with_br_trf": 12.0,
+      "expected_without_br_trf": 12.0
+     }
+    ],
+    "reconciliation_failed": true
+   }
+  },
+  {
+   "product_code": null,
+   "product_name": "DSDF LIV-52 200ML SYP SF",
+   "packing": "1*200ML",
+   "opening_qty": 78.0,
+   "opening_value": null,
+   "receipts_qty": 0.0,
+   "receipts_value": null,
+   "sales_qty": 70.0,
+   "sales_value": 0.0,
+   "closing_qty": 0.0,
+   "closing_value": 0.0,
+   "extra": {
+    "total_stock_qty": 78.0,
+    "field_source": {
+     "opening_qty": "printed",
+     "receipts_qty": "printed",
+     "sales_qty": "printed",
+     "closing_qty": "printed",
+     "total_stock_qty": "printed"
+    },
+    "expected_total": 78.0,
+    "expected_closing": 8.0,
+    "stock_identity_ok": false,
+    "row_status": "OCR_VALUE_SUSPECTED",
+    "reconciliation": {
+     "expected_total_qty": 78.0,
+     "expected_closing_qty": 8.0,
+     "actual_closing_qty": 0.0,
+     "quantity_difference": -8.0,
+     "total_ok": true,
+     "closing_ok": false,
+     "valid": false,
+     "opening_qty": 78.0,
+     "purchase_qty": 0.0,
+     "sales_qty": 70.0,
+     "extracted_closing_qty": 0.0,
+     "base_source": "opening_plus_purchase_plus_returns",
+     "sales_return_in_total": false,
+     "base_qty": 78.0,
+     "adjustments": {
+      "sales_return_qty": 0.0,
+      "sales_qty": 70.0,
+      "sales_free_qty": 0.0,
+      "wholesale_qty": 0.0,
+      "purchase_return_qty": 0.0,
+      "expiry_damage_qty": 0.0,
+      "sample_qty": 0.0,
+      "other_outward_qty": 0.0,
+      "others_qty": 0.0,
+      "br_trf_qty": 0.0
+     },
+     "formula_variant": "opening_plus_purchase_minus_sales",
+     "br_trf_in_identity": false,
+     "expected_closing_with_br_trf": 8.0,
+     "expected_closing_without_br_trf": 8.0
+    },
+    "br_trf_in_identity": false,
+    "candidates": [
+     {
+      "source": "br_trf_adaptive_identity",
+      "fields": {},
+      "reason": "printed_closing_matches_neither_br_trf_variant",
+      "would_balance": false,
+      "expected_with_br_trf": 8.0,
+      "expected_without_br_trf": 8.0
+     }
+    ],
+    "reconciliation_failed": true
+   }
+  },
+  {
+   "product_code": null,
+   "product_name": "HH23 LIV-52 200ML SYP.",
+   "packing": "200ML",
+   "opening_qty": 33.0,
+   "opening_value": null,
+   "receipts_qty": 0.0,
+   "receipts_value": null,
+   "sales_qty": 0.0,
+   "sales_value": 0.0,
+   "closing_qty": 0.0,
+   "closing_value": 0.0,
+   "extra": {
+    "total_stock_qty": 33.0,
+    "field_source": {
+     "opening_qty": "printed",
+     "receipts_qty": "printed",
+     "sales_qty": "printed",
+     "closing_qty": "printed",
+     "total_stock_qty": "printed"
+    },
+    "candidates": [
+     {
+      "source": "opbal_missing_issue",
+      "fields": {
+       "sales_qty": 33.0
+      },
+      "reason": "opening_receipt_minus_closing",
+      "would_balance": true
+     },
+     {
+      "source": "br_trf_adaptive_identity",
+      "fields": {},
+      "reason": "printed_closing_matches_neither_br_trf_variant",
+      "would_balance": false,
+      "expected_with_br_trf": 33.0,
+      "expected_without_br_trf": 33.0
+     },
+     {
+      "source": "opbal_missing_issue",
+      "fields": {
+       "sales_qty": 33.0
+      },
+      "reason": "opening_receipt_minus_closing",
+      "would_balance": true
+     },
+     {
+      "source": "opbal_missing_issue",
+      "fields": {
+       "sales_qty": 33.0
+      },
+      "reason": "opening_receipt_minus_closing",
+      "would_balance": true
+     }
+    ],
+    "row_status": "COLUMN_ASSIGNMENT_SUSPECTED",
+    "flags": [
+     "MISSING_ISSUE_CANDIDATE_ONLY"
+    ],
+    "expected_total": 33.0,
+    "expected_closing": 33.0,
+    "stock_identity_ok": false,
+    "reconciliation": {
+     "expected_total_qty": 33.0,
+     "expected_closing_qty": 33.0,
+     "actual_closing_qty": 0.0,
+     "quantity_difference": -33.0,
+     "total_ok": true,
+     "closing_ok": false,
+     "valid": false,
+     "opening_qty": 33.0,
+     "purchase_qty": 0.0,
+     "sales_qty": 0.0,
+     "extracted_closing_qty": 0.0,
+     "base_source": "opening_plus_purchase_plus_returns",
+     "sales_return_in_total": false,
+     "base_qty": 33.0,
+     "adjustments": {
+      "sales_return_qty": 0.0,
+      "sales_qty": 0.0,
+      "sales_free_qty": 0.0,
+      "wholesale_qty": 0.0,
+      "purchase_return_qty": 0.0,
+      "expiry_damage_qty": 0.0,
+      "sample_qty": 0.0,
+      "other_outward_qty": 0.0,
+      "others_qty": 0.0,
+      "br_trf_qty": 0.0
+     },
+     "formula_variant": "opening_plus_purchase_minus_sales",
+     "br_trf_in_identity": false,
+     "expected_closing_with_br_trf": 33.0,
+     "expected_closing_without_br_trf": 33.0
+    },
+    "br_trf_in_identity": false,
+    "reconciliation_failed": true
+   }
+  },
+  {
+   "product_code": null,
+   "product_name": "HH34 LIV-52 HB TAB.",
+   "packing": "1*10",
+   "opening_qty": 14.0,
+   "opening_value": null,
+   "receipts_qty": 0.0,
+   "receipts_value": null,
+   "sales_qty": 0.0,
+   "sales_value": 0.0,
+   "closing_qty": 0.0,
+   "closing_value": 0.0,
+   "extra": {
+    "total_stock_qty": 14.0,
+    "field_source": {
+     "opening_qty": "printed",
+     "receipts_qty": "printed",
+     "sales_qty": "printed",
+     "closing_qty": "printed",
+     "total_stock_qty": "printed"
+    },
+    "candidates": [
+     {
+      "source": "opbal_missing_issue",
+      "fields": {
+       "sales_qty": 14.0
+      },
+      "reason": "opening_receipt_minus_closing",
+      "would_balance": true
+     },
+     {
+      "source": "br_trf_adaptive_identity",
+      "fields": {},
+      "reason": "printed_closing_matches_neither_br_trf_variant",
+      "would_balance": false,
+      "expected_with_br_trf": 14.0,
+      "expected_without_br_trf": 14.0
+     },
+     {
+      "source": "opbal_missing_issue",
+      "fields": {
+       "sales_qty": 14.0
+      },
+      "reason": "opening_receipt_minus_closing",
+      "would_balance": true
+     },
+     {
+      "source": "opbal_missing_issue",
+      "fields": {
+       "sales_qty": 14.0
+      },
+      "reason": "opening_receipt_minus_closing",
+      "would_balance": true
+     }
+    ],
+    "row_status": "COLUMN_ASSIGNMENT_SUSPECTED",
+    "flags": [
+     "MISSING_ISSUE_CANDIDATE_ONLY"
+    ],
+    "expected_total": 14.0,
+    "expected_closing": 14.0,
+    "stock_identity_ok": false,
+    "reconciliation": {
+     "expected_total_qty": 14.0,
+     "expected_closing_qty": 14.0,
+     "actual_closing_qty": 0.0,
+     "quantity_difference": -14.0,
+     "total_ok": true,
+     "closing_ok": false,
+     "valid": false,
+     "opening_qty": 14.0,
+     "purchase_qty": 0.0,
+     "sales_qty": 0.0,
+     "extracted_closing_qty": 0.0,
+     "base_source": "opening_plus_purchase_plus_returns",
+     "sales_return_in_total": false,
+     "base_qty": 14.0,
+     "adjustments": {
+      "sales_return_qty": 0.0,
+      "sales_qty": 0.0,
+      "sales_free_qty": 0.0,
+      "wholesale_qty": 0.0,
+      "purchase_return_qty": 0.0,
+      "expiry_damage_qty": 0.0,
+      "sample_qty": 0.0,
+      "other_outward_qty": 0.0,
+      "others_qty": 0.0,
+      "br_trf_qty": 0.0
+     },
+     "formula_variant": "opening_plus_purchase_minus_sales",
+     "br_trf_in_identity": false,
+     "expected_closing_with_br_trf": 14.0,
+     "expected_closing_without_br_trf": 14.0
+    },
+    "br_trf_in_identity": false,
+    "reconciliation_failed": true
+   }
+  },
+  {
+   "product_code": null,
+   "product_name": "HH30 OPTHACARE EYE DR10ML",
+   "packing": null,
+   "opening_qty": 8.0,
+   "opening_value": null,
+   "receipts_qty": 0.0,
+   "receipts_value": null,
+   "sales_qty": 3.0,
+   "sales_value": 0.0,
+   "closing_qty": 0.0,
+   "closing_value": 0.0,
+   "extra": {
+    "total_stock_qty": 8.0,
+    "field_source": {
+     "opening_qty": "printed",
+     "receipts_qty": "printed",
+     "sales_qty": "printed",
+     "closing_qty": "printed",
+     "total_stock_qty": "printed"
+    },
+    "expected_total": 8.0,
+    "expected_closing": 5.0,
+    "stock_identity_ok": false,
+    "row_status": "OCR_VALUE_SUSPECTED",
+    "reconciliation": {
+     "expected_total_qty": 8.0,
+     "expected_closing_qty": 5.0,
+     "actual_closing_qty": 0.0,
+     "quantity_difference": -5.0,
+     "total_ok": true,
+     "closing_ok": false,
+     "valid": false,
+     "opening_qty": 8.0,
+     "purchase_qty": 0.0,
+     "sales_qty": 3.0,
+     "extracted_closing_qty": 0.0,
+     "base_source": "opening_plus_purchase_plus_returns",
+     "sales_return_in_total": false,
+     "base_qty": 8.0,
+     "adjustments": {
+      "sales_return_qty": 0.0,
+      "sales_qty": 3.0,
+      "sales_free_qty": 0.0,
+      "wholesale_qty": 0.0,
+      "purchase_return_qty": 0.0,
+      "expiry_damage_qty": 0.0,
+      "sample_qty": 0.0,
+      "other_outward_qty": 0.0,
+      "others_qty": 0.0,
+      "br_trf_qty": 0.0
+     },
+     "formula_variant": "opening_plus_purchase_minus_sales",
+     "br_trf_in_identity": false,
+     "expected_closing_with_br_trf": 5.0,
+     "expected_closing_without_br_trf": 5.0
+    },
+    "br_trf_in_identity": false,
+    "candidates": [
+     {
+      "source": "br_trf_adaptive_identity",
+      "fields": {},
+      "reason": "printed_closing_matches_neither_br_trf_variant",
+      "would_balance": false,
+      "expected_with_br_trf": 5.0,
+      "expected_without_br_trf": 5.0
+     }
+    ],
+    "reconciliation_failed": true
+   }
+  },
+  {
+   "product_code": null,
+   "product_name": "HZZ0 ORO-T 200ML LIQ. 1 *200ML",
+   "packing": null,
+   "opening_qty": 0.0,
+   "opening_value": null,
+   "receipts_qty": 0.0,
+   "receipts_value": null,
+   "sales_qty": 0.0,
+   "sales_value": 0.0,
+   "closing_qty": 0.0,
+   "closing_value": 0.0,
+   "extra": {
+    "total_stock_qty": 0.0,
+    "field_source": {
+     "opening_qty": "printed",
+     "receipts_qty": "printed",
+     "sales_qty": "printed",
+     "closing_qty": "printed",
+     "total_stock_qty": "printed"
+    },
+    "expected_total": 0.0,
+    "expected_closing": 0.0,
+    "stock_identity_ok": true,
+    "row_status": "VALID",
+    "reconciliation": {
+     "expected_total_qty": 0.0,
+     "expected_closing_qty": 0.0,
+     "actual_closing_qty": 0.0,
+     "quantity_difference": 0.0,
+     "total_ok": true,
+     "closing_ok": true,
+     "valid": true,
+     "opening_qty": 0.0,
+     "purchase_qty": 0.0,
+     "sales_qty": 0.0,
+     "extracted_closing_qty": 0.0,
+     "base_source": "opening_plus_purchase_plus_returns",
+     "sales_return_in_total": false,
+     "base_qty": 0.0,
+     "adjustments": {
+      "sales_return_qty": 0.0,
+      "sales_qty": 0.0,
+      "sales_free_qty": 0.0,
+      "wholesale_qty": 0.0,
+      "purchase_return_qty": 0.0,
+      "expiry_damage_qty": 0.0,
+      "sample_qty": 0.0,
+      "other_outward_qty": 0.0,
+      "others_qty": 0.0,
+      "br_trf_qty": 0.0
+     },
+     "formula_variant": "opening_plus_purchase_minus_sales",
+     "br_trf_in_identity": false,
+     "expected_closing_with_br_trf": 0.0,
+     "expected_closing_without_br_trf": 0.0
+    },
+    "br_trf_in_identity": false
+   }
+  },
+  {
+   "product_code": null,
+   "product_name": "ZEN6 OXITARD CAP.",
+   "packing": "10*10",
+   "opening_qty": 15.0,
+   "opening_value": null,
+   "receipts_qty": 0.0,
+   "receipts_value": null,
+   "sales_qty": 7.0,
+   "sales_value": 0.0,
+   "closing_qty": 0.0,
+   "closing_value": 0.0,
+   "extra": {
+    "total_stock_qty": 15.0,
+    "field_source": {
+     "opening_qty": "printed",
+     "receipts_qty": "printed",
+     "sales_qty": "printed",
+     "closing_qty": "printed",
+     "total_stock_qty": "printed"
+    },
+    "expected_total": 15.0,
+    "expected_closing": 8.0,
+    "stock_identity_ok": true,
+    "row_status": "MINOR_DISCREPANCY",
+    "row_status_reason": "printed_source_closing_identity_imbalance",
+    "reconciliation": {
+     "expected_total_qty": 15.0,
+     "expected_closing_qty": 8.0,
+     "actual_closing_qty": 0.0,
+     "quantity_difference": -8.0,
+     "total_ok": true,
+     "closing_ok": false,
+     "valid": false,
+     "opening_qty": 15.0,
+     "purchase_qty": 0.0,
+     "sales_qty": 7.0,
+     "extracted_closing_qty": 0.0,
+     "base_source": "opening_plus_purchase_plus_returns",
+     "sales_return_in_total": false,
+     "base_qty": 15.0,
+     "adjustments": {
+      "sales_return_qty": 0.0,
+      "sales_qty": 7.0,
+      "sales_free_qty": 0.0,
+      "wholesale_qty": 0.0,
+      "purchase_return_qty": 0.0,
+      "expiry_damage_qty": 0.0,
+      "sample_qty": 0.0,
+      "other_outward_qty": 0.0,
+      "others_qty": 0.0,
+      "br_trf_qty": 0.0
+     },
+     "formula_variant": "opening_plus_purchase_minus_sales",
+     "br_trf_in_identity": false,
+     "expected_closing_with_br_trf": 8.0,
+     "expected_closing_without_br_trf": 8.0
+    },
+    "values_source": "printed",
+    "printed_source_identity_imbalance": true,
+    "br_trf_in_identity": false,
+    "candidates": [
+     {
+      "source": "br_trf_adaptive_identity",
+      "fields": {},
+      "reason": "printed_closing_matches_neither_br_trf_variant",
+      "would_balance": false,
+      "expected_with_br_trf": 8.0,
+      "expected_without_br_trf": 8.0
+     }
+    ]
+   }
+  },
+  {
+   "product_code": null,
+   "product_name": "70043 PILEX FORTE OINT. 1 *30GM",
+   "packing": null,
+   "opening_qty": 33.0,
+   "opening_value": null,
+   "receipts_qty": 0.0,
+   "receipts_value": null,
+   "sales_qty": 28.0,
+   "sales_value": 0.0,
+   "closing_qty": 0.0,
+   "closing_value": 0.0,
+   "extra": {
+    "total_stock_qty": 33.0,
+    "field_source": {
+     "opening_qty": "printed",
+     "receipts_qty": "printed",
+     "sales_qty": "printed",
+     "closing_qty": "printed",
+     "total_stock_qty": "printed"
+    },
+    "expected_total": 33.0,
+    "expected_closing": 5.0,
+    "stock_identity_ok": true,
+    "row_status": "MINOR_DISCREPANCY",
+    "row_status_reason": "printed_source_closing_identity_imbalance",
+    "reconciliation": {
+     "expected_total_qty": 33.0,
+     "expected_closing_qty": 5.0,
+     "actual_closing_qty": 0.0,
+     "quantity_difference": -5.0,
+     "total_ok": true,
+     "closing_ok": false,
+     "valid": false,
+     "opening_qty": 33.0,
+     "purchase_qty": 0.0,
+     "sales_qty": 28.0,
+     "extracted_closing_qty": 0.0,
+     "base_source": "opening_plus_purchase_plus_returns",
+     "sales_return_in_total": false,
+     "base_qty": 33.0,
+     "adjustments": {
+      "sales_return_qty": 0.0,
+      "sales_qty": 28.0,
+      "sales_free_qty": 0.0,
+      "wholesale_qty": 0.0,
+      "purchase_return_qty": 0.0,
+      "expiry_damage_qty": 0.0,
+      "sample_qty": 0.0,
+      "other_outward_qty": 0.0,
+      "others_qty": 0.0,
+      "br_trf_qty": 0.0
+     },
+     "formula_variant": "opening_plus_purchase_minus_sales",
+     "br_trf_in_identity": false,
+     "expected_closing_with_br_trf": 5.0,
+     "expected_closing_without_br_trf": 5.0
+    },
+    "values_source": "printed",
+    "printed_source_identity_imbalance": true,
+    "br_trf_in_identity": false,
+    "candidates": [
+     {
+      "source": "br_trf_adaptive_identity",
+      "fields": {},
+      "reason": "printed_closing_matches_neither_br_trf_variant",
+      "would_balance": false,
+      "expected_with_br_trf": 5.0,
+      "expected_without_br_trf": 5.0
+     }
+    ]
+   }
+  },
+  {
+   "product_code": null,
+   "product_name": "70042 PILEX FORTE TAB 1 *30",
+   "packing": null,
+   "opening_qty": 53.0,
+   "opening_value": null,
+   "receipts_qty": 0.0,
+   "receipts_value": null,
+   "sales_qty": 24.0,
+   "sales_value": 0.0,
+   "closing_qty": 0.0,
+   "closing_value": 0.0,
+   "extra": {
+    "total_stock_qty": 53.0,
+    "field_source": {
+     "opening_qty": "printed",
+     "receipts_qty": "printed",
+     "sales_qty": "printed",
+     "closing_qty": "printed",
+     "total_stock_qty": "printed"
+    },
+    "expected_total": 53.0,
+    "expected_closing": 29.0,
+    "stock_identity_ok": true,
+    "row_status": "MINOR_DISCREPANCY",
+    "row_status_reason": "printed_source_closing_identity_imbalance",
+    "reconciliation": {
+     "expected_total_qty": 53.0,
+     "expected_closing_qty": 29.0,
+     "actual_closing_qty": 0.0,
+     "quantity_difference": -29.0,
+     "total_ok": true,
+     "closing_ok": false,
+     "valid": false,
+     "opening_qty": 53.0,
+     "purchase_qty": 0.0,
+     "sales_qty": 24.0,
+     "extracted_closing_qty": 0.0,
+     "base_source": "opening_plus_purchase_plus_returns",
+     "sales_return_in_total": false,
+     "base_qty": 53.0,
+     "adjustments": {
+      "sales_return_qty": 0.0,
+      "sales_qty": 24.0,
+      "sales_free_qty": 0.0,
+      "wholesale_qty": 0.0,
+      "purchase_return_qty": 0.0,
+      "expiry_damage_qty": 0.0,
+      "sample_qty": 0.0,
+      "other_outward_qty": 0.0,
+      "others_qty": 0.0,
+      "br_trf_qty": 0.0
+     },
+     "formula_variant": "opening_plus_purchase_minus_sales",
+     "br_trf_in_identity": false,
+     "expected_closing_with_br_trf": 29.0,
+     "expected_closing_without_br_trf": 29.0
+    },
+    "values_source": "printed",
+    "printed_source_identity_imbalance": true,
+    "br_trf_in_identity": false,
+    "candidates": [
+     {
+      "source": "br_trf_adaptive_identity",
+      "fields": {},
+      "reason": "printed_closing_matches_neither_br_trf_variant",
+      "would_balance": false,
+      "expected_with_br_trf": 29.0,
+      "expected_without_br_trf": 29.0
+     }
+    ]
+   }
+  },
+  {
+   "product_code": null,
+   "product_name": "WDW QUISTA ACTIVE(CK)",
+   "packing": "1*200GM",
+   "opening_qty": 0.0,
+   "opening_value": null,
+   "receipts_qty": 12.0,
+   "receipts_value": null,
+   "sales_qty": 1.0,
+   "sales_value": 0.0,
+   "closing_qty": 0.0,
+   "closing_value": 0.0,
+   "extra": {
+    "total_stock_qty": 12.0,
+    "field_source": {
+     "opening_qty": "printed",
+     "receipts_qty": "printed",
+     "sales_qty": "printed",
+     "closing_qty": "printed",
+     "total_stock_qty": "printed"
+    },
+    "expected_total": 12.0,
+    "expected_closing": 11.0,
+    "stock_identity_ok": false,
+    "row_status": "COLUMN_ASSIGNMENT_SUSPECTED",
+    "reconciliation": {
+     "expected_total_qty": 12.0,
+     "expected_closing_qty": 11.0,
+     "actual_closing_qty": 0.0,
+     "quantity_difference": -11.0,
+     "total_ok": true,
+     "closing_ok": false,
+     "valid": false,
+     "opening_qty": 0.0,
+     "purchase_qty": 12.0,
+     "sales_qty": 1.0,
+     "extracted_closing_qty": 0.0,
+     "base_source": "opening_plus_purchase_plus_returns",
+     "sales_return_in_total": false,
+     "base_qty": 12.0,
+     "adjustments": {
+      "sales_return_qty": 0.0,
+      "sales_qty": 1.0,
+      "sales_free_qty": 0.0,
+      "wholesale_qty": 0.0,
+      "purchase_return_qty": 0.0,
+      "expiry_damage_qty": 0.0,
+      "sample_qty": 0.0,
+      "other_outward_qty": 0.0,
+      "others_qty": 0.0,
+      "br_trf_qty": 0.0
+     },
+     "formula_variant": "opening_plus_purchase_minus_sales",
+     "br_trf_in_identity": false,
+     "expected_closing_with_br_trf": 11.0,
+     "expected_closing_without_br_trf": 11.0
+    },
+    "br_trf_in_identity": false,
+    "candidates": [
+     {
+      "source": "br_trf_adaptive_identity",
+      "fields": {},
+      "reason": "printed_closing_matches_neither_br_trf_variant",
+      "would_balance": false,
+      "expected_with_br_trf": 11.0,
+      "expected_without_br_trf": 11.0
+     }
+    ],
+    "reconciliation_failed": true
+   }
+  },
+  {
+   "product_code": null,
+   "product_name": "WEQ QUISTA-DN 200 (MM)1*200ML",
+   "packing": null,
+   "opening_qty": 12.0,
+   "opening_value": null,
+   "receipts_qty": 0.0,
+   "receipts_value": null,
+   "sales_qty": 0.0,
+   "sales_value": 0.0,
+   "closing_qty": 0.0,
+   "closing_value": 0.0,
+   "extra": {
+    "total_stock_qty": 12.0,
+    "field_source": {
+     "opening_qty": "printed",
+     "receipts_qty": "printed",
+     "sales_qty": "printed",
+     "closing_qty": "printed",
+     "total_stock_qty": "printed"
+    },
+    "candidates": [
+     {
+      "source": "opbal_missing_issue",
+      "fields": {
+       "sales_qty": 12.0
+      },
+      "reason": "opening_receipt_minus_closing",
+      "would_balance": true
+     },
+     {
+      "source": "br_trf_adaptive_identity",
+      "fields": {},
+      "reason": "printed_closing_matches_neither_br_trf_variant",
+      "would_balance": false,
+      "expected_with_br_trf": 12.0,
+      "expected_without_br_trf": 12.0
+     },
+     {
+      "source": "opbal_missing_issue",
+      "fields": {
+       "sales_qty": 12.0
+      },
+      "reason": "opening_receipt_minus_closing",
+      "would_balance": true
+     },
+     {
+      "source": "opbal_missing_issue",
+      "fields": {
+       "sales_qty": 12.0
+      },
+      "reason": "opening_receipt_minus_closing",
+      "would_balance": true
+     }
+    ],
+    "row_status": "COLUMN_ASSIGNMENT_SUSPECTED",
+    "flags": [
+     "MISSING_ISSUE_CANDIDATE_ONLY"
+    ],
+    "expected_total": 12.0,
+    "expected_closing": 12.0,
+    "stock_identity_ok": false,
+    "reconciliation": {
+     "expected_total_qty": 12.0,
+     "expected_closing_qty": 12.0,
+     "actual_closing_qty": 0.0,
+     "quantity_difference": -12.0,
+     "total_ok": true,
+     "closing_ok": false,
+     "valid": false,
+     "opening_qty": 12.0,
+     "purchase_qty": 0.0,
+     "sales_qty": 0.0,
+     "extracted_closing_qty": 0.0,
+     "base_source": "opening_plus_purchase_plus_returns",
+     "sales_return_in_total": false,
+     "base_qty": 12.0,
+     "adjustments": {
+      "sales_return_qty": 0.0,
+      "sales_qty": 0.0,
+      "sales_free_qty": 0.0,
+      "wholesale_qty": 0.0,
+      "purchase_return_qty": 0.0,
+      "expiry_damage_qty": 0.0,
+      "sample_qty": 0.0,
+      "other_outward_qty": 0.0,
+      "others_qty": 0.0,
+      "br_trf_qty": 0.0
+     },
+     "formula_variant": "opening_plus_purchase_minus_sales",
+     "br_trf_in_identity": false,
+     "expected_closing_with_br_trf": 12.0,
+     "expected_closing_without_br_trf": 12.0
+    },
+    "br_trf_in_identity": false,
+    "reconciliation_failed": true
+   }
+  },
+  {
+   "product_code": null,
+   "product_name": "HH70 RENALKA 200ML SY",
+   "packing": "200ML",
+   "opening_qty": 0.0,
+   "opening_value": null,
+   "receipts_qty": 28.0,
+   "receipts_value": null,
+   "sales_qty": 2.0,
+   "sales_value": 0.0,
+   "closing_qty": 0.0,
+   "closing_value": 0.0,
+   "extra": {
+    "total_stock_qty": 28.0,
+    "field_source": {
+     "opening_qty": "printed",
+     "receipts_qty": "printed",
+     "sales_qty": "printed",
+     "closing_qty": "printed",
+     "total_stock_qty": "printed"
+    },
+    "expected_total": 28.0,
+    "expected_closing": 26.0,
+    "stock_identity_ok": false,
+    "row_status": "COLUMN_ASSIGNMENT_SUSPECTED",
+    "reconciliation": {
+     "expected_total_qty": 28.0,
+     "expected_closing_qty": 26.0,
+     "actual_closing_qty": 0.0,
+     "quantity_difference": -26.0,
+     "total_ok": true,
+     "closing_ok": false,
+     "valid": false,
+     "opening_qty": 0.0,
+     "purchase_qty": 28.0,
+     "sales_qty": 2.0,
+     "extracted_closing_qty": 0.0,
+     "base_source": "opening_plus_purchase_plus_returns",
+     "sales_return_in_total": false,
+     "base_qty": 28.0,
+     "adjustments": {
+      "sales_return_qty": 0.0,
+      "sales_qty": 2.0,
+      "sales_free_qty": 0.0,
+      "wholesale_qty": 0.0,
+      "purchase_return_qty": 0.0,
+      "expiry_damage_qty": 0.0,
+      "sample_qty": 0.0,
+      "other_outward_qty": 0.0,
+      "others_qty": 0.0,
+      "br_trf_qty": 0.0
+     },
+     "formula_variant": "opening_plus_purchase_minus_sales",
+     "br_trf_in_identity": false,
+     "expected_closing_with_br_trf": 26.0,
+     "expected_closing_without_br_trf": 26.0
+    },
+    "br_trf_in_identity": false,
+    "candidates": [
+     {
+      "source": "br_trf_adaptive_identity",
+      "fields": {},
+      "reason": "printed_closing_matches_neither_br_trf_variant",
+      "would_balance": false,
+      "expected_with_br_trf": 26.0,
+      "expected_without_br_trf": 26.0
+     }
+    ],
+    "reconciliation_failed": true
+   }
+  },
+  {
+   "product_code": null,
+   "product_name": "HH34 RENALKA SYP.",
+   "packing": "100ML",
+   "opening_qty": 39.0,
+   "opening_value": null,
+   "receipts_qty": 0.0,
+   "receipts_value": null,
+   "sales_qty": 0.0,
+   "sales_value": 0.0,
+   "closing_qty": 0.0,
+   "closing_value": 0.0,
+   "extra": {
+    "total_stock_qty": 39.0,
+    "field_source": {
+     "opening_qty": "printed",
+     "receipts_qty": "printed",
+     "sales_qty": "printed",
+     "closing_qty": "printed",
+     "total_stock_qty": "printed"
+    },
+    "candidates": [
+     {
+      "source": "opbal_missing_issue",
+      "fields": {
+       "sales_qty": 39.0
+      },
+      "reason": "opening_receipt_minus_closing",
+      "would_balance": true
+     },
+     {
+      "source": "br_trf_adaptive_identity",
+      "fields": {},
+      "reason": "printed_closing_matches_neither_br_trf_variant",
+      "would_balance": false,
+      "expected_with_br_trf": 39.0,
+      "expected_without_br_trf": 39.0
+     },
+     {
+      "source": "opbal_missing_issue",
+      "fields": {
+       "sales_qty": 39.0
+      },
+      "reason": "opening_receipt_minus_closing",
+      "would_balance": true
+     },
+     {
+      "source": "opbal_missing_issue",
+      "fields": {
+       "sales_qty": 39.0
+      },
+      "reason": "opening_receipt_minus_closing",
+      "would_balance": true
+     }
+    ],
+    "row_status": "MINOR_DISCREPANCY",
+    "flags": [
+     "MISSING_ISSUE_CANDIDATE_ONLY"
+    ],
+    "expected_total": 39.0,
+    "expected_closing": 39.0,
+    "stock_identity_ok": true,
+    "row_status_reason": "printed_source_closing_identity_imbalance",
+    "reconciliation": {
+     "expected_total_qty": 39.0,
+     "expected_closing_qty": 39.0,
+     "actual_closing_qty": 0.0,
+     "quantity_difference": -39.0,
+     "total_ok": true,
+     "closing_ok": false,
+     "valid": false,
+     "opening_qty": 39.0,
+     "purchase_qty": 0.0,
+     "sales_qty": 0.0,
+     "extracted_closing_qty": 0.0,
+     "base_source": "opening_plus_purchase_plus_returns",
+     "sales_return_in_total": false,
+     "base_qty": 39.0,
+     "adjustments": {
+      "sales_return_qty": 0.0,
+      "sales_qty": 0.0,
+      "sales_free_qty": 0.0,
+      "wholesale_qty": 0.0,
+      "purchase_return_qty": 0.0,
+      "expiry_damage_qty": 0.0,
+      "sample_qty": 0.0,
+      "other_outward_qty": 0.0,
+      "others_qty": 0.0,
+      "br_trf_qty": 0.0
+     },
+     "formula_variant": "opening_plus_purchase_minus_sales",
+     "br_trf_in_identity": false,
+     "expected_closing_with_br_trf": 39.0,
+     "expected_closing_without_br_trf": 39.0
+    },
+    "values_source": "printed",
+    "printed_source_identity_imbalance": true,
+    "br_trf_in_identity": false
+   }
+  },
+  {
+   "product_code": null,
+   "product_name": "HZDL SHALLAKI CAP",
+   "packing": null,
+   "opening_qty": 13.0,
+   "opening_value": null,
+   "receipts_qty": 0.0,
+   "receipts_value": null,
+   "sales_qty": 4.0,
+   "sales_value": 0.0,
+   "closing_qty": 0.0,
+   "closing_value": 0.0,
+   "extra": {
+    "total_stock_qty": 13.0,
+    "field_source": {
+     "opening_qty": "printed",
+     "receipts_qty": "printed",
+     "sales_qty": "printed",
+     "closing_qty": "printed",
+     "total_stock_qty": "printed"
+    },
+    "expected_total": 13.0,
+    "expected_closing": 9.0,
+    "stock_identity_ok": false,
+    "row_status": "OCR_VALUE_SUSPECTED",
+    "reconciliation": {
+     "expected_total_qty": 13.0,
+     "expected_closing_qty": 9.0,
+     "actual_closing_qty": 0.0,
+     "quantity_difference": -9.0,
+     "total_ok": true,
+     "closing_ok": false,
+     "valid": false,
+     "opening_qty": 13.0,
+     "purchase_qty": 0.0,
+     "sales_qty": 4.0,
+     "extracted_closing_qty": 0.0,
+     "base_source": "opening_plus_purchase_plus_returns",
+     "sales_return_in_total": false,
+     "base_qty": 13.0,
+     "adjustments": {
+      "sales_return_qty": 0.0,
+      "sales_qty": 4.0,
+      "sales_free_qty": 0.0,
+      "wholesale_qty": 0.0,
+      "purchase_return_qty": 0.0,
+      "expiry_damage_qty": 0.0,
+      "sample_qty": 0.0,
+      "other_outward_qty": 0.0,
+      "others_qty": 0.0,
+      "br_trf_qty": 0.0
+     },
+     "formula_variant": "opening_plus_purchase_minus_sales",
+     "br_trf_in_identity": false,
+     "expected_closing_with_br_trf": 9.0,
+     "expected_closing_without_br_trf": 9.0
+    },
+    "br_trf_in_identity": false,
+    "candidates": [
+     {
+      "source": "br_trf_adaptive_identity",
+      "fields": {},
+      "reason": "printed_closing_matches_neither_br_trf_variant",
+      "would_balance": false,
+      "expected_with_br_trf": 9.0,
+      "expected_without_br_trf": 9.0
+     }
+    ],
+    "reconciliation_failed": true
+   }
+  },
+  {
+   "product_code": null,
+   "product_name": "ZIND SHALLAKI TAB.",
+   "packing": null,
+   "opening_qty": 0.0,
+   "opening_value": null,
+   "receipts_qty": 1.0,
+   "receipts_value": null,
+   "sales_qty": 1.0,
+   "sales_value": 0.0,
+   "closing_qty": 0.0,
+   "closing_value": 0.0,
+   "extra": {
+    "total_stock_qty": 0.0,
+    "field_source": {
+     "opening_qty": "printed",
+     "receipts_qty": "printed",
+     "sales_qty": "printed",
+     "closing_qty": "printed",
+     "total_stock_qty": "printed"
+    },
+    "dump_qty": 0.0,
+    "expected_total": 1.0,
+    "expected_closing": 0.0,
+    "stock_identity_ok": true,
+    "row_status": "VALID",
+    "reconciliation": {
+     "expected_total_qty": 1.0,
+     "expected_closing_qty": 0.0,
+     "actual_closing_qty": 0.0,
+     "quantity_difference": 0.0,
+     "total_ok": true,
+     "closing_ok": true,
+     "valid": true,
+     "opening_qty": 0.0,
+     "purchase_qty": 1.0,
+     "sales_qty": 1.0,
+     "extracted_closing_qty": 0.0,
+     "base_source": "opening_plus_purchase_plus_returns",
+     "sales_return_in_total": false,
+     "base_qty": 1.0,
+     "adjustments": {
+      "sales_return_qty": 0.0,
+      "sales_qty": 1.0,
+      "sales_free_qty": 0.0,
+      "wholesale_qty": 0.0,
+      "purchase_return_qty": 0.0,
+      "expiry_damage_qty": 0.0,
+      "sample_qty": 0.0,
+      "other_outward_qty": 0.0,
+      "others_qty": 0.0,
+      "br_trf_qty": 0.0
+     },
+     "formula_variant": "opening_plus_purchase_minus_sales",
+     "br_trf_in_identity": false,
+     "expected_closing_with_br_trf": 0.0,
+     "expected_closing_without_br_trf": 0.0
+    },
+    "br_trf_in_identity": false
+   }
+  },
+  {
+   "product_code": null,
+   "product_name": "ZND1 TALEKT CAP.",
+   "packing": "1*60",
+   "opening_qty": 2.0,
+   "opening_value": null,
+   "receipts_qty": 0.0,
+   "receipts_value": null,
+   "sales_qty": 0.0,
+   "sales_value": 0.0,
+   "closing_qty": 0.0,
+   "closing_value": 0.0,
+   "extra": {
+    "total_stock_qty": 2.0,
+    "field_source": {
+     "opening_qty": "printed",
+     "receipts_qty": "printed",
+     "sales_qty": "printed",
+     "closing_qty": "printed",
+     "total_stock_qty": "printed"
+    },
+    "candidates": [
+     {
+      "source": "opbal_missing_issue",
+      "fields": {
+       "sales_qty": 2.0
+      },
+      "reason": "opening_receipt_minus_closing",
+      "would_balance": true
+     },
+     {
+      "source": "br_trf_adaptive_identity",
+      "fields": {},
+      "reason": "printed_closing_matches_neither_br_trf_variant",
+      "would_balance": false,
+      "expected_with_br_trf": 2.0,
+      "expected_without_br_trf": 2.0
+     },
+     {
+      "source": "opbal_missing_issue",
+      "fields": {
+       "sales_qty": 2.0
+      },
+      "reason": "opening_receipt_minus_closing",
+      "would_balance": true
+     },
+     {
+      "source": "opbal_missing_issue",
+      "fields": {
+       "sales_qty": 2.0
+      },
+      "reason": "opening_receipt_minus_closing",
+      "would_balance": true
+     }
+    ],
+    "row_status": "MINOR_DISCREPANCY",
+    "flags": [
+     "MISSING_ISSUE_CANDIDATE_ONLY"
+    ],
+    "expected_total": 2.0,
+    "expected_closing": 2.0,
+    "stock_identity_ok": false,
+    "reconciliation": {
+     "expected_total_qty": 2.0,
+     "expected_closing_qty": 2.0,
+     "actual_closing_qty": 0.0,
+     "quantity_difference": -2.0,
+     "total_ok": true,
+     "closing_ok": false,
+     "valid": false,
+     "opening_qty": 2.0,
+     "purchase_qty": 0.0,
+     "sales_qty": 0.0,
+     "extracted_closing_qty": 0.0,
+     "base_source": "opening_plus_purchase_plus_returns",
+     "sales_return_in_total": false,
+     "base_qty": 2.0,
+     "adjustments": {
+      "sales_return_qty": 0.0,
+      "sales_qty": 0.0,
+      "sales_free_qty": 0.0,
+      "wholesale_qty": 0.0,
+      "purchase_return_qty": 0.0,
+      "expiry_damage_qty": 0.0,
+      "sample_qty": 0.0,
+      "other_outward_qty": 0.0,
+      "others_qty": 0.0,
+      "br_trf_qty": 0.0
+     },
+     "formula_variant": "opening_plus_purchase_minus_sales",
+     "br_trf_in_identity": false,
+     "expected_closing_with_br_trf": 2.0,
+     "expected_closing_without_br_trf": 2.0
+    },
+    "br_trf_in_identity": false,
+    "reconciliation_failed": true
+   }
+  },
+  {
+   "product_code": null,
+   "product_name": "HH43 TENTEX FORTE TAB.10",
+   "packing": null,
+   "opening_qty": 96.0,
+   "opening_value": null,
+   "receipts_qty": 0.0,
+   "receipts_value": null,
+   "sales_qty": 82.0,
+   "sales_value": 0.0,
+   "closing_qty": 0.0,
+   "closing_value": 0.0,
+   "extra": {
+    "total_stock_qty": 96.0,
+    "field_source": {
+     "opening_qty": "printed",
+     "receipts_qty": "printed",
+     "sales_qty": "printed",
+     "closing_qty": "printed",
+     "total_stock_qty": "printed"
+    },
+    "expected_total": 96.0,
+    "expected_closing": 14.0,
+    "stock_identity_ok": false,
+    "row_status": "COLUMN_ASSIGNMENT_SUSPECTED",
+    "reconciliation": {
+     "expected_total_qty": 96.0,
+     "expected_closing_qty": 14.0,
+     "actual_closing_qty": 0.0,
+     "quantity_difference": -14.0,
+     "total_ok": true,
+     "closing_ok": false,
+     "valid": false,
+     "opening_qty": 96.0,
+     "purchase_qty": 0.0,
+     "sales_qty": 82.0,
+     "extracted_closing_qty": 0.0,
+     "base_source": "opening_plus_purchase_plus_returns",
+     "sales_return_in_total": false,
+     "base_qty": 96.0,
+     "adjustments": {
+      "sales_return_qty": 0.0,
+      "sales_qty": 82.0,
+      "sales_free_qty": 0.0,
+      "wholesale_qty": 0.0,
+      "purchase_return_qty": 0.0,
+      "expiry_damage_qty": 0.0,
+      "sample_qty": 0.0,
+      "other_outward_qty": 0.0,
+      "others_qty": 0.0,
+      "br_trf_qty": 0.0
+     },
+     "formula_variant": "opening_plus_purchase_minus_sales",
+     "br_trf_in_identity": false,
+     "expected_closing_with_br_trf": 14.0,
+     "expected_closing_without_br_trf": 14.0
+    },
+    "br_trf_in_identity": false,
+    "candidates": [
+     {
+      "source": "br_trf_adaptive_identity",
+      "fields": {},
+      "reason": "printed_closing_matches_neither_br_trf_variant",
+      "would_balance": false,
+      "expected_with_br_trf": 14.0,
+      "expected_without_br_trf": 14.0
+     }
+    ],
+    "reconciliation_failed": true
+   }
+  },
+  {
+   "product_code": null,
+   "product_name": "ZIND TRIPHALA TAB.N 1 *DEFAUL",
+   "packing": null,
+   "opening_qty": 13.0,
+   "opening_value": null,
+   "receipts_qty": 0.0,
+   "receipts_value": null,
+   "sales_qty": 0.0,
+   "sales_value": 0.0,
+   "closing_qty": 0.0,
+   "closing_value": 0.0,
+   "extra": {
+    "total_stock_qty": 13.0,
+    "field_source": {
+     "opening_qty": "printed",
+     "receipts_qty": "printed",
+     "sales_qty": "printed",
+     "closing_qty": "printed",
+     "total_stock_qty": "printed"
+    },
+    "candidates": [
+     {
+      "source": "opbal_missing_issue",
+      "fields": {
+       "sales_qty": 13.0
+      },
+      "reason": "opening_receipt_minus_closing",
+      "would_balance": true
+     },
+     {
+      "source": "br_trf_adaptive_identity",
+      "fields": {},
+      "reason": "printed_closing_matches_neither_br_trf_variant",
+      "would_balance": false,
+      "expected_with_br_trf": 13.0,
+      "expected_without_br_trf": 13.0
+     },
+     {
+      "source": "opbal_missing_issue",
+      "fields": {
+       "sales_qty": 13.0
+      },
+      "reason": "opening_receipt_minus_closing",
+      "would_balance": true
+     },
+     {
+      "source": "opbal_missing_issue",
+      "fields": {
+       "sales_qty": 13.0
+      },
+      "reason": "opening_receipt_minus_closing",
+      "would_balance": true
+     }
+    ],
+    "row_status": "COLUMN_ASSIGNMENT_SUSPECTED",
+    "flags": [
+     "MISSING_ISSUE_CANDIDATE_ONLY"
+    ],
+    "expected_total": 13.0,
+    "expected_closing": 13.0,
+    "stock_identity_ok": false,
+    "reconciliation": {
+     "expected_total_qty": 13.0,
+     "expected_closing_qty": 13.0,
+     "actual_closing_qty": 0.0,
+     "quantity_difference": -13.0,
+     "total_ok": true,
+     "closing_ok": false,
+     "valid": false,
+     "opening_qty": 13.0,
+     "purchase_qty": 0.0,
+     "sales_qty": 0.0,
+     "extracted_closing_qty": 0.0,
+     "base_source": "opening_plus_purchase_plus_returns",
+     "sales_return_in_total": false,
+     "base_qty": 13.0,
+     "adjustments": {
+      "sales_return_qty": 0.0,
+      "sales_qty": 0.0,
+      "sales_free_qty": 0.0,
+      "wholesale_qty": 0.0,
+      "purchase_return_qty": 0.0,
+      "expiry_damage_qty": 0.0,
+      "sample_qty": 0.0,
+      "other_outward_qty": 0.0,
+      "others_qty": 0.0,
+      "br_trf_qty": 0.0
+     },
+     "formula_variant": "opening_plus_purchase_minus_sales",
+     "br_trf_in_identity": false,
+     "expected_closing_with_br_trf": 13.0,
+     "expected_closing_without_br_trf": 13.0
+    },
+    "br_trf_in_identity": false,
+    "reconciliation_failed": true
+   }
+  },
+  {
+   "product_code": null,
+   "product_name": "ZIND VRIKSHAMLA TAB",
+   "packing": null,
+   "opening_qty": 7.0,
+   "opening_value": null,
+   "receipts_qty": 0.0,
+   "receipts_value": null,
+   "sales_qty": 0.0,
+   "sales_value": 0.0,
+   "closing_qty": 0.0,
+   "closing_value": 0.0,
+   "extra": {
+    "total_stock_qty": 7.0,
+    "field_source": {
+     "opening_qty": "printed",
+     "receipts_qty": "printed",
+     "sales_qty": "printed",
+     "closing_qty": "printed",
+     "total_stock_qty": "printed"
+    },
+    "candidates": [
+     {
+      "source": "opbal_missing_issue",
+      "fields": {
+       "sales_qty": 7.0
+      },
+      "reason": "opening_receipt_minus_closing",
+      "would_balance": true
+     },
+     {
+      "source": "br_trf_adaptive_identity",
+      "fields": {},
+      "reason": "printed_closing_matches_neither_br_trf_variant",
+      "would_balance": false,
+      "expected_with_br_trf": 7.0,
+      "expected_without_br_trf": 7.0
+     },
+     {
+      "source": "opbal_missing_issue",
+      "fields": {
+       "sales_qty": 7.0
+      },
+      "reason": "opening_receipt_minus_closing",
+      "would_balance": true
+     },
+     {
+      "source": "opbal_missing_issue",
+      "fields": {
+       "sales_qty": 7.0
+      },
+      "reason": "opening_receipt_minus_closing",
+      "would_balance": true
+     }
+    ],
+    "row_status": "MINOR_DISCREPANCY",
+    "flags": [
+     "MISSING_ISSUE_CANDIDATE_ONLY"
+    ],
+    "expected_total": 7.0,
+    "expected_closing": 7.0,
+    "stock_identity_ok": true,
+    "row_status_reason": "printed_source_closing_identity_imbalance",
+    "reconciliation": {
+     "expected_total_qty": 7.0,
+     "expected_closing_qty": 7.0,
+     "actual_closing_qty": 0.0,
+     "quantity_difference": -7.0,
+     "total_ok": true,
+     "closing_ok": false,
+     "valid": false,
+     "opening_qty": 7.0,
+     "purchase_qty": 0.0,
+     "sales_qty": 0.0,
+     "extracted_closing_qty": 0.0,
+     "base_source": "opening_plus_purchase_plus_returns",
+     "sales_return_in_total": false,
+     "base_qty": 7.0,
+     "adjustments": {
+      "sales_return_qty": 0.0,
+      "sales_qty": 0.0,
+      "sales_free_qty": 0.0,
+      "wholesale_qty": 0.0,
+      "purchase_return_qty": 0.0,
+      "expiry_damage_qty": 0.0,
+      "sample_qty": 0.0,
+      "other_outward_qty": 0.0,
+      "others_qty": 0.0,
+      "br_trf_qty": 0.0
+     },
+     "formula_variant": "opening_plus_purchase_minus_sales",
+     "br_trf_in_identity": false,
+     "expected_closing_with_br_trf": 7.0,
+     "expected_closing_without_br_trf": 7.0
+    },
+    "values_source": "printed",
+    "printed_source_identity_imbalance": true,
+    "br_trf_in_identity": false
+   }
+  },
+  {
+   "product_code": null,
+   "product_name": "ZZ12 YASHTI-MADHU TA",
+   "packing": "1*60",
+   "opening_qty": 10.0,
+   "opening_value": null,
+   "receipts_qty": 0.0,
+   "receipts_value": null,
+   "sales_qty": 0.0,
+   "sales_value": 0.0,
+   "closing_qty": 0.0,
+   "closing_value": 0.0,
+   "extra": {
+    "total_stock_qty": 10.0,
+    "field_source": {
+     "opening_qty": "printed",
+     "receipts_qty": "printed",
+     "sales_qty": "printed",
+     "closing_qty": "printed",
+     "total_stock_qty": "printed"
+    },
+    "candidates": [
+     {
+      "source": "opbal_missing_issue",
+      "fields": {
+       "sales_qty": 10.0
+      },
+      "reason": "opening_receipt_minus_closing",
+      "would_balance": true
+     },
+     {
+      "source": "br_trf_adaptive_identity",
+      "fields": {},
+      "reason": "printed_closing_matches_neither_br_trf_variant",
+      "would_balance": false,
+      "expected_with_br_trf": 10.0,
+      "expected_without_br_trf": 10.0
+     },
+     {
+      "source": "opbal_missing_issue",
+      "fields": {
+       "sales_qty": 10.0
+      },
+      "reason": "opening_receipt_minus_closing",
+      "would_balance": true
+     },
+     {
+      "source": "opbal_missing_issue",
+      "fields": {
+       "sales_qty": 10.0
+      },
+      "reason": "opening_receipt_minus_closing",
+      "would_balance": true
+     }
+    ],
+    "row_status": "MINOR_DISCREPANCY",
+    "flags": [
+     "MISSING_ISSUE_CANDIDATE_ONLY"
+    ],
+    "expected_total": 10.0,
+    "expected_closing": 10.0,
+    "stock_identity_ok": true,
+    "row_status_reason": "printed_source_closing_identity_imbalance",
+    "reconciliation": {
+     "expected_total_qty": 10.0,
+     "expected_closing_qty": 10.0,
+     "actual_closing_qty": 0.0,
+     "quantity_difference": -10.0,
+     "total_ok": true,
+     "closing_ok": false,
+     "valid": false,
+     "opening_qty": 10.0,
+     "purchase_qty": 0.0,
+     "sales_qty": 0.0,
+     "extracted_closing_qty": 0.0,
+     "base_source": "opening_plus_purchase_plus_returns",
+     "sales_return_in_total": false,
+     "base_qty": 10.0,
+     "adjustments": {
+      "sales_return_qty": 0.0,
+      "sales_qty": 0.0,
+      "sales_free_qty": 0.0,
+      "wholesale_qty": 0.0,
+      "purchase_return_qty": 0.0,
+      "expiry_damage_qty": 0.0,
+      "sample_qty": 0.0,
+      "other_outward_qty": 0.0,
+      "others_qty": 0.0,
+      "br_trf_qty": 0.0
+     },
+     "formula_variant": "opening_plus_purchase_minus_sales",
+     "br_trf_in_identity": false,
+     "expected_closing_with_br_trf": 10.0,
+     "expected_closing_without_br_trf": 10.0
+    },
+    "values_source": "printed",
+    "printed_source_identity_imbalance": true,
+    "br_trf_in_identity": false
+   }
+  }
+ ],
+ "totals": {
+  "sales_value": null,
+  "closing_value": null,
+  "extra": {
+   "extraction_method": "opbal_issue_closing_parser",
+   "opbal_layout": "issue_closing_dump",
+   "layout": "opbal_issue_closing",
+   "qty_only": true,
+   "no_sales_value": true,
+   "opbal_stacked_lines": true,
+   "line_opening_qty_sum": 753.0,
+   "line_receipts_qty_sum": 41.0,
+   "line_sales_qty_sum": 323.0,
+   "line_closing_qty_sum": 0.0,
+   "opening_qty": 172860.0,
+   "receipts_qty": 7309.0,
+   "sales_qty": 66160.0,
+   "closing_qty": 0.0,
+   "total_stock_qty": 180169.0,
+   "dump_qty": 114845.0,
+   "line_sales_value_sum": null,
+   "line_closing_value_sum": null,
+   "total_row_raw": "GRAND TOTAL 172860 7309   180169    66160 0   114845",
+   "total_row_numbers": [
+    172860.0,
+    7309.0,
+    180169.0,
+    66160.0,
+    0.0,
+    114845.0
+   ],
+   "total_row_format": "opbal_receipt_total_issue_closing",
+   "total_row_labels": [
+    "OpBal",
+    "Receipt",
+    "Total",
+    "Issue",
+    "Closing",
+    "Dump"
+   ],
+   "total_row_source": "footer_total",
+   "total_mismatch_reason": "footer_vs_line_mismatch",
+   "printed_values_authoritative": true,
+   "statement_count": 1,
+   "stock_identity_kind": "opening_receipt_issue_closing",
+   "stock_identity_formula": "closing=opening+receipt-issue",
+   "stock_identity_fail_count": 16,
+   "stock_validation": {
+    "opening_plus_purchase": 794.0,
+    "expected_total": 794.0,
+    "calculated_closing": 471.0,
+    "extracted_closing": 0.0,
+    "credit_qty": 0.0,
+    "adj_qty": 0.0,
+    "is_valid": false,
+    "extracted_opening": 753.0,
+    "extracted_purchase": 41.0,
+    "extracted_sales_qty": 66160.0,
+    "aggregate_qty_variance": -471.0,
+    "closing_qty_variance": -471.0,
+    "row_discrepancy_count": 27,
+    "row_reconciled_count": 5,
+    "row_skipped_count": 0,
+    "row_reconciliation_valid": false,
+    "printed_values_authoritative": true,
+    "footer_qty_valid": false,
+    "footer_vs_line_mismatch": true,
+    "footer_line_qty_mismatch_fields": [
+     "opening_qty",
+     "receipts_qty",
+     "sales_qty"
+    ]
+   },
+   "stock_reconciliation_fail_count": 16,
+   "stock_reconciliation_pass_count": 16,
+   "stock_reconciliation_skip_count": 0,
+   "stock_reconciliation_discrepancy_count": 27,
+   "stock_reconciliation_reconciled_count": 5,
+   "aggregate_qty_variance": -471.0,
+   "arithmetic_validation": {
+    "kind": "opening_plus_purchase_minus_sales_vs_closing",
+    "line_opening_qty_sum": 753.0,
+    "line_receipts_qty_sum": 41.0,
+    "line_sales_qty_sum": 323.0,
+    "line_closing_qty_sum": 0.0,
+    "expected_closing_qty": 471.0,
+    "aggregate_qty_variance": -471.0,
+    "closing_qty_variance": -471.0,
+    "is_valid": false,
+    "overwrites_printed_values": false
+   },
+   "footer_qty_validation": {
+    "kind": "printed_footer_vs_line_qty_sums",
+    "is_valid": true,
+    "mismatch_fields": [
+     "opening_qty",
+     "receipts_qty",
+     "sales_qty"
+    ],
+    "printed_values_authoritative": true,
+    "row_reconciliation_independent": true,
+    "informational_mismatch_fields": [
+     "opening_qty",
+     "receipts_qty",
+     "sales_qty"
+    ]
+   },
+   "footer_vs_visible_line_sums": true,
+   "source_reconciliation": {
+    "kind": "printed_footer_vs_line_sums",
+    "printed_values_authoritative": true,
+    "qty_mismatch_fields": [
+     "opening_qty",
+     "receipts_qty",
+     "sales_qty"
+    ],
+    "qty_explained_fields": [],
+    "qty_unexplained_fields": [
+     "opening_qty",
+     "receipts_qty",
+     "sales_qty"
+    ],
+    "mismatch_count": 3,
+    "is_valid": true,
+    "corrected_values": false,
+    "note": "Printed TOTAL footer is authoritative on totals; visible line sums may be lower when zero-movement rows carry no stock or were not fully populated — not rewritten."
+   },
+   "financial_validation": {
+    "kind": "printed_footer_vs_line_sums",
+    "printed_values_authoritative": false,
+    "value_identity_enforced": false,
+    "value_identity_applicable": false,
+    "line_sums": {},
+    "printed_totals": {},
+    "mismatches": [],
+    "mismatch_count": 0,
+    "row_value_identity_break_count": 0,
+    "is_valid": false,
+    "corrected_values": false,
+    "unresolved_reason": "qty_only_opbal_no_money_columns"
+   },
+   "request_id": "eb1045fab54a",
+   "shadow_row_classification": {
+    "row_status_counts": {
+     "VALID": 5,
+     "MINOR_DISCREPANCY": 13,
+     "CLOSING_DERIVED": 0,
+     "COLUMN_ASSIGNMENT_SUSPECTED": 9,
+     "OCR_VALUE_SUSPECTED": 5,
+     "MISSING_VALUE": 0,
+     "STRUCTURAL_ERROR": 0
+    },
+    "valid_ratio": 0.1562,
+    "classified_rows": 32,
+    "valid_like_ratio": 0.5625
+   },
+   "extraction_quality": {
+    "quality": "poor",
+    "score": 60,
+    "reasons": [
+     "stock_identity_failure",
+     "column_assignment_suspected",
+     "low_valid_row_rate"
+    ],
+    "threshold": 75.0
+   },
+   "gemini_fallback": "not_called",
+   "statement_period_source": "header",
+   "statement_month": "2026-11",
+   "statement_period_confidence": "high",
+   "sales_total_value_recovery": {
+    "status": "secondary_qty_as_total",
+    "reason": "qty_only_opbal",
+    "sales_value": null,
+    "closing_value": null,
+    "sales_qty": 66160.0,
+    "closing_qty": 0.0
+   },
+   "universal_sales_qty_value_fallback": {
+    "status": "not_needed",
+    "recovery_methods": [],
+    "original_sales_qty": 66160.0,
+    "original_sales_value": null,
+    "recovered_sales_qty": null,
+    "recovered_sales_value": null,
+    "receipt_rows_fixed": 0,
+    "validation": {
+     "line_sales_qty_sum": 323.0,
+     "line_sales_value_sum": null,
+     "totals_sales_qty": 66160.0,
+     "totals_sales_value": null,
+     "printed_sales_qty": 66160.0,
+     "printed_sales_value": null,
+     "sales_qty_mismatch": false,
+     "sales_value_mismatch": false,
+     "unresolved": false
+    }
+   }
+  },
+  "opening_qty": 172860.0,
+  "receipts_qty": 7309.0,
+  "sales_qty": 66160.0,
+  "closing_qty": 0.0,
+  "total_stock_qty": 180169.0,
+  "dump_qty": 114845.0
+ }
+}
