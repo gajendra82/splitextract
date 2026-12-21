@@ -37,5 +37,102 @@
     "file_types": [
       "PDF"
     ]
+  },
+  {
+    "statement_id": 965641,
+    "stockist_code": "713456",
+    "stockist_name": "K. K. ENTERPRISES",
+    "primary": 1152005,
+    "gap": 967497,
+    "live_rows": 62,
+    "live_sv": 0.0,
+    "live_method": "marg_closing_mexp_photo",
+    "live_has_sv": false,
+    "local_rows": 0,
+    "local_sv": 0,
+    "local_method": "?",
+    "local_has_sv": false,
+    "action": "NO_SV_FORMAT",
+    "file_types": [
+      "PDF"
+    ]
+  },
+  {
+    "statement_id": 968127,
+    "stockist_code": "735205",
+    "stockist_name": "GOGA JI MEDICAL AGENCY",
+    "primary": 813301,
+    "gap": 772537,
+    "live_rows": 29,
+    "live_sv": 127902.56,
+    "live_method": "vision_table",
+    "live_has_sv": true,
+    "local_rows": 42,
+    "local_sv": 1153402.95,
+    "local_method": "vision_table",
+    "local_has_sv": true,
+    "action": "REPROCESS",
+    "file_types": [
+      "JPG",
+      "JPG"
+    ]
+  },
+  {
+    "statement_id": 42370,
+    "stockist_code": "733463",
+    "stockist_name": "KRIPALU AGENCIES",
+    "primary": 748115,
+    "gap": 746905,
+    "live_rows": 10,
+    "live_sv": 0.0,
+    "live_method": "openai_sales_extraction",
+    "live_has_sv": false,
+    "local_rows": 7,
+    "local_sv": 0.0,
+    "local_method": "ssa_oric_qty_only_ocr",
+    "local_has_sv": false,
+    "action": "NO_SV_FORMAT",
+    "file_types": [
+      "JPG"
+    ]
+  },
+  {
+    "statement_id": 41874,
+    "stockist_code": "734691",
+    "stockist_name": "G R S PHARMA",
+    "primary": 866750,
+    "gap": 673431,
+    "live_rows": 75,
+    "live_sv": 387358.57,
+    "live_method": "marg_closing_mexp_photo",
+    "live_has_sv": true,
+    "local_rows": 78,
+    "local_sv": 0.0,
+    "local_method": "vision_table",
+    "local_has_sv": false,
+    "action": "NO_CHANGE",
+    "file_types": [
+      "PDF"
+    ]
+  },
+  {
+    "statement_id": 42923,
+    "stockist_code": "702102",
+    "stockist_name": "AGARWAL MEDICAL AGENCIES",
+    "primary": 613336,
+    "gap": 599957,
+    "live_rows": 31,
+    "live_sv": 802265.61,
+    "live_method": "openai_sales_extraction",
+    "live_has_sv": true,
+    "local_rows": 31,
+    "local_sv": 892364.53,
+    "local_method": "stock_image_gemini",
+    "local_has_sv": true,
+    "action": "NO_CHANGE",
+    "file_types": [
+      "JPG",
+      "JPG"
+    ]
   }
 ]
