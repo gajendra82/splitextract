@@ -7,6 +7,10 @@ Handles stockist PDF formats common in the Mumbai region:
   Example: GAYATRI MEDICAL DISTRIBUTORS (SID 36166)
 - Ubale-style: "Particulars Pkg Open Purch Sales SalesVal Misc Cls ClosingVal"
   Example: UBALE AGENCIES (SID 35826)
+- S5-style: "ItemDesc TotalStock Sales ClosingStock" qty-only, footer has values
+  Example: S5 PHARMACEUTICALS (SID 37777)
+- Sharda-style: "ProductName Pack LstSL Open Recd Sales Close Order Pend" qty-only, footer SV
+  Example: SHARDA PHARMACEUTICALS (SID 967720)
 """
 
 from __future__ import annotations
@@ -239,3 +243,128 @@ class UbaleParser(BaseAGMParser):
                 item["sales_qty"] = _sfb_num(nums[sales_idx].replace("-", "0"))
 
         return item
+
+
+class S5QtyParser(BaseAGMParser):
+    """S5 Pharmaceuticals format — qty-only with footer values."""
+
+    name = "s5"
+    region = "Mumbai"
+
+    def detect_layout(self, text_lines: List[str]) -> Optional[str]:
+        for ln in text_lines[:10]:
+            low = ln.lower()
+            if "stock & sales analysis" in low:
+                return "s5"
+            if "total" in low and "stock" in low and "sales" in low and "closing" in low:
+                if "item" in low or "description" in low:
+                    return "s5"
+        return None
+
+    def parse_line(self, line: str, prev_unmatched: str = "") -> Optional[Dict[str, Any]]:
+        low = line.lower().strip()
+        if not low or "item" in low or "description" in low or "stock &" in low:
+            return None
+        if "himalaya" in low or "quantity" in low or "value" in low:
+            return None
+        # "ProductName Pack TotalStock Sales ClosingStock"
+        tokens = line.split()
+        nums_rev = []
+        for t in reversed(tokens):
+            if re.match(r"^[\d,.]+$", t):
+                nums_rev.append(t)
+            else:
+                break
+        if len(nums_rev) < 3:
+            return None
+        nums = list(reversed(nums_rev))
+        name_end = len(tokens) - len(nums)
+        name = " ".join(tokens[:name_end]).strip()
+        if not name or len(name) < 3:
+            return None
+
+        item = empty_line_item()
+        item["product_name"] = name
+        # 3 nums: TotalStock, Sales, Closing
+        item["opening_qty"] = _sfb_num(nums[0])
+        item["sales_qty"] = _sfb_num(nums[1])
+        item["closing_qty"] = _sfb_num(nums[2])
+        return item
+
+    def extract_footer_sv(self, text_lines: List[str]) -> Optional[float]:
+        for ln in text_lines:
+            low = ln.lower()
+            if "value in rs" in low or "value in rs." in low:
+                nums = [n for n in re.findall(r"[\d,.]+", ln) if any(c.isdigit() for c in n)]
+                if len(nums) >= 2:
+                    return _sfb_num(nums[1])  # 2nd number is Sales Value
+        return None
+
+
+class ShardaQtyParser(BaseAGMParser):
+    """Sharda Pharmaceuticals format — qty-only with footer Sales Value."""
+
+    name = "sharda"
+    region = "Mumbai"
+
+    def detect_layout(self, text_lines: List[str]) -> Optional[str]:
+        for ln in text_lines[:5]:
+            low = ln.lower()
+            if "stock & sales from" in low:
+                return "sharda"
+        for ln in text_lines[:10]:
+            low = ln.lower()
+            if "lstsl" in low and "open" in low and "recd" in low and "sales" in low:
+                return "sharda"
+        return None
+
+    def parse_line(self, line: str, prev_unmatched: str = "") -> Optional[Dict[str, Any]]:
+        low = line.lower().strip()
+        if not low or "product" in low or "stock &" in low:
+            return None
+        if low.startswith("-") or "last month" in low or "receipt" in low:
+            return None
+        if "sales value" in low or "closing value" in low or "order value" in low:
+            return None
+        if "near expiry" in low or "scheme" in low:
+            return None
+        # "ProductName Pack LstSL Open Recd Sales Close Order Pend"
+        tokens = line.split()
+        nums_rev = []
+        for t in reversed(tokens):
+            clean = t.replace(",", "").replace("-", "0")
+            if re.match(r"^[\d.]+$", clean):
+                nums_rev.append(t)
+            else:
+                break
+        if len(nums_rev) < 4:
+            return None
+        nums = list(reversed(nums_rev))
+        name_end = len(tokens) - len(nums)
+        name = " ".join(tokens[:name_end]).strip()
+        if not name or len(name) < 3:
+            return None
+
+        item = empty_line_item()
+        item["product_name"] = name
+        # Columns: LstSL Open Recd Sales Close Order Pend
+        def n(s):
+            return _sfb_num(s.replace("-", "0"))
+        if len(nums) >= 7:
+            item["opening_qty"] = n(nums[1])
+            item["receipts_qty"] = n(nums[2])
+            item["sales_qty"] = n(nums[3])
+            item["closing_qty"] = n(nums[4])
+        elif len(nums) >= 5:
+            item["opening_qty"] = n(nums[0])
+            item["receipts_qty"] = n(nums[1])
+            item["sales_qty"] = n(nums[2])
+            item["closing_qty"] = n(nums[3])
+        return item
+
+    def extract_footer_sv(self, text_lines: List[str]) -> Optional[float]:
+        for ln in text_lines:
+            m = re.search(r"sales\s+value\s+([\d,.]+)", ln, re.IGNORECASE)
+            if m:
+                return _sfb_num(m.group(1))
+        return None

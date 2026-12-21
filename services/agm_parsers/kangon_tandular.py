@@ -7,6 +7,8 @@ Handles stockist PDF formats common in the Bangalore region:
   Qty-only 4 columns. Summary footer has values. Example: CITY CHEM (SID 43383)
 - Siva-style: "No Product Pack Opstk Pur Sale CurStk"
   Qty-only with footer "Sales Value:: <value>". Example: SIVA ENTERPRISES (SID 35596)
+- Cannanore-style: "SlNo ProductName ... Op Pur PurF Sale SaleF ... SaleValue BalVal Bal"
+  Many columns with per-item sale value + footer total. Example: CANNANORE DRUG CENTRE (SID 964870)
 """
 
 from __future__ import annotations
@@ -169,6 +171,66 @@ class SivaQtyParser(BaseAGMParser):
         """Extract sales value from footer line like 'Sales Value:: 69002.11'"""
         for ln in text_lines:
             m = re.search(r"sales\s+value\s*:+\s*([\d,.]+)", ln, re.IGNORECASE)
+            if m:
+                return _sfb_num(m.group(1))
+        return None
+
+
+class CannanoreParser(BaseAGMParser):
+    """Cannanore Drug Centre format — many columns with per-item sale value."""
+
+    name = "cannanore"
+    region = "Bangalore"
+
+    def detect_layout(self, text_lines: List[str]) -> Optional[str]:
+        for ln in text_lines[:10]:
+            low = ln.lower()
+            if "sale" in low and "value" in low and "bal.val" in low:
+                return "cannanore"
+            if "manufacturer mailer" in low:
+                return "cannanore"
+        return None
+
+    def parse_line(self, line: str, prev_unmatched: str = "") -> Optional[Dict[str, Any]]:
+        low = line.lower().strip()
+        if not low or "slno" in low or "product" in low or "himalaya" in low:
+            return None
+        if low.startswith("-") or "printed" in low or "software" in low:
+            return None
+        if "op.stk" in low or "cl.stk" in low or "sal.val" in low:
+            return None
+        # "N ProductName-Pack nums..."
+        m = re.match(r"^(\d{1,3})\s+(.+)", line)
+        if not m:
+            return None
+        rest = m.group(2)
+        tokens = rest.split()
+        nums_rev = []
+        for t in reversed(tokens):
+            if re.match(r"^[\d,.]+$", t):
+                nums_rev.append(t)
+            else:
+                break
+        if len(nums_rev) < 4:
+            return None
+        nums = list(reversed(nums_rev))
+        name_end = len(tokens) - len(nums)
+        name = " ".join(tokens[:name_end]).strip()
+
+        item = empty_line_item()
+        item["product_name"] = name
+        # Columns end with: ... SaleValue 0.00 BalQty BalVal
+        # nums[-4] = SaleValue, nums[-2] = ClosingQty, nums[-1] = ClosingValue
+        if len(nums) >= 4:
+            item["sales_value"] = _sfb_num(nums[-4])
+        item["closing_value"] = _sfb_num(nums[-1])
+        item["closing_qty"] = _sfb_num(nums[-2])
+        item["opening_qty"] = _sfb_num(nums[0])
+        return item
+
+    def extract_footer_sv(self, text_lines: List[str]) -> Optional[float]:
+        for ln in text_lines:
+            m = re.search(r"sal\.val\s*\([^)]*\)\s*:\s*([\d,.]+)", ln, re.IGNORECASE)
             if m:
                 return _sfb_num(m.group(1))
         return None
