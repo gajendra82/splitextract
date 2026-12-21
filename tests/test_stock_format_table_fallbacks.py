@@ -59,7 +59,10 @@ def test_rows_that_break_identity_are_rejected():
 
 # Real statements from the GPT fallback pack. Skipped when the pack is absent.
 import glob
+import json
 import os
+import subprocess
+import sys
 
 import pytest
 
@@ -130,11 +133,25 @@ def _code_item_pdf():
     return doc.tobytes()
 
 
-def test_identity_repairs_do_not_rewrite_printed_opening(monkeypatch):
-    from services.sales_statement_extractor import extract_sales_statement
-
-    monkeypatch.setenv("ENABLE_EXTRACTION_CACHE", "false")
-    out = extract_sales_statement(_code_item_pdf(), "code_item.pdf")
-    assert out["totals"]["extra"]["format_fallback"].startswith("pdf_table_code_item")
-    first = out["line_items"][0]
+def test_identity_repairs_do_not_rewrite_printed_opening(tmp_path):
+    """Full extractor in its own process (offline Gemini), so no state leaks into other tests."""
+    pdf = tmp_path / "code_item.pdf"
+    pdf.write_bytes(_code_item_pdf())
+    script = (
+        "import json, sys\n"
+        "from tests import gemini_offline as g\n"
+        "g.install_gemini_offline_guard(force=True)\n"
+        "from services.sales_statement_extractor import extract_sales_statement\n"
+        "r = extract_sales_statement(open(sys.argv[1], 'rb').read(), 'code_item.pdf')\n"
+        "print(json.dumps([r['totals']['extra'].get('format_fallback'), r['line_items'][0]], default=str))\n"
+    )
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = dict(os.environ, ENABLE_EXTRACTION_CACHE="false")
+    done = subprocess.run(
+        [sys.executable, "-c", script, str(pdf)],
+        cwd=root, env=env, capture_output=True, text=True, timeout=600,
+    )
+    assert done.returncode == 0, done.stderr[-2000:]
+    method, first = json.loads(done.stdout.strip().splitlines()[-1])
+    assert method.startswith("pdf_table_code_item")
     assert (first["opening_qty"], first["receipts_qty"], first["closing_qty"]) == (26, 0, 0)
