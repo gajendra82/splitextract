@@ -1,0 +1,41 @@
+[
+  {
+    "statement_id": 41288,
+    "stockist_code": "707274",
+    "stockist_name": "BHAGWATI ENTERPRISES",
+    "primary": 1316418,
+    "gap": 1277213,
+    "live_rows": 8,
+    "live_sv": 44827.520000000004,
+    "live_method": "image_multipage",
+    "live_has_sv": true,
+    "local_rows": 8,
+    "local_sv": 44827.520000000004,
+    "local_method": "ssa_qty_value_vision",
+    "local_has_sv": true,
+    "action": "NO_CHANGE",
+    "file_types": [
+      "JPG",
+      "JPG"
+    ]
+  },
+  {
+    "statement_id": 42732,
+    "stockist_code": "736196",
+    "stockist_name": "MADHAV KRIPA AGENCIES",
+    "primary": 1536545,
+    "gap": 1024555,
+    "live_rows": 66,
+    "live_sv": 0.0,
+    "live_method": "stock_sales_analysis",
+    "live_has_sv": false,
+    "local_rows": 66,
+    "local_sv": 0.0,
+    "local_method": "stock_sales_analysis",
+    "local_has_sv": false,
+    "action": "NO_SV_FORMAT",
+    "file_types": [
+      "PDF"
+    ]
+  }
+]
