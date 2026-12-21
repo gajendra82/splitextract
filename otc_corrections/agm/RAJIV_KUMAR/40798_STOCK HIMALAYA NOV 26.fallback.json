@@ -1,0 +1,422 @@
+{
+  "stockist_name": "B.K. DISTRIBUTORS",
+  "report_title": "Stock & Sales Analysis",
+  "period_from": "01/11/2026",
+  "period_to": "30/11/2026",
+  "source_file": "40798_STOCK HIMALAYA NOV 26.PDF",
+  "source_format": "pdf",
+  "line_items": [
+    {
+      "product_code": null,
+      "product_name": "ABANA TAB",
+      "packing": "1X60",
+      "opening_qty": 10,
+      "receipts_qty": 100,
+      "sales_qty": 6,
+      "sales_value": 376.34,
+      "closing_qty": 104,
+      "closing_value": 41067.71,
+      "extra": {
+        "layout": "b23_stock_sales_analysis",
+        "purchase_free": 0,
+        "total_stock": 110
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "CYSTONE SYP 200ML",
+      "packing": "200ML",
+      "opening_qty": 1,
+      "receipts_qty": 0,
+      "sales_qty": 0,
+      "sales_value": 0.0,
+      "closing_qty": 3,
+      "closing_value": 1184.65,
+      "extra": {
+        "layout": "b23_stock_sales_analysis",
+        "purchase_free": 0,
+        "total_stock": 3
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "CYSTONE TAB NEW RATE 100TAB 437 0 0",
+      "packing": "1.9",
+      "opening_qty": 0,
+      "receipts_qty": 0,
+      "sales_qty": 0,
+      "sales_value": 0.0,
+      "closing_qty": 421,
+      "closing_value": 166245.25,
+      "extra": {
+        "layout": "b23_stock_sales_analysis",
+        "purchase_free": 439,
+        "total_stock": 0
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "DIABECON DS TAB",
+      "packing": "1X10",
+      "opening_qty": -1,
+      "receipts_qty": 0,
+      "sales_qty": 0,
+      "sales_value": 0.0,
+      "closing_qty": -1,
+      "closing_value": -394.88,
+      "extra": {
+        "layout": "b23_stock_sales_analysis",
+        "purchase_free": 0,
+        "total_stock": -1
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "EVECARE SYP",
+      "packing": "200ML",
+      "opening_qty": -18,
+      "receipts_qty": 0,
+      "sales_qty": 0,
+      "sales_value": 0.0,
+      "closing_qty": -16,
+      "closing_value": -6318.11,
+      "extra": {
+        "layout": "b23_stock_sales_analysis",
+        "purchase_free": 0,
+        "total_stock": -16
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "GALACTOSURE GRANULES",
+      "packing": "200GM",
+      "opening_qty": 7,
+      "receipts_qty": 0,
+      "sales_qty": 0,
+      "sales_value": 0.0,
+      "closing_qty": 7,
+      "closing_value": 2764.17,
+      "extra": {
+        "layout": "b23_stock_sales_analysis",
+        "purchase_free": 0,
+        "total_stock": 7
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "HERBOLAX CAPSULE",
+      "packing": "1X10",
+      "opening_qty": 1,
+      "receipts_qty": 0,
+      "sales_qty": 0,
+      "sales_value": 0.0,
+      "closing_qty": 1,
+      "closing_value": 394.88,
+      "extra": {
+        "layout": "b23_stock_sales_analysis",
+        "purchase_free": 0,
+        "total_stock": 1
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "HIMCOCID SYP SF 200 ML 200",
+      "packing": "ML",
+      "opening_qty": -10,
+      "receipts_qty": 0,
+      "sales_qty": 0,
+      "sales_value": 0.0,
+      "closing_qty": -10,
+      "closing_value": -3948.82,
+      "extra": {
+        "layout": "b23_stock_sales_analysis",
+        "purchase_free": 0,
+        "total_stock": -10
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "HIMCOLIN CREAM 20",
+      "packing": "GM",
+      "opening_qty": -3,
+      "receipts_qty": 0,
+      "sales_qty": 0,
+      "sales_value": 0.0,
+      "closing_qty": -3,
+      "closing_value": -1184.65,
+      "extra": {
+        "layout": "b23_stock_sales_analysis",
+        "purchase_free": 0,
+        "total_stock": -3
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "HIMCOLIN GEL NEW RATE 30 GM 0 10.45",
+      "packing": "0.6",
+      "opening_qty": 0,
+      "receipts_qty": 0,
+      "sales_qty": 0,
+      "sales_value": 0.0,
+      "closing_qty": 11,
+      "closing_value": 4343.7,
+      "extra": {
+        "layout": "b23_stock_sales_analysis",
+        "purchase_free": 0,
+        "total_stock": 0
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "LIV 52 100ML SUGARFREE",
+      "packing": "100ML",
+      "opening_qty": 32,
+      "receipts_qty": 0,
+      "sales_qty": 0,
+      "sales_value": 0.0,
+      "closing_qty": 32,
+      "closing_value": 12636.22,
+      "extra": {
+        "layout": "b23_stock_sales_analysis",
+        "purchase_free": 0,
+        "total_stock": 32
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "LIV 52 DS SYP",
+      "packing": "200ML",
+      "opening_qty": 110,
+      "receipts_qty": 0,
+      "sales_qty": 21,
+      "sales_value": 1317.18,
+      "closing_qty": 90,
+      "closing_value": 35539.36,
+      "extra": {
+        "layout": "b23_stock_sales_analysis",
+        "purchase_free": 0,
+        "total_stock": 111
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "LIV 52 HB CAP",
+      "packing": "1X10",
+      "opening_qty": 58,
+      "receipts_qty": 0,
+      "sales_qty": 0,
+      "sales_value": 0.0,
+      "closing_qty": 58,
+      "closing_value": 22903.15,
+      "extra": {
+        "layout": "b23_stock_sales_analysis",
+        "purchase_free": 0,
+        "total_stock": 58
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "LIV 52 TAB 100TAB 298 0 0",
+      "packing": "3.8",
+      "opening_qty": 0,
+      "receipts_qty": 0,
+      "sales_qty": 0,
+      "sales_value": 0.0,
+      "closing_qty": 82,
+      "closing_value": 32380.31,
+      "extra": {
+        "layout": "b23_stock_sales_analysis",
+        "purchase_free": 302,
+        "total_stock": 0
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "PILEX FORTE OINT",
+      "packing": "30GM",
+      "opening_qty": 111,
+      "receipts_qty": 0,
+      "sales_qty": 14,
+      "sales_value": 878.12,
+      "closing_qty": 100,
+      "closing_value": 39488.18,
+      "extra": {
+        "layout": "b23_stock_sales_analysis",
+        "purchase_free": 0,
+        "total_stock": 114
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "PILEX FORTE TAB",
+      "packing": "2X30TAB",
+      "opening_qty": -5,
+      "receipts_qty": 0,
+      "sales_qty": 0,
+      "sales_value": 0.0,
+      "closing_qty": -5,
+      "closing_value": -1974.41,
+      "extra": {
+        "layout": "b23_stock_sales_analysis",
+        "purchase_free": 0,
+        "total_stock": -5
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "PILEX KIT(COMBIPACK)",
+      "packing": "1KIT",
+      "opening_qty": 40,
+      "receipts_qty": 0,
+      "sales_qty": 4,
+      "sales_value": 250.89,
+      "closing_qty": 36,
+      "closing_value": 14215.75,
+      "extra": {
+        "layout": "b23_stock_sales_analysis",
+        "purchase_free": 0,
+        "total_stock": 40
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "PURIM TAB",
+      "packing": "1X60",
+      "opening_qty": 1,
+      "receipts_qty": 0,
+      "sales_qty": 0,
+      "sales_value": 0.0,
+      "closing_qty": 1,
+      "closing_value": 394.88,
+      "extra": {
+        "layout": "b23_stock_sales_analysis",
+        "purchase_free": 0,
+        "total_stock": 1
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "QUISTA ACTIVE 200GM",
+      "packing": "200GM",
+      "opening_qty": 9,
+      "receipts_qty": 0,
+      "sales_qty": 9,
+      "sales_value": 564.51,
+      "closing_qty": 0,
+      "closing_value": 0.0,
+      "extra": {
+        "layout": "b23_stock_sales_analysis",
+        "purchase_free": 0,
+        "total_stock": 9
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "QUISTA DN MILK MASALA",
+      "packing": "200GM",
+      "opening_qty": 24,
+      "receipts_qty": 0,
+      "sales_qty": 0,
+      "sales_value": 0.0,
+      "closing_qty": 24,
+      "closing_value": 9477.16,
+      "extra": {
+        "layout": "b23_stock_sales_analysis",
+        "purchase_free": 0,
+        "total_stock": 24
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "RENOSANTE CAPSULES",
+      "packing": "60CAP",
+      "opening_qty": 25,
+      "receipts_qty": 0,
+      "sales_qty": 0,
+      "sales_value": 0.0,
+      "closing_qty": 25,
+      "closing_value": 9872.05,
+      "extra": {
+        "layout": "b23_stock_sales_analysis",
+        "purchase_free": 0,
+        "total_stock": 25
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "SEPTILIN SYP",
+      "packing": "200ML",
+      "opening_qty": 7,
+      "receipts_qty": 0,
+      "sales_qty": 0,
+      "sales_value": 0.0,
+      "closing_qty": 9,
+      "closing_value": 3553.94,
+      "extra": {
+        "layout": "b23_stock_sales_analysis",
+        "purchase_free": 0,
+        "total_stock": 9
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "SEPTILIN TAB",
+      "packing": "100TAB",
+      "opening_qty": 22,
+      "receipts_qty": 0,
+      "sales_qty": 1,
+      "sales_value": 62.72,
+      "closing_qty": 21,
+      "closing_value": 8292.52,
+      "extra": {
+        "layout": "b23_stock_sales_analysis",
+        "purchase_free": 0,
+        "total_stock": 22
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "TENTEX FORTE TAB",
+      "packing": "1X10",
+      "opening_qty": 129,
+      "receipts_qty": 0,
+      "sales_qty": 10,
+      "sales_value": 627.23,
+      "closing_qty": 119,
+      "closing_value": 46990.94,
+      "extra": {
+        "layout": "b23_stock_sales_analysis",
+        "purchase_free": 0,
+        "total_stock": 129
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "TENTEX ROYAL CAP 1X10 0 9.3",
+      "packing": "0.7",
+      "opening_qty": 0,
+      "receipts_qty": 0,
+      "sales_qty": 0,
+      "sales_value": 0.0,
+      "closing_qty": 8,
+      "closing_value": 3159.05,
+      "extra": {
+        "layout": "b23_stock_sales_analysis",
+        "purchase_free": 0,
+        "total_stock": 0
+      }
+    }
+  ],
+  "totals": {
+    "sales_value": 4077.0,
+    "closing_value": 441083.0,
+    "extra": {
+      "extraction_method": "agm_fallback_b23",
+      "statement_count": 1,
+      "footer_opening_val": 455931.0,
+      "footer_sales_val": 4077.0,
+      "footer_closing_val": 441083.0,
+      "value_distributed": true
+    }
+  }
+}
