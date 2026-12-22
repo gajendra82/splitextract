@@ -352,9 +352,11 @@ def pdf_general_footer_correction(
     footer_patterns = [
         (r"(?i)cur\s+sales\s*:\s*([\d,.]+)", "marg_cur_sales"),
         (r"(?i)sal\.?\s*val\s*\(ptr\+tax\)\s*:\s*([\d,.]+)", "bluefox_sal_val"),
-        (r"(?i)sales?\s+value\s*:+\s*([\d,.]+)", "general_sales_value"),
+        (r"(?i)sales?\s+value\s*:*\s+([\d,.]+)", "general_sales_value"),
         (r"(?i)sale\s+value\s*:\s*([\d,.]+)", "daxinsoft_sale_value"),
         (r"(?i)^\s*sales\s*:\s*([\d,.]+)", "pharmassist_sales"),
+        (r"(?i)(?:division|end\s+of\s+report)\s+total\s+([\d,]+)", "medica_ultimate_total"),
+        (r"(?i)grand\s+total\.?\s+([\d,.]+)\s+([\d,.]+)", "bluefox_grand_total"),
     ]
 
     footer_sv = None
@@ -363,7 +365,10 @@ def pdf_general_footer_correction(
         for ln in text_to_scan.split("\n"):
             m = re.search(pattern, ln)
             if m:
-                val = float(m.group(1).replace(",", ""))
+                if source == "bluefox_grand_total":
+                    val = float(m.group(2).replace(",", ""))
+                else:
+                    val = float(m.group(1).replace(",", ""))
                 if val > 0:
                     footer_sv = val
                     footer_source = source
@@ -505,4 +510,4 @@ def xlsx_apply_sales_candidates(result: Dict[str, Any]) -> Dict[str, Any]:
 # Import AGM modules so they register themselves.
 # Order matters: vijay_dixit first (murli_stock is more specific than mumbai),
 # then kangon_tandular/saras, vikram_aditya, sourav_mukherjee.
-from services.agm_parsers import vijay_dixit, kangon_tandular, vikram_aditya, sourav_mukherjee, mohammed_sayeeduddin  # noqa: E402, F401
+from services.agm_parsers import vijay_dixit, kangon_tandular, vikram_aditya, sourav_mukherjee, mohammed_sayeeduddin, amit_ashok_tyagi  # noqa: E402, F401
