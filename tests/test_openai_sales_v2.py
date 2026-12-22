@@ -56,6 +56,15 @@ def service(tmp_path):
     svc.stop()
 
 
+@pytest.fixture()
+def roomy(tmp_path):
+    svc = api.SalesService(_config(), tmp_path / "r.sqlite3", None, rerun_budget_usd=60.0)
+    svc.start()
+    svc._schedule = lambda run_id: None
+    yield svc
+    svc.stop()
+
+
 def _png():
     import io
 
@@ -114,3 +123,59 @@ def test_group_wise_sales_title_keeps_printed_amounts():
     assert statement["totals"]["sales_value"] == 28241.6
     assert "money_cleared" not in report["flags"]
     assert "money_cleared" in report["overridden_flags"]
+
+
+def _pdf(pages):
+    import fitz
+
+    document = fitz.open()
+    for number in range(pages):
+        document.new_page().insert_text((72, 72), f"page {number}")
+    return document.tobytes()
+
+
+def test_effort_is_per_request_and_stored_with_the_run(roomy):
+    data = _png()
+    medium = roomy.submit(data, "a.png", "1", "key-00000001", "v2", True)
+    assert json.loads(roomy.store.run(medium["request_id"])["config_json"])["reasoning_effort"] == "medium"
+    high = roomy.submit(data + b"\0", "a.png", "2", "key-00000002", "v2", True, "high")
+    run = roomy.store.run(high["request_id"])
+    assert json.loads(run["config_json"])["reasoning_effort"] == "high"
+    # The worker rebuilds the config from the stored run: effort must survive that.
+    from services import openai_sales_candidates as candidates
+
+    rebuilt = candidates.config_for_run(roomy.config, run["config_json"])
+    assert rebuilt.reasoning_effort == "high" and rebuilt.snapshot() == json.loads(run["config_json"])
+    assert provider.build_request_payload(rebuilt, [])["reasoning"] == {"effort": "high"}
+    assert roomy.config.reasoning_effort == "medium"
+    # The service default is untouched, and the result shows what was used.
+    _finish(roomy, high["request_id"])
+    assert roomy.result(high["request_id"])["reasoning_effort"] == "high"
+    _finish(roomy, medium["request_id"])
+    assert roomy.result(medium["request_id"])["reasoning_effort"] == "medium"
+
+
+def test_high_effort_needs_force_and_ten_pages_or_fewer(roomy):
+    for kwargs, code in (
+        (dict(effort="high", force=False), "high_effort_requires_force"),
+        (dict(effort="low", force=True), "invalid_reasoning_effort"),
+    ):
+        with pytest.raises(api.ApiError) as error:
+            roomy.submit(_png(), "a.png", "1", "key-00000001", "v2", kwargs["force"], kwargs["effort"])
+        assert error.value.status == 422 and error.value.body["error"] == code
+    with pytest.raises(api.ApiError) as error:
+        roomy.submit(_pdf(11), "a.pdf", "1", "key-00000002", "v2", True, "high")
+    assert error.value.body == {"error": "high_effort_too_many_pages", "pages": 11, "max_pages": 10}
+    assert roomy.submit(_pdf(10), "a.pdf", "1", "key-00000003", "v2", True, "high")["status"] == "pending"
+    # Medium has no page limit.
+    assert roomy.submit(_pdf(11), "b.pdf", "2", "key-00000004", "v2", True)["status"] == "pending"
+
+
+def test_raised_rerun_limit_lapses_on_its_date(tmp_path):
+    from datetime import date, timedelta
+
+    config = _config()
+    today = api.datetime.now(api.timezone.utc).date()
+    for until, expected in ((today + timedelta(days=1), 60.0), (today, 10.0), (None, 60.0)):
+        svc = api.SalesService(config, tmp_path / "x.sqlite3", None, 60.0, until)
+        assert svc.rerun_budget_usd == expected

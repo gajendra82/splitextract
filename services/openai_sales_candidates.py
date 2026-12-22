@@ -508,10 +508,13 @@ class StoreJournal(provider.RequestJournal):
 
 
 def config_for_run(config: provider.OpenAISalesConfig, stored_json: str) -> provider.OpenAISalesConfig:
-    """``config`` with the prompt version and re-run flag the run was created with."""
+    """``config`` with the prompt version, re-run flag and reasoning effort the run was created with."""
     stored = json.loads(stored_json)
     return provider.versioned(
-        config, stored.get("prompt_version", provider.DEFAULT_PROMPT_VERSION), bool(stored.get("rerun"))
+        config,
+        stored.get("prompt_version", provider.DEFAULT_PROMPT_VERSION),
+        bool(stored.get("rerun")),
+        stored.get("reasoning_effort"),
     )
 
 

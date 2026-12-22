@@ -48,6 +48,8 @@ MAX_FILE_BYTES = 50 * 1024 * 1024
 MAX_BACKOFF_SECONDS = 60.0
 DEFAULT_PROMPT_VERSION = "v1"
 PROMPT_VERSIONS = ("v1", "v2")
+DEFAULT_REASONING_EFFORT = "medium"
+REQUEST_EFFORTS = ("medium", "high")  # per-request choices; "high" is for forced double-reads
 
 # 429 codes that will not clear by retrying.
 QUOTA_ERROR_CODES = {
@@ -127,14 +129,27 @@ def load_config(env: Optional[Mapping[str, str]] = None) -> OpenAISalesConfig:
     )
 
 
-def versioned(config: OpenAISalesConfig, prompt_version: str, rerun: bool = False) -> OpenAISalesConfig:
-    """``config`` as used for one run with the given prompt version."""
+def versioned(
+    config: OpenAISalesConfig, prompt_version: str, rerun: bool = False, effort: Optional[str] = None
+) -> OpenAISalesConfig:
+    """``config`` as used for one run with the given prompt version and effort.
+
+    ``effort=None`` keeps the service's configured reasoning effort.
+    """
     if prompt_version not in PROMPT_VERSIONS:
         raise ValueError(f"unknown prompt_version '{prompt_version}'")
+    if effort is not None and effort not in REQUEST_EFFORTS:
+        raise ValueError(f"unknown reasoning_effort '{effort}'")
     tokens = config.max_output_tokens
     if prompt_version == v2.PROMPT_VERSION:
         tokens = max(tokens, v2.MIN_OUTPUT_TOKENS)
-    return replace(config, prompt_version=prompt_version, rerun=rerun, max_output_tokens=tokens)
+    return replace(
+        config,
+        prompt_version=prompt_version,
+        rerun=rerun,
+        max_output_tokens=tokens,
+        reasoning_effort=effort or config.reasoning_effort,
+    )
 
 
 _slots_lock = threading.Lock()

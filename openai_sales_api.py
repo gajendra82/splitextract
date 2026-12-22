@@ -26,7 +26,7 @@ import threading  # noqa: E402
 import uuid  # noqa: E402
 from concurrent.futures import ThreadPoolExecutor, wait  # noqa: E402
 from contextlib import asynccontextmanager  # noqa: E402
-from datetime import datetime, timedelta, timezone  # noqa: E402
+from datetime import date, datetime, timedelta, timezone  # noqa: E402
 from pathlib import Path  # noqa: E402
 from typing import Any, Callable, Dict, Mapping, Optional  # noqa: E402
 
@@ -52,6 +52,7 @@ MAX_WORKER_ERRORS = 3
 # Spend limit for forced re-runs over the last 24 hours. Ordinary requests are not affected.
 DEFAULT_RERUN_BUDGET_USD = 10.0
 RERUN_RESERVE_USD = 1.5  # held for a re-run whose cost is not yet known
+HIGH_EFFORT_MAX_PAGES = 10  # "high" effort (double-read) is refused for longer documents
 _STATEMENT_ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
 _IDEMPOTENCY_KEY = re.compile(r"[A-Za-z0-9._:-]{8,128}")
 _REQUEST_ID = re.compile(r"openai-\d{14}-[0-9a-f]{8}")
@@ -121,6 +122,19 @@ def _readable(data: bytes, ext: str) -> bool:
         return False
 
 
+def _page_count(data: bytes, ext: str) -> int:
+    """Pages of a PDF, or frames of an image; the file was already checked readable."""
+    if ext == ".pdf":
+        import fitz
+
+        with fitz.open(stream=data, filetype="pdf") as document:
+            return document.page_count
+    from PIL import Image
+
+    with Image.open(io.BytesIO(data)) as image:
+        return int(getattr(image, "n_frames", 1) or 1)
+
+
 # --------------------------------------------------------------------------- service
 
 
@@ -131,8 +145,10 @@ class SalesService:
         db_path: Optional[os.PathLike],
         post: Optional[Callable[..., Any]] = None,
         rerun_budget_usd: float = DEFAULT_RERUN_BUDGET_USD,
+        rerun_budget_until: Optional[date] = None,
     ):
-        self.rerun_budget_usd = rerun_budget_usd
+        self._rerun_budget_usd = rerun_budget_usd
+        self.rerun_budget_until = rerun_budget_until
         self.config = config
         self.db_path = db_path
         self.post = post
@@ -264,6 +280,13 @@ class SalesService:
             "duplicate": duplicate,
         }
 
+    @property
+    def rerun_budget_usd(self) -> float:
+        """The re-run limit; a temporary raise lapses on ``rerun_budget_until`` (UTC)."""
+        if self.rerun_budget_until and datetime.now(timezone.utc).date() >= self.rerun_budget_until:
+            return DEFAULT_RERUN_BUDGET_USD
+        return self._rerun_budget_usd
+
     def rerun_spend(self) -> float:
         """USD spent or reserved by forced re-runs created in the last 24 hours."""
         since = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat(timespec="seconds")
@@ -290,9 +313,15 @@ class SalesService:
         key: str,
         prompt_version: str = provider.DEFAULT_PROMPT_VERSION,
         force: bool = False,
+        reasoning_effort: str = provider.DEFAULT_REASONING_EFFORT,
     ) -> Dict[str, Any]:
         if prompt_version not in provider.PROMPT_VERSIONS:
             raise ApiError(422, "invalid_prompt_version", allowed=list(provider.PROMPT_VERSIONS))
+        if reasoning_effort not in provider.REQUEST_EFFORTS:
+            raise ApiError(422, "invalid_reasoning_effort", allowed=list(provider.REQUEST_EFFORTS))
+        if reasoning_effort == "high" and not force:
+            raise ApiError(422, "high_effort_requires_force",
+                           detail="reasoning_effort=high is only for forced double-reads (force=true)")
         if not _STATEMENT_ID.fullmatch(statement_id or ""):
             raise ApiError(422, "invalid_statement_id")
         if not _IDEMPOTENCY_KEY.fullmatch(key or ""):
@@ -305,6 +334,10 @@ class SalesService:
             raise ApiError(415, "unsupported_file_type")
         if not _readable(data, ext):
             raise ApiError(415, "unreadable_file")
+        if reasoning_effort == "high":
+            pages = _page_count(data, ext)
+            if pages > HIGH_EFFORT_MAX_PAGES:
+                raise ApiError(422, "high_effort_too_many_pages", pages=pages, max_pages=HIGH_EFFORT_MAX_PAGES)
         digest = hashlib.sha256(data).hexdigest()
 
         with self._lock:
@@ -317,7 +350,7 @@ class SalesService:
                 raise ApiError(503, "openai_not_configured")
             if len(self._jobs) >= MAX_QUEUED:
                 raise ApiError(503, "queue_full")
-            config = provider.versioned(self.config, prompt_version, force)
+            config = provider.versioned(self.config, prompt_version, force, reasoning_effort)
             return self._create(data, ext, digest, statement_id, key, config)
 
     def _create(
@@ -443,6 +476,7 @@ class SalesService:
         return {
             "label": candidates.NOT_PROMOTED_LABEL,
             "prompt_version": run_config.get("prompt_version", provider.DEFAULT_PROMPT_VERSION),
+            "reasoning_effort": run_config.get("reasoning_effort"),
             "request_id": request_id,
             "statement_id": item["statement_id"],
             "status": item["status"],
@@ -542,7 +576,15 @@ def create_app(
         budget = float(env.get("OPENAI_SALES_RERUN_BUDGET_USD", DEFAULT_RERUN_BUDGET_USD))
     except (TypeError, ValueError):
         budget = DEFAULT_RERUN_BUDGET_USD
-    service = SalesService(config, db_path, post, budget)
+    until = None
+    raw_until = str(env.get("OPENAI_SALES_RERUN_BUDGET_UNTIL", "")).strip()
+    if raw_until:
+        try:
+            until = date.fromisoformat(raw_until)
+        except ValueError:
+            logger.error("OPENAI_SALES_RERUN_BUDGET_UNTIL is not a date; the default re-run limit applies")
+            budget = DEFAULT_RERUN_BUDGET_USD
+    service = SalesService(config, db_path, post, budget, until)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -578,10 +620,12 @@ def create_app(
         idempotency_key: str = Header(..., alias="Idempotency-Key"),
         prompt_version: str = Form(provider.DEFAULT_PROMPT_VERSION),
         force: bool = Form(False),
+        reasoning_effort: str = Form(provider.DEFAULT_REASONING_EFFORT),
     ):
         data = await file.read(MAX_FILE_BYTES + 1)
         return await run_in_threadpool(
-            service.submit, data, file.filename or "", statement_id, idempotency_key, prompt_version, force
+            service.submit, data, file.filename or "", statement_id, idempotency_key, prompt_version, force,
+            reasoning_effort
         )
 
     @app.get("/openai-sales-candidates/{request_id}/status")

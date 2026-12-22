@@ -131,9 +131,12 @@ Two optional form fields on `POST /extract-sales-statement-openai`:
 | --- | --- | --- |
 | `prompt_version` | `v1` | `v2` uses the packs / line-check / column-header prompt and schema (`services/openai_sales_prompt_v2.py`). |
 | `force` | `false` | Run again even if this file already has a completed result. A new `Idempotency-Key` is still required, and a run already in flight is never sent twice. |
+| `reasoning_effort` | `medium` | `medium` or `high`. `high` (a double-read) needs `force=true` and at most 10 pages (PDF pages or image frames); otherwise `422 high_effort_requires_force` / `high_effort_too_many_pages`. Stored with the run and returned as `reasoning_effort` in the result. |
 
 Forced re-runs are limited to `OPENAI_SALES_RERUN_BUDGET_USD` (default 10) over the
-last 24 hours; past it the request gets `429 rerun_budget_exceeded`. Ordinary
+last 24 hours; past it the request gets `429 rerun_budget_exceeded`. A temporary raise is
+`OPENAI_SALES_RERUN_BUDGET_USD` plus `OPENAI_SALES_RERUN_BUDGET_UNTIL` (a UTC date, `YYYY-MM-DD`):
+from that date on the limit is 10 again, with no restart. Ordinary
 requests are not counted or limited by this.
 
 A v2 result adds `column_headers`, `page_row_counts`, `total_check`, `prompt_version`
