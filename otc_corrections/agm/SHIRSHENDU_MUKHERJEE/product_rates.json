@@ -1,0 +1,290 @@
+{
+  "LIV.52 SYRUP 100ML": {
+    "mrp": 140.0,
+    "secondary_rate": 94.55
+  },
+  "LIV.52 SYRUP 200ML": {
+    "mrp": 234.0,
+    "secondary_rate": 158.05
+  },
+  "LIV.52 TABS (FC) 100 S": {
+    "mrp": 220.0,
+    "secondary_rate": 148.6
+  },
+  "PILEX TABS (FC) 60 S (AQ)": {
+    "mrp": 245.0,
+    "secondary_rate": 165.47
+  },
+  "AACTARIL SOAP 75G INDIA": {
+    "mrp": 115.0,
+    "secondary_rate": 77.68
+  },
+  "ABANA TABS 60 S": {
+    "mrp": 220.0,
+    "secondary_rate": 148.6
+  },
+  "ALTHEA CREAM 60GM INDIA": {
+    "mrp": 95.0,
+    "secondary_rate": 64.16
+  },
+  "ALTHEA LOTION 100ML INDIA": {
+    "mrp": 243.0,
+    "secondary_rate": 164.13
+  },
+  "AMALAKI TABLETS 60 S INDIA": {
+    "mrp": 325.0,
+    "secondary_rate": 220.63
+  },
+  "ANTI HAIR LOSS CREAM 100ML": {
+    "mrp": 375.0,
+    "secondary_rate": 225.38
+  },
+  "ANTI HAIR LOSS CREAM 50ML": {
+    "mrp": 225.0,
+    "secondary_rate": 135.23
+  },
+  "BAEL TABLETS 60 S  INDIA": {
+    "mrp": 235.0,
+    "secondary_rate": 159.52
+  },
+  "BLEMINOR ANTIBLEMISH CREAM 30ML": {
+    "mrp": 257.0,
+    "secondary_rate": 173.58
+  },
+  "CHIROPEX CREAM 30GM INDIA": {
+    "mrp": 79.0,
+    "secondary_rate": 53.37
+  },
+  "CLARINA ANTI ACNE CREAM 30G": {
+    "mrp": 192.0,
+    "secondary_rate": 129.68
+  },
+  "CLARINA ANTIACNE FACE MASK 75ML": {
+    "mrp": 120.0,
+    "secondary_rate": 72.13
+  },
+  "CLARINA ANTIACNE FACE WASH GEL 60ML": {
+    "mrp": 180.0,
+    "secondary_rate": 108.19
+  },
+  "CLARINA ANTIACNE KIT": {
+    "mrp": 255.0,
+    "secondary_rate": 153.26
+  },
+  "CLEARVITAL CREAM 30G INDIA": {
+    "mrp": 130.0,
+    "secondary_rate": 78.14
+  },
+  "CONFIDO TABS (FC) 60 S (AQ)": {
+    "mrp": 255.0,
+    "secondary_rate": 172.23
+  },
+  "DIABECON TABS (DS) 60 S": {
+    "mrp": 285.0,
+    "secondary_rate": 192.49
+  },
+  "DIABECON TABS (FC) 60 S (AQ)": {
+    "mrp": 196.0,
+    "secondary_rate": 132.39
+  },
+  "DIAREX SYRUP 100ML INDIA": {
+    "mrp": 121.0,
+    "secondary_rate": 81.74
+  },
+  "DIAREX TABS (FC) 30 S (AQ)": {
+    "mrp": 131.0,
+    "secondary_rate": 88.47
+  },
+  "HADJOD TABLETS 60 S INDIA": {
+    "mrp": 325.0,
+    "secondary_rate": 220.63
+  },
+  "HAIR ZONE SOLUTION 60ML": {
+    "mrp": 440.0,
+    "secondary_rate": 264.44
+  },
+  "HEAL LIP 10G INDIA": {
+    "mrp": 70.0,
+    "secondary_rate": 42.07
+  },
+  "HERBOLAX CAPSULES 10 S": {
+    "mrp": 84.0,
+    "secondary_rate": 56.74
+  },
+  "HERBOLAX TABS (SC) 100 S": {
+    "mrp": 220.0,
+    "secondary_rate": 148.6
+  },
+  "HIMCOLIN GEL 30G": {
+    "mrp": 304.0,
+    "secondary_rate": 205.33
+  },
+  "HIOWNA VANILLA FLAVR.(ADULT) 200GM INDIA": {
+    "mrp": 250.0,
+    "secondary_rate": 168.86
+  },
+  "KAPIKACHHU TABS 60 S INDIA": {
+    "mrp": 300.0,
+    "secondary_rate": 203.66
+  },
+  "LIV. 52 HB CAPSULES 3X10 S": {
+    "mrp": 225.0,
+    "secondary_rate": 151.96
+  },
+  "LIV.52 SUGAR FREE SYRUP 200ML IND": {
+    "mrp": 243.0,
+    "secondary_rate": 164.13
+  },
+  "LIV.52 SYRUP 100ML (SUGAR FREE) INDIA": {
+    "mrp": 168.0,
+    "secondary_rate": 113.47
+  },
+  "LIV.52 TABS (SS) 100 S": {
+    "mrp": 220.0,
+    "secondary_rate": 148.6
+  },
+  "MANJISHTHA TABS 60 S INDI": {
+    "mrp": 300.0,
+    "secondary_rate": 203.66
+  },
+  "OPHTHACARE EYE DROPS 10ML": {
+    "mrp": 103.0,
+    "secondary_rate": 69.57
+  },
+  "ORO-T ORAL RINSE (LIQUID) 100ML IND": {
+    "mrp": 168.0,
+    "secondary_rate": 113.47
+  },
+  "ORO-T ORAL RINSE (LIQUID) 200ML INDIA": {
+    "mrp": 164.0,
+    "secondary_rate": 110.78
+  },
+  "ORO-T ORAL RINSE (LIQUID) 300ML INDIA": {
+    "mrp": 200.0,
+    "secondary_rate": 135.08
+  },
+  "OXITARD CAPSULE 3X10 S": {
+    "mrp": 126.0,
+    "secondary_rate": 85.1
+  },
+  "PILEX FORTE OINTMENT 30G IND": {
+    "mrp": 160.0,
+    "secondary_rate": 108.06
+  },
+  "PILEX FORTE TABLETS 2X30 S (INDIA)": {
+    "mrp": 165.0,
+    "secondary_rate": 111.45
+  },
+  "PILEX KIT (COMBI PACK) INDIA": {
+    "mrp": 405.0,
+    "secondary_rate": 273.56
+  },
+  "PILEX OINTMENT 30G": {
+    "mrp": 98.0,
+    "secondary_rate": 66.19
+  },
+  "PUREHANDS ADVANCED 100ML (BLUE) INDIA": {
+    "mrp": 150.0,
+    "secondary_rate": 90.16
+  },
+  "PURIM TABS (FC) 60 S": {
+    "mrp": 178.0,
+    "secondary_rate": 120.23
+  },
+  "QUISTA ACTIVE 200G (CF) IND": {
+    "mrp": 391.0,
+    "secondary_rate": 278.12
+  },
+  "QUISTA ACTIVE 200G (MMF) INDIA": {
+    "mrp": 391.0,
+    "secondary_rate": 278.12
+  },
+  "QUISTA DN 200G MILK MASALA INDIA": {
+    "mrp": 391.0,
+    "secondary_rate": 278.12
+  },
+  "QUISTA DN 200G VANILLA\u00a0INDIA": {
+    "mrp": 391.0,
+    "secondary_rate": 278.12
+  },
+  "QUISTA DN 400G (VANILLA FLAVOUR) INDIA": {
+    "mrp": 667.0,
+    "secondary_rate": 474.44
+  },
+  "QUISTA DN 400G MILK MASALA FLAVOUR INDIA": {
+    "mrp": 667.0,
+    "secondary_rate": 474.44
+  },
+  "RENALKA SYRUP 100ML": {
+    "mrp": 112.0,
+    "secondary_rate": 75.65
+  },
+  "RENALKA SYRUP 200ML": {
+    "mrp": 210.0,
+    "secondary_rate": 141.84
+  },
+  "SHALLAKI TABLETS 60 S INDIA": {
+    "mrp": 300.0,
+    "secondary_rate": 203.66
+  },
+  "SHIGRU TABLETS 60 S INDIA": {
+    "mrp": 300.0,
+    "secondary_rate": 203.66
+  },
+  "TAGARA (VALERIAN) TABLETS 60 S INDIA": {
+    "mrp": 325.0,
+    "secondary_rate": 220.63
+  },
+  "TALEKT CAPSULES 60 S": {
+    "mrp": 105.0,
+    "secondary_rate": 70.92
+  },
+  "TALEKT SYRUP 120ML": {
+    "mrp": 178.0,
+    "secondary_rate": 120.23
+  },
+  "TALEKT TABLETS 60 S INDIA": {
+    "mrp": 210.0,
+    "secondary_rate": 141.84
+  },
+  "TENTEX FORTE TABS 10 S": {
+    "mrp": 140.0,
+    "secondary_rate": 94.55
+  },
+  "TRIKATU SYRUP 200ML": {
+    "mrp": 205.0,
+    "secondary_rate": 139.17
+  },
+  "TRIKATU TABLETS 60 S INDIA": {
+    "mrp": 300.0,
+    "secondary_rate": 203.66
+  },
+  "TRIPHALA SYRUP 200ML": {
+    "mrp": 175.0,
+    "secondary_rate": 118.81
+  },
+  "TRIPHALA TABLETS 60 S INDIA": {
+    "mrp": 300.0,
+    "secondary_rate": 203.66
+  },
+  "VASAKA SYRUP 200ML INDIA": {
+    "mrp": 190.0,
+    "secondary_rate": 128.98
+  },
+  "VASAKA TABLETS 60 S INDIA": {
+    "mrp": 300.0,
+    "secondary_rate": 203.66
+  },
+  "VEGECORT CREAM 30G INDIA": {
+    "mrp": 175.0,
+    "secondary_rate": 105.17
+  },
+  "VRIKSHAMLA TABLETS 60 S INDIA": {
+    "mrp": 325.0,
+    "secondary_rate": 220.63
+  },
+  "YASHTIMADHU TABLETS 60 S INDIA": {
+    "mrp": 300.0,
+    "secondary_rate": 203.66
+  }
+}
