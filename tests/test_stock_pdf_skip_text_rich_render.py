@@ -184,7 +184,7 @@ class TestExtractionResultCache(unittest.TestCase):
         )
         from services.config import ExtractionConfig
 
-        self.assertEqual(_EXTRACTION_RESULT_CACHE_VERSION, "ss-extract-v40")
+        self.assertEqual(_EXTRACTION_RESULT_CACHE_VERSION, "ss-extract-v41")
         file_bytes = b"%PDF-1.4 v38-bypass-fixture"
         current = _extraction_result_cache_key(file_bytes, "stmt.pdf", ".pdf")
         previous = build_cache_key(
@@ -242,7 +242,7 @@ class TestExtractionResultCache(unittest.TestCase):
                     self.assertEqual(hit["line_items"][0]["product_name"], "FRESH V38")
                     self.assertEqual(
                         hit["totals"]["extra"]["extraction_cache_version"],
-                        "ss-extract-v40",
+                        "ss-extract-v41",
                     )
                     self.assertFalse(
                         hit["totals"]["extra"]["others_out_sales_candidate"][

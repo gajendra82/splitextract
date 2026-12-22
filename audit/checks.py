@@ -152,8 +152,11 @@ def sanity(ext: dict, expected_month: Optional[str] = None) -> dict:
         for key in QTY_FIELDS:
             v = _api_value(item, key)
             # Net sales / closing can legitimately be negative (returns > sales).
+            # Small negatives in opening/receipts are normal adjustments/returns in Marg ERP.
             if v is not None and v < 0 and key in ("opening_qty", "opening_value", "receipts_qty", "receipts_value"):
-                issues.append({"kind": "negative_value", "row": n, "product": name, "field": key, "value": v})
+                threshold = -2000 if key.endswith("_value") else -50
+                if v < threshold:
+                    issues.append({"kind": "negative_value", "row": n, "product": name, "field": key, "value": v})
     sums, tots, printed = line_sums(ext), ext_totals(ext), ext_printed_totals(ext)
     for key in ("sales_value", "closing_value", "sales_qty", "closing_qty"):
         if tots.get(key) is not None and sums.get(key) is not None and not numbers_equal(tots[key], sums[key]):
