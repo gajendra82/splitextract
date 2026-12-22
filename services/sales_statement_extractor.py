@@ -14982,7 +14982,7 @@ def _log_sales_reader(filename: str, ext: str, result: Dict[str, Any]) -> None:
 
 
 # Bump when extract output semantics change so local file-hash cache stays safe.
-_EXTRACTION_RESULT_CACHE_VERSION = "ss-extract-v22"
+_EXTRACTION_RESULT_CACHE_VERSION = "ss-extract-v23"
 
 
 def _extraction_result_cache_active() -> bool:
@@ -15325,11 +15325,14 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
     result = _product_wise_drop_banner_items(result)
     result = _drop_promotional_footer_line_items(result)
     try:
-        from services.agm_parsers import drop_header_junk_line_items, pdf_sparse_text_fallback, pdf_marg_footer_correction
+        from services.agm_parsers import drop_header_junk_line_items, pdf_sparse_text_fallback, pdf_marg_footer_correction, pdf_general_footer_correction, xlsx_apply_sales_candidates
         result = drop_header_junk_line_items(result)
         if ext == ".pdf":
             result = pdf_sparse_text_fallback(result, file_bytes, name)
             result = pdf_marg_footer_correction(result, file_bytes, name)
+            result = pdf_general_footer_correction(result, file_bytes, name)
+        if ext in (".xlsx", ".xls"):
+            result = xlsx_apply_sales_candidates(result)
     except Exception:
         pass
 
