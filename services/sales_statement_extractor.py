@@ -3184,6 +3184,9 @@ def _ssa_oric_prepare_image(file_bytes: bytes):
     return image
 
 
+_SSA_ORIC_OSD_MIN_CONFIDENCE = 5.0
+
+
 def _ssa_oric_auto_rotate_content(image):
     """Detect and fix content rotation using Tesseract OSD.
 
@@ -3195,10 +3198,23 @@ def _ssa_oric_auto_rotate_content(image):
         pytesseract = _a2z_tesseract()
         osd = pytesseract.image_to_osd(image)
         rotation = 0
+        confidence = 0.0
         for line in osd.splitlines():
             if line.startswith("Rotate:"):
                 rotation = int(line.split(":", 1)[1].strip())
-                break
+            elif line.startswith("Orientation confidence:"):
+                try:
+                    confidence = float(line.split(":", 1)[1].strip())
+                except ValueError:
+                    confidence = 0.0
+        # 200 merge 2026-12-22: low-confidence OSD guesses turned upright prints
+        # upside down (#42370 KRIPALU: Rotate 180 at confidence 2.43 lost 3 rows
+        # and the printed TOTAL). Rotate only on a confident reading.
+        if rotation in {90, 180, 270} and confidence < _SSA_ORIC_OSD_MIN_CONFIDENCE:
+            logger.info(
+                "SSA_ORIC_AUTO_ROTATE skipped rotation=%d confidence=%.2f", rotation, confidence
+            )
+            rotation = 0
         if rotation in {90, 180, 270}:
             logger.info("SSA_ORIC_AUTO_ROTATE content_rotation=%d", rotation)
             image = image.rotate(rotation, expand=True)
