@@ -1,0 +1,94 @@
+{
+  "statement_id": 41925,
+  "stockist": "ABHAY ENTERPRISE",
+  "month": "2026-11",
+  "products": [
+    {
+      "product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "source_name": "CONFIDO TABLET 60S",
+      "qty": 14,
+      "rate": 172.23,
+      "sv": 2411.22
+    },
+    {
+      "product": "HIMCOLIN GEL 30G",
+      "source_name": "HIMCOLIN GEL 30GM",
+      "qty": 4,
+      "rate": 205.33,
+      "sv": 821.32
+    },
+    {
+      "product": "LIV.52 SUGAR FREE SYRUP 200ML IND",
+      "source_name": "LIV-52 SF SYP 200ML",
+      "qty": 62,
+      "rate": 164.13,
+      "sv": 10176.06
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "source_name": "LIV-52 SYP 100ML",
+      "qty": 519,
+      "rate": 94.55,
+      "sv": 49071.45
+    },
+    {
+      "product": "LIV.52 SYRUP 200ML",
+      "source_name": "LIV-52 SYP 200ML",
+      "qty": 867,
+      "rate": 158.05,
+      "sv": 137029.35
+    },
+    {
+      "product": "LIV.52 TABS (FC) 100 S",
+      "source_name": "LIV-52 TABLET 100S",
+      "qty": 151,
+      "rate": 148.6,
+      "sv": 22438.6
+    },
+    {
+      "product": "PILEX FORTE OINTMENT 30G IND",
+      "source_name": "PILEX FORTE OINTMENT 30GM",
+      "qty": 116,
+      "rate": 108.06,
+      "sv": 12534.96
+    },
+    {
+      "product": "PILEX TABS (FC) 60 S (AQ)",
+      "source_name": "PILEX TABLET 60S",
+      "qty": 137,
+      "rate": 165.47,
+      "sv": 22669.39
+    },
+    {
+      "product": "RENALKA SYRUP 100ML",
+      "source_name": "RENALKA SYRUP 100ML",
+      "qty": 10,
+      "rate": 75.65,
+      "sv": 756.5
+    },
+    {
+      "product": "RENALKA SYRUP 200ML",
+      "source_name": "RENALKA SYRUP 200ML",
+      "qty": 40,
+      "rate": 141.84,
+      "sv": 5673.6
+    },
+    {
+      "product": "SHALLAKI TABLETS 60 S INDIA",
+      "source_name": "SHALLAKI TAB 60S",
+      "qty": 5,
+      "rate": 203.66,
+      "sv": 1018.3
+    },
+    {
+      "product": "TENTEX FORTE TABS 10 S",
+      "source_name": "TENTEX FORTE TAB 10S",
+      "qty": 49,
+      "rate": 94.55,
+      "sv": 4632.95
+    }
+  ],
+  "total_sv": 269233.7,
+  "method": "image_manual_read",
+  "gap": 469559
+}

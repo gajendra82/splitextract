@@ -1,0 +1,75 @@
+{
+  "sid": 39805,
+  "stockist": "NEW MASHUK ENTERPRISES",
+  "division": "ZANDRA+ZEAL",
+  "file_type": "pdf",
+  "products": [
+    {
+      "product": "ABANA TABS 60 S",
+      "qty": 1,
+      "rate": 148.6,
+      "sv": 148.6
+    },
+    {
+      "product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "qty": 60,
+      "rate": 172.23,
+      "sv": 10333.8
+    },
+    {
+      "product": "DIABECON TABS (FC) 60 S (AQ)",
+      "qty": 1,
+      "rate": 132.39,
+      "sv": 132.39
+    },
+    {
+      "product": "HERBOLAX CAPSULES 10 S",
+      "qty": 1,
+      "rate": 56.74,
+      "sv": 56.74
+    },
+    {
+      "product": "HIMCOLIN GEL 30G",
+      "qty": 1,
+      "rate": 205.33,
+      "sv": 205.33
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 100,
+      "rate": 94.55,
+      "sv": 9455.0
+    },
+    {
+      "product": "LIV.52 SYRUP 200ML",
+      "qty": 1,
+      "rate": 158.05,
+      "sv": 158.05
+    },
+    {
+      "product": "PILEX FORTE OINTMENT 30G IND",
+      "qty": 30,
+      "rate": 108.06,
+      "sv": 3241.8
+    },
+    {
+      "product": "PILEX FORTE TABLETS 2X30 S (INDIA)",
+      "qty": 1,
+      "rate": 111.45,
+      "sv": 111.45
+    },
+    {
+      "product": "RENALKA SYRUP 200ML",
+      "qty": 1,
+      "rate": 141.84,
+      "sv": 141.84
+    },
+    {
+      "product": "TENTEX FORTE TABS 10 S",
+      "qty": 10,
+      "rate": 94.55,
+      "sv": 945.5
+    }
+  ],
+  "total_sv": 24930.5
+}

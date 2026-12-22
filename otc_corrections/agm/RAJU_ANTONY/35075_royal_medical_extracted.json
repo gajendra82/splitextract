@@ -1,0 +1,53 @@
+{
+  "statement_id": 35075,
+  "stockist": "ROYAL MEDICAL HALL",
+  "month": "2026-11",
+  "products": [
+    {
+      "product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "qty": 17,
+      "rate": 172.23,
+      "sv": 2927.91
+    },
+    {
+      "product": "LIV.52 TABS (FC) 100 S",
+      "qty": 90,
+      "rate": 148.6,
+      "sv": 13374.0
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 83,
+      "rate": 94.55,
+      "sv": 7847.65
+    },
+    {
+      "product": "LIV.52 SYRUP 200ML",
+      "qty": 34,
+      "rate": 158.05,
+      "sv": 5373.7
+    },
+    {
+      "product": "PILEX TABS (FC) 60 S (AQ)",
+      "qty": 85,
+      "rate": 165.47,
+      "sv": 14064.95
+    },
+    {
+      "product": "PILEX FORTE OINTMENT 30G IND",
+      "qty": 87,
+      "rate": 108.06,
+      "sv": 9401.22
+    },
+    {
+      "product": "TENTEX FORTE TABS 10 S",
+      "qty": 125,
+      "rate": 94.55,
+      "sv": 11818.75
+    }
+  ],
+  "total_sv": 64808.18,
+  "method": "xls_manual_match",
+  "gap": 133270,
+  "notes": "XLS has both ZEAL and non-ZEAL sections. Only ZEAL products extracted. Non-ZEAL products (BONNISAN, CYSTONE, EVECARE, etc.) ignored."
+}

@@ -1,0 +1,13 @@
+{
+  "agm": "RAJU RANJAN",
+  "agm_id": 26545,
+  "total_statements": 220,
+  "extracted_sv_positive": 89,
+  "total_sv_recovered": 9862920.08,
+  "non_zeal": 49,
+  "no_file_skip": 56,
+  "no_zeal_products": 25,
+  "zero_sales": 0,
+  "failed": 1,
+  "unreadable": 0
+}

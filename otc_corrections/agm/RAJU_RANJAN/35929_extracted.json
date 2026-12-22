@@ -1,0 +1,100 @@
+{
+  "sid": 35929,
+  "stockist": "NEW SWASTIK DRUGS DISTRIBUTORS",
+  "division": "ZEAL",
+  "file_type": "xls",
+  "products": [
+    {
+      "product": "ABANA TABS 60 S",
+      "qty": 21,
+      "rate": 148.6,
+      "sv": 3120.6
+    },
+    {
+      "product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "qty": 3,
+      "rate": 172.23,
+      "sv": 516.69
+    },
+    {
+      "product": "DIABECON TABS (DS) 60 S",
+      "qty": 5,
+      "rate": 192.49,
+      "sv": 962.45
+    },
+    {
+      "product": "HADJOD TABLETS 60 S INDIA",
+      "qty": 3,
+      "rate": 220.63,
+      "sv": 661.89
+    },
+    {
+      "product": "HAIR ZONE SOLUTION 60ML",
+      "qty": 3,
+      "rate": 264.44,
+      "sv": 793.32
+    },
+    {
+      "product": "HIMCOLIN GEL 30G",
+      "qty": 5,
+      "rate": 205.33,
+      "sv": 1026.65
+    },
+    {
+      "product": "LIV.52 SYRUP 200ML",
+      "qty": 97,
+      "rate": 158.05,
+      "sv": 15330.85
+    },
+    {
+      "product": "LIV.52 TABS (FC) 100 S",
+      "qty": 44,
+      "rate": 148.6,
+      "sv": 6538.4
+    },
+    {
+      "product": "LIV. 52 HB CAPSULES 3X10 S",
+      "qty": 24,
+      "rate": 151.96,
+      "sv": 3647.04
+    },
+    {
+      "product": "PILEX FORTE OINTMENT 30G IND",
+      "qty": 17,
+      "rate": 108.06,
+      "sv": 1837.02
+    },
+    {
+      "product": "PILEX FORTE TABLETS 2X30 S (INDIA)",
+      "qty": 14,
+      "rate": 111.45,
+      "sv": 1560.3
+    },
+    {
+      "product": "PILEX TABS (FC) 60 S (AQ)",
+      "qty": 8,
+      "rate": 165.47,
+      "sv": 1323.76
+    },
+    {
+      "product": "QUISTA ACTIVE 200G (CF) IND",
+      "qty": 2,
+      "rate": 278.12,
+      "sv": 556.24
+    },
+    {
+      "product": "RENALKA SYRUP 200ML",
+      "qty": 33,
+      "rate": 141.84,
+      "sv": 4680.72
+    },
+    {
+      "product": "TRIPHALA TABLETS 60 S INDIA",
+      "qty": 2,
+      "rate": 203.66,
+      "sv": 407.32
+    }
+  ],
+  "total_sv": 42963.25,
+  "method": "xlrd_col6_issue"
+}

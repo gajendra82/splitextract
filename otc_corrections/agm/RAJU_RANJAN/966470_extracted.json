@@ -1,0 +1,17 @@
+{
+  "sid": 966470,
+  "stockist": "UNKNOWN",
+  "division": "ZEAL",
+  "file_type": "image",
+  "products": [
+    {
+      "product": "LIV. 52 HB CAPSULES 3X10 S",
+      "qty": 4,
+      "rate": 151.96,
+      "sv": 607.84,
+      "method": "rate_validated"
+    }
+  ],
+  "total_sv": 607.84,
+  "method": "ocr_extraction"
+}

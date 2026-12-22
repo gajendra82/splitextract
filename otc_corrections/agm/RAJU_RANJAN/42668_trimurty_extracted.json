@@ -1,0 +1,86 @@
+{
+  "statement_id": 42668,
+  "stockist_name": "TRIMURTY PHARMACEUTICALS",
+  "method": "pdf_text_extract",
+  "total_zeal_products": 11,
+  "total_sales_value": 68482.2,
+  "products": [
+    {
+      "original_name": "CONFIDO TAB 60S",
+      "matched_product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "sales_qty": 8,
+      "secondary_rate": 172.23,
+      "sales_value": 1377.84
+    },
+    {
+      "original_name": "HIMCOLIN CREAM 30GM",
+      "matched_product": "HIMCOLIN GEL 30G",
+      "sales_qty": 3,
+      "secondary_rate": 205.33,
+      "sales_value": 615.99
+    },
+    {
+      "original_name": "LIVE 52 SYP 100ML",
+      "matched_product": "LIV.52 SYRUP 100ML",
+      "sales_qty": 49,
+      "secondary_rate": 94.55,
+      "sales_value": 4632.95
+    },
+    {
+      "original_name": "LIVE 52 SYP 200ML",
+      "matched_product": "LIV.52 SYRUP 200ML",
+      "sales_qty": 173,
+      "secondary_rate": 158.05,
+      "sales_value": 27342.65
+    },
+    {
+      "original_name": "LIVE 52 TAB, 100S",
+      "matched_product": "LIV.52 SYRUP 100ML",
+      "sales_qty": 27,
+      "secondary_rate": 94.55,
+      "sales_value": 2552.85
+    },
+    {
+      "original_name": "PILEX FORTE OINT 30GM",
+      "matched_product": "PILEX FORTE OINTMENT 30G IND",
+      "sales_qty": 68,
+      "secondary_rate": 108.06,
+      "sales_value": 7348.08
+    },
+    {
+      "original_name": "PILEX TAB 60S",
+      "matched_product": "PILEX TABS (FC) 60 S (AQ)",
+      "sales_qty": 114,
+      "secondary_rate": 165.47,
+      "sales_value": 18863.58
+    },
+    {
+      "original_name": "TENTEX FORTE TAB 10S",
+      "matched_product": "TENTEX FORTE TABS 10 S",
+      "sales_qty": 27,
+      "secondary_rate": 94.55,
+      "sales_value": 2552.85
+    },
+    {
+      "original_name": "CLARINA CREAM 30GM",
+      "matched_product": "CLARINA ANTI ACNE CREAM 30G",
+      "sales_qty": 3,
+      "secondary_rate": 129.68,
+      "sales_value": 389.04
+    },
+    {
+      "original_name": "DIABECON DS TAB 60S",
+      "matched_product": "DIABECON TABS (DS) 60 S",
+      "sales_qty": 5,
+      "secondary_rate": 192.49,
+      "sales_value": 962.45
+    },
+    {
+      "original_name": "RENALKA SYP 200ML",
+      "matched_product": "RENALKA SYRUP 200ML",
+      "sales_qty": 13,
+      "secondary_rate": 141.84,
+      "sales_value": 1843.92
+    }
+  ]
+}

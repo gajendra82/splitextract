@@ -1,0 +1,101 @@
+{
+  "sid": 36959,
+  "stockist": "UNKNOWN",
+  "division": "ZEAL",
+  "file_type": "image",
+  "products": [
+    {
+      "product": "AACTARIL SOAP 75G INDIA",
+      "qty": 3,
+      "rate": 77.68,
+      "sv": 233.04,
+      "method": "heuristic"
+    },
+    {
+      "product": "ABANA TABS 60 S",
+      "qty": 2,
+      "rate": 148.6,
+      "sv": 297.2,
+      "method": "heuristic"
+    },
+    {
+      "product": "BLEMINOR ANTIBLEMISH CREAM 30ML",
+      "qty": 2,
+      "rate": 173.58,
+      "sv": 347.16,
+      "method": "heuristic"
+    },
+    {
+      "product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "qty": 1,
+      "rate": 172.23,
+      "sv": 172.23,
+      "method": "heuristic"
+    },
+    {
+      "product": "DIABECON TABS (DS) 60 S",
+      "qty": 2,
+      "rate": 192.49,
+      "sv": 384.98,
+      "method": "heuristic"
+    },
+    {
+      "product": "HAIR ZONE SOLUTION 60ML",
+      "qty": 2,
+      "rate": 264.44,
+      "sv": 528.88,
+      "method": "heuristic"
+    },
+    {
+      "product": "TENTEX FORTE TABS 10 S",
+      "qty": 13,
+      "rate": 94.55,
+      "sv": 1229.15,
+      "method": "rate_validated"
+    },
+    {
+      "product": "CLARINA ANTIACNE FACE WASH GEL 60ML",
+      "qty": 1,
+      "rate": 108.19,
+      "sv": 108.19,
+      "method": "heuristic"
+    },
+    {
+      "product": "CLARINA ANTI ACNE CREAM 30G",
+      "qty": 6,
+      "rate": 129.68,
+      "sv": 778.08,
+      "method": "heuristic"
+    },
+    {
+      "product": "HERBOLAX TABS (SC) 100 S",
+      "qty": 29,
+      "rate": 148.6,
+      "sv": 4309.4,
+      "method": "rate_validated"
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 129,
+      "rate": 94.55,
+      "sv": 12196.95,
+      "method": "rate_validated"
+    },
+    {
+      "product": "LIV.52 TABS (FC) 100 S",
+      "qty": 19,
+      "rate": 148.6,
+      "sv": 2823.4,
+      "method": "rate_validated"
+    },
+    {
+      "product": "PILEX FORTE OINTMENT 30G IND",
+      "qty": 48,
+      "rate": 108.06,
+      "sv": 5186.88,
+      "method": "rate_validated"
+    }
+  ],
+  "total_sv": 28595.54,
+  "method": "ocr_extraction"
+}

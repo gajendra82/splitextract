@@ -1,0 +1,87 @@
+{
+  "sid": 966214,
+  "stockist": "P.K.ENTERPRISE",
+  "division": "ZANDRA+OTC-RX+ZEAL",
+  "file_type": "pdf",
+  "products": [
+    {
+      "product": "CLARINA ANTI ACNE CREAM 30G",
+      "qty": 30,
+      "rate": 129.68,
+      "sv": 3890.4
+    },
+    {
+      "product": "CLARINA ANTIACNE FACE WASH GEL 60ML",
+      "qty": 60,
+      "rate": 108.19,
+      "sv": 6491.4
+    },
+    {
+      "product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "qty": 60,
+      "rate": 172.23,
+      "sv": 10333.8
+    },
+    {
+      "product": "DIAREX TABS (FC) 30 S (AQ)",
+      "qty": 30,
+      "rate": 88.47,
+      "sv": 2654.1
+    },
+    {
+      "product": "HIMCOLIN GEL 30G",
+      "qty": 30,
+      "rate": 205.33,
+      "sv": 6159.9
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 100,
+      "rate": 94.55,
+      "sv": 9455.0
+    },
+    {
+      "product": "LIV.52 SYRUP 200ML",
+      "qty": 200,
+      "rate": 158.05,
+      "sv": 31610.0
+    },
+    {
+      "product": "LIV.52 TABS (FC) 100 S",
+      "qty": 100,
+      "rate": 148.6,
+      "sv": 14860.0
+    },
+    {
+      "product": "OPHTHACARE EYE DROPS 10ML",
+      "qty": 10,
+      "rate": 69.57,
+      "sv": 695.7
+    },
+    {
+      "product": "ORO-T ORAL RINSE (LIQUID) 100ML IND",
+      "qty": 100,
+      "rate": 113.47,
+      "sv": 11347.0
+    },
+    {
+      "product": "PILEX TABS (FC) 60 S (AQ)",
+      "qty": 60,
+      "rate": 165.47,
+      "sv": 9928.2
+    },
+    {
+      "product": "RENALKA SYRUP 100ML",
+      "qty": 100,
+      "rate": 75.65,
+      "sv": 7565.0
+    },
+    {
+      "product": "RENALKA SYRUP 200ML",
+      "qty": 200,
+      "rate": 141.84,
+      "sv": 28368.0
+    }
+  ],
+  "total_sv": 143358.5
+}

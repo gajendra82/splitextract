@@ -1,0 +1,135 @@
+{
+  "sid": 965230,
+  "stockist": "NEW SHIV MEDICAL HALL",
+  "division": "ZANDRA+OTC-RX+ZEAL",
+  "file_type": "pdf",
+  "products": [
+    {
+      "product": "AACTARIL SOAP 75G INDIA",
+      "qty": 23,
+      "rate": 77.68,
+      "sv": 1786.64
+    },
+    {
+      "product": "ABANA TABS 60 S",
+      "qty": 10,
+      "rate": 148.6,
+      "sv": 1486.0
+    },
+    {
+      "product": "CLARINA ANTI ACNE CREAM 30G",
+      "qty": 16,
+      "rate": 129.68,
+      "sv": 2074.88
+    },
+    {
+      "product": "CLARINA ANTIACNE FACE WASH GEL 60ML",
+      "qty": 28,
+      "rate": 108.19,
+      "sv": 3029.32
+    },
+    {
+      "product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "qty": 25,
+      "rate": 172.23,
+      "sv": 4305.75
+    },
+    {
+      "product": "DIABECON TABS (DS) 60 S",
+      "qty": 22,
+      "rate": 192.49,
+      "sv": 4234.78
+    },
+    {
+      "product": "DIAREX TABS (FC) 30 S (AQ)",
+      "qty": 3,
+      "rate": 88.47,
+      "sv": 265.41
+    },
+    {
+      "product": "HADJOD TABLETS 60 S INDIA",
+      "qty": 44,
+      "rate": 220.63,
+      "sv": 9707.72
+    },
+    {
+      "product": "HAIR ZONE SOLUTION 60ML",
+      "qty": 11,
+      "rate": 264.44,
+      "sv": 2908.84
+    },
+    {
+      "product": "HERBOLAX CAPSULES 10 S",
+      "qty": 10,
+      "rate": 56.74,
+      "sv": 567.4
+    },
+    {
+      "product": "HIMCOLIN GEL 30G",
+      "qty": 5,
+      "rate": 205.33,
+      "sv": 1026.65
+    },
+    {
+      "product": "LIV. 52 HB CAPSULES 3X10 S",
+      "qty": 45,
+      "rate": 151.96,
+      "sv": 6838.2
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 75,
+      "rate": 94.55,
+      "sv": 7091.25
+    },
+    {
+      "product": "LIV.52 SYRUP 200ML",
+      "qty": 221,
+      "rate": 158.05,
+      "sv": 34929.05
+    },
+    {
+      "product": "ORO-T ORAL RINSE (LIQUID) 100ML IND",
+      "qty": 2,
+      "rate": 113.47,
+      "sv": 226.94
+    },
+    {
+      "product": "OXITARD CAPSULE 3X10 S",
+      "qty": 3,
+      "rate": 85.1,
+      "sv": 255.3
+    },
+    {
+      "product": "PURIM TABS (FC) 60 S",
+      "qty": 10,
+      "rate": 120.23,
+      "sv": 1202.3
+    },
+    {
+      "product": "RENALKA SYRUP 200ML",
+      "qty": 9,
+      "rate": 141.84,
+      "sv": 1276.56
+    },
+    {
+      "product": "SHALLAKI TABLETS 60 S INDIA",
+      "qty": 21,
+      "rate": 203.66,
+      "sv": 4276.86
+    },
+    {
+      "product": "TENTEX FORTE TABS 10 S",
+      "qty": 205,
+      "rate": 94.55,
+      "sv": 19382.75
+    },
+    {
+      "product": "QUISTA ACTIVE 200G (CF) IND",
+      "qty": 27,
+      "rate": 278.12,
+      "sv": 7509.24
+    }
+  ],
+  "total_sv": 114381.84
+}

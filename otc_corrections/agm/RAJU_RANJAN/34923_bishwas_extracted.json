@@ -1,0 +1,37 @@
+{
+  "statement_id": 34923,
+  "stockist_name": "BISHWAS DISTRIBUTOR",
+  "method": "pdf_text_extract",
+  "total_zeal_products": 4,
+  "total_sales_value": 47419.74,
+  "products": [
+    {
+      "original_name": "CONFIDO TAB          60 TAB",
+      "matched_product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "sales_qty": 3,
+      "secondary_rate": 172.23,
+      "sales_value": 516.69
+    },
+    {
+      "original_name": "LIV 52 SYP 200 ML    200 ML",
+      "matched_product": "LIV.52 SYRUP 200ML",
+      "sales_qty": 216,
+      "secondary_rate": 158.05,
+      "sales_value": 34138.8
+    },
+    {
+      "original_name": "LIV 52 SYP 100 ML    100 ML",
+      "matched_product": "LIV.52 SYRUP 100ML",
+      "sales_qty": 125,
+      "secondary_rate": 94.55,
+      "sales_value": 11818.75
+    },
+    {
+      "original_name": "TENTEX FORTE TAB 1X10",
+      "matched_product": "TENTEX FORTE TABS 10 S",
+      "sales_qty": 10,
+      "secondary_rate": 94.55,
+      "sales_value": 945.5
+    }
+  ]
+}

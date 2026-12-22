@@ -1,0 +1,88 @@
+{
+  "sid": 41880,
+  "stockist": "UMA PHARMA",
+  "division": "ZEAL",
+  "file_type": "xls",
+  "products": [
+    {
+      "product": "BLEMINOR ANTIBLEMISH CREAM 30ML",
+      "qty": 1,
+      "rate": 173.58,
+      "sv": 173.58
+    },
+    {
+      "product": "CLARINA ANTI ACNE CREAM 30G",
+      "qty": 4,
+      "rate": 129.68,
+      "sv": 518.72
+    },
+    {
+      "product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "qty": 6,
+      "rate": 172.23,
+      "sv": 1033.38
+    },
+    {
+      "product": "HAIR ZONE SOLUTION 60ML",
+      "qty": 4,
+      "rate": 264.44,
+      "sv": 1057.76
+    },
+    {
+      "product": "HERBOLAX TABS (SC) 100 S",
+      "qty": 10,
+      "rate": 148.6,
+      "sv": 1486.0
+    },
+    {
+      "product": "HIMCOLIN GEL 30G",
+      "qty": 1,
+      "rate": 205.33,
+      "sv": 205.33
+    },
+    {
+      "product": "LIV. 52 HB CAPSULES 3X10 S",
+      "qty": 9,
+      "rate": 151.96,
+      "sv": 1367.64
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 25,
+      "rate": 94.55,
+      "sv": 2363.75
+    },
+    {
+      "product": "LIV.52 TABS (FC) 100 S",
+      "qty": 82,
+      "rate": 148.6,
+      "sv": 12185.2
+    },
+    {
+      "product": "OPHTHACARE EYE DROPS 10ML",
+      "qty": 2,
+      "rate": 69.57,
+      "sv": 139.14
+    },
+    {
+      "product": "PILEX FORTE OINTMENT 30G IND",
+      "qty": 6,
+      "rate": 108.06,
+      "sv": 648.36
+    },
+    {
+      "product": "PILEX TABS (FC) 60 S (AQ)",
+      "qty": 2,
+      "rate": 165.47,
+      "sv": 330.94
+    },
+    {
+      "product": "TENTEX FORTE TABS 10 S",
+      "qty": 5,
+      "rate": 94.55,
+      "sv": 472.75
+    }
+  ],
+  "total_sv": 21982.55,
+  "method": "xlrd_col8_sales"
+}

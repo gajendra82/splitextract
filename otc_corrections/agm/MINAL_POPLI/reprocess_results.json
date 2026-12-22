@@ -1,0 +1,107 @@
+{
+  "reprocess_improved": [],
+  "still_zero_after_reprocess": [
+    {
+      "id": 968045,
+      "name": "D L AGENCIES",
+      "primary": 7347237.0
+    },
+    {
+      "id": 38778,
+      "name": "ANCHIT ASSOCIATES",
+      "primary": 4163247.0
+    },
+    {
+      "id": 38875,
+      "name": "LIFE CARE PHARMACY",
+      "primary": 1339290.0
+    },
+    {
+      "id": 42126,
+      "name": "ESS KAY MEDICOSE",
+      "primary": 921419.4
+    },
+    {
+      "id": 40983,
+      "name": "Nainani Healthcare Private Limited",
+      "primary": 792136.8
+    },
+    {
+      "id": 38103,
+      "name": "ANIL PHARMA AGENCIES",
+      "primary": 285365.6
+    },
+    {
+      "id": 37894,
+      "name": "GUPTA MEDICOS",
+      "primary": 245604.6
+    },
+    {
+      "id": 40077,
+      "name": "TULSIYAN DRUG AGENCIES",
+      "primary": 193764.0
+    },
+    {
+      "id": 42704,
+      "name": "M.M.Medicals",
+      "primary": 161408.4
+    },
+    {
+      "id": 38160,
+      "name": "GAURIJA PHARMA",
+      "primary": 74733.6
+    },
+    {
+      "id": 968567,
+      "name": "NAVKAR PHARMA",
+      "primary": 67410.0
+    },
+    {
+      "id": 36540,
+      "name": "NAVJEEVAN DRUG AGENCIES",
+      "primary": 66075.6
+    },
+    {
+      "id": 38812,
+      "name": "Goyal Pharma",
+      "primary": 65670.0
+    },
+    {
+      "id": 36229,
+      "name": "RAJ AGENCIES",
+      "primary": 41607.6
+    },
+    {
+      "id": 40986,
+      "name": "UJAGAR SINGH SETHI & BROS",
+      "primary": 41562.0
+    },
+    {
+      "id": 42703,
+      "name": "GANDHI PHARMA",
+      "primary": 39942.0
+    },
+    {
+      "id": 38154,
+      "name": "PAUL MEDICAL HALL",
+      "primary": 28877.4
+    },
+    {
+      "id": 40467,
+      "name": "SITARAM ENTERPRISES",
+      "primary": 23559.0
+    },
+    {
+      "id": 40468,
+      "name": "SITARAM ENTERPRISES",
+      "primary": 23559.0
+    },
+    {
+      "id": 37610,
+      "name": "PADMAVATI DISTRIBUTORS",
+      "primary": 19656.0
+    }
+  ],
+  "total_improved": 0,
+  "total_still_zero": 20
+}

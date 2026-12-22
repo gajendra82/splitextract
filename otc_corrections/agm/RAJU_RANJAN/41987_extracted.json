@@ -1,0 +1,52 @@
+{
+  "sid": 41987,
+  "stockist": "SAKET AGENCIES",
+  "division": "ZEAL",
+  "file_type": "xls",
+  "products": [
+    {
+      "product": "LIV.52 SUGAR FREE SYRUP 200ML IND",
+      "qty": 5,
+      "rate": 164.13,
+      "sv": 820.65
+    },
+    {
+      "product": "LIV.52 SYRUP 200ML",
+      "qty": 1,
+      "rate": 158.05,
+      "sv": 158.05
+    },
+    {
+      "product": "LIV.52 TABS (FC) 100 S",
+      "qty": 9,
+      "rate": 148.6,
+      "sv": 1337.4
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 2,
+      "rate": 94.55,
+      "sv": 189.1
+    },
+    {
+      "product": "LIV.52 SYRUP 200ML",
+      "qty": 37,
+      "rate": 158.05,
+      "sv": 5847.85
+    },
+    {
+      "product": "PILEX FORTE OINTMENT 30G IND",
+      "qty": 3,
+      "rate": 108.06,
+      "sv": 324.18
+    },
+    {
+      "product": "PILEX TABS (FC) 60 S (AQ)",
+      "qty": 10,
+      "rate": 165.47,
+      "sv": 1654.7
+    }
+  ],
+  "total_sv": 10331.93,
+  "method": "xlrd_issue_qty"
+}

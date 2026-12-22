@@ -1,0 +1,131 @@
+[
+  {
+    "id": 968045,
+    "name": "D L AGENCIES",
+    "pri": 7347237,
+    "status": "timeout"
+  },
+  {
+    "id": 42126,
+    "name": "ESS KAY MEDICOSE",
+    "rows": 51,
+    "sv": 0.0,
+    "sq": 527.0,
+    "pri": 921419,
+    "status": "zero"
+  },
+  {
+    "id": 40983,
+    "name": "Nainani Healthcare",
+    "pri": 792137,
+    "status": "timeout"
+  },
+  {
+    "id": 37894,
+    "name": "GUPTA MEDICOS",
+    "rows": 11,
+    "sv": 0.0,
+    "sq": 989.0,
+    "pri": 245605,
+    "status": "zero"
+  },
+  {
+    "id": 40077,
+    "name": "TULSIYAN DRUG AGENCIES",
+    "rows": 24,
+    "sv": 0.0,
+    "sq": 1083.0,
+    "pri": 193764,
+    "status": "zero"
+  },
+  {
+    "id": 42704,
+    "name": "M.M.Medicals",
+    "rows": 21,
+    "sv": 0.0,
+    "sq": 788.0,
+    "pri": 161408,
+    "status": "zero"
+  },
+  {
+    "id": 38160,
+    "name": "GAURIJA PHARMA",
+    "pri": 74734,
+    "status": "timeout"
+  },
+  {
+    "id": 968567,
+    "name": "NAVKAR PHARMA",
+    "rows": 20,
+    "sv": 0.0,
+    "sq": 168.0,
+    "pri": 67410,
+    "status": "zero"
+  },
+  {
+    "id": 36540,
+    "name": "NAVJEEVAN DRUG AGENCIES",
+    "rows": 63,
+    "sv": 0.0,
+    "sq": 1065.0,
+    "pri": 66076,
+    "status": "zero"
+  },
+  {
+    "id": 38812,
+    "name": "Goyal Pharma",
+    "rows": 52,
+    "sv": 0.0,
+    "sq": 7090.0,
+    "pri": 65670,
+    "status": "zero"
+  },
+  {
+    "id": 36229,
+    "name": "RAJ AGENCIES",
+    "rows": 3,
+    "sv": 0.0,
+    "sq": 1.0,
+    "pri": 41608,
+    "status": "zero"
+  },
+  {
+    "id": 40986,
+    "name": "UJAGAR SINGH SETHI",
+    "pri": 41562,
+    "status": "timeout"
+  },
+  {
+    "id": 42703,
+    "name": "GANDHI PHARMA",
+    "rows": 18,
+    "sv": 0.0,
+    "sq": 289.0,
+    "pri": 39942,
+    "status": "zero"
+  },
+  {
+    "id": 38154,
+    "name": "PAUL MEDICAL HALL",
+    "pri": 28877,
+    "status": "timeout"
+  },
+  {
+    "id": 40467,
+    "name": "SITARAM ENTERPRISES",
+    "rows": 39,
+    "sv": 0.0,
+    "sq": 401.0,
+    "pri": 23559,
+    "status": "zero"
+  },
+  {
+    "id": 40468,
+    "name": "SITARAM ENTERPRISES",
+    "rows": 39,
+    "sv": 0.0,
+    "sq": 401.0,
+    "pri": 23559,
+    "status": "zero"
+  }
+]

@@ -1,0 +1,393 @@
+{
+  "new_extractions": [
+    {
+      "sid": "35234",
+      "name": "Ma Vaishno Pharma",
+      "products": 10,
+      "sv": 85822.98
+    },
+    {
+      "sid": "35335",
+      "name": "M R SALES",
+      "products": 5,
+      "sv": 1308.35
+    },
+    {
+      "sid": "35811",
+      "name": "NIRMAL MEDICAL AGENCY",
+      "products": 10,
+      "sv": 160498.5
+    },
+    {
+      "sid": "35828",
+      "name": "QUALITY MEDICINES",
+      "products": 39,
+      "sv": 574639.96
+    },
+    {
+      "sid": "35986",
+      "name": "SATI DRUGS & SURGICALS",
+      "products": 1,
+      "sv": 5006.16
+    },
+    {
+      "sid": "36393",
+      "name": "HANUMAN DRUGS DISTRIBUTOR",
+      "products": 2,
+      "sv": 4035.49
+    },
+    {
+      "sid": "36511",
+      "name": "THE MEDICO DRUG AGENCY",
+      "products": 8,
+      "sv": 322979.6
+    },
+    {
+      "sid": "36891",
+      "name": "SHIBAJI DRUGS.",
+      "products": 27,
+      "sv": 241993.18
+    },
+    {
+      "sid": "39574",
+      "name": "RAJGARHIA DRUG AGENCIES",
+      "products": 1,
+      "sv": 1843.92
+    },
+    {
+      "sid": "39805",
+      "name": "NEW MASHUK ENTERPRISES",
+      "products": 11,
+      "sv": 24930.5
+    },
+    {
+      "sid": "40593",
+      "name": "D N DRUG DISTRIBUTORS",
+      "products": 2,
+      "sv": 7851.88
+    },
+    {
+      "sid": "41078",
+      "name": "BASANTI DRUGS(INDIA)",
+      "products": 2,
+      "sv": 34113.08
+    },
+    {
+      "sid": "41097",
+      "name": "SAHDEVA MEDICAL AGENCY",
+      "products": 16,
+      "sv": 290681.59
+    },
+    {
+      "sid": "41397",
+      "name": "M/S GOYAL PHARMA",
+      "products": 53,
+      "sv": 1633449.61
+    },
+    {
+      "sid": "41432",
+      "name": "NEELAM DRUG AGENCIES",
+      "products": 19,
+      "sv": 14988.03
+    },
+    {
+      "sid": "41699",
+      "name": "AGRAWAL DRUGS",
+      "products": 12,
+      "sv": 5965656.81
+    },
+    {
+      "sid": "41744",
+      "name": "M/S SAYAN PHARMA",
+      "products": 28,
+      "sv": 283593.0
+    },
+    {
+      "sid": "41759",
+      "name": "MITTAL DRUG DISTRIBUTORS",
+      "products": 30,
+      "sv": 371343.96
+    },
+    {
+      "sid": "41762",
+      "name": "SHYAM DRUGS",
+      "products": 4,
+      "sv": 84032.8
+    },
+    {
+      "sid": "41911",
+      "name": "AGRAWAL AGENCIES",
+      "products": 18,
+      "sv": 140357.24
+    },
+    {
+      "sid": "41968",
+      "name": "MAA BHAWANI DRUG",
+      "products": 3,
+      "sv": 42092.9
+    },
+    {
+      "sid": "42084",
+      "name": "NEW MEDICAL (BRANCH)",
+      "products": 18,
+      "sv": 8585770.39
+    },
+    {
+      "sid": "42450",
+      "name": "KESHRI PHARMA",
+      "products": 1,
+      "sv": 567.4
+    },
+    {
+      "sid": "42531",
+      "name": "NEW SARRAF DISTRIBUTOR",
+      "products": 33,
+      "sv": 168496.44
+    },
+    {
+      "sid": "42717",
+      "name": "MAHAVEER PHARMACEUTICALS",
+      "products": 32,
+      "sv": 270859.36
+    },
+    {
+      "sid": "42911",
+      "name": "PADMALAYA TRADING CO",
+      "products": 34,
+      "sv": 546253.86
+    },
+    {
+      "sid": "43070",
+      "name": "MAGNUM SALES CORPORATION",
+      "products": 39,
+      "sv": 345069.78
+    },
+    {
+      "sid": "43393",
+      "name": "DRUG HOME",
+      "products": 28,
+      "sv": 349618.56
+    },
+    {
+      "sid": "965183",
+      "name": "KUSHWAHA MEDICAL HALL",
+      "products": 12,
+      "sv": 132840.42
+    },
+    {
+      "sid": "965189",
+      "name": "DRUG INTERNATIONAL",
+      "products": 11,
+      "sv": 61570.17
+    },
+    {
+      "sid": "965206",
+      "name": "VIJAY PHARMA",
+      "products": 2,
+      "sv": 73610.58
+    },
+    {
+      "sid": "965230",
+      "name": "NEW SHIV MEDICAL HALL",
+      "products": 21,
+      "sv": 114381.84
+    },
+    {
+      "sid": "965495",
+      "name": "MAHAMAYA PHARMACEUTICAL",
+      "products": 42,
+      "sv": 835468.16
+    },
+    {
+      "sid": "965512",
+      "name": "SANTOSH MEDICAL AGENCY",
+      "products": 17,
+      "sv": 125393.39
+    },
+    {
+      "sid": "965651",
+      "name": "MODERN PHARMA COMPANY",
+      "products": 55,
+      "sv": 2427022.13
+    },
+    {
+      "sid": "965791",
+      "name": "PHAWA MEDICINES",
+      "products": 38,
+      "sv": 731405.85
+    },
+    {
+      "sid": "966214",
+      "name": "P.K.ENTERPRISE",
+      "products": 13,
+      "sv": 143358.5
+    },
+    {
+      "sid": "966986",
+      "name": "BASAK DRUG DISTRIBUTORS",
+      "products": 1,
+      "sv": 221554.08
+    },
+    {
+      "sid": "966989",
+      "name": "DRUG DEAL AGENCIES",
+      "products": 2,
+      "sv": 77137.84
+    },
+    {
+      "sid": "967351",
+      "name": "PRINCE MEDICAL & DISTRIBUTORS",
+      "products": 6,
+      "sv": 53881.91
+    },
+    {
+      "sid": "967356",
+      "name": "PHARMA AGENCIES",
+      "products": 8,
+      "sv": 434152.49
+    },
+    {
+      "sid": "967357",
+      "name": "SHUBHAM AGENCY",
+      "products": 5,
+      "sv": 1613550.35
+    },
+    {
+      "sid": "967994",
+      "name": "HEALTH CARE",
+      "products": 20,
+      "sv": 78118.53
+    }
+  ],
+  "wrong_division": [
+    {
+      "sid": "35382",
+      "name": "GAUTAM MEDICAL AGENCY",
+      "div": "ZANDRA+OTC-RX"
+    },
+    {
+      "sid": "35887",
+      "name": "MOHAN DRUG AGENCY",
+      "div": "ZANDRA+OTC-RX"
+    },
+    {
+      "sid": "38411",
+      "name": "YADAV DRUG DISTRIBUTOR",
+      "div": "ZANDRA+OTC-RX+ZEAL"
+    },
+    {
+      "sid": "39036",
+      "name": "WELCOME PHARMA",
+      "div": "ZANDRA"
+    },
+    {
+      "sid": "39410",
+      "name": "NEW R K DRUG DISTRIBUTORS",
+      "div": "ZANDRA+OTC-RX"
+    },
+    {
+      "sid": "39780",
+      "name": "NEW MEDICATE",
+      "div": "ZANDRA+OTC-RX"
+    },
+    {
+      "sid": "39919",
+      "name": "ROSHNI AYURVEDIC",
+      "div": "ZANDRA"
+    },
+    {
+      "sid": "40146",
+      "name": "MODI PHARMACEUTICALS",
+      "div": "ZANDRA"
+    },
+    {
+      "sid": "41725",
+      "name": "PHARMADEAL AGENCY",
+      "div": "ZANDRA+ZEAL"
+    },
+    {
+      "sid": "42813",
+      "name": "HERBY HOUSE (P) LTD",
+      "div": "ZANDRA"
+    },
+    {
+      "sid": "965789",
+      "name": "EVERGREEN DRUGS DISTRIBUTOR",
+      "div": "ZANDRA"
+    },
+    {
+      "sid": "965859",
+      "name": "M.P.DRUGS",
+      "div": "ZANDRA+OTC-RX+ZEAL"
+    },
+    {
+      "sid": "965989",
+      "name": "BHADRA PHARMACEUTICALS",
+      "div": "ZANDRA"
+    }
+  ],
+  "no_zeal_data": [
+    {
+      "sid": "35373",
+      "name": "AAKASH PHARMA",
+      "cls": "UNKNOWN"
+    },
+    {
+      "sid": "35888",
+      "name": "MOHAN DRUG AGENCY",
+      "cls": "MIXED"
+    },
+    {
+      "sid": "36839",
+      "name": "BASAK DRUG DISTRIBUTORS",
+      "cls": "MIXED"
+    },
+    {
+      "sid": "40055",
+      "name": "MEDICO PHARMA",
+      "cls": "UNKNOWN"
+    },
+    {
+      "sid": "42875",
+      "name": "SANJEEBANI AGENCIES",
+      "cls": "MIXED"
+    },
+    {
+      "sid": "967108",
+      "name": "MAA TARA DISTRIBUTORS",
+      "cls": "UNKNOWN"
+    },
+    {
+      "sid": "967414",
+      "name": "MEERA MEDICAL AGENCIES",
+      "cls": "UNKNOWN"
+    }
+  ],
+  "errors": [
+    {
+      "sid": "36291",
+      "error": "'NoneType' object has no attribute 'startswith'"
+    },
+    {
+      "sid": "39070",
+      "error": "HTML error page (not a statement)"
+    },
+    {
+      "sid": "41421",
+      "error": "OCR_ERROR: sequence item 2: expected str instance, NoneType found"
+    },
+    {
+      "sid": "42056",
+      "error": "OCR_ERROR: sequence item 1: expected str instance, NoneType found"
+    },
+    {
+      "sid": "965741",
+      "error": "'NoneType' object has no attribute 'startswith'"
+    },
+    {
+      "sid": "967113",
+      "error": "'NoneType' object has no attribute 'startswith'"
+    }
+  ],
+  "total_new_sv": 27681301.57
+}

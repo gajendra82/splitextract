@@ -1,0 +1,21 @@
+{
+  "sid": 967357,
+  "stockist": "SHUBHAM AGENCY",
+  "division": "ZANDRA+OTC-RX+ZEAL",
+  "file_type": "jpg",
+  "products": [
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 58,
+      "rate": 94.55,
+      "sv": 5483.9
+    },
+    {
+      "product": "LIV.52 SYRUP 200ML",
+      "qty": 156,
+      "rate": 158.05,
+      "sv": 24655.8
+    }
+  ],
+  "total_sv": 30139.7
+}

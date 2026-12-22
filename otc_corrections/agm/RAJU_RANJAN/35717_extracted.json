@@ -1,0 +1,70 @@
+{
+  "sid": 35717,
+  "stockist": "SWASTIK AGENCY",
+  "division": "ZEAL",
+  "file_type": "pdf",
+  "products": [
+    {
+      "product": "HERBOLAX CAPSULES 10 S",
+      "qty": 54,
+      "rate": 56.74,
+      "sv": 3063.96
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 31,
+      "rate": 94.55,
+      "sv": 2931.05
+    },
+    {
+      "product": "LIV.52 SYRUP 200ML",
+      "qty": 50,
+      "rate": 158.05,
+      "sv": 7902.5
+    },
+    {
+      "product": "LIV.52 TABS (FC) 100 S",
+      "qty": 22,
+      "rate": 148.6,
+      "sv": 3269.2
+    },
+    {
+      "product": "LIV. 52 HB CAPSULES 3X10 S",
+      "qty": 12,
+      "rate": 151.96,
+      "sv": 1823.52
+    },
+    {
+      "product": "ORO-T ORAL RINSE (LIQUID) 100ML IND",
+      "qty": 16,
+      "rate": 113.47,
+      "sv": 1815.52
+    },
+    {
+      "product": "PILEX FORTE OINTMENT 30G IND",
+      "qty": 19,
+      "rate": 108.06,
+      "sv": 2053.14
+    },
+    {
+      "product": "PILEX TABS (FC) 60 S (AQ)",
+      "qty": 22,
+      "rate": 165.47,
+      "sv": 3640.34
+    },
+    {
+      "product": "QUISTA ACTIVE 200G (CF) IND",
+      "qty": 4,
+      "rate": 278.12,
+      "sv": 1112.48
+    },
+    {
+      "product": "TENTEX FORTE TABS 10 S",
+      "qty": 6,
+      "rate": 94.55,
+      "sv": 567.3
+    }
+  ],
+  "total_sv": 28179.01,
+  "method": "pdf-manual-verified"
+}

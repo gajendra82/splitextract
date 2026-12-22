@@ -1,0 +1,28 @@
+{
+  "sid": 43441,
+  "stockist": "SREE JAGANNATH PHARMACEUTICALS",
+  "division": "ZEAL",
+  "file_type": "pdf",
+  "products": [
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 24,
+      "rate": 94.55,
+      "sv": 2269.2
+    },
+    {
+      "product": "LIV.52 SYRUP 200ML",
+      "qty": 104,
+      "rate": 158.05,
+      "sv": 16437.2
+    },
+    {
+      "product": "LIV.52 TABS (FC) 100 S",
+      "qty": 5,
+      "rate": 148.6,
+      "sv": 743.0
+    }
+  ],
+  "total_sv": 19449.4,
+  "method": "pdf-qty-only"
+}

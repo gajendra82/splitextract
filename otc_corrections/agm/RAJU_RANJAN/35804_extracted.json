@@ -1,0 +1,148 @@
+{
+  "sid": 35804,
+  "stockist": "NEW VIJAY MEDICO",
+  "division": "ZEAL",
+  "file_type": "xls",
+  "products": [
+    {
+      "product": "LIV.52 TABS (FC) 100 S",
+      "qty": 61,
+      "rate": 148.6,
+      "sv": 9064.6
+    },
+    {
+      "product": "LIV.52 TABS (FC) 100 S",
+      "qty": 53,
+      "rate": 148.6,
+      "sv": 7875.8
+    },
+    {
+      "product": "TENTEX FORTE TABS 10 S",
+      "qty": 18,
+      "rate": 94.55,
+      "sv": 1701.9
+    },
+    {
+      "product": "PILEX FORTE TABLETS 2X30 S (INDIA)",
+      "qty": 65,
+      "rate": 111.45,
+      "sv": 7244.25
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 5,
+      "rate": 94.55,
+      "sv": 472.75
+    },
+    {
+      "product": "HERBOLAX TABS (SC) 100 S",
+      "qty": 1,
+      "rate": 148.6,
+      "sv": 148.6
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 17,
+      "rate": 94.55,
+      "sv": 1607.35
+    },
+    {
+      "product": "HIMCOLIN GEL 30G",
+      "qty": 5,
+      "rate": 205.33,
+      "sv": 1026.65
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 9,
+      "rate": 94.55,
+      "sv": 850.95
+    },
+    {
+      "product": "LIV.52 SYRUP 200ML",
+      "qty": 37,
+      "rate": 158.05,
+      "sv": 5847.85
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 9,
+      "rate": 94.55,
+      "sv": 850.95
+    },
+    {
+      "product": "LIV. 52 HB CAPSULES 3X10 S",
+      "qty": 11,
+      "rate": 151.96,
+      "sv": 1671.56
+    },
+    {
+      "product": "CLARINA ANTI ACNE CREAM 30G",
+      "qty": 5,
+      "rate": 129.68,
+      "sv": 648.4
+    },
+    {
+      "product": "CLARINA ANTI ACNE CREAM 30G",
+      "qty": 9,
+      "rate": 129.68,
+      "sv": 1167.12
+    },
+    {
+      "product": "DIABECON TABS (DS) 60 S",
+      "qty": 4,
+      "rate": 192.49,
+      "sv": 769.96
+    },
+    {
+      "product": "DIABECON TABS (DS) 60 S",
+      "qty": 1,
+      "rate": 192.49,
+      "sv": 192.49
+    },
+    {
+      "product": "PILEX FORTE OINTMENT 30G IND",
+      "qty": 60,
+      "rate": 108.06,
+      "sv": 6483.6
+    },
+    {
+      "product": "HAIR ZONE SOLUTION 60ML",
+      "qty": 9,
+      "rate": 264.44,
+      "sv": 2379.96
+    },
+    {
+      "product": "RENALKA SYRUP 200ML",
+      "qty": 7,
+      "rate": 141.84,
+      "sv": 992.88
+    },
+    {
+      "product": "BLEMINOR ANTIBLEMISH CREAM 30ML",
+      "qty": 10,
+      "rate": 173.58,
+      "sv": 1735.8
+    },
+    {
+      "product": "ORO-T ORAL RINSE (LIQUID) 100ML IND",
+      "qty": 5,
+      "rate": 113.47,
+      "sv": 567.35
+    },
+    {
+      "product": "PILEX TABS (FC) 60 S (AQ)",
+      "qty": 8,
+      "rate": 165.47,
+      "sv": 1323.76
+    },
+    {
+      "product": "AACTARIL SOAP 75G INDIA",
+      "qty": 34,
+      "rate": 77.68,
+      "sv": 2641.12
+    }
+  ],
+  "total_sv": 57265.65,
+  "method": "xlrd_issue_qty"
+}

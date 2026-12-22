@@ -1,0 +1,24 @@
+{
+  "sid": 967247,
+  "stockist": "UNKNOWN",
+  "division": "ZEAL",
+  "file_type": "image",
+  "products": [
+    {
+      "product": "LIV.52 TABS (FC) 100 S",
+      "qty": 4,
+      "rate": 148.6,
+      "sv": 594.4,
+      "method": "heuristic"
+    },
+    {
+      "product": "ORO-T ORAL RINSE (LIQUID) 100ML IND",
+      "qty": 3,
+      "rate": 113.47,
+      "sv": 340.41,
+      "method": "heuristic"
+    }
+  ],
+  "total_sv": 934.81,
+  "method": "ocr_extraction"
+}

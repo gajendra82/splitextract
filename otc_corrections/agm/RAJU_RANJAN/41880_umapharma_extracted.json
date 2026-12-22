@@ -1,0 +1,93 @@
+{
+  "statement_id": 41880,
+  "stockist_name": "UMA PHARMA",
+  "method": "xls_zeal_match",
+  "total_zeal_products": 12,
+  "total_sales_value": 21308.62,
+  "products": [
+    {
+      "original_name": "BLEMINOR ANTI CREAM",
+      "matched_product": "BLEMINOR ANTIBLEMISH CREAM 30ML",
+      "sales_qty": 1,
+      "secondary_rate": 173.58,
+      "sales_value": 173.58
+    },
+    {
+      "original_name": "CONFIDO TAB.",
+      "matched_product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "sales_qty": 6,
+      "secondary_rate": 172.23,
+      "sales_value": 1033.38
+    },
+    {
+      "original_name": "HAIR ZONE SOL.",
+      "matched_product": "HAIR ZONE SOLUTION 60ML",
+      "sales_qty": 4,
+      "secondary_rate": 264.44,
+      "sales_value": 1057.76
+    },
+    {
+      "original_name": "HERBOLAX TAB.",
+      "matched_product": "HERBOLAX TABS (SC) 100 S",
+      "sales_qty": 10,
+      "secondary_rate": 148.6,
+      "sales_value": 1486.0
+    },
+    {
+      "original_name": "HIMCOLIN GEL",
+      "matched_product": "HIMCOLIN GEL 30G",
+      "sales_qty": 1,
+      "secondary_rate": 205.33,
+      "sales_value": 205.33
+    },
+    {
+      "original_name": "LIV 52 HB CAP",
+      "matched_product": "LIV. 52 HB CAPSULES 3X10 S",
+      "sales_qty": 9,
+      "secondary_rate": 151.96,
+      "sales_value": 1367.64
+    },
+    {
+      "original_name": "LIV.52 TAB.",
+      "matched_product": "LIV.52 TABS (FC) 100 S",
+      "sales_qty": 82,
+      "secondary_rate": 148.6,
+      "sales_value": 12185.2
+    },
+    {
+      "original_name": "OPHTHACARE DROP",
+      "matched_product": "OPHTHACARE EYE DROPS 10ML",
+      "sales_qty": 2,
+      "secondary_rate": 69.57,
+      "sales_value": 139.14
+    },
+    {
+      "original_name": "PILEX FORTE OINT.",
+      "matched_product": "PILEX FORTE OINTMENT 30G IND",
+      "sales_qty": 6,
+      "secondary_rate": 108.06,
+      "sales_value": 648.36
+    },
+    {
+      "original_name": "PILEX FORTE TAB",
+      "matched_product": "PILEX FORTE TABLETS 2X30 S (INDIA)",
+      "sales_qty": 2,
+      "secondary_rate": 111.45,
+      "sales_value": 222.9
+    },
+    {
+      "original_name": "PILEX TAB.",
+      "matched_product": "PILEX TABS (FC) 60 S (AQ)",
+      "sales_qty": 14,
+      "secondary_rate": 165.47,
+      "sales_value": 2316.58
+    },
+    {
+      "original_name": "TENTEX FORTE TAB",
+      "matched_product": "TENTEX FORTE TABS 10 S",
+      "sales_qty": 5,
+      "secondary_rate": 94.55,
+      "sales_value": 472.75
+    }
+  ]
+}

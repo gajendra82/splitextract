@@ -1,0 +1,82 @@
+[
+  {
+    "id": 38778,
+    "name": "ANCHIT ASSOCIATES",
+    "rows": 47,
+    "local_sv": 0.0,
+    "primary": 4163247,
+    "status": "ok"
+  },
+  {
+    "id": 38875,
+    "name": "LIFE CARE PHARMACY",
+    "rows": 81,
+    "local_sv": 3266144.63,
+    "primary": 1339290,
+    "status": "ok"
+  },
+  {
+    "id": 42126,
+    "name": "ESS KAY MEDICOSE",
+    "rows": 51,
+    "local_sv": 0.0,
+    "primary": 921419,
+    "status": "ok"
+  },
+  {
+    "id": 38103,
+    "name": "ANIL PHARMA AGENCIES",
+    "rows": 395,
+    "local_sv": 1190767.64,
+    "primary": 285366,
+    "status": "ok"
+  },
+  {
+    "id": 37894,
+    "name": "GUPTA MEDICOS",
+    "rows": 11,
+    "local_sv": 0.0,
+    "primary": 245605,
+    "status": "ok"
+  },
+  {
+    "id": 40077,
+    "name": "TULSIYAN DRUG AGENCIES",
+    "rows": 24,
+    "local_sv": 0.0,
+    "primary": 193764,
+    "status": "ok"
+  },
+  {
+    "id": 38812,
+    "name": "Goyal Pharma",
+    "rows": 52,
+    "local_sv": 0.0,
+    "primary": 65670,
+    "status": "ok"
+  },
+  {
+    "id": 36540,
+    "name": "NAVJEEVAN DRUG AGENCIES",
+    "rows": 63,
+    "local_sv": 0.0,
+    "primary": 66076,
+    "status": "ok"
+  },
+  {
+    "id": 36229,
+    "name": "RAJ AGENCIES",
+    "rows": 3,
+    "local_sv": 0.0,
+    "primary": 41608,
+    "status": "ok"
+  },
+  {
+    "id": 37610,
+    "name": "PADMAVATI DISTRIBUTORS",
+    "rows": 42,
+    "local_sv": 25192.73,
+    "primary": 19656,
+    "status": "ok"
+  }
+]

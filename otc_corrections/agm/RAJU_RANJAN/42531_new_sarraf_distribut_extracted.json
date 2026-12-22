@@ -1,0 +1,207 @@
+{
+  "sid": 42531,
+  "stockist": "NEW SARRAF DISTRIBUTOR",
+  "division": "ZANDRA+OTC-RX+ZEAL",
+  "file_type": "pdf",
+  "products": [
+    {
+      "product": "ABANA TABS 60 S",
+      "qty": 60,
+      "rate": 148.6,
+      "sv": 8916.0
+    },
+    {
+      "product": "ALTHEA CREAM 60GM INDIA",
+      "qty": 1,
+      "rate": 64.16,
+      "sv": 64.16
+    },
+    {
+      "product": "BLEMINOR ANTIBLEMISH CREAM 30ML",
+      "qty": 30,
+      "rate": 173.58,
+      "sv": 5207.4
+    },
+    {
+      "product": "CHIROPEX CREAM 30GM INDIA",
+      "qty": 1,
+      "rate": 53.37,
+      "sv": 53.37
+    },
+    {
+      "product": "CLARINA ANTI ACNE CREAM 30G",
+      "qty": 30,
+      "rate": 129.68,
+      "sv": 3890.4
+    },
+    {
+      "product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "qty": 60,
+      "rate": 172.23,
+      "sv": 10333.8
+    },
+    {
+      "product": "DIABECON TABS (DS) 60 S",
+      "qty": 60,
+      "rate": 192.49,
+      "sv": 11549.4
+    },
+    {
+      "product": "DIABECON TABS (FC) 60 S (AQ)",
+      "qty": 60,
+      "rate": 132.39,
+      "sv": 7943.4
+    },
+    {
+      "product": "DIAREX TABS (FC) 30 S (AQ)",
+      "qty": 30,
+      "rate": 88.47,
+      "sv": 2654.1
+    },
+    {
+      "product": "DIAREX SYRUP 100ML INDIA",
+      "qty": 100,
+      "rate": 81.74,
+      "sv": 8174.0
+    },
+    {
+      "product": "HAIR ZONE SOLUTION 60ML",
+      "qty": 60,
+      "rate": 264.44,
+      "sv": 15866.4
+    },
+    {
+      "product": "HERBOLAX CAPSULES 10 S",
+      "qty": 10,
+      "rate": 56.74,
+      "sv": 567.4
+    },
+    {
+      "product": "HERBOLAX TABS (SC) 100 S",
+      "qty": 100,
+      "rate": 148.6,
+      "sv": 14860.0
+    },
+    {
+      "product": "HEAL LIP 10G INDIA",
+      "qty": 10,
+      "rate": 42.07,
+      "sv": 420.7
+    },
+    {
+      "product": "ORO-T ORAL RINSE (LIQUID) 200ML INDIA",
+      "qty": 1,
+      "rate": 110.78,
+      "sv": 110.78
+    },
+    {
+      "product": "AACTARIL SOAP 75G INDIA",
+      "qty": 1,
+      "rate": 77.68,
+      "sv": 77.68
+    },
+    {
+      "product": "QUISTA ACTIVE 200G (CF) IND",
+      "qty": 1,
+      "rate": 278.12,
+      "sv": 278.12
+    },
+    {
+      "product": "PILEX FORTE OINTMENT 30G IND",
+      "qty": 69,
+      "rate": 108.06,
+      "sv": 7456.14
+    },
+    {
+      "product": "OPHTHACARE EYE DROPS 10ML",
+      "qty": 1,
+      "rate": 69.57,
+      "sv": 69.57
+    },
+    {
+      "product": "PILEX FORTE TABLETS 2X30 S (INDIA)",
+      "qty": 1,
+      "rate": 111.45,
+      "sv": 111.45
+    },
+    {
+      "product": "HIMCOLIN GEL 30G",
+      "qty": 30,
+      "rate": 205.33,
+      "sv": 6159.9
+    },
+    {
+      "product": "ALTHEA LOTION 100ML INDIA",
+      "qty": 1,
+      "rate": 164.13,
+      "sv": 164.13
+    },
+    {
+      "product": "HIOWNA VANILLA FLAVR.(ADULT) 200GM INDIA",
+      "qty": 1,
+      "rate": 168.86,
+      "sv": 168.86
+    },
+    {
+      "product": "VEGECORT CREAM 30G INDIA",
+      "qty": 31,
+      "rate": 105.17,
+      "sv": 3260.27
+    },
+    {
+      "product": "PUREHANDS ADVANCED 100ML (BLUE) INDIA",
+      "qty": 1,
+      "rate": 90.16,
+      "sv": 90.16
+    },
+    {
+      "product": "LIV. 52 HB CAPSULES 3X10 S",
+      "qty": 10,
+      "rate": 151.96,
+      "sv": 1519.6
+    },
+    {
+      "product": "OXITARD CAPSULE 3X10 S",
+      "qty": 1,
+      "rate": 85.1,
+      "sv": 85.1
+    },
+    {
+      "product": "PILEX OINTMENT 30G",
+      "qty": 30,
+      "rate": 66.19,
+      "sv": 1985.7
+    },
+    {
+      "product": "PURIM TABS (FC) 60 S",
+      "qty": 60,
+      "rate": 120.23,
+      "sv": 7213.8
+    },
+    {
+      "product": "RENALKA SYRUP 200ML",
+      "qty": 200,
+      "rate": 141.84,
+      "sv": 28368.0
+    },
+    {
+      "product": "RENALKA SYRUP 100ML",
+      "qty": 29,
+      "rate": 75.65,
+      "sv": 2193.85
+    },
+    {
+      "product": "TALEKT CAPSULES 60 S",
+      "qty": 60,
+      "rate": 70.92,
+      "sv": 4255.2
+    },
+    {
+      "product": "TALEKT SYRUP 120ML",
+      "qty": 120,
+      "rate": 120.23,
+      "sv": 14427.6
+    }
+  ],
+  "total_sv": 168496.44
+}

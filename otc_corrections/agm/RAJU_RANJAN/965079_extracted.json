@@ -1,0 +1,34 @@
+{
+  "sid": 965079,
+  "stockist": "N.C.TRADERS",
+  "division": "ZEAL",
+  "file_type": "pdf",
+  "products": [
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 18,
+      "rate": 94.55,
+      "sv": 1701.9
+    },
+    {
+      "product": "LIV.52 SYRUP 200ML",
+      "qty": 45,
+      "rate": 158.05,
+      "sv": 7112.25
+    },
+    {
+      "product": "LIV.52 TABS (FC) 100 S",
+      "qty": 14,
+      "rate": 148.6,
+      "sv": 2080.4
+    },
+    {
+      "product": "LIV. 52 HB CAPSULES 3X10 S",
+      "qty": 18,
+      "rate": 151.96,
+      "sv": 2735.28
+    }
+  ],
+  "total_sv": 13629.83,
+  "method": "pdf-4col-simple"
+}

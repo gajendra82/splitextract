@@ -1,0 +1,22 @@
+{
+  "sid": 36170,
+  "stockist": "MEDICO",
+  "division": "ZEAL",
+  "file_type": "pdf",
+  "products": [
+    {
+      "product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "qty": 2,
+      "rate": 172.23,
+      "sv": 344.46
+    },
+    {
+      "product": "RENALKA SYRUP 100ML",
+      "qty": 2,
+      "rate": 75.65,
+      "sv": 151.3
+    }
+  ],
+  "total_sv": 495.76,
+  "method": "manual_zeal_page"
+}

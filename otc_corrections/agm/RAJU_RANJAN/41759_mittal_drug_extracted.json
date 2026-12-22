@@ -1,0 +1,166 @@
+{
+  "sid": 41759,
+  "stockist": "MITTAL DRUG DISTRIBUTORS",
+  "division": "ZEAL",
+  "file_type": "pdf",
+  "products": [
+    {
+      "product": "CLARINA ANTI ACNE CREAM 30G",
+      "qty": 3,
+      "rate": 129.68,
+      "sv": 389.04
+    },
+    {
+      "product": "CLARINA ANTIACNE FACE WASH GEL 60ML",
+      "qty": 15,
+      "rate": 108.19,
+      "sv": 1622.85
+    },
+    {
+      "product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "qty": 34,
+      "rate": 172.23,
+      "sv": 5855.82
+    },
+    {
+      "product": "DIABECON TABS (DS) 60 S",
+      "qty": 11,
+      "rate": 192.49,
+      "sv": 2117.39
+    },
+    {
+      "product": "DIABECON TABS (FC) 60 S (AQ)",
+      "qty": 4,
+      "rate": 132.39,
+      "sv": 529.56
+    },
+    {
+      "product": "HADJOD TABLETS 60 S INDIA",
+      "qty": 2,
+      "rate": 220.63,
+      "sv": 441.26
+    },
+    {
+      "product": "HAIR ZONE SOLUTION 60ML",
+      "qty": 3,
+      "rate": 264.44,
+      "sv": 793.32
+    },
+    {
+      "product": "HERBOLAX CAPSULES 10 S",
+      "qty": 4,
+      "rate": 56.74,
+      "sv": 226.96
+    },
+    {
+      "product": "HIMCOLIN GEL 30G",
+      "qty": 6,
+      "rate": 205.33,
+      "sv": 1231.98
+    },
+    {
+      "product": "LIV.52 SUGAR FREE SYRUP 200ML IND",
+      "qty": 12,
+      "rate": 164.13,
+      "sv": 1969.56
+    },
+    {
+      "product": "LIV. 52 HB CAPSULES 3X10 S",
+      "qty": 36,
+      "rate": 151.96,
+      "sv": 5470.56
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 85,
+      "rate": 94.55,
+      "sv": 8036.75
+    },
+    {
+      "product": "LIV.52 SYRUP 200ML",
+      "qty": 153,
+      "rate": 158.05,
+      "sv": 24181.65
+    },
+    {
+      "product": "LIV.52 TABS (FC) 100 S",
+      "qty": 90,
+      "rate": 148.6,
+      "sv": 13374.0
+    },
+    {
+      "product": "OPHTHACARE EYE DROPS 10ML",
+      "qty": 101,
+      "rate": 69.57,
+      "sv": 7026.57
+    },
+    {
+      "product": "PILEX FORTE OINTMENT 30G IND",
+      "qty": 44,
+      "rate": 108.06,
+      "sv": 4754.64
+    },
+    {
+      "product": "PILEX FORTE TABLETS 2X30 S (INDIA)",
+      "qty": 2,
+      "rate": 111.45,
+      "sv": 222.9
+    },
+    {
+      "product": "PILEX KIT (COMBI PACK) INDIA",
+      "qty": 3,
+      "rate": 273.56,
+      "sv": 820.68
+    },
+    {
+      "product": "PILEX TABS (FC) 60 S (AQ)",
+      "qty": 39,
+      "rate": 165.47,
+      "sv": 6453.33
+    },
+    {
+      "product": "QUISTA DN 200G VANILLA INDIA",
+      "qty": 2,
+      "rate": 278.12,
+      "sv": 556.24
+    },
+    {
+      "product": "RENALKA SYRUP 200ML",
+      "qty": 2,
+      "rate": 141.84,
+      "sv": 283.68
+    },
+    {
+      "product": "RENALKA SYRUP 100ML",
+      "qty": 9,
+      "rate": 75.65,
+      "sv": 680.85
+    },
+    {
+      "product": "SHALLAKI TABLETS 60 S INDIA",
+      "qty": 6,
+      "rate": 203.66,
+      "sv": 1221.96
+    },
+    {
+      "product": "SHIGRU TABLETS 60 S INDIA",
+      "qty": 3,
+      "rate": 203.66,
+      "sv": 610.98
+    },
+    {
+      "product": "TENTEX FORTE TABS 10 S",
+      "qty": 25,
+      "rate": 94.55,
+      "sv": 2363.75
+    },
+    {
+      "product": "TRIPHALA TABLETS 60 S INDIA",
+      "qty": 2,
+      "rate": 203.66,
+      "sv": 407.32
+    }
+  ],
+  "total_sv": 91643.6,
+  "method": "manual_zeal_page"
+}

@@ -1,0 +1,17 @@
+{
+  "sid": 39410,
+  "stockist": "UNKNOWN",
+  "division": "ZEAL",
+  "file_type": "image",
+  "products": [
+    {
+      "product": "ANTI HAIR LOSS CREAM 100ML",
+      "qty": 2,
+      "rate": 225.38,
+      "sv": 450.76,
+      "method": "heuristic"
+    }
+  ],
+  "total_sv": 450.76,
+  "method": "ocr_extraction"
+}

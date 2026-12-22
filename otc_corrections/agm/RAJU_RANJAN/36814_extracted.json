@@ -1,0 +1,24 @@
+{
+  "sid": 36814,
+  "stockist": "UNKNOWN",
+  "division": "ZEAL",
+  "file_type": "image",
+  "products": [
+    {
+      "product": "AACTARIL SOAP 75G INDIA",
+      "qty": 3,
+      "rate": 77.68,
+      "sv": 233.04,
+      "method": "heuristic"
+    },
+    {
+      "product": "RENALKA SYRUP 100ML",
+      "qty": 4,
+      "rate": 75.65,
+      "sv": 302.6,
+      "method": "heuristic"
+    }
+  ],
+  "total_sv": 535.64,
+  "method": "ocr_extraction"
+}

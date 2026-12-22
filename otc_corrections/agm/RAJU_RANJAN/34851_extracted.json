@@ -1,0 +1,52 @@
+{
+  "sid": 34851,
+  "stockist": "PAWAN MEDICAL AGENCY",
+  "division": "ZEAL",
+  "file_type": "xlsx",
+  "products": [
+    {
+      "product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "qty": 2,
+      "rate": 172.23,
+      "sv": 344.46
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 45,
+      "rate": 94.55,
+      "sv": 4254.75
+    },
+    {
+      "product": "LIV.52 SYRUP 200ML",
+      "qty": 33,
+      "rate": 158.05,
+      "sv": 5215.65
+    },
+    {
+      "product": "LIV.52 TABS (FC) 100 S",
+      "qty": 45,
+      "rate": 148.6,
+      "sv": 6687.0
+    },
+    {
+      "product": "LIV.52 SUGAR FREE SYRUP 200ML IND",
+      "qty": 6,
+      "rate": 164.13,
+      "sv": 984.78
+    },
+    {
+      "product": "PILEX TABS (FC) 60 S (AQ)",
+      "qty": 15,
+      "rate": 165.47,
+      "sv": 2482.05
+    },
+    {
+      "product": "TENTEX FORTE TABS 10 S",
+      "qty": 15,
+      "rate": 94.55,
+      "sv": 1418.25
+    }
+  ],
+  "total_sv": 21386.94,
+  "method": "xlsx-sale-qty"
+}

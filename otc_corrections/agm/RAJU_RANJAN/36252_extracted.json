@@ -1,0 +1,184 @@
+{
+  "sid": 36252,
+  "division": "ZEAL",
+  "file_type": "pdf",
+  "products": [
+    {
+      "product": "AACTARIL SOAP 75G INDIA",
+      "qty": 33,
+      "rate": 77.68,
+      "sv": 2563.44,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "ABANA TABS 60 S",
+      "qty": 56,
+      "rate": 148.6,
+      "sv": 8321.6,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "ALTHEA LOTION 100ML INDIA",
+      "qty": 60,
+      "rate": 164.13,
+      "sv": 9847.8,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "CLARINA ANTIACNE FACE WASH GEL 60ML",
+      "qty": 50,
+      "rate": 108.19,
+      "sv": 5409.5,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "CLARINA ANTI ACNE CREAM 30G",
+      "qty": 69,
+      "rate": 129.68,
+      "sv": 8947.92,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "qty": 40,
+      "rate": 172.23,
+      "sv": 6889.2,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "DIABECON TABS (DS) 60 S",
+      "qty": 50,
+      "rate": 192.49,
+      "sv": 9624.5,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "DIAREX TABS (FC) 30 S (AQ)",
+      "qty": 400,
+      "rate": 88.47,
+      "sv": 35388.0,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "HAIR ZONE SOLUTION 60ML",
+      "qty": 19,
+      "rate": 264.44,
+      "sv": 5024.36,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "HERBOLAX CAPSULES 10 S",
+      "qty": 36,
+      "rate": 56.74,
+      "sv": 2042.64,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "HIMCOLIN GEL 30G",
+      "qty": 10,
+      "rate": 205.33,
+      "sv": 2053.3,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "HIOWNA VANILLA FLAVR.(ADULT) 200GM INDIA",
+      "qty": 400,
+      "rate": 168.86,
+      "sv": 67544.0,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "KAPIKACHHU TABS 60 S INDIA",
+      "qty": 105,
+      "rate": 203.66,
+      "sv": 21384.3,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "LIV. 52 HB CAPSULES 3X10 S",
+      "qty": 6,
+      "rate": 151.96,
+      "sv": 911.76,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 200,
+      "rate": 94.55,
+      "sv": 18910.0,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "LIV.52 TABS (FC) 100 S",
+      "qty": 350,
+      "rate": 148.6,
+      "sv": 52010.0,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "MANJISHTHA TABS 60 S INDI",
+      "qty": 56,
+      "rate": 203.66,
+      "sv": 11404.96,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "ORO-T ORAL RINSE (LIQUID) 100ML IND",
+      "qty": 30,
+      "rate": 113.47,
+      "sv": 3404.1,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "PILEX TABS (FC) 60 S (AQ)",
+      "qty": 4,
+      "rate": 165.47,
+      "sv": 661.88,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "PURIM TABS (FC) 60 S",
+      "qty": 59,
+      "rate": 120.23,
+      "sv": 7093.57,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "RENALKA SYRUP 100ML",
+      "qty": 58,
+      "rate": 75.65,
+      "sv": 4387.7,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "TENTEX FORTE TABS 10 S",
+      "qty": 102,
+      "rate": 94.55,
+      "sv": 9644.1,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "TRIKATU SYRUP 200ML",
+      "qty": 60,
+      "rate": 139.17,
+      "sv": 8350.2,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "TRIPHALA SYRUP 200ML",
+      "qty": 8,
+      "rate": 118.81,
+      "sv": 950.48,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "VRIKSHAMLA TABLETS 60 S INDIA",
+      "qty": 115,
+      "rate": 220.63,
+      "sv": 25372.45,
+      "method_note": "heuristic_4th"
+    }
+  ],
+  "total_sv": 328141.76,
+  "method": "pdf_multiline_retry"
+}

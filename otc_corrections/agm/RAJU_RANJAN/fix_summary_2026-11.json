@@ -1,0 +1,141 @@
+{
+  "agm": "RAJU RANJAN",
+  "agm_code": 26545,
+  "month": "2026-11",
+  "total_statements": 220,
+  "extracted_count": 26,
+  "wrong_division_count": 68,
+  "total_zeal_sv": 5261438.07,
+  "extracted_statements": {
+    "34605": {
+      "name": "G S DRUG DISTRIBUTOR",
+      "sv": 86704.8,
+      "products": 2
+    },
+    "34923": {
+      "name": "BISHWAS DISTRIBUTOR",
+      "sv": 47419.74,
+      "products": 4
+    },
+    "34926": {
+      "name": "ARHAM PHARMA",
+      "sv": 215579.04,
+      "products": 11
+    },
+    "35929": {
+      "name": "NEW SWASTIK DRUGS DISTRIBUTORS",
+      "sv": 38959.6,
+      "products": 12
+    },
+    "36170": {
+      "name": "MEDICO",
+      "sv": 23775.81,
+      "products": 4
+    },
+    "36252": {
+      "name": "FAIRDEAL AGENCIES",
+      "sv": 40003.71,
+      "products": 13
+    },
+    "39572": {
+      "name": "WELCOME PHARMA",
+      "sv": 15194.48,
+      "products": 8
+    },
+    "39929": {
+      "name": "NEW SAHA MEDICAL AGENCY",
+      "sv": 38898.22,
+      "products": 16
+    },
+    "40865": {
+      "name": "NEW BENGAL DRUG HOUSE",
+      "sv": 406857.99,
+      "products": 18
+    },
+    "41700": {
+      "name": "",
+      "sv": 52787.58,
+      "products": 9
+    },
+    "41879": {
+      "name": "ALL-HIMALAYA DISTRIBUTOR",
+      "sv": 1310880.75,
+      "products": 6
+    },
+    "41880": {
+      "name": "UMA PHARMA",
+      "sv": 21308.62,
+      "products": 12
+    },
+    "41925": {
+      "name": "ABHAY ENTERPRISE",
+      "sv": 269233.7,
+      "products": 12
+    },
+    "42347": {
+      "name": "DHARMADAS ASSOCIATES",
+      "sv": 142363.11,
+      "products": 11
+    },
+    "42455": {
+      "name": "AGARWAL DISTRIBUTORS",
+      "sv": 291882.4,
+      "products": 16
+    },
+    "42666": {
+      "name": "LAZZ MEDICO PRIVATE LIMITED",
+      "sv": 266283.02,
+      "products": 8
+    },
+    "42668": {
+      "name": "TRIMURTY PHARMACEUTICALS",
+      "sv": 68482.2,
+      "products": 11
+    },
+    "43126": {
+      "name": "NEW DRUG AGENCY",
+      "sv": 171450.34,
+      "products": 16
+    },
+    "43267": {
+      "name": "PAUL & CO",
+      "sv": 498528.91,
+      "products": 20
+    },
+    "43283": {
+      "name": "SAHA DISTRIBUTORS",
+      "sv": 423286.68,
+      "products": 22
+    },
+    "964997": {
+      "name": "M.S.LIFE DRUG HOUSE PVT LTD",
+      "sv": 24084.52,
+      "products": 3
+    },
+    "965180": {
+      "name": "SONY MEDICO",
+      "sv": 123201.46,
+      "products": 19
+    },
+    "965252": {
+      "name": "SHAMBHU PHARMA",
+      "sv": 72306.09,
+      "products": 16
+    },
+    "966137": {
+      "name": "NEW BENGAL DRUG HOUSE",
+      "sv": 391535.75,
+      "products": 22
+    },
+    "967230": {
+      "name": "SANJEEV MEDICO AGENCY",
+      "sv": 22928.8,
+      "products": 8
+    },
+    "967310": {
+      "name": "S C PAUL AND WHOLESALE PVT LTD",
+      "sv": 197500.75,
+      "products": 23
+    }
+  }
+}

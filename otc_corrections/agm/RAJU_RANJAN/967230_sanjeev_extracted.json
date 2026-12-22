@@ -1,0 +1,66 @@
+{
+  "statement_id": 967230,
+  "stockist": "SANJEEV MEDICO AGENCY",
+  "month": "2026-11",
+  "products": [
+    {
+      "product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "source_name": "CONFIDO TAB",
+      "qty": 12,
+      "rate": 172.23,
+      "sv": 2066.76
+    },
+    {
+      "product": "LIV.52 TABS (FC) 100 S",
+      "source_name": "LIV - 52 DS TABLET",
+      "qty": 15,
+      "rate": 148.6,
+      "sv": 2229.0
+    },
+    {
+      "product": "LIV.52 TABS (FC) 100 S",
+      "source_name": "LIV - 52 TABLET",
+      "qty": 21,
+      "rate": 148.6,
+      "sv": 3120.6
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "source_name": "LIV-52 100ML SYRUP",
+      "qty": 27,
+      "rate": 94.55,
+      "sv": 2552.85
+    },
+    {
+      "product": "PILEX TABS (FC) 60 S (AQ)",
+      "source_name": "PILEX TABLET",
+      "qty": 6,
+      "rate": 165.47,
+      "sv": 992.82
+    },
+    {
+      "product": "LIV.52 SYRUP 200ML",
+      "source_name": "LIV-52 200ML SYRUP",
+      "qty": 47,
+      "rate": 158.05,
+      "sv": 7428.35
+    },
+    {
+      "product": "PILEX FORTE OINTMENT 30G IND",
+      "source_name": "PILEX FORT OIT",
+      "qty": 7,
+      "rate": 108.06,
+      "sv": 756.42
+    },
+    {
+      "product": "TENTEX FORTE TABS 10 S",
+      "source_name": "TENTEX FORTE TABLET",
+      "qty": 40,
+      "rate": 94.55,
+      "sv": 3782.0
+    }
+  ],
+  "total_sv": 22928.8,
+  "method": "xlsx_zeal_match",
+  "gap": 694938
+}

@@ -1,0 +1,87 @@
+{
+  "statement_id": 42347,
+  "stockist": "DHARMADAS ASSOCIATES",
+  "month": "2026-11",
+  "products": [
+    {
+      "product": "AACTARIL SOAP 75G INDIA",
+      "source_name": "AACTARIL SOAP                 75G",
+      "qty": 17,
+      "rate": 77.68,
+      "sv": 1320.56
+    },
+    {
+      "product": "BLEMINOR ANTIBLEMISH CREAM 30ML",
+      "source_name": "BLEMINOR CREAM                1X30ML",
+      "qty": 8,
+      "rate": 173.58,
+      "sv": 1388.64
+    },
+    {
+      "product": "CLARINA ANTI ACNE CREAM 30G",
+      "source_name": "CLARINA ANTI-ACNE CREAM       1X30GM.",
+      "qty": 2,
+      "rate": 129.68,
+      "sv": 259.36
+    },
+    {
+      "product": "DIAREX TABS (FC) 30 S (AQ)",
+      "source_name": "DIAREX TABLET                 1X30",
+      "qty": 2,
+      "rate": 88.47,
+      "sv": 176.94
+    },
+    {
+      "product": "HAIR ZONE SOLUTION 60ML",
+      "source_name": "HAIRZONE SOLUTION             1X60ML",
+      "qty": 12,
+      "rate": 264.44,
+      "sv": 3173.28
+    },
+    {
+      "product": "HERBOLAX CAPSULES 10 S",
+      "source_name": "HERBOLAX CAP                  1X10",
+      "qty": 10,
+      "rate": 56.74,
+      "sv": 567.4
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "source_name": "LIV-52 SYRUP                  1X100ML",
+      "qty": 359,
+      "rate": 94.55,
+      "sv": 33943.45
+    },
+    {
+      "product": "LIV.52 SYRUP 200ML",
+      "source_name": "LIV-52 SYRUP                  1X200ML",
+      "qty": 350,
+      "rate": 158.05,
+      "sv": 55317.5
+    },
+    {
+      "product": "LIV.52 TABS (FC) 100 S",
+      "source_name": "LIV-52(FC)TABLETS             1X100",
+      "qty": 268,
+      "rate": 148.6,
+      "sv": 39824.8
+    },
+    {
+      "product": "ORO-T ORAL RINSE (LIQUID) 100ML IND",
+      "source_name": "ORO-T ORAL RINSE LIQ.         1X100ML",
+      "qty": 22,
+      "rate": 113.47,
+      "sv": 2496.34
+    },
+    {
+      "product": "CLARINA ANTIACNE FACE WASH GEL 60ML",
+      "source_name": "CLARINA ANTI-ACNE FACE WASH G 1X60ML.",
+      "qty": 36,
+      "rate": 108.19,
+      "sv": 3894.84
+    }
+  ],
+  "total_sv": 142363.11,
+  "method": "xls_zeal_match",
+  "gap": 554070
+}

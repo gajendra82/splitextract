@@ -1,0 +1,65 @@
+{
+  "statement_id": 39572,
+  "stockist_name": "WELCOME PHARMA",
+  "method": "pdf_text_extract",
+  "total_zeal_products": 8,
+  "total_sales_value": 15194.48,
+  "products": [
+    {
+      "original_name": "CONFIDO TAB 60'S",
+      "matched_product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "sales_qty": 5,
+      "secondary_rate": 172.23,
+      "sales_value": 861.15
+    },
+    {
+      "original_name": "DIABECON DS TAB 1X60TAB",
+      "matched_product": "DIABECON TABS (DS) 60 S",
+      "sales_qty": 11,
+      "secondary_rate": 192.49,
+      "sales_value": 2117.39
+    },
+    {
+      "original_name": "DIABECON TAB 1*60",
+      "matched_product": "DIABECON TABS (FC) 60 S (AQ)",
+      "sales_qty": 5,
+      "secondary_rate": 132.39,
+      "sales_value": 661.95
+    },
+    {
+      "original_name": "HAIR ZONE SOLUTION 60ML",
+      "matched_product": "HAIR ZONE SOLUTION 60ML",
+      "sales_qty": 5,
+      "secondary_rate": 264.44,
+      "sales_value": 1322.2
+    },
+    {
+      "original_name": "HIMCOLIN GEL ONIT 30GRM",
+      "matched_product": "HIMCOLIN GEL 30G",
+      "sales_qty": 6,
+      "secondary_rate": 205.33,
+      "sales_value": 1231.98
+    },
+    {
+      "original_name": "OPHTHACARE DROP 10ML",
+      "matched_product": "OPHTHACARE EYE DROPS 10ML",
+      "sales_qty": 5,
+      "secondary_rate": 69.57,
+      "sales_value": 347.85
+    },
+    {
+      "original_name": "ORO-T-ORAL RINSE 100ML",
+      "matched_product": "ORO-T ORAL RINSE (LIQUID) 100ML IND",
+      "sales_qty": 50,
+      "secondary_rate": 113.47,
+      "sales_value": 5673.5
+    },
+    {
+      "original_name": "PILEX TABS 60'S",
+      "matched_product": "PILEX TABS (FC) 60 S (AQ)",
+      "sales_qty": 18,
+      "secondary_rate": 165.47,
+      "sales_value": 2978.46
+    }
+  ]
+}

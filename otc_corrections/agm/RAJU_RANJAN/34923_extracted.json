@@ -1,0 +1,53 @@
+{
+  "sid": 34923,
+  "division": "ZEAL",
+  "file_type": "pdf",
+  "products": [
+    {
+      "product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "qty": 35,
+      "rate": 172.23,
+      "sv": 6028.05
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 525,
+      "rate": 94.55,
+      "sv": 49638.75,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "LIV. 52 HB CAPSULES 3X10 S",
+      "qty": 84,
+      "rate": 151.96,
+      "sv": 12764.64
+    },
+    {
+      "product": "LIV.52 TABS (FC) 100 S",
+      "qty": 21,
+      "rate": 148.6,
+      "sv": 3120.6
+    },
+    {
+      "product": "PILEX TABS (FC) 60 S (AQ)",
+      "qty": 22,
+      "rate": 165.47,
+      "sv": 3640.34
+    },
+    {
+      "product": "RENALKA SYRUP 100ML",
+      "qty": 200,
+      "rate": 75.65,
+      "sv": 15130.0,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "TENTEX FORTE TABS 10 S",
+      "qty": 217,
+      "rate": 94.55,
+      "sv": 20517.35
+    }
+  ],
+  "total_sv": 110839.73,
+  "method": "pdf_multiline_retry"
+}

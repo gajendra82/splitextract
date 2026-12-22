@@ -1,0 +1,21 @@
+{
+  "sid": 41078,
+  "stockist": "BASANTI DRUGS(INDIA)",
+  "division": "ZANDRA+ZEAL",
+  "file_type": "pdf",
+  "products": [
+    {
+      "product": "LIV.52 SYRUP 200ML",
+      "qty": 200,
+      "rate": 158.05,
+      "sv": 31610.0
+    },
+    {
+      "product": "QUISTA ACTIVE 200G (CF) IND",
+      "qty": 9,
+      "rate": 278.12,
+      "sv": 2503.08
+    }
+  ],
+  "total_sv": 34113.08
+}

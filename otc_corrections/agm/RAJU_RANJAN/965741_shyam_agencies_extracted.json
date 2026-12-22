@@ -1,0 +1,46 @@
+{
+  "sid": 965741,
+  "stockist": "SHYAM AGENCIES",
+  "division": "ZEAL",
+  "file_type": "image",
+  "products": [
+    {
+      "product": "ABANA TABS 60 S",
+      "qty": 5,
+      "rate": 148.6,
+      "sv": 743.0
+    },
+    {
+      "product": "DIABECON TABS (DS) 60 S",
+      "qty": 5,
+      "rate": 192.49,
+      "sv": 962.45
+    },
+    {
+      "product": "HERBOLAX CAPSULES 10 S",
+      "qty": 3,
+      "rate": 56.74,
+      "sv": 170.22
+    },
+    {
+      "product": "HIMCOLIN GEL 30G",
+      "qty": 46,
+      "rate": 205.33,
+      "sv": 9445.18
+    },
+    {
+      "product": "LIV. 52 HB CAPSULES 3X10 S",
+      "qty": 33,
+      "rate": 151.96,
+      "sv": 5014.68
+    },
+    {
+      "product": "OPHTHACARE EYE DROPS 10ML",
+      "qty": 33,
+      "rate": 69.57,
+      "sv": 2295.81
+    }
+  ],
+  "total_sv": 18631.34,
+  "method": "ocr_zeal_extract"
+}

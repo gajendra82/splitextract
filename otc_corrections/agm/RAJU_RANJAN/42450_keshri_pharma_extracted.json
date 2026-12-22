@@ -1,0 +1,15 @@
+{
+  "sid": 42450,
+  "stockist": "KESHRI PHARMA",
+  "division": "ZANDRA+ZEAL",
+  "file_type": "pdf",
+  "products": [
+    {
+      "product": "HERBOLAX CAPSULES 10 S",
+      "qty": 10,
+      "rate": 56.74,
+      "sv": 567.4
+    }
+  ],
+  "total_sv": 567.4
+}
