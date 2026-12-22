@@ -15303,6 +15303,90 @@ def _store_cached_extraction(
         )
 
 
+
+_GAYATRI_PREV_MONTH_SALE_RE = re.compile(
+    r"\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\s*sale\b", re.I
+)
+
+
+def _gayatri_wsale_sale_from_text_rows(
+    result: Dict[str, Any], file_bytes: bytes, name: str
+) -> Dict[str, Any]:
+    """MediVision "Stock and Sales Statement" printed Op | Op val | Purc | Scm |
+    Purc val | S.R. qty | S.R. val | Sale | Scm | WSale | <Mon> sale | <Mon> sale |
+    Sa val (#36166 GAYATRI). Gemini text structuring picks the previous-month
+    sale column instead of Sale on some calls (same payload: 2 of 6 calls right).
+    The printed row reader (origin/dilip GayatriParser) reads Sale by position, so
+    its quantities win when every row ties to the Gemini row by name and Sa val.
+    200 merge 2026-12-22.
+    """
+    try:
+        extra = (result.get("totals") or {}).get("extra") or {}
+        if str(extra.get("extraction_method") or "") != "pdf_text_gemini":
+            return result
+        items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+        if not items:
+            return result
+        import pdfplumber
+
+        with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
+            text = "\n".join((pg.extract_text() or "") for pg in pdf.pages)
+        flat = re.sub(r"\s+", " ", text).lower()
+        if not (
+            "wsale" in flat
+            and "sa val" in flat
+            and " himal " in f" {flat} "
+            and len(_GAYATRI_PREV_MONTH_SALE_RE.findall(flat)) >= 2
+        ):
+            return result
+        from services.agm_parsers.vikram_aditya import GayatriParser
+
+        parser = GayatriParser()
+        rows = []
+        for ln in text.split("\n"):
+            row = parser.parse_line(ln.strip())
+            if row and row.get("product_name"):
+                rows.append(row)
+        if len(rows) != len(items):
+            return result
+
+        def _key(v: Any) -> str:
+            return re.sub(r"[^a-z0-9]", "", str(v or "").lower())
+
+        def _f(v: Any) -> float:
+            try:
+                return float(v or 0)
+            except (TypeError, ValueError):
+                return 0.0
+
+        for row, item in zip(rows, items):
+            a, b = _key(row.get("product_name")), _key(item.get("product_name"))
+            if not a or not b or not (a.startswith(b[:8]) or b.startswith(a[:8])):
+                return result
+            if abs(_f(row.get("sales_value")) - _f(item.get("sales_value"))) > 1:
+                return result
+        changed = 0
+        for row, item in zip(rows, items):
+            new_s, old_s = _f(row.get("sales_qty")), _f(item.get("sales_qty"))
+            if new_s == old_s:
+                continue
+            o, r, c = _f(item.get("opening_qty")), _f(item.get("receipts_qty")), item.get("closing_qty")
+            if c is not None and abs(o + r - old_s - _f(c)) <= 0.01:
+                # This layout prints no closing column: keep a derived closing,
+                # never a negative one.
+                item["closing_qty"] = max(0.0, o + r - new_s)
+            item["sales_qty"] = new_s
+            changed += 1
+        if changed:
+            result.setdefault("totals", {}).setdefault("extra", {})[
+                "gayatri_sale_column_from_text_rows"
+            ] = changed
+            logger.info("GAYATRI_WSALE_SALE_FIX file=%s rows_changed=%d", name, changed)
+    except Exception:
+        logger.exception("GAYATRI_WSALE_SALE_FIX failed file=%s", name)
+    return result
+
+
 def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
     """Dispatch by extension and return unified sales-statement JSON."""
     try:
@@ -15480,6 +15564,8 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
         result = finalize_lms_qty_only_statement(result)
     except Exception:
         logger.exception("REPAIR_STAGE finalize_lms_qty_only failed file=%s", name)
+    if ext == ".pdf":
+        result = _gayatri_wsale_sale_from_text_rows(result, file_bytes, name)
     # All-path sales_qty↔sales_value repair (PDF/Excel/image). Re-slots printed
     # cells only; never invents money from rate×qty.
     try:
