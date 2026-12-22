@@ -11,8 +11,8 @@
   "reprocessed": 12,
   "reprocess_improved": 0,
   "local_extraction_attempted": 12,
-  "local_extraction_succeeded": 8,
-  "total_local_sv_gain": 695519,
+  "local_extraction_succeeded": 10,
+  "total_local_sv_gain": 841471,
   "unfixable": [
     {
       "sid": 967845,
@@ -27,16 +27,16 @@
       "reason": "zero sales reported by stockist"
     },
     {
-      "sid": 35577,
-      "name": "CHOUDHURY PHARMA",
-      "gap": 24318,
-      "reason": "detailed printout, OCR incomplete"
+      "sid": 38665,
+      "name": "JAIPUR MEDICAL HALL",
+      "gap": 29519,
+      "reason": "wrong division uploaded - file contains OTC products only, no ZEAL products"
     },
     {
-      "sid": 968112,
-      "name": "SHREE BIHARIJI DISTRIBUTORS",
-      "gap": 14700,
-      "reason": "screenshot OCR too noisy"
+      "sid": 965615,
+      "name": "SHRI LAKSHMI MEDICAL AGENCY",
+      "gap": 68796,
+      "reason": "incomplete screenshot - only top half visible, most visible products are non-ZEAL"
     }
   ],
   "local_results": [
@@ -44,9 +44,9 @@
       "sid": 43131,
       "name": "MAHALAXMI AYURVEDIC",
       "gap": 440546,
-      "local_sv": 34850,
-      "lines": 23,
-      "format": "scanned_pdf"
+      "local_sv": 37939,
+      "lines": 17,
+      "format": "manual_image_read"
     },
     {
       "sid": 967117,
@@ -68,9 +68,9 @@
       "sid": 968254,
       "name": "ATULYA PHARMA",
       "gap": 136255,
-      "local_sv": 865,
-      "lines": 5,
-      "format": "image_sale_amt"
+      "local_sv": 52827,
+      "lines": 12,
+      "format": "manual_image_read"
     },
     {
       "sid": 968107,
@@ -92,9 +92,9 @@
       "sid": 967756,
       "name": "MSR AGENCIES",
       "gap": 61680,
-      "local_sv": 16854,
-      "lines": 11,
-      "format": "image_sale_amt"
+      "local_sv": 14924,
+      "lines": 5,
+      "format": "manual_image_read"
     },
     {
       "sid": 41969,
@@ -108,17 +108,17 @@
       "sid": 38665,
       "name": "JAIPUR MEDICAL",
       "gap": 29519,
-      "local_sv": 8935,
-      "lines": 21,
-      "format": "text_pdf_b02"
+      "local_sv": 0,
+      "lines": 0,
+      "format": "wrong_division_otc_not_zeal"
     },
     {
       "sid": 35577,
       "name": "CHOUDHURY PHARMA",
       "gap": 24318,
-      "local_sv": 0,
-      "lines": 2,
-      "format": "image_ocr_failed"
+      "local_sv": 63726,
+      "lines": 17,
+      "format": "manual_image_read"
     },
     {
       "sid": 968249,
@@ -132,9 +132,9 @@
       "sid": 968112,
       "name": "SHREE BIHARIJI",
       "gap": 14700,
-      "local_sv": 0,
-      "lines": 10,
-      "format": "image_ocr_noisy"
+      "local_sv": 38040,
+      "lines": 6,
+      "format": "manual_image_read"
     }
   ]
 }

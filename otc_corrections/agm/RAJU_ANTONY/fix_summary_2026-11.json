@@ -90,6 +90,18 @@
       "name": "SWASTHIK PHARMA",
       "local_sv": 9664,
       "gain": 3713
+    },
+    {
+      "id": 967751,
+      "name": "SRINATH MEDICAL AGENCIES",
+      "local_sv": 182115,
+      "gain": 182115
+    },
+    {
+      "id": 35075,
+      "name": "ROYAL MEDICAL HALL",
+      "local_sv": 64808,
+      "gain": 64808
     }
   ],
   "fallback_wins": [
@@ -99,15 +111,10 @@
       "fallback_sv": 261794,
       "primary": 256836,
       "format": "a20_rate_qty",
-      "method": "Rate × CM-Sales qty"
+      "method": "Rate \u00c3\u2014 CM-Sales qty"
     }
   ],
-  "total_sv_recovered": {
-    "reprocess": 694089,
-    "local_unique": 855411,
-    "fallback": 261794,
-    "total": 1811294
-  },
+  "total_sv_recovered": 1796423,
   "total_gap": 13973778,
   "recovery_pct": 13.0,
   "remaining_unfixed_top": [
@@ -147,5 +154,204 @@
       "gap": 426051,
       "note": "extraction capped"
     }
-  ]
+  ],
+  "wrong_division_unfixable": [
+    {
+      "id": 965429,
+      "name": "RAM AGENCIES",
+      "gap": 489436,
+      "division": "ZANDRA"
+    },
+    {
+      "id": 39452,
+      "name": "LIFECARE PHARMA",
+      "gap": 257653,
+      "division": "ZANDRA"
+    },
+    {
+      "id": 43124,
+      "name": "SREE SAPTAGIRI PHARMA",
+      "gap": 180516,
+      "division": "ZANDRA"
+    },
+    {
+      "id": 42315,
+      "name": "ABN BUSINESS GROUP",
+      "gap": 163166,
+      "division": "ZANDRA"
+    },
+    {
+      "id": 34734,
+      "name": "PATWARDHAN PHARMA",
+      "gap": 150740,
+      "division": "PURE_HERBS"
+    },
+    {
+      "id": 968084,
+      "name": "JYOTI MEDICAL HALL",
+      "gap": 141623,
+      "division": "ZANDRA"
+    },
+    {
+      "id": 35622,
+      "name": "JL CITY PHARMA",
+      "gap": 132625,
+      "division": "ZANDRA"
+    },
+    {
+      "id": 35874,
+      "name": "R.S.DRUGS AND MEDICALS",
+      "gap": 131751,
+      "division": "OTX"
+    },
+    {
+      "id": 965602,
+      "name": "AKSHAYA DISTRIBUTORS",
+      "gap": 120339,
+      "division": "OTC"
+    },
+    {
+      "id": 43234,
+      "name": "VASANT MEDICAL CORPORATION",
+      "gap": 103909,
+      "division": "ZANDRA"
+    },
+    {
+      "id": 39942,
+      "name": "MEENAKSHI PHARMACEUTICAL",
+      "gap": 91203,
+      "division": "OTX"
+    },
+    {
+      "id": 42646,
+      "name": "FATIMA HEALTHCARE",
+      "gap": 84283,
+      "division": "ZENITH"
+    },
+    {
+      "id": 41485,
+      "name": "SRR MEDICAL DISTRIBUTORS",
+      "gap": 77374,
+      "division": "ZANDRA"
+    },
+    {
+      "id": 965166,
+      "name": "SRR MEDICAL DISTRIBUTORS",
+      "gap": 77374,
+      "division": "ZANDRA"
+    },
+    {
+      "id": 965695,
+      "name": "PRIYA PHARMA",
+      "gap": 50824,
+      "division": "ZANDRA"
+    },
+    {
+      "id": 43014,
+      "name": "GEETHANJALI MEDICALS",
+      "gap": 43217,
+      "division": "ZANDRA"
+    },
+    {
+      "id": 42984,
+      "name": "NAREDI AGENCIES",
+      "gap": 41940,
+      "division": "ZENITH"
+    },
+    {
+      "id": 37875,
+      "name": "KAMATH MEDICAL",
+      "gap": 41038,
+      "division": "ZANDRA"
+    },
+    {
+      "id": 41939,
+      "name": "SHRI CHANNABASAVESHWARA",
+      "gap": 23287,
+      "division": "OTC"
+    },
+    {
+      "id": 34720,
+      "name": "SRI SHARANU PRIYA 1",
+      "gap": 20472,
+      "division": "ZANDRA"
+    },
+    {
+      "id": 35010,
+      "name": "SRI SHARANU PRIYA 2",
+      "gap": 20472,
+      "division": "ZANDRA"
+    },
+    {
+      "id": 41488,
+      "name": "V S R MEDICAL 1",
+      "gap": 17640,
+      "division": "ZANDRA"
+    },
+    {
+      "id": 965164,
+      "name": "V S R MEDICAL 2",
+      "gap": 17640,
+      "division": "ZANDRA"
+    },
+    {
+      "id": 37664,
+      "name": "HARI PHARMA CARE",
+      "gap": 17210,
+      "division": "ZANDRA"
+    },
+    {
+      "id": 967932,
+      "name": "PALLAYYALINGAM MEDICAL",
+      "gap": 15172,
+      "division": "ZENITH"
+    },
+    {
+      "id": 35733,
+      "name": "SRI RAMACHANDRA MEDICAL",
+      "gap": 13318,
+      "division": "ZANDRA"
+    },
+    {
+      "id": 40285,
+      "name": "LAKSHMI DRUGS 1",
+      "gap": 11252,
+      "division": "ZANDRA"
+    },
+    {
+      "id": 41518,
+      "name": "LAKSHMI DRUGS 2",
+      "gap": 11252,
+      "division": "ZANDRA"
+    },
+    {
+      "id": 40371,
+      "name": "MADHUSUDHAN PHARMA",
+      "gap": 9983,
+      "division": "ZANDRA"
+    },
+    {
+      "id": 967430,
+      "name": "SHREE VENKATESHWAR",
+      "gap": 9450,
+      "division": "ZANDRA"
+    },
+    {
+      "id": 43399,
+      "name": "NATARAJ MEDICALS",
+      "gap": 7152,
+      "division": "unknown"
+    }
+  ],
+  "wrong_division_total_gap": 2573311,
+  "total_local_sv_gain": 1102334,
+  "fixed_count": 16,
+  "zero_sv_analysis": {
+    "total_zero_sv_statements": 33,
+    "zeal_extractable": 2,
+    "wrong_division": 31,
+    "zeal_sv_recovered": 246923,
+    "wrong_division_gap": 2573311,
+    "conclusion": "Only 2/33 zero-SV statements are ZEAL. 31 uploaded wrong division (ZANDRA/OTC/ZENITH/Pure Herbs)."
+  }
 }
