@@ -1,0 +1,178 @@
+{
+  "agm": "MINAL POPLI",
+  "month": "2026-11",
+  "total_excel_statements": 38,
+  "portal_ok": 18,
+  "need_fix": 20,
+  "reprocessed": 20,
+  "reprocess_wins": 0,
+  "local_extraction_wins": [
+    {
+      "id": 38875,
+      "name": "LIFE CARE PHARMACY",
+      "local_sv": 3266145,
+      "primary": 1339290,
+      "verified": true
+    },
+    {
+      "id": 38103,
+      "name": "ANIL PHARMA AGENCIES",
+      "local_sv": 1190768,
+      "primary": 285366,
+      "verified": true
+    },
+    {
+      "id": 37610,
+      "name": "PADMAVATI DISTRIBUTORS",
+      "local_sv": 25193,
+      "primary": 19656,
+      "verified": true
+    }
+  ],
+  "fallback_wins": [
+    {
+      "id": 38778,
+      "name": "ANCHIT ASSOCIATES",
+      "fallback_sv": 5318733,
+      "primary": 4163247,
+      "format": "a02_qty_footer",
+      "method": "openpyxl footer Total Value row, proportional distribution"
+    }
+  ],
+  "qty_only_no_values": [
+    {
+      "id": 968045,
+      "name": "D L AGENCIES",
+      "primary": 7347237,
+      "type": "image",
+      "note": "rotated image, qty-only columns (Mat.Name/Ob/Primary/Cl/Secondary), no value columns"
+    },
+    {
+      "id": 42126,
+      "name": "ESS KAY MEDICOSE",
+      "rows": 51,
+      "sq": 527,
+      "primary": 921419,
+      "type": "pdf",
+      "note": "MARG ERP format, Opening/Primary/Sale/Closing all qty, no values"
+    },
+    {
+      "id": 37894,
+      "name": "GUPTA MEDICOS",
+      "rows": 11,
+      "sq": 989,
+      "primary": 245605,
+      "type": "pdf",
+      "note": "B03 format, qty only"
+    },
+    {
+      "id": 40077,
+      "name": "TULSIYAN DRUG AGENCIES",
+      "rows": 24,
+      "sq": 1083,
+      "primary": 193764,
+      "type": "pdf",
+      "note": "qty only"
+    },
+    {
+      "id": 42704,
+      "name": "M.M.Medicals",
+      "rows": 21,
+      "sq": 788,
+      "primary": 161408,
+      "type": "image",
+      "note": "image, extracted qty but no values"
+    },
+    {
+      "id": 968567,
+      "name": "NAVKAR PHARMA",
+      "rows": 20,
+      "sq": 168,
+      "primary": 67410,
+      "type": "image",
+      "note": "image, qty only"
+    },
+    {
+      "id": 36540,
+      "name": "NAVJEEVAN DRUG AGENCIES",
+      "rows": 63,
+      "sq": 1065,
+      "primary": 66076,
+      "type": "pdf",
+      "note": "qty only"
+    },
+    {
+      "id": 38812,
+      "name": "Goyal Pharma",
+      "rows": 52,
+      "sq": 7090,
+      "primary": 65670,
+      "type": "pdf",
+      "note": "qty only"
+    },
+    {
+      "id": 36229,
+      "name": "RAJ AGENCIES",
+      "rows": 3,
+      "sq": 1,
+      "primary": 41608,
+      "type": "pdf",
+      "note": "only 3 rows, almost no qty"
+    }
+  ],
+  "image_value_footer_timeout": [
+    {
+      "id": 40983,
+      "name": "Nainani Healthcare Private Limited",
+      "primary": 792137,
+      "note": "phone screenshot of XLS, has TOTAL VALUE footer: sale=185060, closing=185156, OCR timeout"
+    }
+  ],
+  "image_timeout_manual": [
+    {
+      "id": 38160,
+      "name": "GAURIJA PHARMA",
+      "primary": 74734,
+      "note": "image timeout"
+    },
+    {
+      "id": 40986,
+      "name": "UJAGAR SINGH SETHI & BROS",
+      "primary": 41562,
+      "note": "image"
+    },
+    {
+      "id": 42703,
+      "name": "GANDHI PHARMA",
+      "primary": 39942,
+      "note": "image"
+    },
+    {
+      "id": 38154,
+      "name": "PAUL MEDICAL HALL",
+      "primary": 28877,
+      "note": "image"
+    },
+    {
+      "id": 40467,
+      "name": "SITARAM ENTERPRISES",
+      "primary": 23559,
+      "note": "image"
+    },
+    {
+      "id": 40468,
+      "name": "SITARAM ENTERPRISES",
+      "primary": 23559,
+      "note": "image duplicate"
+    }
+  ],
+  "total_sv_recovered": {
+    "local_wins": 4482106,
+    "fallback_wins": 5318733,
+    "total": 9800839
+  },
+  "total_pri_at_risk": 15942125,
+  "sv_recovered_pct": 61.5,
+  "no_fix_possible_pri": 10134567,
+  "no_fix_reason": "qty-only statements with no value columns, or image files that timeout on OCR"
+}

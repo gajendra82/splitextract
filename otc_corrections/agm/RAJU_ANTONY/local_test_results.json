@@ -1,0 +1,457 @@
+[
+  {
+    "id": 35197,
+    "name": "MAHAVEER MEDI-SALES  PRIV",
+    "local_sv": 4347.0,
+    "portal_sv": 1704384.95,
+    "rows": 55,
+    "pri": 2874325.2,
+    "gain": -1700037.95,
+    "status": "same"
+  },
+  {
+    "id": 35172,
+    "name": "FOCUS MEDISALES PRIVATE L",
+    "local_sv": 357843.8,
+    "portal_sv": 357843.8,
+    "rows": 64,
+    "pri": 1285008.64,
+    "gain": 0.0,
+    "status": "same"
+  },
+  {
+    "id": 965427,
+    "name": "VARDHMAN MEDISALES PRIVAT",
+    "local_sv": 1156495.18,
+    "portal_sv": 1156495.18,
+    "rows": 48,
+    "pri": 1965223.96,
+    "gain": 0.0,
+    "status": "same"
+  },
+  {
+    "id": 38025,
+    "name": "MAHAVEER PHARMA DISTRIBUT",
+    "local_sv": 0.0,
+    "portal_sv": 6141.7,
+    "rows": 23,
+    "pri": 584799.17,
+    "gain": -6141.7,
+    "status": "same"
+  },
+  {
+    "id": 965429,
+    "name": "RAM AGENCIES",
+    "local_sv": 0.0,
+    "portal_sv": 0,
+    "rows": 87,
+    "pri": 489436.28,
+    "gain": 0.0,
+    "status": "same"
+  },
+  {
+    "id": 968149,
+    "name": "PARM HOUSE",
+    "local_sv": 173625.27,
+    "portal_sv": 173625.28,
+    "rows": 52,
+    "pri": 599676.36,
+    "gain": -0.010000000009313226,
+    "status": "same"
+  },
+  {
+    "id": 35637,
+    "name": "MEDIKITS",
+    "local_sv": 604055.02,
+    "portal_sv": 604055.01,
+    "rows": 55,
+    "pri": 1015644,
+    "gain": 0.010000000009313226,
+    "status": "same"
+  },
+  {
+    "id": 35748,
+    "name": "SRI RUDHARAKSHA AGENCIES",
+    "local_sv": 251332.0,
+    "portal_sv": 251332,
+    "rows": 4,
+    "pri": 628126.8,
+    "gain": 0.0,
+    "status": "same"
+  },
+  {
+    "id": 37666,
+    "name": "YOGIRAM DISTRIBUTORS PRIV",
+    "local_sv": 394161.92,
+    "portal_sv": 0,
+    "rows": 65,
+    "pri": 340277.4,
+    "gain": 394161.92,
+    "status": "win"
+  },
+  {
+    "id": 967858,
+    "name": "DIVYA PHARMA DISTRIBUTORS",
+    "local_sv": 17710.420000000002,
+    "portal_sv": 17710.42,
+    "rows": 34,
+    "pri": 321213.33,
+    "gain": 3.637978807091713e-12,
+    "status": "same"
+  },
+  {
+    "id": 36191,
+    "name": "PRAGATHI ENTERPRISES",
+    "local_sv": 9363.689999999999,
+    "portal_sv": 38022.13,
+    "rows": 50,
+    "pri": 328013.6,
+    "gain": -28658.44,
+    "status": "same"
+  },
+  {
+    "id": 43211,
+    "name": "SAI PHARMA DISTRIBUTORS P",
+    "local_sv": 326183.0,
+    "portal_sv": 0,
+    "rows": 111,
+    "pri": 273156.68,
+    "gain": 326183.0,
+    "status": "win"
+  },
+  {
+    "id": 41128,
+    "name": "SUPRABHAT PHARMACEUTICAL ",
+    "local_sv": 284823.0,
+    "portal_sv": 0,
+    "rows": 83,
+    "pri": 270157.8,
+    "gain": 284823.0,
+    "status": "win"
+  },
+  {
+    "id": 39452,
+    "name": "LIFECARE PHARMA PRIVATE L",
+    "local_sv": 0.0,
+    "portal_sv": 0,
+    "rows": 3,
+    "pri": 257652.6,
+    "gain": 0.0,
+    "status": "same"
+  },
+  {
+    "id": 965985,
+    "name": "ANJANEYA AGENCIES",
+    "local_sv": 0.0,
+    "portal_sv": 0,
+    "rows": 66,
+    "pri": 256836,
+    "gain": 0.0,
+    "status": "same"
+  },
+  {
+    "id": 41843,
+    "name": "SRI RATHNA AGENCIES",
+    "local_sv": 15105.0,
+    "portal_sv": 0,
+    "rows": 61,
+    "pri": 237194.4,
+    "gain": 15105.0,
+    "status": "win"
+  },
+  {
+    "id": 39696,
+    "name": "MEDI FIELD PHARMACEUTICAL",
+    "status": "skip_image",
+    "pri": 453385.04,
+    "portal_sv": 240992.15
+  },
+  {
+    "id": 42905,
+    "name": "SRI LAKSHMI VENKATESWARA",
+    "status": "skip_image",
+    "pri": 238276.8,
+    "portal_sv": 28553.48
+  },
+  {
+    "id": 967751,
+    "name": "SRINATH MEDICAL AGENCIES",
+    "status": "error",
+    "pri": 207727.2,
+    "portal_sv": 0
+  },
+  {
+    "id": 43124,
+    "name": "SREE SAPTAGIRI PHARMA DIS",
+    "status": "skip_image",
+    "pri": 180516,
+    "portal_sv": 0
+  },
+  {
+    "id": 965159,
+    "name": "SHREE ENTERPRISES",
+    "local_sv": 73453.34,
+    "portal_sv": 73453.34,
+    "rows": 37,
+    "pri": 240054.6,
+    "gain": 0.0,
+    "status": "same"
+  },
+  {
+    "id": 41764,
+    "name": "KALYANI PHARMA DISTRIBUTO",
+    "status": "skip_image",
+    "pri": 164900.4,
+    "portal_sv": 300.2
+  },
+  {
+    "id": 42315,
+    "name": "ABN BUSINESS GROUP",
+    "local_sv": 0.0,
+    "portal_sv": 0,
+    "rows": 57,
+    "pri": 163165.56,
+    "gain": 0.0,
+    "status": "same"
+  },
+  {
+    "id": 968087,
+    "name": "TASHI MEDICAL HALL",
+    "local_sv": 126301.18000000001,
+    "portal_sv": 126301.18,
+    "rows": 26,
+    "pri": 285948.6,
+    "gain": 1.4551915228366852e-11,
+    "status": "same"
+  },
+  {
+    "id": 966226,
+    "name": "LINK LINES",
+    "status": "skip_image",
+    "pri": 476083.92,
+    "portal_sv": 319412.6
+  },
+  {
+    "id": 34734,
+    "name": "PATWARDHAN PHARMA DISTRIB",
+    "local_sv": 0.0,
+    "portal_sv": 0,
+    "rows": 90,
+    "pri": 150739.7,
+    "gain": 0.0,
+    "status": "same"
+  },
+  {
+    "id": 37637,
+    "name": "VARDHMAN MEDISALES PVT.LT",
+    "local_sv": 16463.9,
+    "portal_sv": 16463.9,
+    "rows": 59,
+    "pri": 165349.36,
+    "gain": 0.0,
+    "status": "same"
+  },
+  {
+    "id": 968084,
+    "name": "JYOTI MEDICAL HALL",
+    "status": "skip_image",
+    "pri": 141623.45,
+    "portal_sv": 0
+  },
+  {
+    "id": 35075,
+    "name": "ROYAL MEDICAL HALL",
+    "local_sv": 0.0,
+    "portal_sv": 0,
+    "rows": 86,
+    "pri": 133269.92,
+    "gain": 0.0,
+    "status": "same"
+  },
+  {
+    "id": 35622,
+    "name": "JL CITY PHARMA INDIA PVT.",
+    "status": "skip_image",
+    "pri": 132624.6,
+    "portal_sv": 0
+  },
+  {
+    "id": 35874,
+    "name": "R.S.DRUGS AND MEDICALS PR",
+    "local_sv": 0.0,
+    "portal_sv": 0,
+    "rows": 59,
+    "pri": 131751,
+    "gain": 0.0,
+    "status": "same"
+  },
+  {
+    "id": 38996,
+    "name": "SHRI RAMANA MEDICAL AGENC",
+    "local_sv": 0.0,
+    "portal_sv": 53538,
+    "rows": 44,
+    "pri": 177522.6,
+    "gain": -53538.0,
+    "status": "same"
+  },
+  {
+    "id": 43120,
+    "name": "RE AGENCIES",
+    "local_sv": 93130.0,
+    "portal_sv": 93129,
+    "rows": 41,
+    "pri": 215196.6,
+    "gain": 1.0,
+    "status": "same"
+  },
+  {
+    "id": 965602,
+    "name": "AKSHAYA DISTRIBUTORS",
+    "local_sv": 0.0,
+    "portal_sv": 0,
+    "rows": 139,
+    "pri": 120339.28,
+    "gain": 0.0,
+    "status": "same"
+  },
+  {
+    "id": 41768,
+    "name": "SRI ALAGU PHARMA - A UNIT",
+    "local_sv": 44612.86,
+    "portal_sv": 27064.43,
+    "rows": 62,
+    "pri": 147128.4,
+    "gain": 17548.43,
+    "status": "win"
+  },
+  {
+    "id": 40734,
+    "name": "A K  PHARMA",
+    "status": "skip_image",
+    "pri": 246502.2,
+    "portal_sv": 126634.2
+  },
+  {
+    "id": 42574,
+    "name": "FATIMA DRUG LINES",
+    "local_sv": 180771.08,
+    "portal_sv": 53634.04,
+    "rows": 65,
+    "pri": 168369,
+    "gain": 127137.03999999998,
+    "status": "win"
+  },
+  {
+    "id": 35137,
+    "name": "KASI VISWANATHAN MEDICAL ",
+    "local_sv": 10130.0,
+    "portal_sv": 10130,
+    "rows": 5,
+    "pri": 122847.6,
+    "gain": 0.0,
+    "status": "same"
+  },
+  {
+    "id": 36680,
+    "name": "VARDHMAN MEDISALES PVT.LT",
+    "status": "skip_image",
+    "pri": 112624.2,
+    "portal_sv": 9
+  },
+  {
+    "id": 43234,
+    "name": "VASANT MEDICAL CORPORATIO",
+    "status": "skip_image",
+    "pri": 103908.6,
+    "portal_sv": 0
+  },
+  {
+    "id": 41038,
+    "name": "VASAVI MEDICAL AGENCIES",
+    "local_sv": 10641.0,
+    "portal_sv": 0,
+    "rows": 188,
+    "pri": 100212,
+    "gain": 10641.0,
+    "status": "win"
+  },
+  {
+    "id": 39681,
+    "name": "KRISHNA ENTERPRISES",
+    "local_sv": 229106.73,
+    "portal_sv": 0,
+    "rows": 37,
+    "pri": 97898.4,
+    "gain": 229106.73,
+    "status": "win"
+  },
+  {
+    "id": 964810,
+    "name": "J K  PHARMA",
+    "status": "error",
+    "pri": 99838.8,
+    "portal_sv": 2026
+  },
+  {
+    "id": 39021,
+    "name": "VINAYAGA AGENCIES",
+    "status": "skip_image",
+    "pri": 98880,
+    "portal_sv": 1249.6399999999999
+  },
+  {
+    "id": 41946,
+    "name": "TULSI PHARMA",
+    "status": "skip_image",
+    "pri": 132130.8,
+    "portal_sv": 34711.49
+  },
+  {
+    "id": 968156,
+    "name": "RAMESH PHARMA",
+    "status": "skip_image",
+    "pri": 189265.8,
+    "portal_sv": 91925
+  },
+  {
+    "id": 39942,
+    "name": "MEENAKSHI PHARMACEUTICAL ",
+    "local_sv": 0.0,
+    "portal_sv": 0,
+    "rows": 50,
+    "pri": 91203,
+    "gain": 0.0,
+    "status": "same"
+  },
+  {
+    "id": 36501,
+    "name": "KGJ PHARMA",
+    "local_sv": 75573.944,
+    "portal_sv": 75573.94399999999,
+    "rows": 92,
+    "pri": 166773.28,
+    "gain": 1.4551915228366852e-11,
+    "status": "same"
+  },
+  {
+    "id": 41767,
+    "name": "PURANI Hospital Supplies ",
+    "local_sv": 10261.710000000001,
+    "portal_sv": 10774.8,
+    "rows": 40,
+    "pri": 101103.6,
+    "gain": -513.0899999999983,
+    "status": "same"
+  },
+  {
+    "id": 41530,
+    "name": "AB AGENCIES",
+    "local_sv": 35889.97,
+    "portal_sv": 35889.97,
+    "rows": 21,
+    "pri": 122110.8,
+    "gain": 0.0,
+    "status": "same"
+  }
+]

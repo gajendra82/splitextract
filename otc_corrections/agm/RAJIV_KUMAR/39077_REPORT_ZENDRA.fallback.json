@@ -1,0 +1,485 @@
+{
+  "stockist_name": "GOPAL ENTERPRISES",
+  "report_title": "Stock & Sales Analysis",
+  "period_from": "01/11/2026",
+  "period_to": "30/11/2026",
+  "source_file": "39077_REPORT_ZENDRA.PDF",
+  "source_format": "pdf",
+  "line_items": [
+    {
+      "product_code": null,
+      "product_name": "BONNISAN DROPS 30",
+      "packing": "ML",
+      "opening_qty": 233,
+      "receipts_qty": 0,
+      "sales_qty": 29,
+      "sales_value": 4604.68,
+      "closing_qty": 204,
+      "closing_value": 32758.4,
+      "extra": {
+        "layout": "b02_ssa_oric"
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "BONNISAN SYP 100",
+      "packing": "ML",
+      "opening_qty": 1190,
+      "receipts_qty": 0,
+      "sales_qty": 88,
+      "sales_value": 13972.83,
+      "closing_qty": 1102,
+      "closing_value": 176959.59,
+      "extra": {
+        "layout": "b02_ssa_oric"
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "BONNISAN SYP 200",
+      "packing": "ML",
+      "opening_qty": 88,
+      "receipts_qty": 0,
+      "sales_qty": 3,
+      "sales_value": 476.35,
+      "closing_qty": 85,
+      "closing_value": 13649.33,
+      "extra": {
+        "layout": "b02_ssa_oric"
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "BRESOL SYP 200",
+      "packing": "ML",
+      "opening_qty": 78,
+      "receipts_qty": 0,
+      "sales_qty": 10,
+      "sales_value": 1587.82,
+      "closing_qty": 68,
+      "closing_value": 10919.47,
+      "extra": {
+        "layout": "b02_ssa_oric"
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "BRESOL TAB",
+      "packing": "1*60",
+      "opening_qty": 17,
+      "receipts_qty": 250,
+      "sales_qty": 81,
+      "sales_value": 12861.36,
+      "closing_qty": 186,
+      "closing_value": 29867.95,
+      "extra": {
+        "layout": "b02_ssa_oric"
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "CYSTONE SYP",
+      "packing": "1X200ML",
+      "opening_qty": 52,
+      "receipts_qty": 0,
+      "sales_qty": 50,
+      "sales_value": 7939.11,
+      "closing_qty": 2,
+      "closing_value": 321.16,
+      "extra": {
+        "layout": "b02_ssa_oric"
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "CYSTONE TAB I",
+      "packing": "PH",
+      "opening_qty": 129,
+      "receipts_qty": 0,
+      "sales_qty": 117,
+      "sales_value": 18577.52,
+      "closing_qty": 12,
+      "closing_value": 1926.96,
+      "extra": {
+        "layout": "b02_ssa_oric"
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "EVECARE CAP",
+      "packing": "1*1",
+      "opening_qty": 104,
+      "receipts_qty": 0,
+      "sales_qty": 38,
+      "sales_value": 6033.72,
+      "closing_qty": 66,
+      "closing_value": 10598.31,
+      "extra": {
+        "layout": "b02_ssa_oric"
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "EVECARE FORTE SYP 200",
+      "packing": "ML",
+      "opening_qty": 0,
+      "receipts_qty": 140,
+      "sales_qty": 140,
+      "sales_value": 22229.51,
+      "closing_qty": 0,
+      "closing_value": 0.0,
+      "extra": {
+        "layout": "b02_ssa_oric"
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "EVECARE SYP 200",
+      "packing": "ML",
+      "opening_qty": 0,
+      "receipts_qty": 560,
+      "sales_qty": 168,
+      "sales_value": 26675.41,
+      "closing_qty": 392,
+      "closing_value": 62947.51,
+      "extra": {
+        "layout": "b02_ssa_oric"
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "EVECARE SYP 400",
+      "packing": "ML",
+      "opening_qty": 0,
+      "receipts_qty": 12,
+      "sales_qty": 12,
+      "sales_value": 1905.39,
+      "closing_qty": 0,
+      "closing_value": 0.0,
+      "extra": {
+        "layout": "b02_ssa_oric"
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "GALACTOSURE GRANULES (ELAI 200",
+      "packing": "GM",
+      "opening_qty": 12,
+      "receipts_qty": 0,
+      "sales_qty": 0,
+      "sales_value": 0.0,
+      "closing_qty": 12,
+      "closing_value": 1926.96,
+      "extra": {
+        "layout": "b02_ssa_oric"
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "GERIFORTE SYP 200",
+      "packing": "ML",
+      "opening_qty": 113,
+      "receipts_qty": 0,
+      "sales_qty": 15,
+      "sales_value": 2381.73,
+      "closing_qty": 98,
+      "closing_value": 15736.88,
+      "extra": {
+        "layout": "b02_ssa_oric"
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "GERIFORTE TAB",
+      "packing": "1*100",
+      "opening_qty": 120,
+      "receipts_qty": 0,
+      "sales_qty": 19,
+      "sales_value": 3016.86,
+      "closing_qty": 101,
+      "closing_value": 16218.62,
+      "extra": {
+        "layout": "b02_ssa_oric"
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "HIMPLASIA TAB (BOX)",
+      "packing": "1*2*30",
+      "opening_qty": 49,
+      "receipts_qty": 0,
+      "sales_qty": 12,
+      "sales_value": 1905.39,
+      "closing_qty": 37,
+      "closing_value": 5941.47,
+      "extra": {
+        "layout": "b02_ssa_oric"
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "HIORA K TOOTH PASTE 100",
+      "packing": "GM",
+      "opening_qty": 29,
+      "receipts_qty": 0,
+      "sales_qty": 29,
+      "sales_value": 4604.68,
+      "closing_qty": 0,
+      "closing_value": 0.0,
+      "extra": {
+        "layout": "b02_ssa_oric"
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "HIORA K TOOTH PASTE 50",
+      "packing": "GM",
+      "opening_qty": 3,
+      "receipts_qty": 50,
+      "sales_qty": 34,
+      "sales_value": 5398.59,
+      "closing_qty": 19,
+      "closing_value": 3051.03,
+      "extra": {
+        "layout": "b02_ssa_oric"
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "LIV 52 DROP 100ML",
+      "packing": "100ML",
+      "opening_qty": 21,
+      "receipts_qty": 0,
+      "sales_qty": 21,
+      "sales_value": 3334.43,
+      "closing_qty": 0,
+      "closing_value": 0.0,
+      "extra": {
+        "layout": "b02_ssa_oric"
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "LIV 52 DROP 60 ML 60",
+      "packing": "ML",
+      "opening_qty": -10,
+      "receipts_qty": 2200,
+      "sales_qty": 652,
+      "sales_value": 103525.98,
+      "closing_qty": 1538,
+      "closing_value": 246972.64,
+      "extra": {
+        "layout": "b02_ssa_oric"
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "LIV 52 DS SYP 100ML",
+      "packing": "100ML",
+      "opening_qty": 1921,
+      "receipts_qty": 0,
+      "sales_qty": 209,
+      "sales_value": 33185.48,
+      "closing_qty": 1712,
+      "closing_value": 274913.63,
+      "extra": {
+        "layout": "b02_ssa_oric"
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "LIV 52 DS SYP 200ML",
+      "packing": "200ML",
+      "opening_qty": 2552,
+      "receipts_qty": 0,
+      "sales_qty": 430,
+      "sales_value": 68276.34,
+      "closing_qty": 2122,
+      "closing_value": 340751.58,
+      "extra": {
+        "layout": "b02_ssa_oric"
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "LIV 52 DS TAB 60",
+      "packing": "TAB",
+      "opening_qty": -10,
+      "receipts_qty": 2000,
+      "sales_qty": 1011,
+      "sales_value": 160528.79,
+      "closing_qty": 979,
+      "closing_value": 157208.2,
+      "extra": {
+        "layout": "b02_ssa_oric"
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "LUKOL SYP 200 ML 200",
+      "packing": "ML",
+      "opening_qty": 0,
+      "receipts_qty": 420,
+      "sales_qty": 83,
+      "sales_value": 13178.92,
+      "closing_qty": 337,
+      "closing_value": 54115.59,
+      "extra": {
+        "layout": "b02_ssa_oric"
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "LUKOL",
+      "packing": "TAB",
+      "opening_qty": 0,
+      "receipts_qty": 5000,
+      "sales_qty": 943,
+      "sales_value": 149731.6,
+      "closing_qty": 4057,
+      "closing_value": 651474.64,
+      "extra": {
+        "layout": "b02_ssa_oric"
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "MENTAT SYP 200",
+      "packing": "ML",
+      "opening_qty": 272,
+      "receipts_qty": 0,
+      "sales_qty": 59,
+      "sales_value": 9368.15,
+      "closing_qty": 213,
+      "closing_value": 34203.62,
+      "extra": {
+        "layout": "b02_ssa_oric"
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "MENTAT TAB",
+      "packing": "1*60",
+      "opening_qty": 882,
+      "receipts_qty": 0,
+      "sales_qty": 97,
+      "sales_value": 15401.87,
+      "closing_qty": 785,
+      "closing_value": 126055.6,
+      "extra": {
+        "layout": "b02_ssa_oric"
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "PLATENZA SYP 100",
+      "packing": "ML",
+      "opening_qty": 0,
+      "receipts_qty": 224,
+      "sales_qty": 89,
+      "sales_value": 14131.61,
+      "closing_qty": 135,
+      "closing_value": 21678.35,
+      "extra": {
+        "layout": "b02_ssa_oric"
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "PLATENZA TAB",
+      "packing": "1*3",
+      "opening_qty": 0,
+      "receipts_qty": 2520,
+      "sales_qty": 549,
+      "sales_value": 87171.42,
+      "closing_qty": 1971,
+      "closing_value": 316503.95,
+      "extra": {
+        "layout": "b02_ssa_oric"
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "SEPTILIN TAB",
+      "packing": "1X60",
+      "opening_qty": 285,
+      "receipts_qty": 0,
+      "sales_qty": 135,
+      "sales_value": 21435.59,
+      "closing_qty": 150,
+      "closing_value": 24087.06,
+      "extra": {
+        "layout": "b02_ssa_oric"
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "SHATAVARI TAB",
+      "packing": "1*60",
+      "opening_qty": 0,
+      "receipts_qty": 180,
+      "sales_qty": 27,
+      "sales_value": 4287.12,
+      "closing_qty": 153,
+      "closing_value": 24568.8,
+      "extra": {
+        "layout": "b02_ssa_oric"
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "SPEMAN TAB",
+      "packing": "1*60",
+      "opening_qty": 462,
+      "receipts_qty": 0,
+      "sales_qty": 29,
+      "sales_value": 4604.68,
+      "closing_qty": 433,
+      "closing_value": 69531.31,
+      "extra": {
+        "layout": "b02_ssa_oric"
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "TENTEX ROYAL CAP",
+      "packing": "1*10",
+      "opening_qty": 100,
+      "receipts_qty": 0,
+      "sales_qty": 10,
+      "sales_value": 1587.82,
+      "closing_qty": 90,
+      "closing_value": 14452.23,
+      "extra": {
+        "layout": "b02_ssa_oric"
+      }
+    },
+    {
+      "product_code": null,
+      "product_name": "TRIPHALA TAB",
+      "packing": "1*10",
+      "opening_qty": 41,
+      "receipts_qty": 0,
+      "sales_qty": 8,
+      "sales_value": 1270.26,
+      "closing_qty": 33,
+      "closing_value": 5299.15,
+      "extra": {
+        "layout": "b02_ssa_oric"
+      }
+    }
+  ],
+  "totals": {
+    "sales_value": 825191.0,
+    "closing_value": 2744640.0,
+    "extra": {
+      "extraction_method": "agm_fallback_b02",
+      "statement_count": 1,
+      "footer_opening_val": 1448183.0,
+      "footer_receipt_val": 2156025.0,
+      "footer_issue_val": 825191.0,
+      "footer_closing_val": 2744640.0,
+      "value_distributed": true
+    }
+  }
+}

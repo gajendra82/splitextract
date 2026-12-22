@@ -1,0 +1,229 @@
+{
+  "improved": [
+    {
+      "id": 37666,
+      "name": "YOGIRAM DISTRIBUTORS PRIVATE LIMITE",
+      "new_sv": 394161.92,
+      "primary": 340277.4
+    },
+    {
+      "id": 41128,
+      "name": "SUPRABHAT PHARMACEUTICAL PRIVATE LI",
+      "new_sv": 284822,
+      "primary": 270157.8
+    },
+    {
+      "id": 41843,
+      "name": "SRI RATHNA AGENCIES",
+      "new_sv": 15105,
+      "primary": 237194.4
+    }
+  ],
+  "still_zero": [
+    {
+      "id": 965429,
+      "name": "RAM AGENCIES",
+      "primary": 489436.28
+    },
+    {
+      "id": 43211,
+      "name": "SAI PHARMA DISTRIBUTORS PVT LTD",
+      "primary": 273156.68
+    },
+    {
+      "id": 39452,
+      "name": "LIFECARE PHARMA PRIVATE LIMITED",
+      "primary": 257652.6
+    },
+    {
+      "id": 965985,
+      "name": "ANJANEYA AGENCIES",
+      "primary": 256836
+    },
+    {
+      "id": 967751,
+      "name": "SRINATH MEDICAL AGENCIES",
+      "primary": 207727.2
+    },
+    {
+      "id": 43124,
+      "name": "SREE SAPTAGIRI PHARMA DISTRIBUTORS",
+      "primary": 180516
+    },
+    {
+      "id": 42315,
+      "name": "ABN BUSINESS GROUP",
+      "primary": 163165.56
+    },
+    {
+      "id": 34734,
+      "name": "PATWARDHAN PHARMA DISTRIBUTORS",
+      "primary": 150739.7
+    },
+    {
+      "id": 968084,
+      "name": "JYOTI MEDICAL HALL",
+      "primary": 141623.45
+    },
+    {
+      "id": 35075,
+      "name": "ROYAL MEDICAL HALL",
+      "primary": 133269.92
+    },
+    {
+      "id": 35622,
+      "name": "JL CITY PHARMA INDIA PVT. LTD.,",
+      "primary": 132624.6
+    },
+    {
+      "id": 35874,
+      "name": "R.S.DRUGS AND MEDICALS PRIVATE LTD.",
+      "primary": 131751
+    },
+    {
+      "id": 965602,
+      "name": "AKSHAYA DISTRIBUTORS",
+      "primary": 120339.28
+    },
+    {
+      "id": 43234,
+      "name": "VASANT MEDICAL CORPORATION",
+      "primary": 103908.6
+    },
+    {
+      "id": 41038,
+      "name": "VASAVI MEDICAL AGENCIES",
+      "primary": 100212
+    },
+    {
+      "id": 39681,
+      "name": "KRISHNA ENTERPRISES",
+      "primary": 97898.4
+    },
+    {
+      "id": 39942,
+      "name": "MEENAKSHI PHARMACEUTICAL DSITRIBUTO",
+      "primary": 91203
+    },
+    {
+      "id": 42646,
+      "name": "FATIMA HEALTHCARE",
+      "primary": 84283.2
+    },
+    {
+      "id": 41485,
+      "name": "SRR MEDICAL DISTRIBUTORS",
+      "primary": 77374.2
+    },
+    {
+      "id": 965166,
+      "name": "SRR MEDICAL DISTRIBUTORS",
+      "primary": 77374.2
+    },
+    {
+      "id": 965695,
+      "name": "PRIYA PHARMA (P) LTD.",
+      "primary": 50824.2
+    },
+    {
+      "id": 43014,
+      "name": "GEETHANJALI MEDICALS",
+      "primary": 43216.8
+    },
+    {
+      "id": 42984,
+      "name": "NAREDI AGENCIES",
+      "primary": 41940
+    },
+    {
+      "id": 37875,
+      "name": "KAMATH MEDICAL (PVT.) LTD.",
+      "primary": 41037.6
+    },
+    {
+      "id": 964868,
+      "name": "UNI PHARMA",
+      "primary": 23349.6
+    },
+    {
+      "id": 41939,
+      "name": "SHRI CHANNABASAVESHWARA MEDICA",
+      "primary": 23286.6
+    },
+    {
+      "id": 39563,
+      "name": "SRI VIGNESH PHARMA DISTRIBUTOR",
+      "primary": 21480
+    },
+    {
+      "id": 34720,
+      "name": "SRI SHARANU PRIYA MEDICAL AGENCIES",
+      "primary": 20472
+    },
+    {
+      "id": 35010,
+      "name": "SRI SHARANU PRIYA MEDICAL AGENCIES",
+      "primary": 20472
+    },
+    {
+      "id": 41488,
+      "name": "V S R MEDICAL AGENCIES",
+      "primary": 17640
+    },
+    {
+      "id": 965164,
+      "name": "V S R MEDICAL AGENCIES",
+      "primary": 17640
+    },
+    {
+      "id": 37664,
+      "name": "HARI PHARMA CARE",
+      "primary": 17210.4
+    },
+    {
+      "id": 967932,
+      "name": "PALLAYYALINGAM MEDICAL AGEENCY",
+      "primary": 15171.84
+    },
+    {
+      "id": 964809,
+      "name": "CANNANORE DRUG CENTRE",
+      "primary": 14580
+    },
+    {
+      "id": 35733,
+      "name": "SRI RAMACHANDRA MEDICAL DISTR",
+      "primary": 13317.6
+    },
+    {
+      "id": 40285,
+      "name": "LAKSHMI DRUGS AGENCIES",
+      "primary": 11251.8
+    },
+    {
+      "id": 41518,
+      "name": "LAKSHMI DRUGS AGENCIES",
+      "primary": 11251.8
+    },
+    {
+      "id": 40371,
+      "name": "MADHUSUDHAN PHARMACEUTICALS",
+      "primary": 9982.8
+    },
+    {
+      "id": 967430,
+      "name": "SHREE VENKATESHWAR AGENCIES",
+      "primary": 9450
+    },
+    {
+      "id": 43399,
+      "name": "NATARAJ MEDICALS",
+      "primary": 7152.32
+    },
+    {
+      "id": 43231,
+      "name": "SHIRISH MEDICAL & SURGECAL AGE",
+      "primary": 4504.8
+    }
+  ]
+}

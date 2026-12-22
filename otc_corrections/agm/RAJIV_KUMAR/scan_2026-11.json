@@ -1,0 +1,1568 @@
+{
+  "agm": "RAJIV KUMAR",
+  "month": "2026-11",
+  "teams": 69,
+  "total_primary": 126605074,
+  "total_secondary": 67051062,
+  "total_gap": 59554012,
+  "stockists_with_statement": [
+    {
+      "stockist_code": "707274",
+      "stockist_name": "BHAGWATI ENTERPRISES",
+      "primary": 1316418,
+      "secondary": 39205,
+      "gap": 1277213,
+      "gap_pct": 97.0,
+      "has_statement": true,
+      "statement_ids": [
+        41288
+      ]
+    },
+    {
+      "stockist_code": "736196",
+      "stockist_name": "MADHAV KRIPA AGENCIES",
+      "primary": 1536545,
+      "secondary": 511990,
+      "gap": 1024555,
+      "gap_pct": 66.7,
+      "has_statement": true,
+      "statement_ids": [
+        42732
+      ]
+    },
+    {
+      "stockist_code": "713456",
+      "stockist_name": "K. K. ENTERPRISES",
+      "primary": 1152005,
+      "secondary": 184508,
+      "gap": 967497,
+      "gap_pct": 84.0,
+      "has_statement": true,
+      "statement_ids": [
+        965641
+      ]
+    },
+    {
+      "stockist_code": "735205",
+      "stockist_name": "GOGA JI MEDICAL AGENCY",
+      "primary": 813301,
+      "secondary": 40764,
+      "gap": 772537,
+      "gap_pct": 95.0,
+      "has_statement": true,
+      "statement_ids": [
+        968127
+      ]
+    },
+    {
+      "stockist_code": "733463",
+      "stockist_name": "KRIPALU AGENCIES",
+      "primary": 748115,
+      "secondary": 1210,
+      "gap": 746905,
+      "gap_pct": 99.8,
+      "has_statement": true,
+      "statement_ids": [
+        42370
+      ]
+    },
+    {
+      "stockist_code": "734691",
+      "stockist_name": "G R S PHARMA",
+      "primary": 866750,
+      "secondary": 193319,
+      "gap": 673431,
+      "gap_pct": 77.7,
+      "has_statement": true,
+      "statement_ids": [
+        41874
+      ]
+    },
+    {
+      "stockist_code": "702102",
+      "stockist_name": "AGARWAL MEDICAL AGENCIES",
+      "primary": 613336,
+      "secondary": 13379,
+      "gap": 599957,
+      "gap_pct": 97.8,
+      "has_statement": true,
+      "statement_ids": [
+        42923
+      ]
+    },
+    {
+      "stockist_code": "715090",
+      "stockist_name": "MAA DURGA AGENCY",
+      "primary": 585259,
+      "secondary": 1891,
+      "gap": 583368,
+      "gap_pct": 99.7,
+      "has_statement": true,
+      "statement_ids": [
+        36422
+      ]
+    },
+    {
+      "stockist_code": "735984",
+      "stockist_name": "SURAJ ENTERPRISES",
+      "primary": 1424424,
+      "secondary": 907751,
+      "gap": 516673,
+      "gap_pct": 36.3,
+      "has_statement": true,
+      "statement_ids": [
+        43440
+      ]
+    },
+    {
+      "stockist_code": "730089",
+      "stockist_name": "KHAN MEDICINE CENTRE",
+      "primary": 748052,
+      "secondary": 257532,
+      "gap": 490520,
+      "gap_pct": 65.6,
+      "has_statement": true,
+      "statement_ids": [
+        40787
+      ]
+    },
+    {
+      "stockist_code": "734687",
+      "stockist_name": "KASTURI MEDICAL STORE",
+      "primary": 505800,
+      "secondary": 49083,
+      "gap": 456717,
+      "gap_pct": 90.3,
+      "has_statement": true,
+      "statement_ids": [
+        42220
+      ]
+    },
+    {
+      "stockist_code": "732695",
+      "stockist_name": "Arjun Pharmaceutical AGENCIES",
+      "primary": 1680792,
+      "secondary": 1233802,
+      "gap": 446990,
+      "gap_pct": 26.6,
+      "has_statement": true,
+      "statement_ids": [
+        968015
+      ]
+    },
+    {
+      "stockist_code": "704189",
+      "stockist_name": "ANSHU MEDICAL STORE",
+      "primary": 758736,
+      "secondary": 317655,
+      "gap": 441081,
+      "gap_pct": 58.1,
+      "has_statement": true,
+      "statement_ids": [
+        40659
+      ]
+    },
+    {
+      "stockist_code": "702150",
+      "stockist_name": "BANDA CHEMISTS & DRUGGISTS",
+      "primary": 440145,
+      "secondary": 5126,
+      "gap": 435019,
+      "gap_pct": 98.8,
+      "has_statement": true,
+      "statement_ids": [
+        967312
+      ]
+    },
+    {
+      "stockist_code": "717745",
+      "stockist_name": "JAI MEDICAL AGENCY",
+      "primary": 1123212,
+      "secondary": 701510,
+      "gap": 421702,
+      "gap_pct": 37.5,
+      "has_statement": true,
+      "statement_ids": [
+        42282
+      ]
+    },
+    {
+      "stockist_code": "732610",
+      "stockist_name": "GUPTA ENTERPRISES",
+      "primary": 423353,
+      "secondary": 11239,
+      "gap": 412114,
+      "gap_pct": 97.3,
+      "has_statement": true,
+      "statement_ids": [
+        40855
+      ]
+    },
+    {
+      "stockist_code": "727285",
+      "stockist_name": "ARIHANT DISTRIBUTORS",
+      "primary": 300021,
+      "secondary": 7440,
+      "gap": 292581,
+      "gap_pct": 97.5,
+      "has_statement": true,
+      "statement_ids": [
+        966953
+      ]
+    },
+    {
+      "stockist_code": "706405",
+      "stockist_name": "AGENCY HAMDARD DAWAKHANA",
+      "primary": 416464,
+      "secondary": 139578,
+      "gap": 276886,
+      "gap_pct": 66.5,
+      "has_statement": true,
+      "statement_ids": [
+        967336
+      ]
+    },
+    {
+      "stockist_code": "715889",
+      "stockist_name": "ASTHA MEDICAL AGENCY",
+      "primary": 591703,
+      "secondary": 331096,
+      "gap": 260607,
+      "gap_pct": 44.0,
+      "has_statement": true,
+      "statement_ids": [
+        43398
+      ]
+    },
+    {
+      "stockist_code": "719588",
+      "stockist_name": "A.P. MEDICOSE",
+      "primary": 467032,
+      "secondary": 213182,
+      "gap": 253850,
+      "gap_pct": 54.4,
+      "has_statement": true,
+      "statement_ids": [
+        965999
+      ]
+    },
+    {
+      "stockist_code": "731275",
+      "stockist_name": "A Pharma",
+      "primary": 438962,
+      "secondary": 188425,
+      "gap": 250537,
+      "gap_pct": 57.1,
+      "has_statement": true,
+      "statement_ids": [
+        43030
+      ]
+    },
+    {
+      "stockist_code": "731330",
+      "stockist_name": "Narayan pharmaceuticals",
+      "primary": 430578,
+      "secondary": 181878,
+      "gap": 248700,
+      "gap_pct": 57.8,
+      "has_statement": true,
+      "statement_ids": [
+        39038
+      ]
+    },
+    {
+      "stockist_code": "729390",
+      "stockist_name": "NEW SIDDHARTH MEDICAL AGENCY",
+      "primary": 243555,
+      "secondary": 180,
+      "gap": 243375,
+      "gap_pct": 99.9,
+      "has_statement": true,
+      "statement_ids": [
+        968229
+      ]
+    },
+    {
+      "stockist_code": "714044",
+      "stockist_name": "SHRI SITARAM MEDICAL AGENCIES",
+      "primary": 303259,
+      "secondary": 66217,
+      "gap": 237042,
+      "gap_pct": 78.2,
+      "has_statement": true,
+      "statement_ids": [
+        39435
+      ]
+    },
+    {
+      "stockist_code": "728268",
+      "stockist_name": "AWASTHI MEDICALS",
+      "primary": 239557,
+      "secondary": 8910,
+      "gap": 230647,
+      "gap_pct": 96.3,
+      "has_statement": true,
+      "statement_ids": [
+        967346
+      ]
+    },
+    {
+      "stockist_code": "702239",
+      "stockist_name": "JIWAN JYOTI MEDICAL AGENCIES",
+      "primary": 334953,
+      "secondary": 118822,
+      "gap": 216131,
+      "gap_pct": 64.5,
+      "has_statement": true,
+      "statement_ids": [
+        967144
+      ]
+    },
+    {
+      "stockist_code": "718760",
+      "stockist_name": "KUMAR MEDICAL STORE",
+      "primary": 221514,
+      "secondary": 6608,
+      "gap": 214906,
+      "gap_pct": 97.0,
+      "has_statement": true,
+      "statement_ids": [
+        42739
+      ]
+    },
+    {
+      "stockist_code": "704393",
+      "stockist_name": "SHIV SHAKTI PHARMACEUTICALS",
+      "primary": 500148,
+      "secondary": 286399,
+      "gap": 213749,
+      "gap_pct": 42.7,
+      "has_statement": true,
+      "statement_ids": [
+        41813
+      ]
+    },
+    {
+      "stockist_code": "709503",
+      "stockist_name": "SHRI SHYAM ENTERPRISES",
+      "primary": 1197600,
+      "secondary": 986877,
+      "gap": 210723,
+      "gap_pct": 17.6,
+      "has_statement": true,
+      "statement_ids": [
+        39046
+      ]
+    },
+    {
+      "stockist_code": "702232",
+      "stockist_name": "JAIDKA ENTERPRISES",
+      "primary": 208631,
+      "secondary": 4800,
+      "gap": 203831,
+      "gap_pct": 97.7,
+      "has_statement": true,
+      "statement_ids": [
+        965231
+      ]
+    },
+    {
+      "stockist_code": "718997",
+      "stockist_name": "NATH DRUGS AND PHARMACEUTICALS",
+      "primary": 299820,
+      "secondary": 98013,
+      "gap": 201807,
+      "gap_pct": 67.3,
+      "has_statement": true,
+      "statement_ids": [
+        40795
+      ]
+    },
+    {
+      "stockist_code": "718881",
+      "stockist_name": "SHASHI TRADERS",
+      "primary": 203354,
+      "secondary": 4215,
+      "gap": 199139,
+      "gap_pct": 97.9,
+      "has_statement": true,
+      "statement_ids": [
+        35374
+      ]
+    },
+    {
+      "stockist_code": "729505",
+      "stockist_name": "SHRI SAI MEDICAL AGENCY",
+      "primary": 182364,
+      "secondary": 298,
+      "gap": 182066,
+      "gap_pct": 99.8,
+      "has_statement": true,
+      "statement_ids": [
+        38637
+      ]
+    },
+    {
+      "stockist_code": "702148",
+      "stockist_name": "BALAJI ENTERPRISES",
+      "primary": 178810,
+      "secondary": 1560,
+      "gap": 177250,
+      "gap_pct": 99.1,
+      "has_statement": true,
+      "statement_ids": [
+        965007
+      ]
+    },
+    {
+      "stockist_code": "702439",
+      "stockist_name": "SHRI SHARMA MEDICAL HALL",
+      "primary": 405900,
+      "secondary": 231181,
+      "gap": 174719,
+      "gap_pct": 43.0,
+      "has_statement": true,
+      "statement_ids": [
+        42225
+      ]
+    },
+    {
+      "stockist_code": "736217",
+      "stockist_name": "NEW ARCHANA  ASSOCIATES",
+      "primary": 172621,
+      "secondary": 147,
+      "gap": 172474,
+      "gap_pct": 99.9,
+      "has_statement": true,
+      "statement_ids": [
+        42100
+      ]
+    },
+    {
+      "stockist_code": "730042",
+      "stockist_name": "SHIKHER PHARMA",
+      "primary": 232575,
+      "secondary": 61207,
+      "gap": 171368,
+      "gap_pct": 73.7,
+      "has_statement": true,
+      "statement_ids": [
+        42203
+      ]
+    },
+    {
+      "stockist_code": "718942",
+      "stockist_name": "DHAIRYA MEDICOSE",
+      "primary": 240461,
+      "secondary": 83398,
+      "gap": 157063,
+      "gap_pct": 65.3,
+      "has_statement": true,
+      "statement_ids": [
+        42619
+      ]
+    },
+    {
+      "stockist_code": "729955",
+      "stockist_name": "SHRI RANI SATI ASSOCIATES",
+      "primary": 260108,
+      "secondary": 106380,
+      "gap": 153728,
+      "gap_pct": 59.1,
+      "has_statement": true,
+      "statement_ids": [
+        42026
+      ]
+    },
+    {
+      "stockist_code": "702162",
+      "stockist_name": "BINDAL PHARMA",
+      "primary": 1831134,
+      "secondary": 1677988,
+      "gap": 153146,
+      "gap_pct": 8.4,
+      "has_statement": true,
+      "statement_ids": [
+        43015
+      ]
+    },
+    {
+      "stockist_code": "723041",
+      "stockist_name": "NEW ANGREGI DAWAKHANA",
+      "primary": 255130,
+      "secondary": 102382,
+      "gap": 152748,
+      "gap_pct": 59.9,
+      "has_statement": true,
+      "statement_ids": [
+        42244
+      ]
+    },
+    {
+      "stockist_code": "719476",
+      "stockist_name": "SSB PHARMA",
+      "primary": 262083,
+      "secondary": 110108,
+      "gap": 151975,
+      "gap_pct": 58.0,
+      "has_statement": true,
+      "statement_ids": [
+        965698
+      ]
+    },
+    {
+      "stockist_code": "730088",
+      "stockist_name": "ARYA MEDICAL AGENCY",
+      "primary": 222800,
+      "secondary": 71481,
+      "gap": 151319,
+      "gap_pct": 67.9,
+      "has_statement": true,
+      "statement_ids": [
+        967133
+      ]
+    },
+    {
+      "stockist_code": "713387",
+      "stockist_name": "RAGHUBIR MEDICAL AGENCY",
+      "primary": 213992,
+      "secondary": 66416,
+      "gap": 147576,
+      "gap_pct": 69.0,
+      "has_statement": true,
+      "statement_ids": [
+        966198
+      ]
+    },
+    {
+      "stockist_code": "702490",
+      "stockist_name": "VIVEK MEDICAL AGENCIES",
+      "primary": 191201,
+      "secondary": 46867,
+      "gap": 144334,
+      "gap_pct": 75.5,
+      "has_statement": true,
+      "statement_ids": [
+        36736
+      ]
+    },
+    {
+      "stockist_code": "732369",
+      "stockist_name": "MARUTI DRUG HOUSE",
+      "primary": 152401,
+      "secondary": 13287,
+      "gap": 139114,
+      "gap_pct": 91.3,
+      "has_statement": true,
+      "statement_ids": [
+        42048
+      ]
+    },
+    {
+      "stockist_code": "721642",
+      "stockist_name": "BANSAL MEDICAL AGENCIES",
+      "primary": 213058,
+      "secondary": 74049,
+      "gap": 139009,
+      "gap_pct": 65.2,
+      "has_statement": true,
+      "statement_ids": [
+        35467
+      ]
+    },
+    {
+      "stockist_code": "715735",
+      "stockist_name": "BAPU MEDICAL HALL",
+      "primary": 179935,
+      "secondary": 41339,
+      "gap": 138596,
+      "gap_pct": 77.0,
+      "has_statement": true,
+      "statement_ids": [
+        42385
+      ]
+    },
+    {
+      "stockist_code": "723071",
+      "stockist_name": "AMIT MEDICAL AGENCIES",
+      "primary": 153079,
+      "secondary": 17349,
+      "gap": 135730,
+      "gap_pct": 88.7,
+      "has_statement": true,
+      "statement_ids": [
+        965009
+      ]
+    },
+    {
+      "stockist_code": "702207",
+      "stockist_name": "GOLDEN MEDICAL HALL(AGENCIES)",
+      "primary": 495422,
+      "secondary": 365007,
+      "gap": 130415,
+      "gap_pct": 26.3,
+      "has_statement": true,
+      "statement_ids": [
+        966194
+      ]
+    },
+    {
+      "stockist_code": "737881",
+      "stockist_name": "RAJDHANI DRUG HOUSE",
+      "primary": 752841,
+      "secondary": 623353,
+      "gap": 129488,
+      "gap_pct": 17.2,
+      "has_statement": true,
+      "statement_ids": [
+        965176
+      ]
+    },
+    {
+      "stockist_code": "702337",
+      "stockist_name": "OM MEDICALS",
+      "primary": 888691,
+      "secondary": 761635,
+      "gap": 127056,
+      "gap_pct": 14.3,
+      "has_statement": true,
+      "statement_ids": [
+        39041
+      ]
+    },
+    {
+      "stockist_code": "702187",
+      "stockist_name": "DRUG CENTER AGENCY",
+      "primary": 492403,
+      "secondary": 365628,
+      "gap": 126775,
+      "gap_pct": 25.7,
+      "has_statement": true,
+      "statement_ids": [
+        968148
+      ]
+    },
+    {
+      "stockist_code": "732999",
+      "stockist_name": "GANESHAM KARTIKEY PHARMACEUTICALS",
+      "primary": 222996,
+      "secondary": 96367,
+      "gap": 126629,
+      "gap_pct": 56.8,
+      "has_statement": true,
+      "statement_ids": [
+        39612
+      ]
+    },
+    {
+      "stockist_code": "729332",
+      "stockist_name": "SHRI RAM DUTT PHARAMA",
+      "primary": 171874,
+      "secondary": 51602,
+      "gap": 120272,
+      "gap_pct": 70.0,
+      "has_statement": true,
+      "statement_ids": [
+        41336
+      ]
+    },
+    {
+      "stockist_code": "715762",
+      "stockist_name": "SHRI SATGURU MEDICINE",
+      "primary": 196545,
+      "secondary": 79410,
+      "gap": 117135,
+      "gap_pct": 59.6,
+      "has_statement": true,
+      "statement_ids": [
+        40889
+      ]
+    },
+    {
+      "stockist_code": "728425",
+      "stockist_name": "ARCHANA MEDICAL AGENCY",
+      "primary": 337219,
+      "secondary": 224384,
+      "gap": 112835,
+      "gap_pct": 33.5,
+      "has_statement": true,
+      "statement_ids": [
+        42011
+      ]
+    },
+    {
+      "stockist_code": "702327",
+      "stockist_name": "NEW ARCHANA MEDICAL STORE",
+      "primary": 129351,
+      "secondary": 17469,
+      "gap": 111882,
+      "gap_pct": 86.5,
+      "has_statement": true,
+      "statement_ids": [
+        42020
+      ]
+    },
+    {
+      "stockist_code": "723009",
+      "stockist_name": "Shri Ram Medical Store",
+      "primary": 701542,
+      "secondary": 593939,
+      "gap": 107603,
+      "gap_pct": 15.3,
+      "has_statement": true,
+      "statement_ids": [
+        40845
+      ]
+    },
+    {
+      "stockist_code": "702181",
+      "stockist_name": "DEEPAK AGENCIES",
+      "primary": 953152,
+      "secondary": 846309,
+      "gap": 106843,
+      "gap_pct": 11.2,
+      "has_statement": true,
+      "statement_ids": [
+        42042
+      ]
+    },
+    {
+      "stockist_code": "702259",
+      "stockist_name": "KEJARIWAL MEDICAL AGENCIES",
+      "primary": 305323,
+      "secondary": 201107,
+      "gap": 104216,
+      "gap_pct": 34.1,
+      "has_statement": true,
+      "statement_ids": [
+        36486
+      ]
+    },
+    {
+      "stockist_code": "704357",
+      "stockist_name": "RAJEEV DISTRIBUTORS",
+      "primary": 104904,
+      "secondary": 1263,
+      "gap": 103641,
+      "gap_pct": 98.8,
+      "has_statement": true,
+      "statement_ids": [
+        967273
+      ]
+    },
+    {
+      "stockist_code": "702383",
+      "stockist_name": "RAKESH PHARMA",
+      "primary": 200312,
+      "secondary": 98669,
+      "gap": 101643,
+      "gap_pct": 50.7,
+      "has_statement": true,
+      "statement_ids": [
+        965520
+      ]
+    },
+    {
+      "stockist_code": "729681",
+      "stockist_name": "NAVEEN MEDICO AGENCIES",
+      "primary": 379172,
+      "secondary": 284178,
+      "gap": 94994,
+      "gap_pct": 25.1,
+      "has_statement": true,
+      "statement_ids": [
+        966948
+      ]
+    },
+    {
+      "stockist_code": "707312",
+      "stockist_name": "VAISHNO MEDICOSE",
+      "primary": 529109,
+      "secondary": 438576,
+      "gap": 90533,
+      "gap_pct": 17.1,
+      "has_statement": true,
+      "statement_ids": [
+        38670
+      ]
+    },
+    {
+      "stockist_code": "704284",
+      "stockist_name": "KHUSHI ENTERPRISES",
+      "primary": 221044,
+      "secondary": 132452,
+      "gap": 88592,
+      "gap_pct": 40.1,
+      "has_statement": true,
+      "statement_ids": [
+        42284
+      ]
+    },
+    {
+      "stockist_code": "704374",
+      "stockist_name": "SADHVI MEDICAL AGENCY",
+      "primary": 758111,
+      "secondary": 672556,
+      "gap": 85555,
+      "gap_pct": 11.3,
+      "has_statement": true,
+      "statement_ids": [
+        967904
+      ]
+    },
+    {
+      "stockist_code": "731269",
+      "stockist_name": "N N DRUG AGENCIES",
+      "primary": 98143,
+      "secondary": 15837,
+      "gap": 82306,
+      "gap_pct": 83.9,
+      "has_statement": true,
+      "statement_ids": [
+        43045
+      ]
+    },
+    {
+      "stockist_code": "718967",
+      "stockist_name": "VIRAT MEDICAL AGENCY",
+      "primary": 121722,
+      "secondary": 40093,
+      "gap": 81629,
+      "gap_pct": 67.1,
+      "has_statement": true,
+      "statement_ids": [
+        42264
+      ]
+    },
+    {
+      "stockist_code": "718900",
+      "stockist_name": "BANSAL MEDICAL AGENCIES",
+      "primary": 82007,
+      "secondary": 696,
+      "gap": 81311,
+      "gap_pct": 99.2,
+      "has_statement": true,
+      "statement_ids": [
+        964879
+      ]
+    },
+    {
+      "stockist_code": "702461",
+      "stockist_name": "SUPREME DISTRIBUTORS",
+      "primary": 308384,
+      "secondary": 229924,
+      "gap": 78460,
+      "gap_pct": 25.4,
+      "has_statement": true,
+      "statement_ids": [
+        43436
+      ]
+    },
+    {
+      "stockist_code": "702090",
+      "stockist_name": "A B & SONS (AGENCIES)",
+      "primary": 103372,
+      "secondary": 29077,
+      "gap": 74295,
+      "gap_pct": 71.9,
+      "has_statement": true,
+      "statement_ids": [
+        967939
+      ]
+    },
+    {
+      "stockist_code": "729510",
+      "stockist_name": "KARAN PHARMA",
+      "primary": 83894,
+      "secondary": 12180,
+      "gap": 71714,
+      "gap_pct": 85.5,
+      "has_statement": true,
+      "statement_ids": [
+        967101
+      ]
+    },
+    {
+      "stockist_code": "702390",
+      "stockist_name": "RAVI AGENCY",
+      "primary": 199572,
+      "secondary": 132212,
+      "gap": 67360,
+      "gap_pct": 33.8,
+      "has_statement": true,
+      "statement_ids": [
+        35774
+      ]
+    },
+    {
+      "stockist_code": "737290",
+      "stockist_name": "BABA PHARMACEUTICALS DISTRIBUTORS",
+      "primary": 101045,
+      "secondary": 33884,
+      "gap": 67161,
+      "gap_pct": 66.5,
+      "has_statement": true,
+      "statement_ids": [
+        34979
+      ]
+    },
+    {
+      "stockist_code": "715717",
+      "stockist_name": "KUMAR MEDICAL AGENCY",
+      "primary": 69643,
+      "secondary": 3696,
+      "gap": 65947,
+      "gap_pct": 94.7,
+      "has_statement": true,
+      "statement_ids": [
+        35801
+      ]
+    },
+    {
+      "stockist_code": "734495",
+      "stockist_name": "AMARDEEP MEDICAL STORES",
+      "primary": 352282,
+      "secondary": 287162,
+      "gap": 65120,
+      "gap_pct": 18.5,
+      "has_statement": true,
+      "statement_ids": [
+        42248
+      ]
+    },
+    {
+      "stockist_code": "715673",
+      "stockist_name": "PARAS MEDICAL STORE",
+      "primary": 129672,
+      "secondary": 65657,
+      "gap": 64015,
+      "gap_pct": 49.4,
+      "has_statement": true,
+      "statement_ids": [
+        966013
+      ]
+    },
+    {
+      "stockist_code": "719067",
+      "stockist_name": "MADHUR MEDICAL STORE",
+      "primary": 108108,
+      "secondary": 44526,
+      "gap": 63582,
+      "gap_pct": 58.8,
+      "has_statement": true,
+      "statement_ids": [
+        40354
+      ]
+    },
+    {
+      "stockist_code": "702260",
+      "stockist_name": "KESHARI DRUG AGENCY",
+      "primary": 63060,
+      "secondary": 154,
+      "gap": 62906,
+      "gap_pct": 99.8,
+      "has_statement": true,
+      "statement_ids": [
+        968520
+      ]
+    },
+    {
+      "stockist_code": "702376",
+      "stockist_name": "RAJ MEDICAL AGENCIES",
+      "primary": 127227,
+      "secondary": 64543,
+      "gap": 62684,
+      "gap_pct": 49.3,
+      "has_statement": true,
+      "statement_ids": [
+        42742
+      ]
+    },
+    {
+      "stockist_code": "729762",
+      "stockist_name": "SRI DISTRIBUTORS",
+      "primary": 131791,
+      "secondary": 74349,
+      "gap": 57442,
+      "gap_pct": 43.6,
+      "has_statement": true,
+      "statement_ids": [
+        42027
+      ]
+    },
+    {
+      "stockist_code": "702310",
+      "stockist_name": "MEDICINE POINT",
+      "primary": 57124,
+      "secondary": 324,
+      "gap": 56800,
+      "gap_pct": 99.4,
+      "has_statement": true,
+      "statement_ids": [
+        965448
+      ]
+    },
+    {
+      "stockist_code": "713307",
+      "stockist_name": "SHREE SHANKAR AGENCIES",
+      "primary": 204089,
+      "secondary": 148098,
+      "gap": 55991,
+      "gap_pct": 27.4,
+      "has_statement": true,
+      "statement_ids": [
+        967815
+      ]
+    },
+    {
+      "stockist_code": "721903",
+      "stockist_name": "JYOTI MEDICAL AGENCY",
+      "primary": 795665,
+      "secondary": 740207,
+      "gap": 55458,
+      "gap_pct": 7.0,
+      "has_statement": true,
+      "statement_ids": [
+        43017
+      ]
+    },
+    {
+      "stockist_code": "707291",
+      "stockist_name": "JANTA MEDICAL STORE",
+      "primary": 363161,
+      "secondary": 307748,
+      "gap": 55413,
+      "gap_pct": 15.3,
+      "has_statement": true,
+      "statement_ids": [
+        967333
+      ]
+    },
+    {
+      "stockist_code": "718887",
+      "stockist_name": "DIVYA JYOTI MEDICAL AGENCY",
+      "primary": 177881,
+      "secondary": 122700,
+      "gap": 55181,
+      "gap_pct": 31.0,
+      "has_statement": true,
+      "statement_ids": [
+        41982
+      ]
+    },
+    {
+      "stockist_code": "704360",
+      "stockist_name": "RAJPAL MEDICAL AGS",
+      "primary": 314630,
+      "secondary": 259822,
+      "gap": 54808,
+      "gap_pct": 17.4,
+      "has_statement": true,
+      "statement_ids": [
+        36518
+      ]
+    }
+  ],
+  "stockists_without_statement": [
+    {
+      "stockist_code": "715160",
+      "stockist_name": "KUMAR MEDICAL AGENCY",
+      "primary": 2184493,
+      "secondary": 0,
+      "gap": 2184493,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "733855",
+      "stockist_name": "KAPOOR MEDICAL AGENCIES",
+      "primary": 1323984,
+      "secondary": 0,
+      "gap": 1323984,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "716743",
+      "stockist_name": "RAMA KRISHNA DRUG DISTRIBUTORS",
+      "primary": 1321750,
+      "secondary": 0,
+      "gap": 1321750,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "738292",
+      "stockist_name": "SHAHGANJ PHARMA",
+      "primary": 1308612,
+      "secondary": 0,
+      "gap": 1308612,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "738282",
+      "stockist_name": "BALIYAN MEDICOSE",
+      "primary": 1240095,
+      "secondary": 0,
+      "gap": 1240095,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "729747",
+      "stockist_name": "MOHIT PHARMA",
+      "primary": 1216221,
+      "secondary": 0,
+      "gap": 1216221,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "718567",
+      "stockist_name": "M. M. PHARMA",
+      "primary": 1121460,
+      "secondary": 0,
+      "gap": 1121460,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "733796",
+      "stockist_name": "GOPAL ENTERPRISES",
+      "primary": 1080752,
+      "secondary": 0,
+      "gap": 1080752,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "702248",
+      "stockist_name": "KADAMBARI MEDICAL STORE",
+      "primary": 1041269,
+      "secondary": 0,
+      "gap": 1041269,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "711793",
+      "stockist_name": "BHARAT ENTERPRISES",
+      "primary": 1018165,
+      "secondary": 0,
+      "gap": 1018165,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "706110",
+      "stockist_name": "PHARMA ASSOCIATES",
+      "primary": 1016247,
+      "secondary": 0,
+      "gap": 1016247,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "735847",
+      "stockist_name": "LAXMI CHEMIST",
+      "primary": 958721,
+      "secondary": 0,
+      "gap": 958721,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "723047",
+      "stockist_name": "SHUBHAM MEDICAL AGENCY",
+      "primary": 951920,
+      "secondary": 0,
+      "gap": 951920,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "702263",
+      "stockist_name": "KGN MEDICAL AGENCY",
+      "primary": 890705,
+      "secondary": 0,
+      "gap": 890705,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "702288",
+      "stockist_name": "M P  MEDICAL AGENCIES",
+      "primary": 890225,
+      "secondary": 0,
+      "gap": 890225,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "736930",
+      "stockist_name": "NEW LAXMI MEDICAL STORE",
+      "primary": 845433,
+      "secondary": 0,
+      "gap": 845433,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "718939",
+      "stockist_name": "ANAND PHARMA",
+      "primary": 844980,
+      "secondary": 0,
+      "gap": 844980,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "730041",
+      "stockist_name": "AWADH MEDICALS",
+      "primary": 819308,
+      "secondary": 0,
+      "gap": 819308,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "729738",
+      "stockist_name": "MAHAPRAGYA MEDICOSE",
+      "primary": 739189,
+      "secondary": 0,
+      "gap": 739189,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "702311",
+      "stockist_name": "MEDICO DAWA KENDRA",
+      "primary": 727030,
+      "secondary": 0,
+      "gap": 727030,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "734384",
+      "stockist_name": "A.M.AGENCIES",
+      "primary": 724041,
+      "secondary": 0,
+      "gap": 724041,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "729692",
+      "stockist_name": "SHRI OM MEDICAL",
+      "primary": 695144,
+      "secondary": 0,
+      "gap": 695144,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "709800",
+      "stockist_name": "GOPAL MEDICAL STORE",
+      "primary": 685755,
+      "secondary": 0,
+      "gap": 685755,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "738303",
+      "stockist_name": "SHRI SHANKAR PHARMA",
+      "primary": 660283,
+      "secondary": 0,
+      "gap": 660283,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "723017",
+      "stockist_name": "AGRAWAL MEDICO",
+      "primary": 626520,
+      "secondary": 0,
+      "gap": 626520,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "719039",
+      "stockist_name": "SHYAM MEDICAL STORES",
+      "primary": 574030,
+      "secondary": 0,
+      "gap": 574030,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "716408",
+      "stockist_name": "R K MEDICAL AGENCY",
+      "primary": 573522,
+      "secondary": 0,
+      "gap": 573522,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "731030",
+      "stockist_name": "VINEET PHARMACEUTICAL",
+      "primary": 556570,
+      "secondary": 0,
+      "gap": 556570,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "709395",
+      "stockist_name": "SHIV SHAKTI PHARMA",
+      "primary": 555549,
+      "secondary": 0,
+      "gap": 555549,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "702220",
+      "stockist_name": "INDER MEDICAL STORE",
+      "primary": 552656,
+      "secondary": 0,
+      "gap": 552656,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "702289",
+      "stockist_name": "M P MEDICAL STORE",
+      "primary": 547385,
+      "secondary": 0,
+      "gap": 547385,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "704300",
+      "stockist_name": "M/S LUCKNOW DRUG AGENCY",
+      "primary": 535878,
+      "secondary": 0,
+      "gap": 535878,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "729497",
+      "stockist_name": "KAY DEE & SONS",
+      "primary": 516416,
+      "secondary": 0,
+      "gap": 516416,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "729733",
+      "stockist_name": "SAJID MEDICAL STORE",
+      "primary": 495180,
+      "secondary": 0,
+      "gap": 495180,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "731279",
+      "stockist_name": "SATGURU MEDICOSE",
+      "primary": 487828,
+      "secondary": 0,
+      "gap": 487828,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "723010",
+      "stockist_name": "ASHISH TRADERS",
+      "primary": 486273,
+      "secondary": 0,
+      "gap": 486273,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "702170",
+      "stockist_name": "CHANDRALOK MEDICAL AGENCY",
+      "primary": 455303,
+      "secondary": 0,
+      "gap": 455303,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "709024",
+      "stockist_name": "BASS & CO  (AGENCIES)",
+      "primary": 455094,
+      "secondary": 0,
+      "gap": 455094,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "702132",
+      "stockist_name": "ARORA MEDICAL AGENCIES",
+      "primary": 452995,
+      "secondary": 0,
+      "gap": 452995,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "729402",
+      "stockist_name": "NEW AGARWAL MEDICAL STORE",
+      "primary": 445962,
+      "secondary": 0,
+      "gap": 445962,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "737100",
+      "stockist_name": "AMAN ASSOCIATES",
+      "primary": 439980,
+      "secondary": 0,
+      "gap": 439980,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "735783",
+      "stockist_name": "OM PHARMA",
+      "primary": 437321,
+      "secondary": 0,
+      "gap": 437321,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "731308",
+      "stockist_name": "GANESH MEDICAL AJENCY",
+      "primary": 430982,
+      "secondary": 0,
+      "gap": 430982,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "722993",
+      "stockist_name": "SANTOSH PHARMACEUTICALS",
+      "primary": 407051,
+      "secondary": 0,
+      "gap": 407051,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "704446",
+      "stockist_name": "VINDHYA VASNI PHARMA",
+      "primary": 402635,
+      "secondary": 0,
+      "gap": 402635,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "729895",
+      "stockist_name": "RAJCARE PHARMA",
+      "primary": 387857,
+      "secondary": 0,
+      "gap": 387857,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "728244",
+      "stockist_name": "KUMAON MEDICOSE",
+      "primary": 386221,
+      "secondary": 0,
+      "gap": 386221,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "723073",
+      "stockist_name": "PRATAP DISTRIBUTORS",
+      "primary": 383152,
+      "secondary": 0,
+      "gap": 383152,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "702443",
+      "stockist_name": "SHRI SHYAM PHARMA",
+      "primary": 375070,
+      "secondary": 0,
+      "gap": 375070,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    },
+    {
+      "stockist_code": "727171",
+      "stockist_name": "MILAN SUPER AND COMPANY",
+      "primary": 369182,
+      "secondary": 0,
+      "gap": 369182,
+      "gap_pct": 100.0,
+      "has_statement": false,
+      "statement_ids": []
+    }
+  ]
+}

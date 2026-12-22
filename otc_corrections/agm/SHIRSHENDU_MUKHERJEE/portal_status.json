@@ -1,0 +1,572 @@
+{
+  "43131": {
+    "stockist_name": "MAHALAXMI AYURVEDIC STORE",
+    "portal_sv": 0,
+    "portal_rows": 6,
+    "excel_stored": 3825.6,
+    "excel_primary": 444371.2,
+    "gap": 440545.60000000003,
+    "format": "unknown",
+    "problem": "Manual entry: Key in by hand: stock does not balance (0% of rows)"
+  },
+  "967117": {
+    "stockist_name": "PAUL DRUG DISTRIBUTORS",
+    "portal_sv": 0,
+    "portal_rows": 29,
+    "excel_stored": 3091.12,
+    "excel_primary": 301583.8,
+    "gap": 298492.68,
+    "format": "unknown",
+    "problem": "GPT held \u2013 extraction + Manual entry: value read as quantity (GPT) | Key in by hand: stock does not balance (62.1% of rows)"
+  },
+  "967845": {
+    "stockist_name": "SHREE DURGA ENTERPRISES",
+    "portal_sv": 0,
+    "portal_rows": 72,
+    "excel_stored": 0,
+    "excel_primary": 263130,
+    "gap": 263130,
+    "format": "B77",
+    "problem": "Failed extraction + Fallback (format seen \u2265 3 times): Extraction failed \u2013 unreadable file; not yet re-read today (158 run in progress) | Reader fix for this format: nothing counted"
+  },
+  "965149": {
+    "stockist_name": "WELCOME PHARMA",
+    "portal_sv": 77790.19,
+    "portal_rows": 31,
+    "excel_stored": 96991.8,
+    "excel_primary": 270000,
+    "gap": 173008.2,
+    "format": "unknown",
+    "problem": "Manual entry: Key in by hand: line total +25% vs printed total"
+  },
+  "968254": {
+    "stockist_name": "ATULYA PHARMA",
+    "portal_sv": 0,
+    "portal_rows": 41,
+    "excel_stored": 65218.8,
+    "excel_primary": 201474,
+    "gap": 136255.2,
+    "format": "unknown",
+    "problem": "Failed extraction + Derive held: Extraction failed \u2013 unreadable file; not yet re-read today (158 run in progress) | Derived sales held on 1 line(s): no sales history and no primary to check against"
+  },
+  "35861": {
+    "stockist_name": "GANESH MEDICAL HALL",
+    "portal_sv": 1050,
+    "portal_rows": 4,
+    "excel_stored": 11352,
+    "excel_primary": 147420,
+    "gap": 136068,
+    "format": "B02",
+    "problem": "Fallback (format seen \u2265 3 times): Reader fix for this format: stock does not balance (25% of rows); line total +981% vs printed total; rows missing (4 of 29 read)"
+  },
+  "41927": {
+    "stockist_name": "DRUG & DRUGS",
+    "portal_sv": 134224,
+    "portal_rows": 24,
+    "excel_stored": 117506.4,
+    "excel_primary": 245700,
+    "gap": 128193.6,
+    "format": "unknown",
+    "problem": "Manual entry: Key in by hand: line total -12% vs printed total"
+  },
+  "968107": {
+    "stockist_name": "AGARWAL DRUG DISTRIBUTORS PVT. LTD.",
+    "portal_sv": 0,
+    "portal_rows": 72,
+    "excel_stored": 0,
+    "excel_primary": 126430.12,
+    "gap": 126430.12,
+    "format": "unknown",
+    "problem": "GPT held \u2013 extraction + Manual entry: value read as quantity (GPT) | Key in by hand: nothing counted"
+  },
+  "42403": {
+    "stockist_name": "SRI DURGA ENTERPRISES",
+    "portal_sv": 2465.54,
+    "portal_rows": 62,
+    "excel_stored": 7404.6,
+    "excel_primary": 129478.8,
+    "gap": 122074.2,
+    "format": "unknown",
+    "problem": "Manual entry + Derive held: Key in by hand: line total +200% vs printed total | Derived sales held on 1 line(s): no sales history and no primary to check against"
+  },
+  "967764": {
+    "stockist_name": "ASHOK PHARMACEUTICALS",
+    "portal_sv": 8724,
+    "portal_rows": 38,
+    "excel_stored": 10095,
+    "excel_primary": 112007.12,
+    "gap": 101912.12,
+    "format": "unknown",
+    "problem": "Manual entry: Key in by hand: line total +16% vs printed total"
+  },
+  "965615": {
+    "stockist_name": "SHRI LAKSHMI MEDICAL AGENCY",
+    "portal_sv": 0,
+    "portal_rows": 22,
+    "excel_stored": 0,
+    "excel_primary": 68796,
+    "gap": 68796,
+    "format": "unknown",
+    "problem": "GPT held \u2013 extraction + Manual entry + Derive held: rows not read / stock does not balance (GPT) | Key in by hand: nothing counted; stock does not balance (63.6% of rows) | Derived sales held on 2 line(s): no sales history and no primary to check against"
+  },
+  "967756": {
+    "stockist_name": "MSR AGENCIES",
+    "portal_sv": 0,
+    "portal_rows": 19,
+    "excel_stored": 0,
+    "excel_primary": 61680,
+    "gap": 61680,
+    "format": "unknown",
+    "problem": "Manual entry: Key in by hand: nothing counted"
+  },
+  "42383": {
+    "stockist_name": "NATIONAL AGENCIES",
+    "portal_sv": 3169.92,
+    "portal_rows": 25,
+    "excel_stored": 46893.32,
+    "excel_primary": 102560.72,
+    "gap": 55667.4,
+    "format": "unknown",
+    "problem": "Manual entry: Key in by hand: line total +1379% vs printed total"
+  },
+  "42157": {
+    "stockist_name": "HIMADREE DRUG DISTRIBUTORS",
+    "portal_sv": 137875.17,
+    "portal_rows": 18,
+    "excel_stored": 124553.8,
+    "excel_primary": 171080.4,
+    "gap": 46526.59999999999,
+    "format": "unknown",
+    "problem": "Manual entry: Key in by hand: stock does not balance (16.7% of rows); line total -10% vs printed total; rows missing (18 of 52 read)"
+  },
+  "41969": {
+    "stockist_name": "DURGA PHARMACEUTICALS",
+    "portal_sv": 0,
+    "portal_rows": 65,
+    "excel_stored": 57130.56,
+    "excel_primary": 93772.84,
+    "gap": 36642.28,
+    "format": "B02",
+    "problem": "Fallback (format seen \u2265 3 times): Reader fix for this format: line total -22% vs printed total; rows missing (65 of 66 read)"
+  },
+  "38665": {
+    "stockist_name": "JAIPUR MEDICAL HALL",
+    "portal_sv": 0,
+    "portal_rows": 0,
+    "excel_stored": 0,
+    "excel_primary": 29518.72,
+    "gap": 29518.72,
+    "format": "unknown",
+    "problem": "Failed extraction + Fallback (format seen \u2265 3 times): Extraction failed \u2013 unreadable file; still failing after the 158 re-read today (KEEP_OLD) | Reader fix for this format: nothing counted; no rows stored; rows missing (0 of 23 read)"
+  },
+  "39576": {
+    "stockist_name": "SUMIT DRUG AGENCY",
+    "portal_sv": 212762,
+    "portal_rows": 16,
+    "excel_stored": 195241.2,
+    "excel_primary": 224565.4,
+    "gap": 29324.199999999983,
+    "format": "B02",
+    "problem": "Fallback (format seen \u2265 3 times): Reader fix for this format: line total -8% vs printed total; rows missing (16 of 17 read)"
+  },
+  "35577": {
+    "stockist_name": "CHOUDHURY PHARMA AND SURGICAL",
+    "portal_sv": 0,
+    "portal_rows": 5,
+    "excel_stored": 0,
+    "excel_primary": 24318,
+    "gap": 24318,
+    "format": "unknown",
+    "problem": "Manual entry: Key in by hand: nothing counted; stock does not balance (40% of rows)"
+  },
+  "38664": {
+    "stockist_name": "AYURVEDIC VIKAS BHANDAR",
+    "portal_sv": 54406.85,
+    "portal_rows": 39,
+    "excel_stored": 29711.92,
+    "excel_primary": 51001.8,
+    "gap": 21289.880000000005,
+    "format": "B95",
+    "problem": "Fallback (format seen \u2265 3 times): Reader fix for this format: line total -45% vs printed total"
+  },
+  "35838": {
+    "stockist_name": "NIGHTANGLE PHARMA",
+    "portal_sv": 113763,
+    "portal_rows": 10,
+    "excel_stored": 101143.2,
+    "excel_primary": 120606.8,
+    "gap": 19463.600000000006,
+    "format": "B09",
+    "problem": "Fallback (format seen \u2265 3 times): Reader fix for this format: line total -11% vs printed total; rows missing (10 of 13 read)"
+  },
+  "967783": {
+    "stockist_name": "JES PHARMACEUTICALS AND DRUGSDISTRI",
+    "portal_sv": 102133.32,
+    "portal_rows": 25,
+    "excel_stored": 77542.08,
+    "excel_primary": 96825.68,
+    "gap": 19283.59999999999,
+    "format": "unknown",
+    "problem": "Manual entry: Key in by hand: stock does not balance (60% of rows); line total -24% vs printed total"
+  },
+  "968249": {
+    "stockist_name": "SHRI HANUMAN ENTERPRISES",
+    "portal_sv": 0,
+    "portal_rows": 4,
+    "excel_stored": 0,
+    "excel_primary": 14742,
+    "gap": 14742,
+    "format": "unknown",
+    "problem": "GPT held \u2013 extraction + Manual entry: value read as quantity (GPT) | Key in by hand: nothing counted"
+  },
+  "42401": {
+    "stockist_name": "SHREE PHARMACEUTICALS",
+    "portal_sv": 11773,
+    "portal_rows": 11,
+    "excel_stored": 29970,
+    "excel_primary": 44670,
+    "gap": 14700,
+    "format": "unknown",
+    "problem": "GPT held \u2013 extraction + Manual entry: value read as quantity (GPT) | Key in by hand: line total +155% vs printed total"
+  },
+  "968112": {
+    "stockist_name": "SHREE BIHARIJI DISTRIBUTORS",
+    "portal_sv": 0,
+    "portal_rows": 72,
+    "excel_stored": 0,
+    "excel_primary": 14700,
+    "gap": 14700,
+    "format": "unknown",
+    "problem": "GPT held \u2013 extraction + Manual entry: value read as quantity (GPT) | Key in by hand: nothing counted"
+  },
+  "42891": {
+    "stockist_name": "S R  MEDICAL LINES",
+    "portal_sv": 5145,
+    "portal_rows": 31,
+    "excel_stored": 3997.2,
+    "excel_primary": 14742,
+    "gap": 10744.8,
+    "format": "unknown",
+    "problem": "Manual entry: Key in by hand: line total -22% vs printed total"
+  },
+  "43127": {
+    "stockist_name": "JANASAKTI AGENCIES",
+    "portal_sv": 25136,
+    "portal_rows": 26,
+    "excel_stored": 0,
+    "excel_primary": 9828,
+    "gap": 9828,
+    "format": "unknown",
+    "problem": "GPT held \u2013 extraction + Manual entry: value read as quantity (GPT) | Key in by hand: nothing counted"
+  },
+  "967733": {
+    "stockist_name": "SKY LAB (Pharmaceutical Distributor",
+    "portal_sv": 98814.97,
+    "portal_rows": 30,
+    "excel_stored": 97192.25,
+    "excel_primary": 106270.8,
+    "gap": 9078.550000000003,
+    "format": "unknown",
+    "problem": "Manual entry: Key in by hand: stock does not balance (26.7% of rows)"
+  },
+  "41445": {
+    "stockist_name": "JAY AGENCY",
+    "portal_sv": 6078,
+    "portal_rows": 4,
+    "excel_stored": 0,
+    "excel_primary": 8802.08,
+    "gap": 8802.08,
+    "format": "B47",
+    "problem": "Fallback (format seen \u2265 3 times): Reader fix for this format: nothing counted; stock does not balance (25% of rows); rows missing (4 of 118 read)"
+  },
+  "40413": {
+    "stockist_name": "NEW SHIV MEDICALS",
+    "portal_sv": 1586.24,
+    "portal_rows": 13,
+    "excel_stored": 26574.8,
+    "excel_primary": 33999.28,
+    "gap": 7424.48,
+    "format": "B26",
+    "problem": "Fallback (format seen \u2265 3 times): Reader fix for this format: stock does not balance (69.2% of rows); line total +1575% vs printed total; rows missing (13 of 15 read)"
+  },
+  "39392": {
+    "stockist_name": "DAS MEDICAL STORE",
+    "portal_sv": 6309,
+    "portal_rows": 10,
+    "excel_stored": 4968.32,
+    "excel_primary": 11031.44,
+    "gap": 6063.120000000001,
+    "format": "unknown",
+    "problem": "Manual entry: Key in by hand: line total -21% vs printed total"
+  },
+  "41914": {
+    "stockist_name": "H.P. DRUG HOUSE",
+    "portal_sv": 95582.94,
+    "portal_rows": 13,
+    "excel_stored": 16581.6,
+    "excel_primary": 21588,
+    "gap": 5006.4000000000015,
+    "format": "unknown",
+    "problem": "Manual entry: Key in by hand: line total -83% vs printed total"
+  },
+  "965227": {
+    "stockist_name": "NATIONAL PHARMA",
+    "portal_sv": 250208,
+    "portal_rows": 43,
+    "excel_stored": 198564.6,
+    "excel_primary": 201565.2,
+    "gap": 3000.600000000006,
+    "format": "B55",
+    "problem": "Fallback (format seen \u2265 3 times): Reader fix for this format: line total -21% vs printed total"
+  },
+  "35188": {
+    "stockist_name": "YAMUNA MEDICAL AGENCY",
+    "portal_sv": 0,
+    "portal_rows": 55,
+    "excel_stored": 0,
+    "excel_primary": 0,
+    "gap": 0,
+    "format": "unknown",
+    "problem": "Manual entry: Key in by hand: nothing counted"
+  },
+  "37739": {
+    "stockist_name": "KRISHNA AGENCIES",
+    "portal_sv": 0,
+    "portal_rows": 0,
+    "excel_stored": 0,
+    "excel_primary": 0,
+    "gap": 0,
+    "format": "unknown",
+    "problem": "Failed extraction + Manual entry: Extraction failed \u2013 unreadable file; not yet re-read today (158 run in progress) | Key in by hand: nothing counted; no rows stored"
+  },
+  "40427": {
+    "stockist_name": "S S MEDICAL AGENCY",
+    "portal_sv": 0,
+    "portal_rows": 0,
+    "excel_stored": 0,
+    "excel_primary": 0,
+    "gap": 0,
+    "format": "A64",
+    "problem": "Failed extraction + Fallback (format seen \u2265 3 times): Extraction failed \u2013 unreadable file; not yet re-read today (158 run in progress) | Reader fix for this format: nothing counted; no rows stored; rows missing (0 of 29 read)"
+  },
+  "41702": {
+    "stockist_name": "AJAY MEDICO",
+    "portal_sv": 0,
+    "portal_rows": 3,
+    "excel_stored": 0,
+    "excel_primary": 0,
+    "gap": 0,
+    "format": "unknown",
+    "problem": "GPT held \u2013 extraction + Manual entry: value read as quantity (GPT) | Key in by hand: nothing counted; stock does not balance (33.3% of rows)"
+  },
+  "43129": {
+    "stockist_name": "AMAR PHARMACEUTICALS AGENCIES",
+    "portal_sv": 1089.6100000000001,
+    "portal_rows": 4,
+    "excel_stored": 0,
+    "excel_primary": 0,
+    "gap": 0,
+    "format": "unknown",
+    "problem": "Manual entry: Key in by hand: nothing counted; stock does not balance (25% of rows)"
+  },
+  "964851": {
+    "stockist_name": "RAMCO PHARMA",
+    "portal_sv": 27796.13,
+    "portal_rows": 31,
+    "excel_stored": 0,
+    "excel_primary": 0,
+    "gap": 0,
+    "format": "unknown",
+    "problem": "Failed extraction: Extraction failed \u2013 unreadable file; not yet re-read today (158 run in progress)"
+  },
+  "36898": {
+    "stockist_name": "TIRTHAMOYEE DRUGS",
+    "portal_sv": 11886,
+    "portal_rows": 134,
+    "excel_stored": 0,
+    "excel_primary": 0,
+    "gap": 0,
+    "format": "B01",
+    "problem": "Fallback (format seen \u2265 3 times): Reader fix for this format: nothing counted"
+  },
+  "36910": {
+    "stockist_name": "INDIAN TRADING CO.",
+    "portal_sv": 36195,
+    "portal_rows": 6,
+    "excel_stored": 0,
+    "excel_primary": 0,
+    "gap": 0,
+    "format": "unknown",
+    "problem": "GPT held \u2013 extraction + Manual entry: value read as quantity (GPT) | Key in by hand: nothing counted; stock does not balance (50% of rows)"
+  },
+  "41043": {
+    "stockist_name": "NEW BENGAL DRUG HOUSE",
+    "portal_sv": 0,
+    "portal_rows": 0,
+    "excel_stored": 0,
+    "excel_primary": 0,
+    "gap": 0,
+    "format": "B09",
+    "problem": "Failed extraction + Fallback (format seen \u2265 3 times): Extraction failed \u2013 unreadable file; still failing after the 158 re-read today (KEEP_OLD) | Reader fix for this format: nothing counted; no rows stored"
+  },
+  "35009": {
+    "stockist_name": "LOYAL PHARMA - VET AGENCY",
+    "portal_sv": 0,
+    "portal_rows": 6,
+    "excel_stored": 127.52,
+    "excel_primary": 0,
+    "gap": -127.52,
+    "format": "unknown",
+    "problem": "Manual entry: Key in by hand: stock does not balance (33.3% of rows)"
+  },
+  "40884": {
+    "stockist_name": "KAMALA BHANDAR PHARMACEUTICALS",
+    "portal_sv": 28920.22,
+    "portal_rows": 9,
+    "excel_stored": 21608.16,
+    "excel_primary": 19355.28,
+    "gap": -2252.880000000001,
+    "format": "unknown",
+    "problem": "Manual entry: Key in by hand: line total -25% vs printed total"
+  },
+  "36851": {
+    "stockist_name": "BASANTI DRUGS(INDIA)",
+    "portal_sv": 25254,
+    "portal_rows": 8,
+    "excel_stored": 19191.2,
+    "excel_primary": 16314.48,
+    "gap": -2876.720000000001,
+    "format": "B30",
+    "problem": "Fallback (format seen \u2265 3 times): Reader fix for this format: line total -24% vs printed total; rows missing (8 of 9 read)"
+  },
+  "37751": {
+    "stockist_name": "SHREE LOKANATH AYURVED BHANDAR",
+    "portal_sv": 18012,
+    "portal_rows": 11,
+    "excel_stored": 13053.6,
+    "excel_primary": 9514.4,
+    "gap": -3539.2000000000007,
+    "format": "B75",
+    "problem": "Fallback (format seen \u2265 3 times): Reader fix for this format: line total -28% vs printed total; rows missing (11 of 12 read)"
+  },
+  "34876": {
+    "stockist_name": "AMAR PHARMACEUTICALS AGENCIES",
+    "portal_sv": 151532.62,
+    "portal_rows": 38,
+    "excel_stored": 175741.2,
+    "excel_primary": 171990,
+    "gap": -3751.2000000000116,
+    "format": "unknown",
+    "problem": "Manual entry: Key in by hand: line total +16% vs printed total"
+  },
+  "967410": {
+    "stockist_name": "BAIJNATH MEDICALS",
+    "portal_sv": 44991.66,
+    "portal_rows": 12,
+    "excel_stored": 36060.6,
+    "excel_primary": 26502,
+    "gap": -9558.599999999999,
+    "format": "A93",
+    "problem": "Manual entry: Key in by hand: stock does not balance (8.3% of rows); line total -20% vs printed total"
+  },
+  "965725": {
+    "stockist_name": "S.M DISTRIBUTORS",
+    "portal_sv": 115636.592,
+    "portal_rows": 36,
+    "excel_stored": 107337.95,
+    "excel_primary": 91218,
+    "gap": -16119.949999999997,
+    "format": "B14",
+    "problem": "Fallback (format seen \u2265 3 times): Reader fix for this format: stock does not balance (47.2% of rows); line total -7% vs printed total"
+  },
+  "967260": {
+    "stockist_name": "DEOWARTA PHARMA",
+    "portal_sv": 3,
+    "portal_rows": 56,
+    "excel_stored": 41436,
+    "excel_primary": 24570,
+    "gap": -16866,
+    "format": "unknown",
+    "problem": "Manual entry: Key in by hand: line total +1381100% vs printed total"
+  },
+  "967016": {
+    "stockist_name": "DIVYA AGENCY",
+    "portal_sv": 0,
+    "portal_rows": 55,
+    "excel_stored": 41658.6,
+    "excel_primary": 23028,
+    "gap": -18630.6,
+    "format": "unknown",
+    "problem": "Failed extraction: Extraction failed \u2013 no rows extracted; not yet re-read today (158 run in progress)"
+  },
+  "43152": {
+    "stockist_name": "BISWADEV AGENCIES",
+    "portal_sv": 60690.46,
+    "portal_rows": 28,
+    "excel_stored": 55509.8,
+    "excel_primary": 29974.08,
+    "gap": -25535.72,
+    "format": "B75",
+    "problem": "Fallback (format seen \u2265 3 times): Reader fix for this format: stock does not balance (10.7% of rows); line total -9% vs printed total"
+  },
+  "965083": {
+    "stockist_name": "RAY PHARMACEUTICALS",
+    "portal_sv": 266259.39,
+    "portal_rows": 33,
+    "excel_stored": 223603.15,
+    "excel_primary": 195329.4,
+    "gap": -28273.75,
+    "format": "unknown",
+    "problem": "Failed extraction: Extraction failed \u2013 unreadable file; not yet re-read today (158 run in progress)"
+  },
+  "40875": {
+    "stockist_name": "SRI JAI GURU DEW PHARMA",
+    "portal_sv": 32804.2,
+    "portal_rows": 14,
+    "excel_stored": 28521.36,
+    "excel_primary": 0,
+    "gap": -28521.36,
+    "format": "unknown",
+    "problem": "Manual entry: Key in by hand: line total -13% vs printed total"
+  },
+  "965179": {
+    "stockist_name": "G. C. PHARMA",
+    "portal_sv": 157535,
+    "portal_rows": 35,
+    "excel_stored": 42188.8,
+    "excel_primary": 8266.2,
+    "gap": -33922.600000000006,
+    "format": "unknown",
+    "problem": "Failed extraction + GPT held \u2013 extraction + Manual entry: Extraction failed \u2013 unreadable file; not yet re-read today (158 run in progress) | value read as quantity (GPT) | Key in by hand: line total -73% vs printed total"
+  },
+  "38382": {
+    "stockist_name": "ALEX PHARMA",
+    "portal_sv": 0,
+    "portal_rows": 28,
+    "excel_stored": 93590.56,
+    "excel_primary": 50629.6,
+    "gap": -42960.96,
+    "format": "unknown",
+    "problem": "Manual entry: Key in by hand: stock does not balance (75% of rows)"
+  },
+  "35012": {
+    "stockist_name": "HINDUSTAN DRUGS & SERGICALS",
+    "portal_sv": 36781,
+    "portal_rows": 25,
+    "excel_stored": 44697.4,
+    "excel_primary": 0,
+    "gap": -44697.4,
+    "format": "unknown",
+    "problem": "Manual entry: Key in by hand: stock does not balance (88% of rows); line total +22% vs printed total"
+  },
+  "42929": {
+    "stockist_name": "P K SALES",
+    "portal_sv": 0,
+    "portal_rows": 78,
+    "excel_stored": 203007.35,
+    "excel_primary": 133194,
+    "gap": -69813.35,
+    "format": "unknown",
+    "problem": "Derive held: Derived sales held on 1 line(s): no sales history and no primary to check against"
+  }
+}
