@@ -14982,7 +14982,7 @@ def _log_sales_reader(filename: str, ext: str, result: Dict[str, Any]) -> None:
 
 
 # Bump when extract output semantics change so local file-hash cache stays safe.
-_EXTRACTION_RESULT_CACHE_VERSION = "ss-extract-v21"
+_EXTRACTION_RESULT_CACHE_VERSION = "ss-extract-v22"
 
 
 def _extraction_result_cache_active() -> bool:
@@ -33274,6 +33274,17 @@ def _parse_xls(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
         result = empty_result(filename, ext.lstrip("."))
         if last_error:
             result["totals"]["extra"]["extraction_error"] = last_error
+        # Last resort: known format-specific layouts no generic reader handles
+        # (e.g. MARG "STOCK & SALES STATMENT" Opeing/LMS/Return .xls). Gated to
+        # only run when nothing above produced line items — purely additive.
+        try:
+            from services.stock_format_fallbacks import spreadsheet_format_fallback
+
+            fb = spreadsheet_format_fallback(result, file_bytes, filename, ext)
+            if fb is not None and fb.get("line_items"):
+                return fb
+        except Exception:
+            logger.exception("spreadsheet_format_fallback failed file=%s", filename)
         return _xls_finalize_result(result)
     result = parts[0]
     seen = set()
