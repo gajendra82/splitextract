@@ -15499,20 +15499,50 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
             repair_sparse_identity_failures,
         )
 
-        # A printed-table format read holds the page's own quantities (its identity
-        # uses columns such as Stock-Out / Stock-In), so no repair may rewrite them.
+        def _identity_repairs(res):
+            res = repair_price_in_opening_column(res)
+            res = repair_opening_leaked_into_name(res)
+            res = repair_phantom_receipts(res)
+            res = repair_zero_sales_from_stock_identity(res)
+            res = repair_missing_closing_from_identity(res)
+            res = repair_sales_column_mismatch(res)
+            res = repair_missing_opening_receipts(res)
+            return repair_sparse_identity_failures(res)
+
         if not str(
             ((result.get("totals") or {}).get("extra") or {}).get("format_fallback")
             or ""
         ).startswith("pdf_table_"):
-            result = repair_price_in_opening_column(result)
-            result = repair_opening_leaked_into_name(result)
-            result = repair_phantom_receipts(result)
-            result = repair_zero_sales_from_stock_identity(result)
-            result = repair_missing_closing_from_identity(result)
-            result = repair_sales_column_mismatch(result)
-            result = repair_missing_opening_receipts(result)
-            result = repair_sparse_identity_failures(result)
+            result = _identity_repairs(result)
+        else:
+            # A printed-table format read holds the page's own quantities (its identity
+            # uses columns such as Stock-Out / Stock-In), so a printed cell is never
+            # rewritten. A cell the page leaves blank may still be repaired.
+            import copy as _copy
+
+            repaired = _identity_repairs(_copy.deepcopy(result))
+            old_rows = result.get("line_items") or []
+            new_rows = repaired.get("line_items") or []
+            if len(old_rows) == len(new_rows):
+                merged = []
+                for old, new in zip(old_rows, new_rows):
+                    row = dict(old)
+                    extra = dict(row.get("extra") or {})
+                    fields = extra.pop("blank_qty_fields", None) or []
+                    row["extra"] = extra
+                    filled = {}
+                    for field in fields:
+                        if new.get(field) != old.get(field):
+                            filled[field] = new.get(field)
+                            row[field] = new.get(field)
+                    if filled:
+                        extra["blank_cells_repaired"] = sorted(filled)
+                    merged.append(row)
+                result = dict(result)
+                result["line_items"] = merged
+            else:
+                for old in old_rows:
+                    (old.get("extra") or {}).pop("blank_qty_fields", None)
         result = repair_totals_from_line_items(result)
         result = repair_estimate_sales_value(result)
     except Exception:

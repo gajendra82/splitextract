@@ -97,7 +97,7 @@ def test_real_statement(sid):
         assert round(out["totals"]["sales_value"]) == value
 
 
-def _code_item_pdf():
+def _code_item_pdf(rows=None):
     """Code/Item layout with right-aligned, blank-able columns including Stock-Out / Stock-In."""
     heads = ["Opening", "Purchase", "Stock-Out", "Sep", "Oct", "Sales", "Stock-In",
              "Closing", "Stock-Value", "Sales-Value"]
@@ -114,11 +114,11 @@ def _code_item_pdf():
     for x, text in zip(right, heads):
         put(x, 60, text, True)
     # opening, purchase, stock_out, sales, stock_in, closing
-    rows = [(26, 0, 27, 0, 1, 0)] + [(10 + i, 5, 0, 4, 0, 11 + i) for i in range(14)]
+    rows = rows or [(26, 0, 27, 0, 1, 0)] + [(10 + i, 5, 0, 4, 0, 11 + i) for i in range(14)]
     y = 75
     for n, (op, pur, out, sale, sin, cl) in enumerate(rows):
         put(5, y, str(1000 + n))
-        put(28, y, "PRODUCT" + "ABCDEFGHIJKLMNO"[n])
+        put(28, y, "PRODUCT" + "ABCDEFGHIJKLMNOPQRSTUVWXYZ"[n % 26] * (1 + n // 26))
         put(150, y, "10ML")
         cells = {0: op, 1: pur, 2: out, 5: sale, 6: sin, 7: cl}
         for col, value in cells.items():
@@ -155,3 +155,38 @@ def test_identity_repairs_do_not_rewrite_printed_opening(tmp_path):
     method, first = json.loads(done.stdout.strip().splitlines()[-1])
     assert method.startswith("pdf_table_code_item")
     assert (first["opening_qty"], first["receipts_qty"], first["closing_qty"]) == (26, 0, 0)
+
+
+def _extract_in_process(tmp_path, pdf_bytes):
+    pdf = tmp_path / "code_item.pdf"
+    pdf.write_bytes(pdf_bytes)
+    script = (
+        "import json, sys\n"
+        "from tests import gemini_offline as g\n"
+        "g.install_gemini_offline_guard(force=True)\n"
+        "from services.sales_statement_extractor import extract_sales_statement\n"
+        "r = extract_sales_statement(open(sys.argv[1], 'rb').read(), 'code_item.pdf')\n"
+        "print(json.dumps([r['totals']['extra'].get('format_fallback'), r['line_items']], default=str))\n"
+    )
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    done = subprocess.run(
+        [sys.executable, "-c", script, str(pdf)], cwd=root,
+        env=dict(os.environ, ENABLE_EXTRACTION_CACHE="false"),
+        capture_output=True, text=True, timeout=600,
+    )
+    assert done.returncode == 0, done.stderr[-2000:]
+    return json.loads(done.stdout.strip().splitlines()[-1])
+
+
+def test_identity_repair_fills_blank_cells_only(tmp_path):
+    """Row 0 prints its opening (180) although 175 would balance: kept. Row 1 leaves
+    Purchase blank: the identity may fill it. Printed cells are never rewritten."""
+    good = [(10 + i, 5, 0, 4, 0, 11 + i) for i in range(40)]
+    rows = [(180, 0, 0, 48, 0, 127), (10, 0, 0, 4, 0, 11)] + good
+    method, items = _extract_in_process(tmp_path, _code_item_pdf(rows))
+    assert method.startswith("pdf_table_code_item")
+    first, second = items[0], items[1]
+    assert first["opening_qty"] == 180 and first["sales_qty"] == 48 and first["closing_qty"] == 127
+    assert second["opening_qty"] == 10 and second["sales_qty"] == 4 and second["closing_qty"] == 11
+    assert first["receipts_qty"] == 0 and second["receipts_qty"] == 5
+    assert all("blank_qty_fields" not in (i.get("extra") or {}) for i in items)

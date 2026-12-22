@@ -772,7 +772,9 @@ def _split_row_columns(line, fmt: "_TableFormat", edges, pack_x):
             (pack if x0 >= pack_x else name).append(text)
     if not any(re.search(r"[A-Za-z]{2,}", t) for t in name):
         return None
-    return " ".join(name), " ".join(pack) or None, {r: cells.get(r, 0.0) for r in fmt.roles}
+    values = {r: cells.get(r, 0.0) for r in fmt.roles}
+    values["__blank__"] = tuple(r for r in fmt.roles if r not in cells)
+    return " ".join(name), " ".join(pack) or None, values
 
 
 def _token_value(token: str) -> Optional[float]:
@@ -802,6 +804,7 @@ def _split_row(tokens: List[str], fmt: _TableFormat):
             continue
         if fmt.tail is not None and len(tokens) - start - len(cells) != fmt.tail:
             continue
+        printed_cells = len(cells)
         cells += [0.0] * (len(fmt.roles) - len(cells))
         name_tokens = tokens[:start]
         if not any(re.search(r"[A-Za-z]{2,}", t) for t in name_tokens):
@@ -815,7 +818,9 @@ def _split_row(tokens: List[str], fmt: _TableFormat):
         elif len(name_tokens) > 1 and _PACK_TOKEN.match(name_tokens[-1]):
             packing = name_tokens[-1]
             name_tokens = name_tokens[:-1]
-        return " ".join(name_tokens), packing, dict(zip(fmt.roles, cells))
+        values = dict(zip(fmt.roles, cells))
+        values["__blank__"] = tuple(fmt.roles[printed_cells:])
+        return " ".join(name_tokens), packing, values
     # A product with nothing in any column is printed with a few dashes only.
     end = len(tokens)
     while end > 1 and tokens[end - 1] == "-":
@@ -887,9 +892,14 @@ def _read_table(doc, fmt: _TableFormat, new_item):
             if row is None:
                 continue
             name, packing, values = row
+            blank_roles = values.pop("__blank__", ())
             item = new_item()
             item["product_name"] = name
             item["packing"] = packing
+            # Quantity cells the page leaves empty: only these may be repaired later.
+            item["extra"]["blank_qty_fields"] = [
+                _ROLE_FIELDS[r] for r in blank_roles if _ROLE_FIELDS.get(r, "").endswith("_qty")
+            ]
             for role, value in values.items():
                 field = _ROLE_FIELDS.get(role)
                 if field:
