@@ -134,7 +134,8 @@ def pdf_sparse_text_fallback(
     item_sv_sum = sum(float(it.get("sales_value") or 0) for it in items if isinstance(it, dict))
     sparse = len(items) < 5
     zero_sv = len(items) > 0 and item_sv_sum == 0 and (stored_sv is None or float(stored_sv or 0) == 0)
-    if not sparse and not zero_sv:
+    mostly_zero_sv = len(items) > 5 and item_sv_sum < 1000
+    if not sparse and not zero_sv and not mostly_zero_sv:
         return result
 
     try:
@@ -165,6 +166,21 @@ def pdf_sparse_text_fallback(
 
     if not matched_parser:
         return result
+
+    # Full-document parsers (e.g. split-column) override line-by-line parsing
+    if hasattr(matched_parser, "parse_full_document"):
+        full_result = matched_parser.parse_full_document(text_lines)
+        if full_result and full_result.get("line_items"):
+            full_items = full_result["line_items"]
+            full_sv = sum(_sfb_num(str(it.get("sales_value") or 0)) for it in full_items)
+            if len(full_items) > len(items) or full_sv > item_sv_sum:
+                logger.info(
+                    "PDF_SPARSE_TEXT_FALLBACK file=%s parser=%s layout=%s full_doc old=%d new=%d",
+                    filename, matched_parser.name, layout, len(items), len(full_items),
+                )
+                result["line_items"] = full_items
+                result["totals"] = full_result.get("totals", result.get("totals", {}))
+                return result
 
     new_items: List[Dict[str, Any]] = []
     current_division: Optional[str] = None
@@ -224,6 +240,62 @@ def pdf_sparse_text_fallback(
     return result
 
 
+def pdf_marg_footer_correction(
+    result: Dict[str, Any], file_bytes: bytes, filename: str,
+) -> Dict[str, Any]:
+    """Correct MARG PDFs where the pipeline picked the Total column instead of Sale.
+
+    The "Value in Rs." footer in MARG SSA PDFs has columns:
+    Opening, Purchase, Repl, Others, Total, Sale, Repl, Others, Closing
+    Position [5] (0-indexed) is Sale Value.
+
+    Runs after the main extraction when method starts with 'marg_'.
+    """
+    if not isinstance(result, dict):
+        return result
+    totals = result.get("totals") or {}
+    extra = totals.get("extra") or {}
+    method = extra.get("extraction_method", "")
+    if not method.startswith("marg_"):
+        return result
+    stored_sv = float(totals.get("sales_value") or 0)
+    if stored_sv == 0:
+        return result
+
+    try:
+        import pdfplumber
+    except Exception:
+        return result
+
+    try:
+        with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
+            all_text = "\n".join((p.extract_text() or "") for p in pdf.pages)
+    except Exception:
+        return result
+
+    for ln in all_text.split("\n"):
+        if re.search(r"(?i)value\s+in\s+rs", ln):
+            nums = re.findall(r"[\d,.]+", ln)
+            float_nums = [float(n.replace(",", "")) for n in nums if n.replace(",", "").replace(".", "").isdigit()]
+            if len(float_nums) >= 6:
+                total_col = float_nums[4]  # Total = Opening + Purchase
+                sale_col = float_nums[5]   # Sale Value (correct)
+                # Only correct if stored SV matches the Total column (wrong)
+                # and sale column is different
+                if abs(stored_sv - total_col) < 1 and abs(sale_col - total_col) > 1:
+                    logger.info(
+                        "MARG_FOOTER_CORRECTION file=%s old_sv=%.2f new_sv=%.2f",
+                        filename, stored_sv, sale_col,
+                    )
+                    totals["sales_value"] = sale_col
+                    extra["marg_footer_corrected"] = True
+                    extra["marg_footer_original_sv"] = stored_sv
+            break
+
+    return result
+
+
 # Import AGM modules so they register themselves.
-# Order matters: more specific layouts (kangon_tandular/saras) before general (sourav_mukherjee/sitaram).
-from services.agm_parsers import kangon_tandular, vikram_aditya, sourav_mukherjee  # noqa: E402, F401
+# Order matters: vijay_dixit first (murli_stock is more specific than mumbai),
+# then kangon_tandular/saras, vikram_aditya, sourav_mukherjee.
+from services.agm_parsers import vijay_dixit, kangon_tandular, vikram_aditya, sourav_mukherjee  # noqa: E402, F401
