@@ -15387,6 +15387,126 @@ def _gayatri_wsale_sale_from_text_rows(
     return result
 
 
+
+_TOTAL_LABEL_RE = re.compile(r"^\s*(grand\s*)?(sub\s*)?total(s)?\b|^\s*g\.?\s*total\b", re.I)
+_TOTAL_SUM_FIELDS = (
+    "opening_qty", "receipts_qty", "sales_qty", "closing_qty",
+    "sales_value", "closing_value",
+)
+
+
+def _drop_printed_total_rows(result: Dict[str, Any], name: str) -> Dict[str, Any]:
+    """A printed TOTAL / GRAND TOTAL row is never a product (#Govind photo: the
+    TOTAL row was attached to the last product name, doubling the statement).
+
+    Drops a row whose name is a total label, or whose figures equal the sums of
+    the rows above it (+/-1%) on at least two non-zero fields. Statement totals
+    that had included the dropped row are reduced by it. 200 merge 2026-12-22.
+    """
+    try:
+        items = result.get("line_items") or []
+        if len(items) < 3:
+            return result
+
+        def _f(v: Any) -> float:
+            try:
+                return float(v or 0)
+            except (TypeError, ValueError):
+                return 0.0
+
+        keep, dropped = [], []
+        for idx, it in enumerate(items):
+            if not isinstance(it, dict):
+                keep.append(it)
+                continue
+            reason = None
+            if _TOTAL_LABEL_RE.match(str(it.get("product_name") or "")):
+                reason = "total_label"
+            elif len(keep) >= 3:
+                above = [r for r in keep if isinstance(r, dict)]
+                hits = 0
+                for fld in _TOTAL_SUM_FIELDS:
+                    v = _f(it.get(fld))
+                    tot = sum(_f(r.get(fld)) for r in above)
+                    if v and tot and abs(v - tot) <= abs(tot) * 0.01:
+                        hits += 1
+                if hits >= 2:
+                    reason = "equals_sum_of_rows_above"
+            if reason:
+                dropped.append((it, reason))
+            else:
+                keep.append(it)
+        if not dropped:
+            return result
+        result["line_items"] = keep
+        totals = result.setdefault("totals", {})
+        extra = totals.setdefault("extra", {})
+        for it, _r in dropped:
+            for fld in _TOTAL_SUM_FIELDS:
+                tv, rv = totals.get(fld), _f(it.get(fld))
+                if tv in (None, "") or not rv:
+                    continue
+                with_row = sum(_f(r.get(fld)) for r in keep if isinstance(r, dict)) + rv
+                if abs(_f(tv) - with_row) <= max(1.0, abs(with_row) * 0.001):
+                    totals[fld] = round(_f(tv) - rv, 2)
+        extra["printed_total_rows_dropped"] = [
+            {"name": str(it.get("product_name") or "")[:60], "reason": r} for it, r in dropped
+        ]
+        logger.info("PRINTED_TOTAL_ROW_DROPPED file=%s rows=%s", name, extra["printed_total_rows_dropped"])
+    except Exception:
+        logger.exception("PRINTED_TOTAL_ROW_DROP failed file=%s", name)
+    return result
+
+
+def _oric_money_footer_totals(result: Dict[str, Any], name: str) -> Dict[str, Any]:
+    """ORIC qty-only print whose TOTAL row is money (#42220 KASTURI: TOTAL
+    139703 | 554963 | 604725 | 54933 under OPENING|RECEIPT|ISSUE|CLOSING, row qty
+    sums 695 | 3025 | 3380 | 340). User decision 2026-12-22: ORIC only; only when
+    ALL four TOTAL figures are >= 10x the row quantity sums; used only as the
+    statement's printed money totals; product rows are never changed.
+    """
+    try:
+        totals = result.get("totals") or {}
+        extra = totals.get("extra") or {}
+        method = str(extra.get("extraction_method") or "")
+        if not method.startswith(("ssa_oric", "main_stock_oric")):
+            return result
+        nums = extra.get("total_row_numbers") or []
+        labels = [str(x).upper() for x in (extra.get("total_row_labels") or [])]
+        if len(nums) != 4 or labels != ["OPENING", "RECEIPT", "ISSUE", "CLOSING"]:
+            return result
+        if totals.get("sales_value") not in (None, "", 0, 0.0):
+            return result
+        items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+        if not items:
+            return result
+
+        def _f(v: Any) -> float:
+            try:
+                return float(v or 0)
+            except (TypeError, ValueError):
+                return 0.0
+
+        fields = ("opening_qty", "receipts_qty", "sales_qty", "closing_qty")
+        sums = [sum(_f(i.get(f)) for i in items) for f in fields]
+        foot = [_f(n) for n in nums]
+        if not all(fv > 0 and fv >= 10 * max(sv, 1.0) for fv, sv in zip(foot, sums)):
+            return result
+        for f, sv in zip(fields, sums):
+            totals[f] = round(sv, 2)
+        totals["sales_value"] = foot[2]
+        totals["closing_value"] = foot[3]
+        extra["opening_value"] = foot[0]
+        extra["receipts_value"] = foot[1]
+        extra["sales_value_source"] = "oric_total_row_money"
+        extra["oric_money_footer"] = {"total_row": foot, "row_qty_sums": [round(x, 2) for x in sums]}
+        result["totals"] = totals
+        logger.info("ORIC_MONEY_FOOTER file=%s total_row=%s row_sums=%s", name, foot, sums)
+    except Exception:
+        logger.exception("ORIC_MONEY_FOOTER failed file=%s", name)
+    return result
+
+
 def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
     """Dispatch by extension and return unified sales-statement JSON."""
     try:
@@ -16645,6 +16765,8 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
     except Exception:
         logger.exception("AUTO_RETRY failed file=%s", name)
 
+    result = _drop_printed_total_rows(result, name)
+    result = _oric_money_footer_totals(result, name)
     final = _group_statements_by_stockist_month(result)
     _store_cached_extraction(
         _orig_image_bytes or file_bytes, name, ext, final

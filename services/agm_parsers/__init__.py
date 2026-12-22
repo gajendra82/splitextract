@@ -437,6 +437,13 @@ def pdf_general_footer_correction(
 # XLSX candidate application — apply derived sales values from ZL candidates
 # ---------------------------------------------------------------------------
 
+_CALCULATED_SALES_SOURCES = frozenset({
+    "zl_opening_primary_missing_sales",  # opening + primary - closing (x MRP)
+    "opbal_missing_issue",               # opening + receipt - closing
+    "zl_opening_bal_mrp_gap",            # (opening - closing) x MRP
+})
+
+
 def xlsx_apply_sales_candidates(result: Dict[str, Any]) -> Dict[str, Any]:
     """For XLSX statements where totals.sales_value is 0/None but items have
     derived-sales candidates (zl_opening_primary_missing_sales, opbal_missing_issue),
@@ -461,6 +468,13 @@ def xlsx_apply_sales_candidates(result: Dict[str, Any]) -> Dict[str, Any]:
         "opbal_missing_issue",
         "zl_opening_bal_mrp_gap",
     )
+    # 200 merge 2026-12-22 (user decision): a printed sales column wins; a sale
+    # calculated from opening/receipts/closing is left empty for Laravel to
+    # derive, so it is not calculated in two places. All three sources above are
+    # identity/MRP calculations, so none is applied as a sales figure.
+    candidate_sources = tuple(s for s in candidate_sources if s not in _CALCULATED_SALES_SOURCES)
+    if not candidate_sources:
+        return result
 
     applied = 0
     total_derived_sv = 0.0
