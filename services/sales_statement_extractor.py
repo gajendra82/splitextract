@@ -116194,7 +116194,7 @@ def _extract_ssa_ori_closing_photo(
 
     mime = _image_mime(ext)
     b64 = base64.b64encode(file_bytes).decode("ascii")
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     payload = {
         "contents": [
             {
@@ -117288,7 +117288,7 @@ def _extract_opening_received_issued_closing_age_vision(
 
     mime = _image_mime(ext)
     b64 = base64.b64encode(file_bytes).decode("ascii")
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     payload = {
         "contents": [
             {
@@ -118161,7 +118161,7 @@ def _extract_stock_sale_opstk_order_vision(
     from services.vertex_gemini_client import generate_content_via_vertex
 
     b64 = base64.b64encode(file_bytes).decode("ascii")
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     payload = {
         "contents": [
             {
@@ -118453,7 +118453,7 @@ def _zandra_overlay_handwritten_qtys(
         'Return ONLY JSON {"rows":[{"code":"700xxxx","product_name":string,'
         '"packing":string,"qty":number}]}.'
     )
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     payload = {
         "contents": [
             {
@@ -119053,7 +119053,7 @@ def _extract_excel_mobile_receipt_sale_screenshot(
         bands = _excel_mobile_band_jpegs(file_bytes)
     except Exception:
         bands = [file_bytes]
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     parsed_bands: List[Dict[str, Any]] = []
     item_groups: List[List[Dict[str, Any]]] = []
     for band in bands:
@@ -119462,7 +119462,7 @@ def _extract_sales_and_stock_register_vision(
     if file_bytes[:3] == b"\xff\xd8\xff":
         mime = "image/jpeg"
     b64 = base64.b64encode(file_bytes).decode("ascii")
-    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("VISION_MODEL", "gemini-3.5-flash-lite").strip()
     payload = {
         "contents": [
             {

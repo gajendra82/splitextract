@@ -5251,9 +5251,9 @@ def _resolve_vision_model_config() -> Tuple[Dict[str, Any], Any]:
             "name": (
                 os.getenv("VISION_MODEL")
                 or os.getenv("GEMINI_MODEL")
-                or "gemini-2.5-flash-lite"
+                or "gemini-3.5-flash-lite"
             ).strip()
-            or "gemini-2.5-flash-lite",
+            or "gemini-3.5-flash-lite",
             "timeout": int(os.getenv("GEMINI_TIMEOUT_SECONDS", "60") or 60),
             "max_output_tokens": int(
                 os.getenv("GEMINI_MAX_OUTPUT_TOKENS", "8192") or 8192
