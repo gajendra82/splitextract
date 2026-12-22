@@ -14982,7 +14982,7 @@ def _log_sales_reader(filename: str, ext: str, result: Dict[str, Any]) -> None:
 
 
 # Bump when extract output semantics change so local file-hash cache stays safe.
-_EXTRACTION_RESULT_CACHE_VERSION = "ss-extract-v23"
+_EXTRACTION_RESULT_CACHE_VERSION = "ss-extract-v24"
 
 
 def _extraction_result_cache_active() -> bool:
@@ -15135,6 +15135,8 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
     if cached is not None:
         return cached
 
+    _extraction_start_ts = time.monotonic()
+
     # Diagnostic: runtime path selection (does not change OCR behaviour).
     try:
         import os as _os
@@ -15229,13 +15231,22 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
     else:
         raise ValueError(f"Unsupported format '{ext}'")
 
+    # ── #7: Extraction method audit trail — snapshot after initial parse ──
+    _method_trail = []
+    try:
+        _m0 = str(((result.get("totals") or {}).get("extra") or {}).get("extraction_method") or "")
+        if _m0:
+            _method_trail.append(("initial_parse", _m0))
+    except Exception:
+        pass
+
     # Carry Gemini budget from a vision-table fallback into the legacy path.
     try:
         from services.stock_vision_table import apply_vision_table_fallback_meta
 
         result = apply_vision_table_fallback_meta(result)
     except Exception:
-        pass
+        logger.exception("REPAIR_STAGE vision_table_fallback_meta failed file=%s", name)
 
     vision_table_final = False
     try:
@@ -15260,7 +15271,7 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
 
         result = finalize_lms_qty_only_statement(result)
     except Exception:
-        pass
+        logger.exception("REPAIR_STAGE finalize_lms_qty_only failed file=%s", name)
     # All-path sales_qty↔sales_value repair (PDF/Excel/image). Re-slots printed
     # cells only; never invents money from rate×qty.
     try:
@@ -15272,7 +15283,7 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
         result = repair_opbal_qty_only_fields(result)
         result = apply_universal_sales_qty_value_guard(result)
     except Exception:
-        pass
+        logger.exception("REPAIR_STAGE sales_qty_value_guard failed file=%s", name)
     result = _apply_stock_identity_validation(result)
     try:
         from services.stock_reconciliation import apply_stock_reconciliation
@@ -15286,7 +15297,7 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
             _rid = "-"
         result = apply_stock_reconciliation(result, request_id=_rid, page=1)
     except Exception:
-        pass
+        logger.exception("REPAIR_STAGE stock_reconciliation failed file=%s", name)
     result = _ensure_stock_qty_value_fields(result)
     # Re-apply Op.Bal qty repairs after ensure_* — ensure can leave Issue parked
     # in sales_value when qty_only was not stamped on the first pass.
@@ -15295,7 +15306,7 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
 
         result = repair_opbal_qty_only_fields(result)
     except Exception:
-        pass
+        logger.exception("REPAIR_STAGE repair_opbal_qty_only(2) failed file=%s", name)
     try:
         from services.stock_native_resolver import (
             repair_zero_sales_from_stock_identity,
@@ -15310,29 +15321,65 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
             repair_sparse_identity_failures,
         )
 
-        result = repair_price_in_opening_column(result)
-        result = repair_opening_leaked_into_name(result)
-        result = repair_phantom_receipts(result)
-        result = repair_zero_sales_from_stock_identity(result)
-        result = repair_missing_closing_from_identity(result)
-        result = repair_sales_column_mismatch(result)
-        result = repair_missing_opening_receipts(result)
-        result = repair_sparse_identity_failures(result)
-        result = repair_totals_from_line_items(result)
-        result = repair_estimate_sales_value(result)
+        _repair_fns = [
+            ("repair_price_in_opening_column", repair_price_in_opening_column),
+            ("repair_opening_leaked_into_name", repair_opening_leaked_into_name),
+            ("repair_phantom_receipts", repair_phantom_receipts),
+            ("repair_zero_sales_from_stock_identity", repair_zero_sales_from_stock_identity),
+            ("repair_missing_closing_from_identity", repair_missing_closing_from_identity),
+            ("repair_sales_column_mismatch", repair_sales_column_mismatch),
+            ("repair_missing_opening_receipts", repair_missing_opening_receipts),
+            ("repair_sparse_identity_failures", repair_sparse_identity_failures),
+            ("repair_totals_from_line_items", repair_totals_from_line_items),
+            ("repair_estimate_sales_value", repair_estimate_sales_value),
+        ]
+        for _rfn_name, _rfn in _repair_fns:
+            try:
+                result = _rfn(result)
+            except Exception:
+                logger.exception("REPAIR_STAGE %s failed file=%s", _rfn_name, name)
     except Exception:
-        pass
+        logger.exception("REPAIR_STAGE native_resolver_import failed file=%s", name)
     result = _product_wise_drop_banner_items(result)
     result = _drop_promotional_footer_line_items(result)
     try:
         from services.agm_parsers import drop_header_junk_line_items, pdf_sparse_text_fallback, pdf_marg_footer_correction, pdf_general_footer_correction, xlsx_apply_sales_candidates
         result = drop_header_junk_line_items(result)
         if ext == ".pdf":
-            result = pdf_sparse_text_fallback(result, file_bytes, name)
-            result = pdf_marg_footer_correction(result, file_bytes, name)
-            result = pdf_general_footer_correction(result, file_bytes, name)
+            try:
+                result = pdf_sparse_text_fallback(result, file_bytes, name)
+            except Exception:
+                logger.exception("AGM_PARSER pdf_sparse_text_fallback failed file=%s", name)
+            try:
+                result = pdf_marg_footer_correction(result, file_bytes, name)
+            except Exception:
+                logger.exception("AGM_PARSER pdf_marg_footer_correction failed file=%s", name)
+            try:
+                result = pdf_general_footer_correction(result, file_bytes, name)
+            except Exception:
+                logger.exception("AGM_PARSER pdf_general_footer_correction failed file=%s", name)
         if ext in (".xlsx", ".xls"):
-            result = xlsx_apply_sales_candidates(result)
+            try:
+                result = xlsx_apply_sales_candidates(result)
+            except Exception:
+                logger.exception("AGM_PARSER xlsx_apply_sales_candidates failed file=%s", name)
+    except Exception:
+        logger.exception("AGM_PARSER import failed file=%s", name)
+
+    # ── #7: Snapshot after repairs + AGM parsers ──
+    try:
+        _m1 = str(((result.get("totals") or {}).get("extra") or {}).get("extraction_method") or "")
+        if _m1 and (not _method_trail or _method_trail[-1][1] != _m1):
+            _method_trail.append(("after_repairs", _m1))
+        _agm_fb = ((result.get("totals") or {}).get("extra") or {}).get("sparse_text_fallback_parser")
+        if _agm_fb:
+            _method_trail.append(("agm_fallback", str(_agm_fb)))
+        _footer_src = ((result.get("totals") or {}).get("extra") or {}).get("general_footer_source")
+        if _footer_src:
+            _method_trail.append(("footer_correction", str(_footer_src)))
+        _marg_corr = ((result.get("totals") or {}).get("extra") or {}).get("marg_footer_corrected")
+        if _marg_corr:
+            _method_trail.append(("marg_footer_correction", "true"))
     except Exception:
         pass
 
@@ -15491,6 +15538,14 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
     ):
         result = maybe_apply_gemini_fallback(result, file_bytes, name, ext)
 
+    # ── #7: Snapshot after Gemini fallback ──
+    try:
+        _m2 = str(((result.get("totals") or {}).get("extra") or {}).get("extraction_method") or "")
+        if _m2 and (not _method_trail or _method_trail[-1][1] != _m2):
+            _method_trail.append(("after_gemini_fallback", _m2))
+    except Exception:
+        pass
+
     # Final Op.Bal guard AFTER structured/gemini selection so later stages cannot
     # leave Issue parked in sales_value or keep an unrepaired qty-only sheet.
     try:
@@ -15498,7 +15553,7 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
 
         result = repair_opbal_qty_only_fields(result)
     except Exception:
-        pass
+        logger.exception("REPAIR_STAGE repair_opbal_qty_only(final) failed file=%s", name)
 
     if shadow_summary is not None:
         try:
@@ -15575,7 +15630,7 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
                     json.dumps(by_source, sort_keys=True),
                 )
     except Exception:
-        pass
+        logger.exception("REPAIR_STAGE no_rewrite_counts failed file=%s", name)
     # Late pass: closing qty parked in closing_value (identity+whole) → qty slot.
     # Runs after every path (vision / SSA / gemini). Flag default ON.
     try:
@@ -15717,11 +15772,494 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
 
             result = _force_tv_line_sum(result)
         except Exception:
-            pass
+            logger.exception("REPAIR_STAGE force_total_value_line_sum(non-pdf) failed file=%s", name)
     try:
         result = _peel_name_merged_packing(result)
     except Exception:
         logger.exception("PEEL_NAME_MERGED_PACKING failed file=%s", name)
+
+    # ── GAP-3: Printed-total vs stored SV cross-check ────────────────────
+    # Compare footer-printed sales_value against the stored totals.sales_value.
+    # Flag mismatches so they surface in JSON instead of hiding until audit.
+    try:
+        _g3_totals = result.get("totals") or {}
+        _g3_extra = _g3_totals.get("extra") or {}
+        _g3_stored_sv = float(_g3_totals.get("sales_value") or 0)
+        _g3_printed = _g3_extra.get("printed_totals") or {}
+        _g3_printed_sv = float(_g3_printed.get("sales_value") or 0) if isinstance(_g3_printed, dict) else 0.0
+        _g3_items = result.get("line_items") or []
+        _g3_item_sv_sum = sum(float(it.get("sales_value") or 0) for it in _g3_items if isinstance(it, dict))
+        _g3_validation = {"compared": False}
+        if _g3_printed_sv > 0 and _g3_stored_sv > 0:
+            _g3_gap_pct = abs(_g3_stored_sv - _g3_printed_sv) / max(_g3_printed_sv, 1)
+            _g3_validation = {
+                "compared": True,
+                "stored_sv": _g3_stored_sv,
+                "printed_sv": _g3_printed_sv,
+                "item_sv_sum": _g3_item_sv_sum,
+                "gap_pct": round(_g3_gap_pct * 100, 1),
+                "ok": _g3_gap_pct < 0.15,
+            }
+            if _g3_gap_pct >= 0.5:
+                _g3_validation["severity"] = "high"
+                _g3_flags = list(_g3_extra.get("flags") or [])
+                if "SV_PRINTED_MISMATCH" not in _g3_flags:
+                    _g3_flags.append("SV_PRINTED_MISMATCH")
+                _g3_extra_w = _g3_totals.setdefault("extra", {})
+                _g3_extra_w["flags"] = _g3_flags
+                logger.warning(
+                    "SV_PRINTED_MISMATCH file=%s stored=%.2f printed=%.2f gap=%.0f%%",
+                    name, _g3_stored_sv, _g3_printed_sv, _g3_gap_pct * 100,
+                )
+            elif _g3_gap_pct >= 0.15:
+                _g3_validation["severity"] = "medium"
+                logger.info(
+                    "SV_PRINTED_DEVIATION file=%s stored=%.2f printed=%.2f gap=%.0f%%",
+                    name, _g3_stored_sv, _g3_printed_sv, _g3_gap_pct * 100,
+                )
+        elif _g3_stored_sv == 0 and _g3_item_sv_sum == 0:
+            _g3_validation = {"compared": True, "ok": False, "severity": "high", "reason": "zero_sv"}
+            _g3_flags = list((_g3_extra or {}).get("flags") or [])
+            if "ZERO_SALES_VALUE" not in _g3_flags:
+                _g3_flags.append("ZERO_SALES_VALUE")
+            _g3_extra_w = _g3_totals.setdefault("extra", {})
+            _g3_extra_w["flags"] = _g3_flags
+            logger.warning("ZERO_SALES_VALUE file=%s", name)
+        _g3_extra_w = _g3_totals.setdefault("extra", {})
+        _g3_extra_w["sv_validation"] = _g3_validation
+    except Exception:
+        logger.exception("SV_VALIDATION_CHECK failed file=%s", name)
+
+    # ── #1: Per-row qty balance check ────────────────────────────────────
+    # Flag rows where opening + receipts - sales != closing (column shift).
+    try:
+        _bal_items = result.get("line_items") or []
+        _bal_mismatch = 0
+        _bal_total = 0
+        for _bi in _bal_items:
+            if not isinstance(_bi, dict):
+                continue
+            _oq = float(_bi.get("opening_qty") or 0)
+            _rq = float(_bi.get("receipts_qty") or 0)
+            _sq = float(_bi.get("sales_qty") or 0)
+            _cq = float(_bi.get("closing_qty") or 0)
+            if _oq == 0 and _rq == 0 and _sq == 0 and _cq == 0:
+                continue
+            _bal_total += 1
+            _expected_cq = _oq + _rq - _sq
+            if abs(_expected_cq - _cq) > max(1.0, 0.01 * max(abs(_expected_cq), abs(_cq), 1)):
+                _bal_mismatch += 1
+        _bal_extra = result.setdefault("totals", {}).setdefault("extra", {})
+        _bal_extra["qty_balance_check"] = {
+            "rows_checked": _bal_total,
+            "rows_mismatched": _bal_mismatch,
+            "ok": _bal_mismatch == 0 or (_bal_total > 0 and _bal_mismatch / _bal_total < 0.2),
+        }
+        if _bal_total > 0 and _bal_mismatch / _bal_total >= 0.5:
+            _bal_flags = list(_bal_extra.get("flags") or [])
+            if "QTY_BALANCE_MISMATCH" not in _bal_flags:
+                _bal_flags.append("QTY_BALANCE_MISMATCH")
+            _bal_extra["flags"] = _bal_flags
+            logger.warning(
+                "QTY_BALANCE_MISMATCH file=%s mismatched=%d/%d",
+                name, _bal_mismatch, _bal_total,
+            )
+    except Exception:
+        logger.exception("QTY_BALANCE_CHECK failed file=%s", name)
+
+    # ── #2: Duplicate line item detection ────────────────────────────────
+    # Flag exact-duplicate rows (same product + all qty/value fields).
+    try:
+        _dup_items = result.get("line_items") or []
+        _dup_sigs = {}
+        _dup_count = 0
+        for _idx, _di in enumerate(_dup_items):
+            if not isinstance(_di, dict):
+                continue
+            _sig = (
+                str(_di.get("product_name") or "").strip().lower(),
+                float(_di.get("opening_qty") or 0),
+                float(_di.get("receipts_qty") or 0),
+                float(_di.get("sales_qty") or 0),
+                float(_di.get("sales_value") or 0),
+                float(_di.get("closing_qty") or 0),
+            )
+            if _sig in _dup_sigs and _sig != ("", 0, 0, 0, 0, 0):
+                _dup_count += 1
+            else:
+                _dup_sigs[_sig] = _idx
+        _dup_extra = result.setdefault("totals", {}).setdefault("extra", {})
+        if _dup_count > 0:
+            _dup_extra["duplicate_rows_detected"] = _dup_count
+            if _dup_count >= 3 or (len(_dup_items) > 0 and _dup_count / len(_dup_items) > 0.3):
+                _dup_flags = list(_dup_extra.get("flags") or [])
+                if "DUPLICATE_ROWS" not in _dup_flags:
+                    _dup_flags.append("DUPLICATE_ROWS")
+                _dup_extra["flags"] = _dup_flags
+                logger.warning(
+                    "DUPLICATE_ROWS file=%s count=%d total=%d",
+                    name, _dup_count, len(_dup_items),
+                )
+    except Exception:
+        logger.exception("DUPLICATE_ROW_CHECK failed file=%s", name)
+
+    # ── #3: Extraction timing ────────────────────────────────────────────
+    try:
+        _extraction_duration_ms = int((time.monotonic() - _extraction_start_ts) * 1000)
+        _time_extra = result.setdefault("totals", {}).setdefault("extra", {})
+        _time_extra["extraction_duration_ms"] = _extraction_duration_ms
+        if _extraction_duration_ms > 30000:
+            logger.warning("SLOW_EXTRACTION file=%s duration=%dms", name, _extraction_duration_ms)
+    except Exception:
+        pass
+
+    # ── #4: Item count sanity check ──────────────────────────────────────
+    try:
+        _ic_items = result.get("line_items") or []
+        _ic_count = len(_ic_items)
+        _ic_extra = result.setdefault("totals", {}).setdefault("extra", {})
+        _ic_extra["line_item_count_final"] = _ic_count
+        if _ic_count == 0:
+            _ic_flags = list(_ic_extra.get("flags") or [])
+            if "ZERO_LINE_ITEMS" not in _ic_flags:
+                _ic_flags.append("ZERO_LINE_ITEMS")
+            _ic_extra["flags"] = _ic_flags
+            logger.warning("ZERO_LINE_ITEMS file=%s", name)
+        elif _ic_count > 200:
+            _ic_flags = list(_ic_extra.get("flags") or [])
+            if "EXCESSIVE_LINE_ITEMS" not in _ic_flags:
+                _ic_flags.append("EXCESSIVE_LINE_ITEMS")
+            _ic_extra["flags"] = _ic_flags
+            logger.warning("EXCESSIVE_LINE_ITEMS file=%s count=%d", name, _ic_count)
+    except Exception:
+        logger.exception("ITEM_COUNT_CHECK failed file=%s", name)
+
+    # ── #5: SV vs item sum drift warning ─────────────────────────────────
+    try:
+        _dr_totals = result.get("totals") or {}
+        _dr_stored_sv = float(_dr_totals.get("sales_value") or 0)
+        _dr_items = result.get("line_items") or []
+        _dr_item_sum = sum(float(it.get("sales_value") or 0) for it in _dr_items if isinstance(it, dict))
+        _dr_extra = result.setdefault("totals", {}).setdefault("extra", {})
+        if _dr_stored_sv > 0 and _dr_item_sum > 0:
+            _dr_drift = abs(_dr_stored_sv - _dr_item_sum) / max(_dr_stored_sv, 1)
+            _dr_extra["sv_item_sum_drift"] = {
+                "total_sv": _dr_stored_sv,
+                "item_sum_sv": _dr_item_sum,
+                "drift_pct": round(_dr_drift * 100, 1),
+                "ok": _dr_drift < 0.1,
+            }
+            if _dr_drift >= 0.3:
+                _dr_flags = list(_dr_extra.get("flags") or [])
+                if "SV_ITEM_SUM_DRIFT" not in _dr_flags:
+                    _dr_flags.append("SV_ITEM_SUM_DRIFT")
+                _dr_extra["flags"] = _dr_flags
+                logger.warning(
+                    "SV_ITEM_SUM_DRIFT file=%s total=%.2f sum=%.2f drift=%.0f%%",
+                    name, _dr_stored_sv, _dr_item_sum, _dr_drift * 100,
+                )
+    except Exception:
+        logger.exception("SV_DRIFT_CHECK failed file=%s", name)
+
+    # ── #6: Negative value guard ─────────────────────────────────────────
+    try:
+        _nv_totals = result.get("totals") or {}
+        _nv_sv = float(_nv_totals.get("sales_value") or 0)
+        _nv_cv = float(_nv_totals.get("closing_value") or 0)
+        _nv_extra = result.setdefault("totals", {}).setdefault("extra", {})
+        if _nv_sv < 0 or _nv_cv < 0:
+            _nv_flags = list(_nv_extra.get("flags") or [])
+            if _nv_sv < 0 and "NEGATIVE_SALES_VALUE" not in _nv_flags:
+                _nv_flags.append("NEGATIVE_SALES_VALUE")
+                logger.warning("NEGATIVE_SALES_VALUE file=%s sv=%.2f", name, _nv_sv)
+            if _nv_cv < 0 and "NEGATIVE_CLOSING_VALUE" not in _nv_flags:
+                _nv_flags.append("NEGATIVE_CLOSING_VALUE")
+                logger.warning("NEGATIVE_CLOSING_VALUE file=%s cv=%.2f", name, _nv_cv)
+            _nv_extra["flags"] = _nv_flags
+    except Exception:
+        logger.exception("NEGATIVE_VALUE_CHECK failed file=%s", name)
+
+    # ── #7: Finalize extraction method audit trail ───────────────────────
+    try:
+        _m_final = str(((result.get("totals") or {}).get("extra") or {}).get("extraction_method") or "")
+        if _m_final and (not _method_trail or _method_trail[-1][1] != _m_final):
+            _method_trail.append(("final", _m_final))
+        if _method_trail:
+            _trail_extra = result.setdefault("totals", {}).setdefault("extra", {})
+            _trail_extra["extraction_method_trail"] = [
+                {"stage": s, "method": m} for s, m in _method_trail
+            ]
+    except Exception:
+        logger.exception("METHOD_TRAIL failed file=%s", name)
+
+    # ── #8: Confidence score (0-100) ─────────────────────────────────────
+    # Combines all quality signals into a single number for the portal.
+    try:
+        _cs = 100.0
+        _cs_reasons = []
+        _cs_extra = (result.get("totals") or {}).get("extra") or {}
+        _cs_items = result.get("line_items") or []
+        _cs_flags = _cs_extra.get("flags") or []
+        # Zero items → very low confidence
+        if not _cs_items:
+            _cs -= 60
+            _cs_reasons.append("no_line_items")
+        # SV validation failure
+        _sv_val = _cs_extra.get("sv_validation") or {}
+        if _sv_val.get("severity") == "high":
+            _cs -= 30
+            _cs_reasons.append("sv_printed_mismatch_high")
+        elif _sv_val.get("severity") == "medium":
+            _cs -= 15
+            _cs_reasons.append("sv_printed_deviation")
+        # Qty balance check
+        _qbc = _cs_extra.get("qty_balance_check") or {}
+        if not _qbc.get("ok", True):
+            _bal_r = _qbc.get("rows_mismatched", 0)
+            _bal_t = max(_qbc.get("rows_checked", 1), 1)
+            _cs -= min(25, int(25 * _bal_r / _bal_t))
+            _cs_reasons.append("qty_balance_mismatch")
+        # SV drift
+        _sv_drift = _cs_extra.get("sv_item_sum_drift") or {}
+        if not _sv_drift.get("ok", True):
+            _cs -= 15
+            _cs_reasons.append("sv_item_drift")
+        # Duplicate rows
+        if _cs_extra.get("duplicate_rows_detected", 0) > 0:
+            _cs -= 10
+            _cs_reasons.append("duplicate_rows")
+        # Negative values
+        if "NEGATIVE_SALES_VALUE" in _cs_flags:
+            _cs -= 20
+            _cs_reasons.append("negative_sv")
+        if "NEGATIVE_CLOSING_VALUE" in _cs_flags:
+            _cs -= 10
+            _cs_reasons.append("negative_cv")
+        # Excessive items
+        if "EXCESSIVE_LINE_ITEMS" in _cs_flags:
+            _cs -= 10
+            _cs_reasons.append("too_many_items")
+        # Identity failures
+        _id_fail = _cs_extra.get("stock_identity_fail_count", 0)
+        _id_total = max(len(_cs_items), 1)
+        if isinstance(_id_fail, (int, float)) and _id_fail > 0:
+            _id_pct = _id_fail / _id_total
+            if _id_pct > 0.3:
+                _cs -= 15
+                _cs_reasons.append("identity_failures")
+            elif _id_pct > 0.1:
+                _cs -= 5
+                _cs_reasons.append("some_identity_failures")
+        # Clamp to 0-100
+        _cs = max(0, min(100, int(_cs)))
+        _conf_extra = result.setdefault("totals", {}).setdefault("extra", {})
+        _conf_extra["confidence_score"] = _cs
+        if _cs_reasons:
+            _conf_extra["confidence_deductions"] = _cs_reasons
+        if _cs < 40:
+            logger.warning("LOW_CONFIDENCE file=%s score=%d reasons=%s", name, _cs, _cs_reasons)
+    except Exception:
+        logger.exception("CONFIDENCE_SCORE failed file=%s", name)
+
+    # ── Business rules engine — flag impossible combinations ──────────────
+    try:
+        _br_violations = []
+        _br_totals = result.get("totals") or {}
+        _br_extra = _br_totals.get("extra") or {}
+        _br_items = result.get("line_items") or []
+        _br_sv = float(_br_totals.get("sales_value") or 0)
+        _br_cv = float(_br_totals.get("closing_value") or 0)
+        _br_ov = float(_br_extra.get("opening_value") or 0)
+        _br_rv = float(_br_extra.get("receipts_value") or _br_extra.get("purchase_value") or 0)
+        _br_sq = float(_br_totals.get("sales_qty") or 0)
+        _br_oq = float(_br_totals.get("opening_qty") or 0)
+        _br_rq = float(_br_totals.get("receipts_qty") or 0)
+        _br_cq = float(_br_totals.get("closing_qty") or 0)
+        _br_count = len(_br_items)
+
+        # Rule 1: Sales qty = 0 but sales value is high → wrong column mapped
+        if _br_sq == 0 and _br_sv > 1000 and _br_count > 3:
+            _br_violations.append({
+                "rule": "zero_qty_nonzero_value",
+                "detail": f"sales_qty=0 but sales_value={_br_sv:.0f}",
+                "severity": "high",
+            })
+
+        # Rule 2: Closing value > opening + receipts value (impossible if no negative returns)
+        if _br_ov > 0 and _br_cv > 0 and _br_cv > (_br_ov + _br_rv) * 1.5 and _br_rv >= 0:
+            _br_violations.append({
+                "rule": "closing_exceeds_input",
+                "detail": f"closing_value={_br_cv:.0f} > opening({_br_ov:.0f}) + receipts({_br_rv:.0f})",
+                "severity": "medium",
+            })
+
+        # Rule 3: Sales value per item is suspiciously high (> 10 lakh per item avg)
+        if _br_count > 0 and _br_sv / max(_br_count, 1) > 1000000:
+            _br_violations.append({
+                "rule": "sv_per_item_too_high",
+                "detail": f"avg sales_value/item={_br_sv/_br_count:.0f} (>10L)",
+                "severity": "medium",
+            })
+
+        # Rule 4: Very few items but very high SV → possible header/footer picked as item
+        if _br_count <= 3 and _br_sv > 500000:
+            _br_violations.append({
+                "rule": "few_items_high_sv",
+                "detail": f"only {_br_count} items but sv={_br_sv:.0f}",
+                "severity": "high",
+            })
+
+        # Rule 5: Total qty balance at totals level
+        if _br_oq > 0 and _br_cq > 0 and _br_sq >= 0 and _br_rq >= 0:
+            _br_expected_cq = _br_oq + _br_rq - _br_sq
+            if _br_expected_cq > 0 and abs(_br_expected_cq - _br_cq) / max(_br_expected_cq, 1) > 0.3:
+                _br_violations.append({
+                    "rule": "total_qty_imbalance",
+                    "detail": f"expected_closing={_br_expected_cq:.0f} actual={_br_cq:.0f}",
+                    "severity": "medium",
+                })
+
+        # Rule 6: Sales value equals closing value exactly → likely same column read twice
+        if _br_sv > 100 and _br_cv > 100 and abs(_br_sv - _br_cv) < 1:
+            _br_violations.append({
+                "rule": "sv_equals_cv",
+                "detail": f"sales_value={_br_sv:.0f} == closing_value={_br_cv:.0f}",
+                "severity": "high",
+            })
+
+        # Rule 7: All items have identical sales_value → OCR repeated same number
+        if _br_count >= 5:
+            _sv_vals = [float(it.get("sales_value") or 0) for it in _br_items if isinstance(it, dict) and float(it.get("sales_value") or 0) > 0]
+            if len(_sv_vals) >= 5 and len(set(_sv_vals)) == 1:
+                _br_violations.append({
+                    "rule": "all_items_same_sv",
+                    "detail": f"all {len(_sv_vals)} items have sv={_sv_vals[0]:.0f}",
+                    "severity": "high",
+                })
+
+        # Rule 8: Opening qty for most items equals closing qty and sales > 0 → columns shifted
+        if _br_count >= 5:
+            _oq_eq_cq = sum(
+                1 for it in _br_items
+                if isinstance(it, dict)
+                and float(it.get("opening_qty") or 0) > 0
+                and abs(float(it.get("opening_qty") or 0) - float(it.get("closing_qty") or 0)) < 0.5
+                and float(it.get("sales_qty") or 0) > 0
+            )
+            if _oq_eq_cq > _br_count * 0.6:
+                _br_violations.append({
+                    "rule": "opening_equals_closing_with_sales",
+                    "detail": f"{_oq_eq_cq}/{_br_count} items have opening==closing but sales>0",
+                    "severity": "high",
+                })
+
+        _br_w_extra = result.setdefault("totals", {}).setdefault("extra", {})
+        if _br_violations:
+            _br_w_extra["business_rule_violations"] = _br_violations
+            _br_high = sum(1 for v in _br_violations if v.get("severity") == "high")
+            _br_flags = list(_br_w_extra.get("flags") or [])
+            if _br_high > 0 and "BUSINESS_RULE_VIOLATION" not in _br_flags:
+                _br_flags.append("BUSINESS_RULE_VIOLATION")
+                _br_w_extra["flags"] = _br_flags
+            logger.warning(
+                "BUSINESS_RULE_VIOLATIONS file=%s count=%d high=%d rules=%s",
+                name, len(_br_violations), _br_high,
+                [v["rule"] for v in _br_violations],
+            )
+            # Adjust confidence score for business rule violations
+            _prev_cs = _br_w_extra.get("confidence_score", 100)
+            _br_penalty = _br_high * 15 + (len(_br_violations) - _br_high) * 5
+            _new_cs = max(0, _prev_cs - _br_penalty)
+            _br_w_extra["confidence_score"] = _new_cs
+            _br_deductions = list(_br_w_extra.get("confidence_deductions") or [])
+            _br_deductions.append(f"business_rules({len(_br_violations)})")
+            _br_w_extra["confidence_deductions"] = _br_deductions
+            if _new_cs < 40 and _prev_cs >= 40:
+                logger.warning("LOW_CONFIDENCE_AFTER_BR file=%s score=%d→%d", name, _prev_cs, _new_cs)
+        else:
+            _br_w_extra["business_rule_violations"] = []
+    except Exception:
+        logger.exception("BUSINESS_RULES_CHECK failed file=%s", name)
+
+    # ── Auto-retry gate: re-extract with Gemini when confidence is very low ──
+    try:
+        _ar_extra = (result.get("totals") or {}).get("extra") or {}
+        _ar_cs = _ar_extra.get("confidence_score", 100)
+        _ar_already_retried = _ar_extra.get("auto_retry_attempted", False)
+        _ar_gemini_fb = str(_ar_extra.get("gemini_fallback") or "")
+        _ar_method = str(_ar_extra.get("extraction_method") or "")
+        if (
+            _ar_cs < 40
+            and not _ar_already_retried
+            and _ar_gemini_fb != "accepted"
+            and ext in {".pdf"} | IMAGE_EXTENSIONS
+        ):
+            logger.info(
+                "AUTO_RETRY_TRIGGERED file=%s confidence=%d method=%s",
+                name, _ar_cs, _ar_method,
+            )
+            result.setdefault("totals", {}).setdefault("extra", {})["auto_retry_attempted"] = True
+            _ar_old_sv = float((result.get("totals") or {}).get("sales_value") or 0)
+            _ar_old_items = len(result.get("line_items") or [])
+            _ar_retry_result = None
+            if ext == ".pdf":
+                # For PDFs: try Gemini column-identify remap
+                try:
+                    _ar_retry_result = _gemini_column_remap_stock_pdf(file_bytes, name)
+                except Exception:
+                    logger.info("AUTO_RETRY pdf column_remap failed file=%s", name)
+            if ext in IMAGE_EXTENSIONS:
+                # For images: try two-pass column-aware Gemini extraction
+                try:
+                    from services.gemini_extraction_fallback import gemini_column_aware_image_extract
+                    _ar_retry_result = gemini_column_aware_image_extract(file_bytes, name, ext)
+                except Exception:
+                    logger.info("AUTO_RETRY image column_aware_extract failed file=%s", name)
+                # Fallback to basic Gemini if column-aware failed
+                if not _ar_retry_result or not (_ar_retry_result.get("line_items") or []):
+                    try:
+                        from services.gemini_extraction_fallback import maybe_apply_gemini_fallback
+                        _ar_retry_copy = {
+                            "line_items": [],
+                            "totals": {"sales_value": None, "closing_value": None, "extra": {}},
+                            "source_file": result.get("source_file", ""),
+                            "source_format": result.get("source_format", ""),
+                        }
+                        _ar_retry_result = maybe_apply_gemini_fallback(
+                            _ar_retry_copy, file_bytes, name, ext
+                        )
+                        if _ar_retry_result and not (_ar_retry_result.get("line_items") or []):
+                            _ar_retry_result = None
+                    except Exception:
+                        logger.info("AUTO_RETRY image gemini_fallback failed file=%s", name)
+            if _ar_retry_result and (_ar_retry_result.get("line_items") or []):
+                _ar_new_sv = float((_ar_retry_result.get("totals") or {}).get("sales_value") or 0)
+                _ar_new_items = len(_ar_retry_result.get("line_items") or [])
+                if _ar_new_items > _ar_old_items or _ar_new_sv > _ar_old_sv * 1.5:
+                    logger.info(
+                        "AUTO_RETRY_ACCEPTED file=%s old_items=%d new_items=%d old_sv=%.0f new_sv=%.0f",
+                        name, _ar_old_items, _ar_new_items, _ar_old_sv, _ar_new_sv,
+                    )
+                    _ar_retry_result.setdefault("totals", {}).setdefault("extra", {})["auto_retry_accepted"] = True
+                    _ar_retry_result["totals"]["extra"]["auto_retry_old_sv"] = _ar_old_sv
+                    _ar_retry_result["totals"]["extra"]["auto_retry_old_items"] = _ar_old_items
+                    result["line_items"] = _ar_retry_result["line_items"]
+                    if _ar_new_sv > 0:
+                        result.setdefault("totals", {})["sales_value"] = _ar_new_sv
+                    _ar_new_cv = float((_ar_retry_result.get("totals") or {}).get("closing_value") or 0)
+                    if _ar_new_cv > 0:
+                        result["totals"]["closing_value"] = _ar_new_cv
+                    result["totals"].setdefault("extra", {})["auto_retry_accepted"] = True
+                    result["totals"]["extra"]["confidence_score"] = min(70, _ar_cs + 30)
+                else:
+                    logger.info(
+                        "AUTO_RETRY_REJECTED file=%s reason=no_improvement old=%d/%0.f new=%d/%.0f",
+                        name, _ar_old_items, _ar_old_sv, _ar_new_items, _ar_new_sv,
+                    )
+                    result.setdefault("totals", {}).setdefault("extra", {})["auto_retry_rejected"] = True
+    except Exception:
+        logger.exception("AUTO_RETRY failed file=%s", name)
+
     final = _group_statements_by_stockist_month(result)
     _store_cached_extraction(
         _orig_image_bytes or file_bytes, name, ext, final
