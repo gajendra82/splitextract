@@ -1,0 +1,151 @@
+{
+  "agm": "RAJU ANTONY",
+  "month": "2026-11",
+  "total_excel_statements": 228,
+  "portal_ok": 118,
+  "need_fix": 110,
+  "reprocess_wins": [
+    {
+      "id": 37666,
+      "name": "YOGIRAM DISTRIBUTORS",
+      "new_sv": 394162,
+      "primary": 340277
+    },
+    {
+      "id": 41128,
+      "name": "SUPRABHAT PHARMACEUTICAL",
+      "new_sv": 284822,
+      "primary": 270158
+    },
+    {
+      "id": 41843,
+      "name": "SRI RATHNA AGENCIES",
+      "new_sv": 15105,
+      "primary": 237194
+    }
+  ],
+  "local_extraction_wins": [
+    {
+      "id": 43211,
+      "name": "SAI PHARMA DISTRIBUTORS",
+      "local_sv": 326183,
+      "gain": 326183
+    },
+    {
+      "id": 39681,
+      "name": "KRISHNA ENTERPRISES",
+      "local_sv": 229107,
+      "gain": 229107
+    },
+    {
+      "id": 42574,
+      "name": "FATIMA DRUG LINES",
+      "local_sv": 180771,
+      "gain": 127137
+    },
+    {
+      "id": 39563,
+      "name": "SRI VIGNESH PHARMA",
+      "local_sv": 67628,
+      "gain": 67628
+    },
+    {
+      "id": 964868,
+      "name": "UNI PHARMA",
+      "local_sv": 30384,
+      "gain": 30384
+    },
+    {
+      "id": 41768,
+      "name": "SRI ALAGU PHARMA",
+      "local_sv": 44613,
+      "gain": 17548
+    },
+    {
+      "id": 964809,
+      "name": "CANNANORE DRUG CENTRE",
+      "local_sv": 16932,
+      "gain": 16932
+    },
+    {
+      "id": 43231,
+      "name": "SHIRISH MEDICAL",
+      "local_sv": 13714,
+      "gain": 13714
+    },
+    {
+      "id": 35510,
+      "name": "VIJAY PHARMA",
+      "local_sv": 35417,
+      "gain": 12424
+    },
+    {
+      "id": 41038,
+      "name": "VASAVI MEDICAL AGENCIES",
+      "local_sv": 10641,
+      "gain": 10641
+    },
+    {
+      "id": 39703,
+      "name": "SWASTHIK PHARMA",
+      "local_sv": 9664,
+      "gain": 3713
+    }
+  ],
+  "fallback_wins": [
+    {
+      "id": 965985,
+      "name": "ANJANEYA AGENCIES",
+      "fallback_sv": 261794,
+      "primary": 256836,
+      "format": "a20_rate_qty",
+      "method": "Rate × CM-Sales qty"
+    }
+  ],
+  "total_sv_recovered": {
+    "reprocess": 694089,
+    "local_unique": 855411,
+    "fallback": 261794,
+    "total": 1811294
+  },
+  "total_gap": 13973778,
+  "recovery_pct": 13.0,
+  "remaining_unfixed_top": [
+    {
+      "id": 35197,
+      "name": "MAHAVEER MEDI-SALES",
+      "gap": 1169940,
+      "note": "B13 format, portal=1.7M but pri=2.87M"
+    },
+    {
+      "id": 35172,
+      "name": "FOCUS MEDISALES",
+      "gap": 927165,
+      "note": "B22 format, extraction incomplete"
+    },
+    {
+      "id": 965427,
+      "name": "VARDHMAN MEDISALES",
+      "gap": 808729,
+      "note": "B22 format"
+    },
+    {
+      "id": 38025,
+      "name": "MAHAVEER PHARMA",
+      "gap": 578657,
+      "note": "qty-only extraction"
+    },
+    {
+      "id": 965429,
+      "name": "RAM AGENCIES",
+      "gap": 489436,
+      "note": "B13 format, qty-only"
+    },
+    {
+      "id": 968149,
+      "name": "PARM HOUSE",
+      "gap": 426051,
+      "note": "extraction capped"
+    }
+  ]
+}

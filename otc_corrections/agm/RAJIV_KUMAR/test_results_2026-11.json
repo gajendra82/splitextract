@@ -1,0 +1,290 @@
+[
+  {
+    "statement_id": 41288,
+    "stockist_code": "707274",
+    "stockist_name": "BHAGWATI ENTERPRISES",
+    "primary": 1316418,
+    "gap": 1277213,
+    "live_rows": 8,
+    "live_sv": 44827.520000000004,
+    "live_method": "image_multipage",
+    "live_has_sv": true,
+    "local_rows": 8,
+    "local_sv": 44827.520000000004,
+    "local_method": "ssa_qty_value_vision",
+    "local_has_sv": true,
+    "action": "NO_CHANGE",
+    "file_types": [
+      "JPG",
+      "JPG"
+    ]
+  },
+  {
+    "statement_id": 42732,
+    "stockist_code": "736196",
+    "stockist_name": "MADHAV KRIPA AGENCIES",
+    "primary": 1536545,
+    "gap": 1024555,
+    "live_rows": 66,
+    "live_sv": 0.0,
+    "live_method": "stock_sales_analysis",
+    "live_has_sv": false,
+    "local_rows": 66,
+    "local_sv": 0.0,
+    "local_method": "stock_sales_analysis",
+    "local_has_sv": false,
+    "action": "NO_SV_FORMAT",
+    "file_types": [
+      "PDF"
+    ]
+  },
+  {
+    "statement_id": 965641,
+    "stockist_code": "713456",
+    "stockist_name": "K. K. ENTERPRISES",
+    "primary": 1152005,
+    "gap": 967497,
+    "live_rows": 62,
+    "live_sv": 0.0,
+    "live_method": "marg_closing_mexp_photo",
+    "live_has_sv": false,
+    "local_rows": 0,
+    "local_sv": 0,
+    "local_method": "?",
+    "local_has_sv": false,
+    "action": "NO_SV_FORMAT",
+    "file_types": [
+      "PDF"
+    ]
+  },
+  {
+    "statement_id": 968127,
+    "stockist_code": "735205",
+    "stockist_name": "GOGA JI MEDICAL AGENCY",
+    "primary": 813301,
+    "gap": 772537,
+    "live_rows": 29,
+    "live_sv": 127902.56,
+    "live_method": "vision_table",
+    "live_has_sv": true,
+    "local_rows": 42,
+    "local_sv": 1153402.95,
+    "local_method": "vision_table",
+    "local_has_sv": true,
+    "action": "REPROCESS",
+    "file_types": [
+      "JPG",
+      "JPG"
+    ]
+  },
+  {
+    "statement_id": 42370,
+    "stockist_code": "733463",
+    "stockist_name": "KRIPALU AGENCIES",
+    "primary": 748115,
+    "gap": 746905,
+    "live_rows": 10,
+    "live_sv": 0.0,
+    "live_method": "openai_sales_extraction",
+    "live_has_sv": false,
+    "local_rows": 7,
+    "local_sv": 0.0,
+    "local_method": "ssa_oric_qty_only_ocr",
+    "local_has_sv": false,
+    "action": "NO_SV_FORMAT",
+    "file_types": [
+      "JPG"
+    ]
+  },
+  {
+    "statement_id": 41874,
+    "stockist_code": "734691",
+    "stockist_name": "G R S PHARMA",
+    "primary": 866750,
+    "gap": 673431,
+    "live_rows": 75,
+    "live_sv": 387358.57,
+    "live_method": "marg_closing_mexp_photo",
+    "live_has_sv": true,
+    "local_rows": 78,
+    "local_sv": 0.0,
+    "local_method": "vision_table",
+    "local_has_sv": false,
+    "action": "NO_CHANGE",
+    "file_types": [
+      "PDF"
+    ]
+  },
+  {
+    "statement_id": 42923,
+    "stockist_code": "702102",
+    "stockist_name": "AGARWAL MEDICAL AGENCIES",
+    "primary": 613336,
+    "gap": 599957,
+    "live_rows": 31,
+    "live_sv": 802265.61,
+    "live_method": "openai_sales_extraction",
+    "live_has_sv": true,
+    "local_rows": 31,
+    "local_sv": 892364.53,
+    "local_method": "stock_image_gemini",
+    "local_has_sv": true,
+    "action": "NO_CHANGE",
+    "file_types": [
+      "JPG",
+      "JPG"
+    ]
+  },
+  {
+    "statement_id": 36422,
+    "stockist_code": "715090",
+    "stockist_name": "MAA DURGA AGENCY",
+    "primary": 585259,
+    "gap": 583368,
+    "live_rows": 17,
+    "live_sv": 232.0,
+    "live_method": "pdf_split_page_images",
+    "live_has_sv": true,
+    "local_rows": 31,
+    "local_sv": 27280.93,
+    "local_method": "swil_receipt_pur_value_vision",
+    "local_has_sv": true,
+    "action": "REPROCESS",
+    "file_types": [
+      "PDF"
+    ]
+  },
+  {
+    "statement_id": 43440,
+    "stockist_code": "735984",
+    "stockist_name": "SURAJ ENTERPRISES",
+    "primary": 1424424,
+    "gap": 516673,
+    "live_rows": 102,
+    "live_sv": 0.0,
+    "live_method": "zl_secondary_xlsx",
+    "live_has_sv": false,
+    "local_rows": 102,
+    "local_sv": 1512919.0,
+    "local_method": "zl_secondary_xlsx",
+    "local_has_sv": true,
+    "action": "REPROCESS",
+    "file_types": [
+      "XLSX"
+    ]
+  },
+  {
+    "statement_id": 40787,
+    "stockist_code": "730089",
+    "stockist_name": "KHAN MEDICINE CENTRE",
+    "primary": 748052,
+    "gap": 490520,
+    "live_rows": 36,
+    "live_sv": 83451.36,
+    "live_method": "marg_closing_mexp_photo",
+    "live_has_sv": true,
+    "local_rows": 42,
+    "local_sv": 319337.02999999997,
+    "local_method": "pharmassist_stock_sale_vision",
+    "local_has_sv": true,
+    "action": "REPROCESS",
+    "file_types": [
+      "PDF"
+    ]
+  },
+  {
+    "statement_id": 42220,
+    "stockist_code": "734687",
+    "stockist_name": "KASTURI MEDICAL STORE",
+    "primary": 505800,
+    "gap": 456717,
+    "live_rows": 14,
+    "live_sv": 0.0,
+    "live_method": "stock_image_gemini",
+    "live_has_sv": false,
+    "local_rows": 12,
+    "local_sv": 0.0,
+    "local_method": "ssa_oric_qty_only_vision",
+    "local_has_sv": false,
+    "action": "NO_SV_FORMAT",
+    "file_types": [
+      "JPG"
+    ]
+  },
+  {
+    "statement_id": 968015,
+    "stockist_code": "732695",
+    "stockist_name": "Arjun Pharmaceutical AGENCIES",
+    "primary": 1680792,
+    "gap": 446990,
+    "live_rows": 63,
+    "live_sv": 0.0,
+    "live_method": "?",
+    "live_has_sv": false,
+    "local_rows": 63,
+    "local_sv": 1510.0,
+    "local_method": "zandra_two_column_order_form",
+    "local_has_sv": true,
+    "action": "REPROCESS",
+    "file_types": [
+      "JPG"
+    ]
+  },
+  {
+    "statement_id": 40659,
+    "stockist_code": "704189",
+    "stockist_name": "ANSHU MEDICAL STORE",
+    "primary": 758736,
+    "gap": 441081,
+    "live_rows": 63,
+    "live_sv": 0.0,
+    "live_method": "?",
+    "live_has_sv": false,
+    "local_rows": 63,
+    "local_sv": 0.0,
+    "local_method": "zandra_two_column_order_form",
+    "local_has_sv": false,
+    "action": "NO_SV_FORMAT",
+    "file_types": [
+      "JPG"
+    ]
+  },
+  {
+    "statement_id": 967312,
+    "stockist_code": "702150",
+    "stockist_name": "BANDA CHEMISTS & DRUGGISTS",
+    "primary": 440145,
+    "gap": 435019,
+    "live_rows": 47,
+    "live_sv": 0.0,
+    "live_method": "marg_closing_mexp_photo",
+    "live_has_sv": false,
+    "local_rows": 47,
+    "local_sv": 0.0,
+    "local_method": "op_stock_pur_sales_cl_vision",
+    "local_has_sv": false,
+    "action": "NO_SV_FORMAT",
+    "file_types": [
+      "PDF"
+    ]
+  },
+  {
+    "statement_id": 42282,
+    "stockist_code": "717745",
+    "stockist_name": "JAI MEDICAL AGENCY",
+    "primary": 1123212,
+    "gap": 421702,
+    "live_rows": 138,
+    "live_sv": 1548814.56,
+    "live_method": "marg_erp_xls_receive_issue_value",
+    "live_has_sv": true,
+    "local_rows": 138,
+    "local_sv": 1548814.56,
+    "local_method": "marg_erp_xls_receive_issue_value",
+    "local_has_sv": true,
+    "action": "NO_CHANGE",
+    "file_types": [
+      "XLS"
+    ]
+  }
+]

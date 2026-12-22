@@ -1,0 +1,728 @@
+{
+  "agm": "RAJIV_KUMAR",
+  "month": "2026-11",
+  "updated": "2026-12-21T20:48:43.521254",
+  "statements_processed": 276,
+  "reprocessed_with_improvement": {
+    "count": 16,
+    "details": [
+      {
+        "id": 967934,
+        "name": "AGRAWAL",
+        "portal_sv": 4241488,
+        "gain": 4241488
+      },
+      {
+        "id": 968127,
+        "name": "GOGA JI MEDICAL",
+        "portal_sv": 1786629,
+        "gain": 1658726
+      },
+      {
+        "id": 965978,
+        "name": "AMAN ASSOCIATES",
+        "portal_sv": 1326546,
+        "gain": 875929
+      },
+      {
+        "id": 43398,
+        "name": "ASTHA MEDICAL",
+        "portal_sv": 1183627,
+        "gain": 1183627
+      },
+      {
+        "id": 40999,
+        "name": "KAY DEE & SONS",
+        "portal_sv": 798761,
+        "gain": 798761
+      },
+      {
+        "id": 39476,
+        "name": "MAHAPRAGYA MEDICOSE",
+        "portal_sv": 578100,
+        "gain": 578100
+      },
+      {
+        "id": 38756,
+        "name": "MEERA MEDICAL",
+        "portal_sv": 313271,
+        "gain": 21460
+      },
+      {
+        "id": 42570,
+        "name": "R K MEDICAL",
+        "portal_sv": 103309,
+        "gain": 103249
+      },
+      {
+        "id": 965694,
+        "name": "VINDHYA VASNI",
+        "portal_sv": 82415,
+        "gain": 82415
+      },
+      {
+        "id": 965231,
+        "name": "JAIDKA",
+        "portal_sv": 41631,
+        "gain": 40091
+      },
+      {
+        "id": 967086,
+        "name": "R R SONS",
+        "portal_sv": 685007,
+        "gain": 0
+      },
+      {
+        "id": 36422,
+        "name": "MAA DURGA",
+        "portal_sv": 18740,
+        "gain": 18508
+      },
+      {
+        "id": 34979,
+        "name": "BABA PHARMA",
+        "portal_sv": 175059,
+        "gain": 31236
+      },
+      {
+        "id": 966954,
+        "name": "MANISH MEDICAL",
+        "portal_sv": 167662,
+        "gain": 5458
+      },
+      {
+        "id": 35005,
+        "name": "KANHAIYA LAL",
+        "portal_sv": 756893,
+        "gain": 756893
+      },
+      {
+        "id": 43440,
+        "name": "SURAJ (portal mismatch)",
+        "local_sv": 1512919,
+        "portal_sv": 0
+      }
+    ]
+  },
+  "fallbacks_written": {
+    "file": "otc_corrections/agm/RAJIV_KUMAR/fallback.py",
+    "formats": [
+      "B23 (stock_sales_analysis)",
+      "B02 (ssa_oric)",
+      "B17 (product_wise)"
+    ],
+    "verified": [
+      {
+        "id": 42732,
+        "name": "MADHAV KRIPA",
+        "format": "B23",
+        "sv": 1801958
+      },
+      {
+        "id": 39077,
+        "name": "GOPAL ENTERPRISES",
+        "format": "B02",
+        "sv": 825191
+      },
+      {
+        "id": 967275,
+        "name": "ARJUN PHARMACEUTICAL",
+        "format": "B17",
+        "sv": 27812
+      }
+    ]
+  },
+  "no_fix_possible": [
+    {
+      "id": 38419,
+      "name": "ANAND PHARMA",
+      "reason": "qty-only, no value data"
+    },
+    {
+      "id": 39888,
+      "name": "SHAHGANJ PHARMA",
+      "reason": "order form"
+    },
+    {
+      "id": 40659,
+      "name": "ANSHU MEDICAL",
+      "reason": "order form"
+    },
+    {
+      "id": 40889,
+      "name": "SHRI SATGURU",
+      "reason": "qty-only image"
+    },
+    {
+      "id": 39989,
+      "name": "VINEET PHARMACEUTICAL",
+      "reason": "handwritten, no values"
+    }
+  ],
+  "portal_mismatch_pending": [
+    {
+      "id": 43440,
+      "name": "SURAJ",
+      "local_sv": 1512919
+    },
+    {
+      "id": 40787,
+      "name": "KHAN MEDICINE",
+      "local_sv": 319337
+    },
+    {
+      "id": 42220,
+      "name": "KASTURI MEDICAL",
+      "local_sv": 604725
+    }
+  ],
+  "total_excel_statements": 276,
+  "portal_status_summary": {
+    "portal_ok": 142,
+    "need_reprocess": 83,
+    "low_sv": 51,
+    "portal_ok_primary": 34280266.29,
+    "need_reprocess_primary": 21565220.16,
+    "low_sv_primary": 42066641.32
+  },
+  "session2_improvements": {
+    "portal_reprocess_wins": [
+      {
+        "id": 965698,
+        "name": "SSB PHARMA",
+        "before": 0,
+        "after": 1598443
+      },
+      {
+        "id": 42248,
+        "name": "AMARDEEP MEDICAL",
+        "before": 0,
+        "after": 376196
+      },
+      {
+        "id": 42225,
+        "name": "SHRI SHARMA",
+        "before": 0,
+        "after": 254880
+      },
+      {
+        "id": 43045,
+        "name": "N N DRUG",
+        "before": 0,
+        "after": 17508
+      },
+      {
+        "id": 35801,
+        "name": "KUMAR MEDICAL AGENCY",
+        "before": 0,
+        "after": 31886
+      }
+    ],
+    "local_better_than_portal": [
+      {
+        "id": 43440,
+        "name": "SURAJ ENTERPRISES",
+        "portal": 0,
+        "local": 1512919
+      },
+      {
+        "id": 967323,
+        "name": "SHIVANITIN AGENCIES",
+        "portal": 0,
+        "local": 1193751
+      },
+      {
+        "id": 43398,
+        "name": "ASTHA MEDICAL",
+        "portal": 0,
+        "local": 1183627
+      },
+      {
+        "id": 36518,
+        "name": "RAJPAL MEDICAL",
+        "portal": 0,
+        "local": 1161402
+      },
+      {
+        "id": 35005,
+        "name": "KANHAIYA LAL",
+        "portal": 0,
+        "local": 756893
+      },
+      {
+        "id": 967240,
+        "name": "SHRI RAM AND KRISHNA",
+        "portal": 0,
+        "local": 738401
+      },
+      {
+        "id": 42225,
+        "name": "SHRI SHARMA MEDICAL",
+        "portal": 254880,
+        "local": 647746
+      },
+      {
+        "id": 967333,
+        "name": "JANTA MEDICAL STORE",
+        "portal": 0,
+        "local": 449888
+      },
+      {
+        "id": 43404,
+        "name": "GOEL MEDICAL AGENCIES",
+        "portal": 0,
+        "local": 427668
+      },
+      {
+        "id": 967158,
+        "name": "MANISH PHARMACEUTICALS",
+        "portal": 0,
+        "local": 408362
+      },
+      {
+        "id": 43436,
+        "name": "SUPREME DISTRIBUTORS",
+        "portal": 0,
+        "local": 383204
+      },
+      {
+        "id": 38756,
+        "name": "MEERA MEDICAL AGENCY",
+        "portal": 1844,
+        "local": 313271
+      },
+      {
+        "id": 967217,
+        "name": "MEDICINE MART",
+        "portal": 13464,
+        "local": 280118
+      },
+      {
+        "id": 43421,
+        "name": "NITIN PHARMA",
+        "portal": 0,
+        "local": 261017
+      },
+      {
+        "id": 966194,
+        "name": "GOLDEN MEDICAL",
+        "portal": 0,
+        "local": 237514
+      },
+      {
+        "id": 965009,
+        "name": "AMIT MEDICAL",
+        "portal": 0,
+        "local": 200721
+      },
+      {
+        "id": 43416,
+        "name": "GIRDHARI LAL",
+        "portal": 0,
+        "local": 169521
+      },
+      {
+        "id": 42220,
+        "name": "KASTURI MEDICAL",
+        "portal": 0,
+        "local": 604725
+      },
+      {
+        "id": 40787,
+        "name": "KHAN MEDICINE",
+        "portal": 0,
+        "local": 319337
+      },
+      {
+        "id": 43433,
+        "name": "SHREE DISTRIBUTORS",
+        "portal": 0,
+        "local": 92226
+      },
+      {
+        "id": 964895,
+        "name": "YASH PHARMA",
+        "portal": 2381,
+        "local": 87862
+      },
+      {
+        "id": 38774,
+        "name": "BANGAL MEDICAL",
+        "portal": 146,
+        "local": 79638
+      },
+      {
+        "id": 39733,
+        "name": "J S PHARMACEUTICALS",
+        "portal": 0,
+        "local": 73469
+      },
+      {
+        "id": 43396,
+        "name": "ABHISHEK & COMPANY",
+        "portal": 0,
+        "local": 48496
+      },
+      {
+        "id": 35801,
+        "name": "KUMAR MEDICAL",
+        "portal": 0,
+        "local": 31886
+      },
+      {
+        "id": 43406,
+        "name": "GUPTA MEDICALS",
+        "portal": 0,
+        "local": 14743
+      },
+      {
+        "id": 35110,
+        "name": "GALAXY PHARMACEUTICALS",
+        "portal": 0,
+        "local": 1964
+      }
+    ]
+  },
+  "need_reprocess_ids": [
+    43440,
+    39888,
+    967217,
+    967240,
+    37399,
+    43398,
+    42220,
+    43404,
+    39903,
+    967224,
+    967952,
+    967158,
+    43413,
+    39884,
+    964879,
+    36732,
+    43433,
+    43415,
+    43417,
+    40519,
+    43421,
+    41993,
+    967210,
+    39733,
+    43416,
+    43406,
+    967216,
+    43396,
+    39752,
+    42227,
+    38419,
+    39046,
+    39435,
+    35005,
+    35034,
+    37539,
+    37540,
+    42100,
+    42739,
+    42802,
+    965034,
+    36103,
+    43006,
+    40012,
+    41008,
+    965446,
+    35110,
+    39989,
+    39990,
+    967323,
+    967333,
+    36518,
+    38337,
+    967324,
+    39825,
+    967326,
+    39905,
+    35002,
+    41814,
+    42426,
+    38320,
+    967731,
+    967732,
+    41380,
+    36691,
+    39268,
+    43248,
+    43241,
+    39287,
+    40659,
+    42409,
+    41962,
+    967273,
+    968246,
+    43065,
+    43021,
+    965891,
+    968557,
+    968555,
+    43437,
+    39962,
+    42626,
+    42627
+  ],
+  "all_local_improvements": [
+    {
+      "id": 43440,
+      "name": "SURAJ ENTERPRISES",
+      "portal": 0,
+      "local": 1512919
+    },
+    {
+      "id": 967323,
+      "name": "SHIVANITIN AGENCIES",
+      "portal": 0,
+      "local": 1193751
+    },
+    {
+      "id": 43398,
+      "name": "ASTHA MEDICAL",
+      "portal": 0,
+      "local": 1183627
+    },
+    {
+      "id": 36518,
+      "name": "RAJPAL MEDICAL",
+      "portal": 0,
+      "local": 1161402
+    },
+    {
+      "id": 35005,
+      "name": "KANHAIYA LAL",
+      "portal": 0,
+      "local": 756893
+    },
+    {
+      "id": 967240,
+      "name": "SHRI RAM AND KRISHNA",
+      "portal": 0,
+      "local": 738401
+    },
+    {
+      "id": 42225,
+      "name": "SHRI SHARMA MEDICAL",
+      "portal": 254880,
+      "local": 647746
+    },
+    {
+      "id": 967333,
+      "name": "JANTA MEDICAL STORE",
+      "portal": 0,
+      "local": 449888
+    },
+    {
+      "id": 43404,
+      "name": "GOEL MEDICAL AGENCIES",
+      "portal": 0,
+      "local": 427668
+    },
+    {
+      "id": 967158,
+      "name": "MANISH PHARMACEUTICALS",
+      "portal": 0,
+      "local": 408362
+    },
+    {
+      "id": 43436,
+      "name": "SUPREME DISTRIBUTORS",
+      "portal": 0,
+      "local": 383204
+    },
+    {
+      "id": 38756,
+      "name": "MEERA MEDICAL AGENCY",
+      "portal": 1844,
+      "local": 313271
+    },
+    {
+      "id": 967217,
+      "name": "MEDICINE MART",
+      "portal": 13464,
+      "local": 280118
+    },
+    {
+      "id": 43421,
+      "name": "NITIN PHARMA",
+      "portal": 0,
+      "local": 261017
+    },
+    {
+      "id": 966194,
+      "name": "GOLDEN MEDICAL",
+      "portal": 0,
+      "local": 237514
+    },
+    {
+      "id": 965009,
+      "name": "AMIT MEDICAL",
+      "portal": 0,
+      "local": 200721
+    },
+    {
+      "id": 43416,
+      "name": "GIRDHARI LAL",
+      "portal": 0,
+      "local": 169521
+    },
+    {
+      "id": 42220,
+      "name": "KASTURI MEDICAL",
+      "portal": 0,
+      "local": 604725
+    },
+    {
+      "id": 40787,
+      "name": "KHAN MEDICINE",
+      "portal": 0,
+      "local": 319337
+    },
+    {
+      "id": 43433,
+      "name": "SHREE DISTRIBUTORS",
+      "portal": 0,
+      "local": 92226
+    },
+    {
+      "id": 964895,
+      "name": "YASH PHARMA",
+      "portal": 2381,
+      "local": 87862
+    },
+    {
+      "id": 38774,
+      "name": "BANGAL MEDICAL",
+      "portal": 146,
+      "local": 79638
+    },
+    {
+      "id": 39733,
+      "name": "J S PHARMACEUTICALS",
+      "portal": 0,
+      "local": 73469
+    },
+    {
+      "id": 43396,
+      "name": "ABHISHEK & COMPANY",
+      "portal": 0,
+      "local": 48496
+    },
+    {
+      "id": 35801,
+      "name": "KUMAR MEDICAL",
+      "portal": 0,
+      "local": 31886
+    },
+    {
+      "id": 43406,
+      "name": "GUPTA MEDICALS",
+      "portal": 0,
+      "local": 14743
+    },
+    {
+      "id": 35110,
+      "name": "GALAXY PHARMACEUTICALS",
+      "portal": 0,
+      "local": 1964
+    }
+  ],
+  "total_local_sv_gain": 11407654,
+  "reprocess_batch_result": {
+    "improved": [
+      {
+        "id": 41993,
+        "sv": 5107
+      }
+    ],
+    "still_zero": [
+      43440,
+      39888,
+      967217,
+      967240,
+      37399,
+      43398,
+      42220,
+      43404,
+      39903,
+      967224,
+      967952,
+      967158,
+      43413,
+      39884,
+      964879,
+      36732,
+      43433,
+      43415,
+      43417,
+      40519,
+      43421,
+      967210,
+      39733,
+      43416,
+      43406,
+      967216,
+      43396,
+      39752,
+      42227,
+      38419,
+      39046,
+      39435,
+      35005,
+      35034,
+      37539,
+      37540,
+      42100,
+      42739,
+      42802,
+      965034,
+      36103,
+      43006,
+      40012,
+      41008,
+      965446,
+      35110,
+      39989,
+      39990,
+      967323,
+      967333,
+      36518,
+      38337,
+      967324,
+      39825,
+      967326,
+      39905,
+      35002,
+      41814,
+      42426,
+      38320,
+      967731,
+      967732,
+      41380,
+      36691,
+      39268,
+      43248,
+      43241,
+      39287,
+      40659,
+      42409,
+      41962,
+      967273,
+      968246,
+      43065,
+      43021,
+      965891,
+      968557,
+      968555,
+      43437,
+      39962,
+      42626,
+      42627
+    ]
+  }
+}
