@@ -1,0 +1,267 @@
+{
+  "sid": 967117,
+  "stockist": "PAUL DRUG DISTRIBUTORS",
+  "line_items": [
+    {
+      "product_name": "CLARINA FACE WASH 60ML",
+      "opening_qty": 33,
+      "sales_qty": 10,
+      "closing_qty": 23,
+      "sales_value": 1081.9,
+      "closing_value": 2488.37
+    },
+    {
+      "product_name": "AACTARIL SOAP 75GM",
+      "opening_qty": 72,
+      "sales_qty": 46,
+      "closing_qty": 26,
+      "sales_value": 3573.28,
+      "closing_value": 2019.68
+    },
+    {
+      "product_name": "ABANA TAB 60S",
+      "opening_qty": 94,
+      "sales_qty": 20,
+      "closing_qty": 74,
+      "sales_value": 2972.0,
+      "closing_value": 10996.4
+    },
+    {
+      "product_name": "BLEMINOR ANTIBLEMISH 30GM",
+      "opening_qty": 23,
+      "sales_qty": 5,
+      "closing_qty": 18,
+      "sales_value": 867.9,
+      "closing_value": 3124.44
+    },
+    {
+      "product_name": "CHIROPEX CREAM 30GM",
+      "opening_qty": 0,
+      "sales_qty": 5,
+      "closing_qty": 0,
+      "sales_value": 266.85,
+      "closing_value": 0.0
+    },
+    {
+      "product_name": "CLARINA ANTI ACNE 30GM",
+      "opening_qty": 0,
+      "sales_qty": 11,
+      "closing_qty": 46,
+      "sales_value": 1426.48,
+      "closing_value": 5965.28
+    },
+    {
+      "product_name": "CONFIDO TAB 60S",
+      "opening_qty": 300,
+      "sales_qty": 23,
+      "closing_qty": 277,
+      "sales_value": 3961.29,
+      "closing_value": 47707.71
+    },
+    {
+      "product_name": "DIABECON TAB 60S",
+      "opening_qty": 20,
+      "sales_qty": 3,
+      "closing_qty": 17,
+      "sales_value": 397.17,
+      "closing_value": 2250.63
+    },
+    {
+      "product_name": "DIABECON DS TAB 60S",
+      "opening_qty": 58,
+      "sales_qty": 3,
+      "closing_qty": 0,
+      "sales_value": 577.47,
+      "closing_value": 0.0
+    },
+    {
+      "product_name": "DIAREX SYP 100ML",
+      "opening_qty": 48,
+      "sales_qty": 12,
+      "closing_qty": 46,
+      "sales_value": 980.88,
+      "closing_value": 3760.04
+    },
+    {
+      "product_name": "DIAREX TAB 30S",
+      "opening_qty": 46,
+      "sales_qty": 5,
+      "closing_qty": 43,
+      "sales_value": 442.35,
+      "closing_value": 3804.21
+    },
+    {
+      "product_name": "HAIR ZONE SOLUTION 60ML",
+      "opening_qty": 0,
+      "sales_qty": 3,
+      "closing_qty": 57,
+      "sales_value": 793.32,
+      "closing_value": 15073.08
+    },
+    {
+      "product_name": "HIMCOLIN GEL 30GM",
+      "opening_qty": 226,
+      "sales_qty": 8,
+      "closing_qty": 218,
+      "sales_value": 1642.64,
+      "closing_value": 44761.94
+    },
+    {
+      "product_name": "LIV 52 HB CAP 3X10",
+      "opening_qty": 88,
+      "sales_qty": 6,
+      "closing_qty": 82,
+      "sales_value": 911.76,
+      "closing_value": 12460.72
+    },
+    {
+      "product_name": "LIV 52 SF 200ML SYP",
+      "opening_qty": 575,
+      "sales_qty": 73,
+      "closing_qty": 502,
+      "sales_value": 11981.49,
+      "closing_value": 82393.26
+    },
+    {
+      "product_name": "LIV 52 SYP 100ML",
+      "opening_qty": 1697,
+      "sales_qty": 841,
+      "closing_qty": 856,
+      "sales_value": 79516.55,
+      "closing_value": 80934.8
+    },
+    {
+      "product_name": "LIV 52 SYP 200ML",
+      "opening_qty": 1586,
+      "sales_qty": 1455,
+      "closing_qty": 130,
+      "sales_value": 229962.75,
+      "closing_value": 20546.5
+    },
+    {
+      "product_name": "LIV 52 TAB 100S",
+      "opening_qty": 224,
+      "sales_qty": 101,
+      "closing_qty": 123,
+      "sales_value": 15008.6,
+      "closing_value": 18277.8
+    },
+    {
+      "product_name": "MANJISHTHA TAB 60S",
+      "opening_qty": 36,
+      "sales_qty": 3,
+      "closing_qty": 33,
+      "sales_value": 610.98,
+      "closing_value": 6720.78
+    },
+    {
+      "product_name": "OPTHACARE EYE DROPS 10ML",
+      "opening_qty": 130,
+      "sales_qty": 129,
+      "closing_qty": 1,
+      "sales_value": 8974.53,
+      "closing_value": 69.57
+    },
+    {
+      "product_name": "ORO-T ORAL RINSE 100ML",
+      "opening_qty": 67,
+      "sales_qty": 3,
+      "closing_qty": 64,
+      "sales_value": 340.41,
+      "closing_value": 7262.08
+    },
+    {
+      "product_name": "PILEX FORTE OINT 30GM",
+      "opening_qty": 179,
+      "sales_qty": 106,
+      "closing_qty": 73,
+      "sales_value": 11454.36,
+      "closing_value": 7888.38
+    },
+    {
+      "product_name": "PILEX FORTE TAB 2X30S",
+      "opening_qty": 22,
+      "sales_qty": 2,
+      "closing_qty": 20,
+      "sales_value": 222.9,
+      "closing_value": 2229.0
+    },
+    {
+      "product_name": "PILEX KIT COMBIPACK",
+      "opening_qty": 48,
+      "sales_qty": 2,
+      "closing_qty": 46,
+      "sales_value": 547.12,
+      "closing_value": 12583.76
+    },
+    {
+      "product_name": "PILEX TAB 60S",
+      "opening_qty": 395,
+      "sales_qty": 132,
+      "closing_qty": 263,
+      "sales_value": 21842.04,
+      "closing_value": 43518.61
+    },
+    {
+      "product_name": "PURIM TAB 60S",
+      "opening_qty": 28,
+      "sales_qty": 27,
+      "closing_qty": 1,
+      "sales_value": 3246.21,
+      "closing_value": 120.23
+    },
+    {
+      "product_name": "QUISTA ACTIVE CF 200GM",
+      "opening_qty": 15,
+      "sales_qty": 5,
+      "closing_qty": 10,
+      "sales_value": 1390.6,
+      "closing_value": 2781.2
+    },
+    {
+      "product_name": "QUISTA DN VANILLA 400GM",
+      "opening_qty": 43,
+      "sales_qty": 4,
+      "closing_qty": 39,
+      "sales_value": 1897.76,
+      "closing_value": 18503.16
+    },
+    {
+      "product_name": "SHALLAKI TAB 60S",
+      "opening_qty": 43,
+      "sales_qty": 2,
+      "closing_qty": 41,
+      "sales_value": 407.32,
+      "closing_value": 8350.06
+    },
+    {
+      "product_name": "TALEKT CAP 60S",
+      "opening_qty": 92,
+      "sales_qty": 42,
+      "closing_qty": 50,
+      "sales_value": 2978.64,
+      "closing_value": 3546.0
+    },
+    {
+      "product_name": "TALEKT SYP 120ML",
+      "opening_qty": 108,
+      "sales_qty": 33,
+      "closing_qty": 75,
+      "sales_value": 3967.59,
+      "closing_value": 9017.25
+    },
+    {
+      "product_name": "TENTEX FORTE TAB 10S",
+      "opening_qty": 226,
+      "sales_qty": 3,
+      "closing_qty": 223,
+      "sales_value": 283.65,
+      "closing_value": 21084.65
+    }
+  ],
+  "totals": {
+    "sales_value": 414528.79000000004,
+    "sales_qty": 3123
+  },
+  "note": "Page 1 only - statement says Continued Page 2 but only 1 image uploaded"
+}

@@ -1,0 +1,140 @@
+{
+  "agm": "SHIRSHENDU MUKHERJEE",
+  "agm_code": 24294,
+  "month": "2026-11",
+  "total_statements": 57,
+  "with_portal_sv": 36,
+  "zero_sv_statements": 21,
+  "portal_total_sv": 2364384.022,
+  "primary_total_sv": 4568145.64,
+  "gap": 2203761.618,
+  "reprocessed": 12,
+  "reprocess_improved": 0,
+  "local_extraction_attempted": 12,
+  "local_extraction_succeeded": 8,
+  "total_local_sv_gain": 695519,
+  "unfixable": [
+    {
+      "sid": 967845,
+      "name": "SHREE DURGA ENTERPRISES",
+      "gap": 263130,
+      "reason": "blank xlsx template - no data"
+    },
+    {
+      "sid": 968249,
+      "name": "SHRI HANUMAN ENTERPRISES",
+      "gap": 14742,
+      "reason": "zero sales reported by stockist"
+    },
+    {
+      "sid": 35577,
+      "name": "CHOUDHURY PHARMA",
+      "gap": 24318,
+      "reason": "detailed printout, OCR incomplete"
+    },
+    {
+      "sid": 968112,
+      "name": "SHREE BIHARIJI DISTRIBUTORS",
+      "gap": 14700,
+      "reason": "screenshot OCR too noisy"
+    }
+  ],
+  "local_results": [
+    {
+      "sid": 43131,
+      "name": "MAHALAXMI AYURVEDIC",
+      "gap": 440546,
+      "local_sv": 34850,
+      "lines": 23,
+      "format": "scanned_pdf"
+    },
+    {
+      "sid": 967117,
+      "name": "PAUL DRUG",
+      "gap": 298493,
+      "local_sv": 414529,
+      "lines": 32,
+      "format": "manual_ocr_read"
+    },
+    {
+      "sid": 967845,
+      "name": "SHREE DURGA",
+      "gap": 263130,
+      "local_sv": 0,
+      "lines": 0,
+      "format": "blank_xlsx"
+    },
+    {
+      "sid": 968254,
+      "name": "ATULYA PHARMA",
+      "gap": 136255,
+      "local_sv": 865,
+      "lines": 5,
+      "format": "image_sale_amt"
+    },
+    {
+      "sid": 968107,
+      "name": "AGARWAL DRUG",
+      "gap": 126430,
+      "local_sv": 112087,
+      "lines": 12,
+      "format": "image_xlsx_screenshot"
+    },
+    {
+      "sid": 965615,
+      "name": "SHRI LAKSHMI",
+      "gap": 68796,
+      "local_sv": 43588,
+      "lines": 12,
+      "format": "image_sale_amt"
+    },
+    {
+      "sid": 967756,
+      "name": "MSR AGENCIES",
+      "gap": 61680,
+      "local_sv": 16854,
+      "lines": 11,
+      "format": "image_sale_amt"
+    },
+    {
+      "sid": 41969,
+      "name": "DURGA PHARMA",
+      "gap": 36642,
+      "local_sv": 63811,
+      "lines": 30,
+      "format": "text_pdf_b02"
+    },
+    {
+      "sid": 38665,
+      "name": "JAIPUR MEDICAL",
+      "gap": 29519,
+      "local_sv": 8935,
+      "lines": 21,
+      "format": "text_pdf_b02"
+    },
+    {
+      "sid": 35577,
+      "name": "CHOUDHURY PHARMA",
+      "gap": 24318,
+      "local_sv": 0,
+      "lines": 2,
+      "format": "image_ocr_failed"
+    },
+    {
+      "sid": 968249,
+      "name": "SHRI HANUMAN",
+      "gap": 14742,
+      "local_sv": 0,
+      "lines": 0,
+      "format": "zero_sales"
+    },
+    {
+      "sid": 968112,
+      "name": "SHREE BIHARIJI",
+      "gap": 14700,
+      "local_sv": 0,
+      "lines": 10,
+      "format": "image_ocr_noisy"
+    }
+  ]
+}
