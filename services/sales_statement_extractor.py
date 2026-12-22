@@ -4430,6 +4430,8 @@ Return ONLY valid JSON:
     "closing_qty": number|null,
     "sales_value": null,
     "closing_value": null,
+    "footer_sales_value": number|null,
+    "footer_closing_value": number|null,
     "extra": {}
   }
 }
@@ -4444,8 +4446,13 @@ Rules:
 - Return line_items in TOP-TO-BOTTOM printed order (first table row first).
 - Do NOT copy ISSUE/RECEIPT digits from the row above or below onto this product.
   If OPENING equals CLOSING and RECEIPT is 0, ISSUE must be 0.
-- ISSUE is sales_qty. sales_value and closing_value stay null (no money columns).
+- ISSUE is sales_qty. Per-item sales_value and closing_value stay 0 (no money columns).
   Never put ISSUE digits into sales_value.
+- FOOTER VALUES: Some sheets print a summary line BELOW the TOTAL row like
+  "Sales Value: 1,15,178" or "Value in Rs. 483006 332179 202649" or
+  "Sal.Val(PTR+Tax): 44,124". If such a footer is visible, copy the printed
+  sales-value number into totals.footer_sales_value and the closing-stock-value
+  into totals.footer_closing_value. If no footer value is visible, leave null.
 - Packing stays in packing — never use 60, 200, 30, 100 from packing as opening.
 - Preserve printed quantities. Do not recalculate opening/closing from identity.
 - Skip division banner rows (HIMALAYA ZANDRA alone) as products.
@@ -4870,8 +4877,18 @@ def _apply_ssa_oric_qty_only_vision_fields(
     for field in ("opening_qty", "receipts_qty", "sales_qty", "closing_qty"):
         if totals_in.get(field) not in (None, ""):
             result["totals"][field] = _to_float(totals_in.get(field))
-    result["totals"]["sales_value"] = None
-    result["totals"]["closing_value"] = None
+    footer_sv = _to_float(totals_in.get("footer_sales_value"))
+    footer_cv = _to_float(totals_in.get("footer_closing_value"))
+    if footer_sv and footer_sv > 0:
+        result["totals"]["sales_value"] = footer_sv
+        result["totals"].setdefault("extra", {})["footer_sv"] = True
+    else:
+        result["totals"]["sales_value"] = None
+    if footer_cv and footer_cv > 0:
+        result["totals"]["closing_value"] = footer_cv
+        result["totals"].setdefault("extra", {})["footer_cv"] = True
+    else:
+        result["totals"]["closing_value"] = None
     return result
 
 
@@ -15307,6 +15324,14 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
         pass
     result = _product_wise_drop_banner_items(result)
     result = _drop_promotional_footer_line_items(result)
+    try:
+        from services.agm_parsers import drop_header_junk_line_items, pdf_sparse_text_fallback, pdf_marg_footer_correction
+        result = drop_header_junk_line_items(result)
+        if ext == ".pdf":
+            result = pdf_sparse_text_fallback(result, file_bytes, name)
+            result = pdf_marg_footer_correction(result, file_bytes, name)
+    except Exception:
+        pass
 
     # Shared id joins ROW_CLASSIFY_SHADOW / FALLBACK_DECISION_CURRENT / FINAL.
     request_id = "-"
