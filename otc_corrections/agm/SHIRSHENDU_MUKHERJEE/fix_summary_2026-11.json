@@ -11,8 +11,8 @@
   "reprocessed": 12,
   "reprocess_improved": 0,
   "local_extraction_attempted": 12,
-  "local_extraction_succeeded": 7,
-  "total_local_sv_gain": 280990,
+  "local_extraction_succeeded": 8,
+  "total_local_sv_gain": 695519,
   "unfixable": [
     {
       "sid": 967845,
@@ -25,12 +25,6 @@
       "name": "SHRI HANUMAN ENTERPRISES",
       "gap": 14742,
       "reason": "zero sales reported by stockist"
-    },
-    {
-      "sid": 967117,
-      "name": "PAUL DRUG DISTRIBUTORS",
-      "gap": 298493,
-      "reason": "multi-page photo, OCR too noisy"
     },
     {
       "sid": 35577,
@@ -58,9 +52,9 @@
       "sid": 967117,
       "name": "PAUL DRUG",
       "gap": 298493,
-      "local_sv": 0,
-      "lines": 1,
-      "format": "image_ocr_failed"
+      "local_sv": 414529,
+      "lines": 32,
+      "format": "manual_ocr_read"
     },
     {
       "sid": 967845,
