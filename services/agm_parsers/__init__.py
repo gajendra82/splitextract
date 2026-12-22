@@ -428,6 +428,80 @@ def pdf_general_footer_correction(
     return result
 
 
+# ---------------------------------------------------------------------------
+# XLSX candidate application — apply derived sales values from ZL candidates
+# ---------------------------------------------------------------------------
+
+def xlsx_apply_sales_candidates(result: Dict[str, Any]) -> Dict[str, Any]:
+    """For XLSX statements where totals.sales_value is 0/None but items have
+    derived-sales candidates (zl_opening_primary_missing_sales, opbal_missing_issue),
+    apply those candidates and set totals.sales_value.
+    """
+    totals = result.get("totals") or {}
+    extra = totals.get("extra", {})
+    source_format = result.get("source_format", "")
+    if source_format != "xlsx":
+        return result
+
+    stored_sv = float(totals.get("sales_value") or 0)
+    if stored_sv > 0:
+        return result
+
+    items = result.get("line_items") or []
+    if not items:
+        return result
+
+    candidate_sources = (
+        "zl_opening_primary_missing_sales",
+        "opbal_missing_issue",
+        "zl_opening_bal_mrp_gap",
+    )
+
+    applied = 0
+    total_derived_sv = 0.0
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        item_extra = item.get("extra") or {}
+        candidates = item_extra.get("candidates") or []
+        best = None
+        for c in candidates:
+            src = c.get("source", "")
+            fields = c.get("fields") or {}
+            if src in candidate_sources and "sales_value" in fields:
+                sv = float(fields["sales_value"] or 0)
+                if sv > 0:
+                    best = c
+                    break
+            if src in candidate_sources and "sales_qty" in fields:
+                sq = float(fields.get("sales_qty") or 0)
+                rate = float(item_extra.get("secondary_rate") or item_extra.get("unit_rate") or 0)
+                if sq > 0 and rate > 0:
+                    best = {"source": src, "fields": {"sales_qty": sq, "sales_value": round(sq * rate, 2)}}
+                    break
+
+        if best:
+            fields = best["fields"]
+            if "sales_qty" in fields and float(fields["sales_qty"] or 0) > 0:
+                item["sales_qty"] = float(fields["sales_qty"])
+            if "sales_value" in fields and float(fields["sales_value"] or 0) > 0:
+                item["sales_value"] = float(fields["sales_value"])
+                total_derived_sv += float(fields["sales_value"])
+                applied += 1
+
+    if total_derived_sv > 0:
+        totals["sales_value"] = round(total_derived_sv, 2)
+        extra["xlsx_candidate_applied"] = True
+        extra["xlsx_candidate_count"] = applied
+        extra["xlsx_candidate_sv"] = round(total_derived_sv, 2)
+        logger.info(
+            "XLSX_CANDIDATE_APPLY applied=%d total_sv=%.2f",
+            applied, total_derived_sv,
+        )
+
+    return result
+
+
 # Import AGM modules so they register themselves.
 # Order matters: vijay_dixit first (murli_stock is more specific than mumbai),
 # then kangon_tandular/saras, vikram_aditya, sourav_mukherjee.
