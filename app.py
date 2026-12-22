@@ -48314,6 +48314,77 @@ def validate_document_quality(
             pass
 
 
+@app.post("/validate-primary-secondary")
+def validate_primary_secondary(
+    secondary_sv: float = Form(...),
+    primary_sv: float = Form(...),
+    stockist_code: str = Form(None),
+    stockist_name: str = Form(None),
+    statement_id: int = Form(None),
+):
+    """Cross-check secondary (extracted) sales value against primary (Zydus shipments).
+
+    Returns a validation verdict with gap analysis. The portal can call this
+    after extraction to decide whether the statement needs manual review.
+    """
+    if primary_sv <= 0 and secondary_sv <= 0:
+        return {
+            "verdict": "no_data",
+            "severity": "high",
+            "secondary_sv": secondary_sv,
+            "primary_sv": primary_sv,
+            "gap_pct": 0,
+            "action": "manual_review",
+            "reason": "Both primary and secondary are zero — no data to compare",
+        }
+    if primary_sv <= 0:
+        return {
+            "verdict": "no_primary",
+            "severity": "info",
+            "secondary_sv": secondary_sv,
+            "primary_sv": primary_sv,
+            "gap_pct": 0,
+            "action": "accept",
+            "reason": "No primary data available for comparison",
+        }
+    gap = abs(secondary_sv - primary_sv)
+    gap_pct = round((gap / primary_sv) * 100, 1)
+    if gap_pct <= 15:
+        verdict, severity, action = "match", "ok", "accept"
+        reason = f"Secondary within 15% of primary ({gap_pct}% gap)"
+    elif gap_pct <= 30:
+        verdict, severity, action = "minor_deviation", "low", "accept_with_note"
+        reason = f"Secondary deviates {gap_pct}% from primary — acceptable range"
+    elif gap_pct <= 50:
+        verdict, severity, action = "significant_deviation", "medium", "review"
+        reason = f"Secondary deviates {gap_pct}% from primary — review recommended"
+    elif secondary_sv < primary_sv * 0.1:
+        verdict, severity, action = "likely_wrong_column", "critical", "reprocess"
+        reason = f"Secondary is <10% of primary ({gap_pct}% gap) — likely wrong column extracted"
+    elif secondary_sv > primary_sv * 5:
+        verdict, severity, action = "likely_inflated", "critical", "reprocess"
+        reason = f"Secondary is {secondary_sv/primary_sv:.0f}x primary — likely duplicate pages or wrong column"
+    else:
+        verdict, severity, action = "major_deviation", "high", "manual_review"
+        reason = f"Secondary deviates {gap_pct}% from primary — manual review needed"
+    logger.info(
+        "PRIMARY_SECONDARY_CHECK sid=%s stockist=%s secondary=%.2f primary=%.2f gap=%.1f%% verdict=%s",
+        statement_id or "-", stockist_code or stockist_name or "-",
+        secondary_sv, primary_sv, gap_pct, verdict,
+    )
+    return {
+        "verdict": verdict,
+        "severity": severity,
+        "secondary_sv": secondary_sv,
+        "primary_sv": primary_sv,
+        "gap_pct": gap_pct,
+        "action": action,
+        "reason": reason,
+        "statement_id": statement_id,
+        "stockist_code": stockist_code,
+    }
+
+
 @app.get("/health")
 async def health():
     runtime = get_runtime_health_snapshot()

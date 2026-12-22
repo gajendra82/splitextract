@@ -617,6 +617,243 @@ def _finish_gemini_result(
     return _product_wise_drop_banner_items(result)
 
 
+_IMAGE_COLUMN_IDENTIFY_PROMPT = """\
+This is a pharmaceutical stock / sales statement image (photo, scan, or screenshot).
+Look at the TABLE COLUMN HEADERS ONLY (the row that labels the data columns).
+
+For each column header, identify what field it represents.
+Return a JSON array ordered LEFT-TO-RIGHT across the page:
+
+[
+  {"header": "exact header text as printed", "field": "<field>"},
+  ...
+]
+
+<field> must be one of:
+  serial, product_name, packing, batch,
+  opening_qty, opening_value,
+  purchase_qty, purchase_value,
+  sales_qty, sales_value,
+  closing_qty, closing_value,
+  free_qty, rate, ignore
+
+Rules:
+- "OPENING STOCK" / "Op. Stk" / "OP BAL" / "Opening" → opening_qty
+- "OPENING VALUE" / "OP VAL" / "Op.Val" → opening_value
+- "PURCHASE" / "RECEIPT" / "REC" / "In" / "Inward" / "Pur" → purchase_qty
+- "PURCHASE VALUE" / "Pur Val" / "Receipt Value" → purchase_value
+- "SALE" / "ISSUE" / "SALES" / "Out" / "Outward" → sales_qty
+- "SALE VALUE" / "SALES VALUE" / "Issue Value" / "Sal.Val" / "Sa val" / "Sale Amt" / "Sales Amount" → sales_value
+- "CLOSING STOCK" / "CL STK" / "CL.QTY" / "BAL QTY" / "Balance" / "Bal" → closing_qty
+- "CLOSING VALUE" / "CL VAL" / "Cl.Val" / "Bal Val" / "Stock Value" / "Stk Val" → closing_value
+- "MRP" / "RATE" / "PTR" → rate
+- SNO / SR / S.NO → serial
+- ITEM / PRODUCT / PARTICULARS / DESCRIPTION → product_name
+- PACK / PACKING / UNIT → packing
+- Ignore LMS, dump, near-expiry, sample, return, free columns → ignore
+
+Return ONLY the JSON array.
+"""
+
+
+def gemini_column_aware_image_extract(
+    file_bytes: bytes,
+    filename: str,
+    ext: str,
+) -> Optional[Dict[str, Any]]:
+    """Two-pass Gemini extraction for images: identify columns first, then extract.
+
+    Pass 1: Send image + column-identify prompt → get column layout
+    Pass 2: Build a column-specific extraction prompt → extract with correct mapping
+
+    Returns a finished result dict or None on failure.
+    """
+    from services.sales_statement_extractor import (
+        _extract_json_array_from_text,
+        _gemini_response_text,
+    )
+    try:
+        from services.sales_extraction_runtime import (
+            sales_generate_content_via_vertex as generate_content_via_vertex,
+        )
+    except Exception:
+        return None
+
+    model = os.getenv("VISION_MODEL", "gemini-2.5-flash-lite").strip()
+    mime = "image/jpeg" if ext in (".jpg", ".jpeg") else "image/png"
+
+    # --- Pass 1: Column identification ---
+    b64 = base64.b64encode(file_bytes).decode("ascii")
+    col_payload = {
+        "contents": [
+            {
+                "role": "user",
+                "parts": [
+                    {"text": _IMAGE_COLUMN_IDENTIFY_PROMPT},
+                    {"inline_data": {"mime_type": mime, "data": b64}},
+                ],
+            }
+        ],
+        "generationConfig": {"temperature": 0.0, "maxOutputTokens": 4096},
+    }
+
+    gemini_columns = None
+    for attempt in range(2):
+        try:
+            response = generate_content_via_vertex(
+                model=model, payload=col_payload, timeout=60,
+            )
+            text = _gemini_response_text(response)
+            parsed = _extract_json_array_from_text(text)
+            if parsed and len(parsed) >= 3:
+                gemini_columns = parsed
+                break
+        except Exception as exc:
+            logger.info(
+                "IMAGE_COLUMN_IDENTIFY file=%s attempt=%d error=%s",
+                filename, attempt, type(exc).__name__,
+            )
+            time.sleep(min(2 ** attempt, 4))
+
+    if not gemini_columns:
+        logger.info("IMAGE_COLUMN_IDENTIFY file=%s status=no_columns", filename)
+        return None
+
+    col_fields = [c.get("field", "ignore") for c in gemini_columns]
+    col_headers = [c.get("header", "?") for c in gemini_columns]
+    logger.info(
+        "IMAGE_COLUMN_IDENTIFY file=%s columns=%s headers=%s",
+        filename, col_fields, col_headers,
+    )
+
+    # --- Build column-specific extraction prompt ---
+    field_map = {
+        "serial": None,
+        "product_name": "product_name",
+        "packing": "packing",
+        "batch": None,
+        "opening_qty": "opening_qty",
+        "opening_value": "extra.opening_value",
+        "purchase_qty": "receipts_qty",
+        "purchase_value": "extra.receipts_value",
+        "sales_qty": "sales_qty",
+        "sales_value": "sales_value",
+        "closing_qty": "closing_qty",
+        "closing_value": "closing_value",
+        "free_qty": None,
+        "rate": "extra.rate",
+        "ignore": None,
+    }
+    col_mapping_lines = []
+    for col in gemini_columns:
+        hdr = col.get("header", "?")
+        fld = col.get("field", "ignore")
+        mapped = field_map.get(fld)
+        if mapped:
+            col_mapping_lines.append(f'- "{hdr}" → {mapped}')
+
+    has_sv = "sales_value" in col_fields
+    has_cv = "closing_value" in col_fields
+    sv_header = next(
+        (c["header"] for c in gemini_columns if c.get("field") == "sales_value"), None
+    )
+    cv_header = next(
+        (c["header"] for c in gemini_columns if c.get("field") == "closing_value"), None
+    )
+
+    extract_prompt = f"""This is a pharmaceutical stock / sales statement image.
+The column headers on this document are (left to right):
+{', '.join(f'"{h}"' for h in col_headers)}
+
+Column mapping (use this EXACTLY — do not guess):
+{chr(10).join(col_mapping_lines)}
+
+{"IMPORTANT: The column '" + sv_header + "' is SALES VALUE (money). Copy it into sales_value for each row." if sv_header else "No per-item sales_value column found — set sales_value to null on each item."}
+{"The column '" + cv_header + "' is CLOSING VALUE (money). Copy it into closing_value for each row." if cv_header else ""}
+
+Extract every product row. Skip headers, footers, totals, addresses.
+Read the TOTAL / GRAND TOTAL footer row into totals (not line_items).
+Do not invent values. A blank cell is 0 for qty, null for value.
+stockist_name = the shop/distributor name (letterhead), not the company/division.
+company_name = the division/manufacturer name on the title line.
+
+Return ONLY JSON:
+{{
+  "stockist_name": string|null,
+  "company_name": string|null,
+  "period_from": "YYYY-MM-DD"|null,
+  "period_to": "YYYY-MM-DD"|null,
+  "line_items": [
+    {{
+      "product_name": string,
+      "packing": string|null,
+      "opening_qty": number|null,
+      "receipts_qty": number|null,
+      "sales_qty": number|null,
+      "sales_value": number|null,
+      "closing_qty": number|null,
+      "closing_value": number|null,
+      "extra": {{}}
+    }}
+  ],
+  "totals": {{
+    "sales_value": number|null,
+    "closing_value": number|null
+  }}
+}}
+"""
+
+    # --- Pass 2: Column-aware extraction ---
+    extract_payload = {
+        "contents": [
+            {
+                "role": "user",
+                "parts": [
+                    {"text": extract_prompt},
+                    {"inline_data": {"mime_type": mime, "data": b64}},
+                ],
+            }
+        ],
+        "generationConfig": {"temperature": 0.0, "maxOutputTokens": 8192},
+    }
+
+    parsed_result = None
+    for attempt in range(2):
+        try:
+            response = generate_content_via_vertex(
+                model=model, payload=extract_payload, timeout=90,
+            )
+            text = _gemini_response_text(response)
+            from services.sales_statement_extractor import _extract_json_object
+            parsed_result = _extract_json_object(text)
+            if parsed_result and parsed_result.get("line_items"):
+                break
+        except Exception as exc:
+            logger.info(
+                "IMAGE_COLUMN_EXTRACT file=%s attempt=%d error=%s",
+                filename, attempt, type(exc).__name__,
+            )
+            time.sleep(min(2 ** attempt, 4))
+
+    if not parsed_result or not parsed_result.get("line_items"):
+        logger.info("IMAGE_COLUMN_EXTRACT file=%s status=no_result", filename)
+        return None
+
+    # Finish the result through the standard pipeline
+    result = _finish_gemini_result(parsed_result, filename, ext)
+    result.setdefault("totals", {}).setdefault("extra", {})
+    result["totals"]["extra"]["extraction_method"] = "gemini_column_aware_image"
+    result["totals"]["extra"]["identified_columns"] = col_fields
+    result["totals"]["extra"]["identified_headers"] = col_headers
+    logger.info(
+        "IMAGE_COLUMN_EXTRACT file=%s items=%d sv=%s",
+        filename,
+        len(result.get("line_items") or []),
+        result.get("totals", {}).get("sales_value"),
+    )
+    return result
+
+
 def _controlled_failure(
     filename: str, ext: str, quality: Dict[str, Any], reason: str
 ) -> Dict[str, Any]:
