@@ -135,7 +135,9 @@ def pdf_sparse_text_fallback(
     sparse = len(items) < 5
     zero_sv = len(items) > 0 and item_sv_sum == 0 and (stored_sv is None or float(stored_sv or 0) == 0)
     mostly_zero_sv = len(items) > 5 and item_sv_sum < 1000
-    if not sparse and not zero_sv and not mostly_zero_sv:
+    items_with_sv = sum(1 for it in items if isinstance(it, dict) and float(it.get("sales_value") or 0) > 0)
+    many_zero_items = len(items) > 10 and items_with_sv < len(items) * 0.3
+    if not sparse and not zero_sv and not mostly_zero_sv and not many_zero_items:
         return result
 
     try:
@@ -147,7 +149,16 @@ def pdf_sparse_text_fallback(
         with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
             if not pdf.pages:
                 return result
-            all_text = "\n".join((p.extract_text() or "") for p in pdf.pages)
+            page_texts = [(p.extract_text() or "") for p in pdf.pages]
+            # Detect duplicate pages (identical content except page numbers)
+            def _strip_pg(t: str) -> str:
+                return re.sub(r"(?i)page\s*\d+\s*/\s*\d+", "", t).strip()
+            if len(page_texts) > 1 and all(
+                _strip_pg(t) == _strip_pg(page_texts[0]) for t in page_texts[1:]
+            ):
+                all_text = page_texts[0]
+            else:
+                all_text = "\n".join(page_texts)
     except Exception:
         return result
 
@@ -295,7 +306,129 @@ def pdf_marg_footer_correction(
     return result
 
 
+def pdf_general_footer_correction(
+    result: Dict[str, Any], file_bytes: bytes, filename: str,
+) -> Dict[str, Any]:
+    """Correct PDFs where pipeline picked wrong footer value or duplicated pages.
+
+    Handles common footer patterns across multiple software vendors:
+    - MARG "Cur Sales: X" / "Current Sales: X"
+    - BlueFox "Sal.Val(PTR+Tax): X"
+    - Zandra "Sales Value:: X"
+    - Daxinsoft/ProfitMaker "Sale Value: X"
+    - PharmAssist "Sales: X"
+    - Generic "Sales Value: X"
+
+    Also detects duplicate pages (identical text on multiple pages) and
+    corrects inflated SV from double-counting.
+    """
+    if not isinstance(result, dict):
+        return result
+    totals = result.get("totals") or {}
+    stored_sv = float(totals.get("sales_value") or 0)
+
+    try:
+        import pdfplumber
+    except Exception:
+        return result
+
+    try:
+        with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
+            if not pdf.pages:
+                return result
+            page_texts = [(p.extract_text() or "") for p in pdf.pages]
+    except Exception:
+        return result
+
+    def _strip_page_nums(t: str) -> str:
+        return re.sub(r"(?i)page\s*\d+\s*/\s*\d+", "", t).strip()
+
+    is_duplicate = len(page_texts) > 1 and all(
+        _strip_page_nums(t) == _strip_page_nums(page_texts[0]) for t in page_texts[1:]
+    )
+
+    text_to_scan = page_texts[0] if is_duplicate else "\n".join(page_texts)
+
+    footer_patterns = [
+        (r"(?i)cur\s+sales\s*:\s*([\d,.]+)", "marg_cur_sales"),
+        (r"(?i)sal\.?\s*val\s*\(ptr\+tax\)\s*:\s*([\d,.]+)", "bluefox_sal_val"),
+        (r"(?i)sales?\s+value\s*:+\s*([\d,.]+)", "general_sales_value"),
+        (r"(?i)sale\s+value\s*:\s*([\d,.]+)", "daxinsoft_sale_value"),
+        (r"(?i)^\s*sales\s*:\s*([\d,.]+)", "pharmassist_sales"),
+    ]
+
+    footer_sv = None
+    footer_source = None
+    for pattern, source in footer_patterns:
+        for ln in text_to_scan.split("\n"):
+            m = re.search(pattern, ln)
+            if m:
+                val = float(m.group(1).replace(",", ""))
+                if val > 0:
+                    footer_sv = val
+                    footer_source = source
+                    break
+        if footer_sv:
+            break
+
+    items = result.get("line_items") or []
+    item_sv_sum = sum(float(it.get("sales_value") or 0) for it in items if isinstance(it, dict))
+
+    # Footer takes priority over re-sum; re-sum only when no footer found
+    if footer_sv is None:
+        if item_sv_sum > 0 and stored_sv is not None and stored_sv < item_sv_sum * 0.1:
+            logger.info(
+                "RESUM_CORRECTION file=%s stored_sv=%.2f item_sv_sum=%.2f",
+                filename, stored_sv, item_sv_sum,
+            )
+            totals["sales_value"] = item_sv_sum
+            extra = totals.setdefault("extra", {})
+            extra["resum_corrected"] = True
+            extra["resum_original_sv"] = stored_sv
+        return result
+
+    should_correct = False
+    reason = ""
+
+    if stored_sv == 0 or stored_sv is None:
+        should_correct = True
+        reason = "sv_was_zero"
+    elif is_duplicate and stored_sv > footer_sv * 1.5:
+        should_correct = True
+        reason = "duplicate_pages_inflated"
+    elif abs(stored_sv - footer_sv) / max(footer_sv, 1) > 0.3:
+        if item_sv_sum > 0 and abs(item_sv_sum - footer_sv) / max(footer_sv, 1) < 0.1:
+            should_correct = True
+            reason = "item_sum_matches_footer"
+        elif stored_sv < footer_sv * 0.1:
+            should_correct = True
+            reason = "sv_much_lower_than_footer"
+        elif stored_sv > footer_sv * 3:
+            should_correct = True
+            reason = "sv_much_higher_than_footer"
+        elif footer_sv > stored_sv * 1.3 and footer_source != "total_row":
+            should_correct = True
+            reason = "footer_significantly_higher"
+
+    if should_correct:
+        logger.info(
+            "GENERAL_FOOTER_CORRECTION file=%s old_sv=%.2f new_sv=%.2f source=%s reason=%s dup=%s",
+            filename, stored_sv, footer_sv, footer_source, reason, is_duplicate,
+        )
+        totals["sales_value"] = footer_sv
+        extra = totals.setdefault("extra", {})
+        extra["general_footer_corrected"] = True
+        extra["general_footer_source"] = footer_source
+        extra["general_footer_reason"] = reason
+        if is_duplicate:
+            extra["duplicate_pages_detected"] = True
+        if stored_sv > 0:
+            extra["general_footer_original_sv"] = stored_sv
+
+    return result
+
+
 # Import AGM modules so they register themselves.
 # Order matters: vijay_dixit first (murli_stock is more specific than mumbai),
 # then kangon_tandular/saras, vikram_aditya, sourav_mukherjee.
-from services.agm_parsers import vijay_dixit, kangon_tandular, vikram_aditya, sourav_mukherjee  # noqa: E402, F401
+from services.agm_parsers import vijay_dixit, kangon_tandular, vikram_aditya, sourav_mukherjee, mohammed_sayeeduddin  # noqa: E402, F401
