@@ -6130,6 +6130,20 @@ def apply_universal_stock_footer_financials(
         == "stock_statement_purchase_free_shortage"
     ):
         _mirror_line_value_sums_from_totals(result)
+        _t = result.get("totals") if isinstance(result.get("totals"), dict) else {}
+        _e = _t.get("extra") if isinstance(_t.get("extra"), dict) else {}
+        _sv = _t.get("sales_value")
+        if _sv in (None, "", 0, 0.0):
+            _items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+            _lsv = sum(
+                float(i.get("sales_value") or 0)
+                for i in _items
+                if isinstance(i, dict) and i.get("sales_value") not in (None, "", 0, 0.0)
+            )
+            if _lsv > 0:
+                _t["sales_value"] = _lsv
+                _e["sales_value_source"] = "line_item_sum_fallback"
+                logger.info("STOCK_FOOTER_SALES_FALLBACK mapped_method line_sum=%s", _lsv)
         return result
     # Group Wise Recevied/Issue Value already has printed line + company money.
     _is_qty_only_free_columns = (
@@ -6155,6 +6169,20 @@ def apply_universal_stock_footer_financials(
         and str(extra0.get("total_value_row_source") or "") == "footer_total_as_value"
     ):
         _mirror_line_value_sums_from_totals(result)
+        _t = result.get("totals") if isinstance(result.get("totals"), dict) else {}
+        _e = _t.get("extra") if isinstance(_t.get("extra"), dict) else {}
+        _sv = _t.get("sales_value")
+        if _sv in (None, "", 0, 0.0):
+            _items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+            _lsv = sum(
+                float(i.get("sales_value") or 0)
+                for i in _items
+                if isinstance(i, dict) and i.get("sales_value") not in (None, "", 0, 0.0)
+            )
+            if _lsv > 0:
+                _t["sales_value"] = _lsv
+                _e["sales_value_source"] = "line_item_sum_fallback"
+                logger.info("STOCK_FOOTER_SALES_FALLBACK group_wise line_sum=%s", _lsv)
         return result
     # Op.Bal Dump/Near qty-only: no real money footer — keep secondary ISSUE
     # mirror on sales_value / line_sales_value_sum; skip OCR money peel.
@@ -6187,7 +6215,23 @@ def apply_universal_stock_footer_financials(
     ) and not _is_qty_only_free_columns:
         totals0 = result.get("totals") if isinstance(result.get("totals"), dict) else {}
         if isinstance(totals0, dict):
-            totals0["sales_value"] = None
+            # Before clearing, check if line items have sales_value we can sum.
+            _items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+            _line_sv_sum = sum(
+                float(i.get("sales_value") or 0)
+                for i in _items
+                if isinstance(i, dict) and i.get("sales_value") not in (None, "", 0, 0.0)
+            )
+            if _line_sv_sum > 0:
+                totals0["sales_value"] = _line_sv_sum
+                extra0["sales_value_source"] = "line_item_sum_fallback"
+                logger.info(
+                    "STOCK_FOOTER_SALES_FALLBACK qty_only line_sum=%s items=%d",
+                    _line_sv_sum,
+                    sum(1 for i in _items if i.get("sales_value") not in (None, "", 0, 0.0)),
+                )
+            else:
+                totals0["sales_value"] = None
             totals0["closing_value"] = None
             extra0["line_sales_value_sum"] = None
             extra0["line_closing_value_sum"] = None
@@ -6214,6 +6258,25 @@ def apply_universal_stock_footer_financials(
     if not footer.get("source"):
         # Totals may already hold printed money — still mirror UI sums.
         _mirror_line_value_sums_from_totals(result)
+        # Fallback: compute totals.sales_value from line items when no footer found.
+        _t = result.get("totals") if isinstance(result.get("totals"), dict) else {}
+        _e = _t.get("extra") if isinstance(_t.get("extra"), dict) else {}
+        _sv = _t.get("sales_value")
+        if _sv in (None, "", 0, 0.0):
+            _items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+            _line_sv_sum = sum(
+                float(i.get("sales_value") or 0)
+                for i in _items
+                if isinstance(i, dict) and i.get("sales_value") not in (None, "", 0, 0.0)
+            )
+            if _line_sv_sum > 0:
+                _t["sales_value"] = _line_sv_sum
+                _e["sales_value_source"] = "line_item_sum_fallback"
+                logger.info(
+                    "STOCK_FOOTER_SALES_FALLBACK no_footer line_sum=%s items=%d",
+                    _line_sv_sum,
+                    sum(1 for i in _items if i.get("sales_value") not in (None, "", 0, 0.0)),
+                )
         return result
 
     totals = result.setdefault("totals", {})
@@ -6488,6 +6551,24 @@ def apply_universal_stock_footer_financials(
 
     # UI reads line_*_value_sum — mirror printed footer money when lines are qty-only.
     _mirror_line_value_sums_from_totals(result)
+
+    # Fallback: compute totals.sales_value from line items when footer didn't yield one.
+    if _missing(totals.get("sales_value")) or totals.get("sales_value") in (0, 0.0):
+        items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+        if _line_has_nonzero_money(items, "sales_value"):
+            line_sv_sum = sum(
+                float(i.get("sales_value") or 0)
+                for i in items
+                if isinstance(i, dict) and i.get("sales_value") not in (None, "", 0, 0.0)
+            )
+            if line_sv_sum > 0:
+                totals["sales_value"] = line_sv_sum
+                extra["sales_value_source"] = "line_item_sum_fallback"
+                logger.info(
+                    "STOCK_FOOTER_SALES_FALLBACK line_sum=%s items_with_value=%d",
+                    line_sv_sum,
+                    sum(1 for i in items if i.get("sales_value") not in (None, "", 0, 0.0)),
+                )
 
     logger.info(
         "STOCK_FOOTER_FINANCIALS_APPLIED source=%s opening=%s inward=%s sales=%s "
@@ -10294,6 +10375,8 @@ def repair_missing_closing_from_identity(result: Dict[str, Any]) -> Dict[str, An
     items = result.get("line_items")
     if not items or not isinstance(items, list):
         return result
+    if _is_no_sales_column_zl_layout(((result.get("totals") or {}).get("extra"))):
+        return result
 
     def _fl(v):
         try:
@@ -10924,6 +11007,21 @@ def repair_opening_leaked_into_name(result: Dict[str, Any]) -> Dict[str, Any]:
     return result
 
 
+def _is_no_sales_column_zl_layout(extra: Any) -> bool:
+    """True for the ZL Opening|Primary|Closing sheet, which prints no sales column.
+
+    Sales are blank on those lines, so an identity built with sales = 0 would
+    rewrite printed Primary/Opening values. Those printed values must reach the
+    portal unchanged so it can derive sales itself.
+    """
+    if not isinstance(extra, dict):
+        return False
+    return (
+        extra.get("layout") == "zl_opening_primary_closing"
+        or str(extra.get("extraction_method") or "").startswith("zl_secondary")
+    )
+
+
 def repair_missing_opening_receipts(result: Dict[str, Any]) -> Dict[str, Any]:
     """Infer opening_qty when O/R are all None but S and C are populated.
 
@@ -11030,8 +11128,12 @@ def repair_sparse_identity_failures(result: Dict[str, Any]) -> Dict[str, Any]:
     items = result.get("line_items")
     if not items or not isinstance(items, list):
         return result
+    if _is_no_sales_column_zl_layout(((result.get("totals") or {}).get("extra"))):
+        return result
     totals = result.get("totals") or {}
     extra = totals.get("extra") if isinstance(totals.get("extra"), dict) else {}
+    if _is_no_sales_column_zl_layout(extra):
+        return result
 
     recon_pass = extra.get("stock_reconciliation_pass_count", 0) or 0
     recon_fail = extra.get("stock_reconciliation_fail_count", 0) or 0
@@ -12596,6 +12698,22 @@ def parse_pdf_free_column_statement(
     result["line_items"] = _drop_consecutive_duplicate_zero_rows(
         list(parsed["line_items"] or [])
     )
+    if re.search(r"STOCK\s*&\s*SALES\s+ANALYSIS", peek, re.I) and re.search(
+        r"ITEM\s+DESCRIPTION", peek, re.I
+    ):
+        # Supplier / purchase-detail lines under the TOTAL row ("NAME  05-02-2022
+        # 87753.00 ...") are not products.
+        # A supplier line ends its name with a licence/party id such as "*RL03296".
+        _ssa_date = re.compile(
+            r"\b\d{1,2}[-/.]\d{1,2}[-/.]\d{4}\b|\*[A-Z]{1,3}\d{4,}\b"
+        )
+        _kept = []
+        for _it in result["line_items"]:
+            _nm = str((_it or {}).get("product_name") or "")
+            if _ssa_date.search(_nm):
+                continue
+            _kept.append(_it)
+        result["line_items"] = _kept
     if re.search(r"Sale\s+And\s+Stock\s+Statement", peek, re.I):
         result["report_title"] = "Sale And Stock Statement"
     elif re.search(r"STOCK\s*&\s*SALES\s+ANALYSIS", peek, re.I):
@@ -13527,6 +13645,8 @@ def repair_missing_closing_from_identity(result: Dict[str, Any]) -> Dict[str, An
     items = result.get("line_items")
     if not items or not isinstance(items, list):
         return result
+    if _is_no_sales_column_zl_layout(((result.get("totals") or {}).get("extra"))):
+        return result
 
     def _fl(v):
         try:
@@ -14262,8 +14382,12 @@ def repair_sparse_identity_failures(result: Dict[str, Any]) -> Dict[str, Any]:
     items = result.get("line_items")
     if not items or not isinstance(items, list):
         return result
+    if _is_no_sales_column_zl_layout(((result.get("totals") or {}).get("extra"))):
+        return result
     totals = result.get("totals") or {}
     extra = totals.get("extra") if isinstance(totals.get("extra"), dict) else {}
+    if _is_no_sales_column_zl_layout(extra):
+        return result
 
     recon_pass = extra.get("stock_reconciliation_pass_count", 0) or 0
     recon_fail = extra.get("stock_reconciliation_fail_count", 0) or 0

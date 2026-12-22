@@ -1,0 +1,1304 @@
+{
+ "source_file": "39312_StockAndSalesReport.pdf",
+ "source_format": "pdf",
+ "stockist_name": "GAYATRI MEDICAL DISTRIBUTORS PVT LTD",
+ "stockist_address": null,
+ "company_name": null,
+ "period_from": null,
+ "period_to": null,
+ "report_title": "Stock and Sales Statement",
+ "line_items": [
+  {
+   "product_code": null,
+   "product_name": "1ST FLOOR SHOP, SR.NO.7/1, KADAM PLAZA PUNE SATARA ROAD, OPP. BHARTI HOSPITAL KATRAJ, PUNE",
+   "packing": null,
+   "opening_qty": 0.0,
+   "opening_value": null,
+   "receipts_qty": 0.0,
+   "receipts_value": null,
+   "sales_qty": 0.0,
+   "sales_value": 0.0,
+   "closing_qty": 0.0,
+   "closing_value": 0.0,
+   "extra": {
+    "raw_numbers": [
+     1.0,
+     7.0,
+     1.0
+    ],
+    "field_source": {},
+    "expected_total": 0.0,
+    "expected_closing": 0.0,
+    "stock_identity_ok": true,
+    "row_status": "VALID",
+    "reconciliation": {
+     "expected_total_qty": 0.0,
+     "expected_closing_qty": 0.0,
+     "actual_closing_qty": 0.0,
+     "quantity_difference": 0.0,
+     "total_ok": true,
+     "closing_ok": true,
+     "valid": true,
+     "opening_qty": 0.0,
+     "purchase_qty": 0.0,
+     "sales_qty": 0.0,
+     "extracted_closing_qty": 0.0,
+     "base_source": "opening_plus_purchase_plus_returns",
+     "sales_return_in_total": false,
+     "base_qty": 0.0,
+     "adjustments": {
+      "sales_return_qty": 0.0,
+      "sales_qty": 0.0,
+      "sales_free_qty": 0.0,
+      "wholesale_qty": 0.0,
+      "purchase_return_qty": 0.0,
+      "expiry_damage_qty": 0.0,
+      "sample_qty": 0.0,
+      "other_outward_qty": 0.0,
+      "others_qty": 0.0,
+      "br_trf_qty": 0.0
+     },
+     "formula_variant": "opening_plus_purchase_minus_sales",
+     "br_trf_in_identity": false,
+     "expected_closing_with_br_trf": 0.0,
+     "expected_closing_without_br_trf": 0.0
+    },
+    "br_trf_in_identity": false,
+    "candidates": []
+   }
+  },
+  {
+   "product_code": null,
+   "product_name": "3/11/2026 to",
+   "packing": null,
+   "opening_qty": 3.0,
+   "opening_value": null,
+   "receipts_qty": 11.0,
+   "receipts_value": null,
+   "sales_qty": 30.0,
+   "sales_value": 2026.0,
+   "closing_qty": 11.0,
+   "closing_value": 2026.0,
+   "extra": {
+    "field_source": {
+     "sales_qty": "printed",
+     "sales_value": "printed"
+    },
+    "flags": [
+     "UNIVERSAL_SALES_QTY_VALUE_GUARD"
+    ],
+    "expected_total": 14.0,
+    "expected_closing": -16.0,
+    "stock_identity_ok": false,
+    "row_status": "OCR_VALUE_SUSPECTED",
+    "reconciliation": {
+     "expected_total_qty": 14.0,
+     "expected_closing_qty": -16.0,
+     "actual_closing_qty": 11.0,
+     "quantity_difference": 27.0,
+     "total_ok": true,
+     "closing_ok": false,
+     "valid": false,
+     "opening_qty": 3.0,
+     "purchase_qty": 11.0,
+     "sales_qty": 30.0,
+     "extracted_closing_qty": 11.0,
+     "base_source": "opening_plus_purchase_plus_returns",
+     "sales_return_in_total": false,
+     "base_qty": 14.0,
+     "adjustments": {
+      "sales_return_qty": 0.0,
+      "sales_qty": 30.0,
+      "sales_free_qty": 0.0,
+      "wholesale_qty": 0.0,
+      "purchase_return_qty": 0.0,
+      "expiry_damage_qty": 0.0,
+      "sample_qty": 0.0,
+      "other_outward_qty": 0.0,
+      "others_qty": 0.0,
+      "br_trf_qty": 0.0
+     },
+     "formula_variant": "opening_plus_purchase_minus_sales",
+     "br_trf_in_identity": false,
+     "expected_closing_with_br_trf": -16.0,
+     "expected_closing_without_br_trf": -16.0
+    },
+    "br_trf_in_identity": false,
+    "candidates": [
+     {
+      "source": "br_trf_adaptive_identity",
+      "fields": {},
+      "reason": "printed_closing_matches_neither_br_trf_variant",
+      "would_balance": false,
+      "expected_with_br_trf": -16.0,
+      "expected_without_br_trf": -16.0
+     }
+    ],
+    "reconciliation_failed": true
+   }
+  }
+ ],
+ "totals": {
+  "sales_value": 2026.0,
+  "closing_value": 2026.0,
+  "extra": {
+   "extraction_method": "tesseract_heuristic",
+   "split_pages": [
+    1,
+    2,
+    3
+   ],
+   "stockist_key": "STATEMENT_1",
+   "statement_period_source": null,
+   "statement_month": null,
+   "statement_period_confidence": null,
+   "statement_count": 1,
+   "line_sales_value_sum": 2026.0,
+   "line_closing_value_sum": 2026.0,
+   "closing_value_source": "line_item_sum",
+   "sales_value_source": "universal_sales_qty_value_guard",
+   "sales_qty": 30.0,
+   "closing_qty": 11.0,
+   "stock_identity_kind": "opening_receipts_sales_closing",
+   "stock_identity_formula": "closing=opening+receipts-sales",
+   "stock_identity_fail_count": 1,
+   "stock_validation": {
+    "opening_plus_purchase": 14.0,
+    "expected_total": 14.0,
+    "calculated_closing": -16.0,
+    "extracted_closing": 11.0,
+    "credit_qty": 0.0,
+    "adj_qty": 0.0,
+    "is_valid": false,
+    "extracted_opening": 3.0,
+    "extracted_purchase": 11.0,
+    "extracted_sales_qty": 30.0,
+    "aggregate_qty_variance": 27.0,
+    "closing_qty_variance": 27.0,
+    "row_discrepancy_count": 1,
+    "row_reconciled_count": 1,
+    "row_skipped_count": 0,
+    "row_reconciliation_valid": false,
+    "printed_values_authoritative": false,
+    "footer_qty_valid": false,
+    "footer_vs_line_mismatch": true,
+    "footer_line_qty_mismatch_fields": [
+     "sales_qty"
+    ]
+   },
+   "stock_reconciliation_fail_count": 1,
+   "stock_reconciliation_pass_count": 1,
+   "stock_reconciliation_skip_count": 0,
+   "stock_reconciliation_discrepancy_count": 1,
+   "stock_reconciliation_reconciled_count": 1,
+   "aggregate_qty_variance": 27.0,
+   "arithmetic_validation": {
+    "kind": "opening_plus_purchase_minus_sales_vs_closing",
+    "line_opening_qty_sum": 3.0,
+    "line_receipts_qty_sum": 11.0,
+    "line_sales_qty_sum": 30.0,
+    "line_closing_qty_sum": 11.0,
+    "expected_closing_qty": -16.0,
+    "aggregate_qty_variance": 27.0,
+    "closing_qty_variance": 27.0,
+    "is_valid": false,
+    "overwrites_printed_values": false
+   },
+   "line_sales_qty_sum": 30.0,
+   "line_closing_qty_sum": 11.0,
+   "line_opening_qty_sum": 3.0,
+   "line_receipts_qty_sum": 11.0,
+   "footer_qty_validation": {
+    "kind": "printed_footer_vs_line_qty_sums",
+    "is_valid": false,
+    "mismatch_fields": [
+     "sales_qty"
+    ],
+    "printed_values_authoritative": true,
+    "row_reconciliation_independent": true
+   },
+   "footer_line_qty_mismatch_fields": [
+    "sales_qty"
+   ],
+   "total_mismatch": true,
+   "TOTAL_MISMATCH": true,
+   "total_mismatch_reason": "footer_vs_line_qty_mismatch",
+   "source_reconciliation": {
+    "kind": "printed_footer_vs_line_sums",
+    "printed_values_authoritative": true,
+    "qty_mismatch_fields": [
+     "sales_qty"
+    ],
+    "qty_explained_fields": [],
+    "qty_unexplained_fields": [
+     "sales_qty"
+    ],
+    "mismatch_count": 3,
+    "is_valid": false,
+    "corrected_values": false,
+    "note": "Source reconciliation compares extracted values to the printed footer/company totals. Qty gaps explained by negative stock rows and sub-rupee line-sum drift are diagnostic only; printed values are never overwritten. Arithmetic pass does not imply source success.",
+    "money_line_sum_diagnostics": [],
+    "money_mismatches": [],
+    "money_mismatch_fields": [],
+    "missing_footer_fields": [
+     "opening_value",
+     "purchase_value"
+    ],
+    "company_total_validation": {
+     "kind": "printed_company_totals",
+     "printed_values_authoritative": true,
+     "is_valid": true,
+     "mismatch_count": 0,
+     "applicable": false,
+     "corrected_values": false
+    },
+    "arithmetic_validation_is_valid": false
+   },
+   "vision_footer_mismatch": true,
+   "stock_image_vision_decided": false,
+   "financial_validation": {
+    "kind": "printed_footer_vs_line_sums",
+    "printed_values_authoritative": true,
+    "value_identity_enforced": false,
+    "value_identity_applicable": true,
+    "line_sums": {
+     "opening_value": null,
+     "purchase_value": null,
+     "total_value": null,
+     "sales_value": 2026.0,
+     "closing_value": 2026.0,
+     "profit": null
+    },
+    "printed_totals": {
+     "opening_value": null,
+     "purchase_value": null,
+     "total_value": null,
+     "sales_value": 2026.0,
+     "closing_value": 2026.0,
+     "profit": null
+    },
+    "mismatches": [],
+    "mismatch_count": 0,
+    "line_sum_diagnostics": [],
+    "line_sum_diagnostic_count": 0,
+    "line_sum_reconcile_ok": true,
+    "row_value_identity_break_count": 0,
+    "printed_footer_complete": false,
+    "is_valid": false,
+    "validity_scope": "printed_footer_totals",
+    "corrected_values": false,
+    "status": "printed_footer_incomplete"
+   },
+   "company_total_validation": {
+    "kind": "printed_company_totals",
+    "printed_values_authoritative": true,
+    "is_valid": true,
+    "mismatch_count": 0,
+    "applicable": false,
+    "corrected_values": false
+   },
+   "request_id": "feacfbbc3c09",
+   "shadow_row_classification": {
+    "row_status_counts": {
+     "VALID": 1,
+     "MINOR_DISCREPANCY": 0,
+     "CLOSING_DERIVED": 0,
+     "COLUMN_ASSIGNMENT_SUSPECTED": 0,
+     "OCR_VALUE_SUSPECTED": 1,
+     "MISSING_VALUE": 0,
+     "STRUCTURAL_ERROR": 0
+    },
+    "valid_ratio": 0.5,
+    "classified_rows": 2,
+    "valid_like_ratio": 0.5
+   },
+   "gemini_calls": 1,
+   "unmatched_gemini_row_candidates": [
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 45.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 5.0,
+      "closing_qty": 0.0,
+      "sales_value": 1238.0,
+      "closing_value": 0.0,
+      "product_name": "ARJUNA ###",
+      "packing": "60TAB",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 12.0,
+      "receipts_qty": 50.0,
+      "sales_qty": 13.0,
+      "closing_qty": 0.0,
+      "sales_value": 971.0,
+      "closing_value": 0.0,
+      "product_name": "BONNISAN DROP ###",
+      "packing": "30ml",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 102.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 2.0,
+      "closing_qty": 0.0,
+      "sales_value": 136.0,
+      "closing_value": 0.0,
+      "product_name": "BONNISAN LIQ.100ML ###",
+      "packing": "100 ML",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 12.0,
+      "receipts_qty": 28.0,
+      "sales_qty": 3.0,
+      "closing_qty": 0.0,
+      "sales_value": 309.0,
+      "closing_value": 0.0,
+      "product_name": "BONNISAN LIQ.200ML ###",
+      "packing": "200 ML",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 56.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 7.0,
+      "closing_qty": 0.0,
+      "sales_value": 448.0,
+      "closing_value": 0.0,
+      "product_name": "BONNISPAZ DROPS ###",
+      "packing": "15ML",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 16.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 5.0,
+      "closing_qty": 0.0,
+      "sales_value": 991.0,
+      "closing_value": 0.0,
+      "product_name": "BRAMHI CAP ###",
+      "packing": "60 CAP",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 82.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 7.0,
+      "closing_qty": 0.0,
+      "sales_value": 1323.0,
+      "closing_value": 0.0,
+      "product_name": "BRESOL ###",
+      "packing": "60 TAB",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 94.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 12.0,
+      "closing_qty": 0.0,
+      "sales_value": 686.0,
+      "closing_value": 0.0,
+      "product_name": "BRESOL NS DROP ###",
+      "packing": "10 ML",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 20.0,
+      "receipts_qty": 28.0,
+      "sales_qty": 17.0,
+      "closing_qty": 0.0,
+      "sales_value": 2785.0,
+      "closing_value": 0.0,
+      "product_name": "BRESOL SYP 200 ML ###",
+      "packing": "200 ML",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 0.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "closing_qty": 0.0,
+      "sales_value": 0.0,
+      "closing_value": 0.0,
+      "product_name": "BRESOL SYRUP 100ML",
+      "packing": "100ML",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 87.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 40.0,
+      "closing_qty": 0.0,
+      "sales_value": 7358.0,
+      "closing_value": 0.0,
+      "product_name": "CYSTONE ###",
+      "packing": "60 TAB",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 22.0,
+      "receipts_qty": 17.0,
+      "sales_qty": 13.0,
+      "closing_qty": 0.0,
+      "sales_value": 1575.0,
+      "closing_value": 0.0,
+      "product_name": "CYSTONE FORTE ###",
+      "packing": "30 TAB",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 15.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 5.0,
+      "closing_qty": 0.0,
+      "sales_value": 857.0,
+      "closing_value": 0.0,
+      "product_name": "CYSTONE SF SYP ###",
+      "packing": "200ML",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 18.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 5.0,
+      "closing_qty": 0.0,
+      "sales_value": 1032.0,
+      "closing_value": 0.0,
+      "product_name": "CYSTONE SYR ###",
+      "packing": "200ML",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 111.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 3.0,
+      "closing_qty": 0.0,
+      "sales_value": 481.0,
+      "closing_value": 0.0,
+      "product_name": "EVECARE CAP ###",
+      "packing": "30 CAP",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 45.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 14.0,
+      "closing_qty": 0.0,
+      "sales_value": 1024.0,
+      "closing_value": 0.0,
+      "product_name": "EVECARE FORTE ###",
+      "packing": "10TAB",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 121.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 11.0,
+      "closing_qty": 0.0,
+      "sales_value": 2154.0,
+      "closing_value": 0.0,
+      "product_name": "EVECARE FORTE SY ###",
+      "packing": "200 ML",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 7.0,
+      "receipts_qty": 12.0,
+      "sales_qty": 6.0,
+      "closing_qty": 0.0,
+      "sales_value": 1499.0,
+      "closing_value": 0.0,
+      "product_name": "EVECARE SYP ###",
+      "packing": "400 ML",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 29.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 12.0,
+      "closing_qty": 0.0,
+      "sales_value": 1966.0,
+      "closing_value": 0.0,
+      "product_name": "EVECARE SYR 200ML ###",
+      "packing": "200 ML",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 0.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "closing_qty": 0.0,
+      "sales_value": 0.0,
+      "closing_value": 0.0,
+      "product_name": "EVEGEL 30GM",
+      "packing": "30GM",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 0.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "closing_qty": 0.0,
+      "sales_value": 0.0,
+      "closing_value": 0.0,
+      "product_name": "FLORA SANTE CAP.",
+      "packing": "10CAP",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 11.0,
+      "receipts_qty": 12.0,
+      "sales_qty": 11.0,
+      "closing_qty": 0.0,
+      "sales_value": 3302.0,
+      "closing_value": 0.0,
+      "product_name": "GALACTOSURE GRANULES ###",
+      "packing": "200GM",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 34.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 3.0,
+      "closing_qty": 0.0,
+      "sales_value": 375.0,
+      "closing_value": 0.0,
+      "product_name": "GERIFORTE ###",
+      "packing": "100 TAB",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 22.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 2.0,
+      "closing_qty": 0.0,
+      "sales_value": 328.0,
+      "closing_value": 0.0,
+      "product_name": "GERIFORTE SYRUP ###",
+      "packing": "200 ML",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 32.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 5.0,
+      "closing_qty": 0.0,
+      "sales_value": 933.0,
+      "closing_value": 0.0,
+      "product_name": "HIMPLASIA ###",
+      "packing": "30 TAB",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 44.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "closing_qty": 0.0,
+      "sales_value": 0.0,
+      "closing_value": 0.0,
+      "product_name": "HIORA D PASTE ###",
+      "packing": "100GM",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 53.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 2.0,
+      "closing_qty": 0.0,
+      "sales_value": 157.0,
+      "closing_value": 0.0,
+      "product_name": "HIORA GA 15ML ###",
+      "packing": "15ML",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 19.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 4.0,
+      "closing_qty": 0.0,
+      "sales_value": 380.0,
+      "closing_value": 0.0,
+      "product_name": "HIORA K M/W 150ML ###",
+      "packing": "150 ML",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 66.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 10.0,
+      "closing_qty": 0.0,
+      "sales_value": 808.0,
+      "closing_value": 0.0,
+      "product_name": "HIORA K PASTE ###",
+      "packing": "50GM",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 47.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 18.0,
+      "closing_qty": 0.0,
+      "sales_value": 2194.0,
+      "closing_value": 0.0,
+      "product_name": "HIORA K PASTE ###",
+      "packing": "100GM",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 0.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "closing_qty": 0.0,
+      "sales_value": 0.0,
+      "closing_value": 0.0,
+      "product_name": "HIORA MOUTHWASH 150ML",
+      "packing": "150ML",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 0.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "closing_qty": 0.0,
+      "sales_value": 0.0,
+      "closing_value": 0.0,
+      "product_name": "HIORA SG GEL ###",
+      "packing": "10GM",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 0.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "closing_qty": 0.0,
+      "sales_value": 0.0,
+      "closing_value": 0.0,
+      "product_name": "HIORA TOOTHPASTE 50GM",
+      "packing": "50GM",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 171.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 6.0,
+      "closing_qty": 0.0,
+      "sales_value": 617.0,
+      "closing_value": 0.0,
+      "product_name": "IMMUSANTE ###",
+      "packing": "20 TAB",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 56.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "closing_qty": 0.0,
+      "sales_value": 0.0,
+      "closing_value": 0.0,
+      "product_name": "KARELA CAPS ###",
+      "packing": "60 CAP",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 0.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "closing_qty": 0.0,
+      "sales_value": 0.0,
+      "closing_value": 0.0,
+      "product_name": "KOFLET H LOZ. (LEMON) 6TAB",
+      "packing": "6TAB",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 43.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 1.0,
+      "closing_qty": 0.0,
+      "sales_value": 248.0,
+      "closing_value": 0.0,
+      "product_name": "LASUNA CAP ###",
+      "packing": "60 CAP",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 70.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 1.0,
+      "closing_qty": 0.0,
+      "sales_value": 153.0,
+      "closing_value": 0.0,
+      "product_name": "LIV 52 DROP 100ML ###",
+      "packing": "100ML",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 58.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 20.0,
+      "closing_qty": 0.0,
+      "sales_value": 2210.0,
+      "closing_value": 0.0,
+      "product_name": "LIV 52 DROP 60ML ###",
+      "packing": "60ML",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 118.0,
+      "receipts_qty": 100.0,
+      "sales_qty": 81.0,
+      "closing_qty": 0.0,
+      "sales_value": 17342.0,
+      "closing_value": 0.0,
+      "product_name": "LIV 52 DS ###",
+      "packing": "60 TAB",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 2.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "closing_qty": 0.0,
+      "sales_value": 0.0,
+      "closing_value": 0.0,
+      "product_name": "LIV 52 DS SF SY 200ML ###",
+      "packing": "200ML",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 4.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "closing_qty": 0.0,
+      "sales_value": 0.0,
+      "closing_value": 0.0,
+      "product_name": "LIV 52 DS SF SY.100ML ###",
+      "packing": "100ML",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 34.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 9.0,
+      "closing_qty": 0.0,
+      "sales_value": 2407.0,
+      "closing_value": 0.0,
+      "product_name": "LIV 52 DS SYR 200ML ###",
+      "packing": "200ML",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 178.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 13.0,
+      "closing_qty": 0.0,
+      "sales_value": 2228.0,
+      "closing_value": 0.0,
+      "product_name": "LIV 52 DS SYRUP ###",
+      "packing": "100ML",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 48.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 9.0,
+      "closing_qty": 0.0,
+      "sales_value": 1817.0,
+      "closing_value": 0.0,
+      "product_name": "LUKOL ###",
+      "packing": "60 TAB",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 10.0,
+      "receipts_qty": 28.0,
+      "sales_qty": 6.0,
+      "closing_qty": 0.0,
+      "sales_value": 960.0,
+      "closing_value": 0.0,
+      "product_name": "LUKOL SYRUP ###",
+      "packing": "200ML",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 56.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 2.0,
+      "closing_qty": 0.0,
+      "sales_value": 370.0,
+      "closing_value": 0.0,
+      "product_name": "MENOSAN CAP ###",
+      "packing": "30 CAP",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 80.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 16.0,
+      "closing_qty": 0.0,
+      "sales_value": 2511.0,
+      "closing_value": 0.0,
+      "product_name": "MENTAT ###",
+      "packing": "60 TAB",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 22.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 1.0,
+      "closing_qty": 0.0,
+      "sales_value": 131.0,
+      "closing_value": 0.0,
+      "product_name": "MENTAT DS SYP ###",
+      "packing": "100ML",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 0.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "closing_qty": 0.0,
+      "sales_value": 0.0,
+      "closing_value": 0.0,
+      "product_name": "MENTAT GUMMIES ###",
+      "packing": "30GUMMIS",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 33.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 5.0,
+      "closing_qty": 0.0,
+      "sales_value": 979.0,
+      "closing_value": 0.0,
+      "product_name": "MENTAT SYRUP ###",
+      "packing": "200 ML",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 63.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 37.0,
+      "closing_qty": 0.0,
+      "sales_value": 5920.0,
+      "closing_value": 0.0,
+      "product_name": "PLATENZA ###",
+      "packing": "20TAB",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 0.0,
+      "receipts_qty": 56.0,
+      "sales_qty": 1.0,
+      "closing_qty": 0.0,
+      "sales_value": 200.0,
+      "closing_value": 0.0,
+      "product_name": "PLATENZA SYR. ###",
+      "packing": "100ML",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 0.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "closing_qty": 0.0,
+      "sales_value": 0.0,
+      "closing_value": 0.0,
+      "product_name": "QUISTA ACTIVE CHOC.",
+      "packing": "200 GM",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 22.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 6.0,
+      "closing_qty": 0.0,
+      "sales_value": 1134.0,
+      "closing_value": 0.0,
+      "product_name": "REOSTO ###",
+      "packing": "30TAB",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 0.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "closing_qty": 0.0,
+      "sales_value": 0.0,
+      "closing_value": 0.0,
+      "product_name": "RUMALAYA GEL 10GM BLISTR PACK",
+      "packing": "10gm",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 342.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 135.0,
+      "closing_qty": 0.0,
+      "sales_value": 26434.0,
+      "closing_value": 0.0,
+      "product_name": "SEPTILIN ###",
+      "packing": "60 TAB",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 12.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 1.0,
+      "closing_qty": 0.0,
+      "sales_value": 446.0,
+      "closing_value": 0.0,
+      "product_name": "SEPTILIN GUMMIES ###",
+      "packing": "30'S",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 113.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 60.0,
+      "closing_qty": 0.0,
+      "sales_value": 10285.0,
+      "closing_value": 0.0,
+      "product_name": "SEPTILIN SY 200ML ###",
+      "packing": "200 ML",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 6.0,
+      "receipts_qty": 50.0,
+      "sales_qty": 6.0,
+      "closing_qty": 0.0,
+      "sales_value": 768.0,
+      "closing_value": 0.0,
+      "product_name": "SERPINA ###",
+      "packing": "100TAB",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 43.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 5.0,
+      "closing_qty": 0.0,
+      "sales_value": 1143.0,
+      "closing_value": 0.0,
+      "product_name": "SHATAVARI CAP ###",
+      "packing": "60TAB",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 41.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 12.0,
+      "closing_qty": 0.0,
+      "sales_value": 2268.0,
+      "closing_value": 0.0,
+      "product_name": "SPEMAN ###",
+      "packing": "60 TAB",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 0.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 0.0,
+      "closing_qty": 0.0,
+      "sales_value": 0.0,
+      "closing_value": 0.0,
+      "product_name": "STYPLON TAB",
+      "packing": "30 TAB",
+      "opening_value": null
+     }
+    },
+    {
+     "source": "gemini_extraction_fallback",
+     "fields": {
+      "opening_qty": 8.0,
+      "receipts_qty": 0.0,
+      "sales_qty": 1.0,
+      "closing_qty": 0.0,
+      "sales_value": 110.0,
+      "closing_value": 0.0,
+      "product_name": "V GEL 30GM ###",
+      "packing": "30 GM",
+      "opening_value": null
+     }
+    }
+   ],
+   "extraction_quality": {
+    "quality": "poor",
+    "score": 40,
+    "reasons": [
+     "IDENTITY_VETO",
+     "footer_vs_line_qty_mismatch",
+     "source_reconciliation_failed",
+     "stock_identity_failure",
+     "low_valid_row_rate"
+    ],
+    "threshold": 75.0
+   },
+   "gemini_fallback": "kept_ocr_low_row_coverage",
+   "identity_veto_unresolved": true,
+   "has_printed_sales_value": true,
+   "sales_value": 55850.0,
+   "closing_value": 2823.0,
+   "outward_value": 55850.0,
+   "lms_value": 398452.0,
+   "footer_financials": {
+    "opening_value": null,
+    "inward_value": null,
+    "outward_value": 55850.0,
+    "other_value": null,
+    "sales_value": 55850.0,
+    "closing_value": 2823.0,
+    "lms_value": 398452.0,
+    "source": "lms_nearexp_money_footer",
+    "detected_columns": [
+     "lms_value",
+     "sales_value",
+     "closing_value"
+    ],
+    "raw_amounts": [
+     398452.0,
+     55850.0,
+     2823.0
+    ],
+    "standalone_amounts": []
+   },
+   "footer_financial_source": "lms_nearexp_money_footer",
+   "footer_detected_columns": [
+    "lms_value",
+    "sales_value",
+    "closing_value"
+   ],
+   "footer_financial_missing_columns": [],
+   "footer_financial_complete": true,
+   "total_row_source": "lms_nearexp_money_footer",
+   "line_sales_value_sum_source": "product_line_items",
+   "line_closing_value_sum_source": "line_item_sum",
+   "sales_total_value_recovery": {
+    "status": "ok",
+    "source_format": "pdf",
+    "page_or_sheet": null,
+    "cell_ref": null,
+    "original_sales_value": 2026.0,
+    "original_closing_value": 2026.0,
+    "recovered_sales_value": null,
+    "recovered_closing_value": null,
+    "recovery_method": null,
+    "column_shift_detected": true,
+    "validation_result": "already_present",
+    "reason": "sales_value_already_present",
+    "sales_value_source": "universal_sales_qty_value_guard"
+   },
+   "universal_sales_qty_value_fallback": {
+    "status": "not_needed",
+    "recovery_methods": [],
+    "original_sales_qty": null,
+    "original_sales_value": 2026.0,
+    "recovered_sales_qty": null,
+    "recovered_sales_value": null,
+    "receipt_rows_fixed": 0,
+    "validation": {
+     "line_sales_qty_sum": 30.0,
+     "line_sales_value_sum": 2026.0,
+     "totals_sales_qty": 30.0,
+     "totals_sales_value": 2026.0,
+     "printed_sales_qty": null,
+     "printed_sales_value": null,
+     "sales_qty_mismatch": false,
+     "sales_value_mismatch": false,
+     "unresolved": false
+    }
+   },
+   "product_line_sales_value_sum": 2026.0
+  },
+  "lms_value": 398452.0
+ }
+}

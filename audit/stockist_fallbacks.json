@@ -1,0 +1,6737 @@
+{
+  "A B & SONS (AGENCIES)": {
+    "teams": [
+      "KANPUR (ZA-266)"
+    ],
+    "format": "",
+    "known_flags": [],
+    "statements": {
+      "967939": {
+        "status": "PENDING",
+        "sales_value": 94969.15,
+        "closing_value": 411413.79
+      }
+    }
+  },
+  "A PHARMA": {
+    "teams": [
+      "SULTANPUR (ZA-606)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "43030": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": 0,
+        "flags": [
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "A.A.PHARMACEUTICALS": {
+    "teams": [
+      "AMROHA (ZA-8115)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "negative_value",
+      "stock_identity"
+    ],
+    "suppress_flags": [
+      "negative_value"
+    ],
+    "statements": {
+      "967757": {
+        "status": "REVIEW",
+        "sales_value": 205817.07,
+        "closing_value": 246290.3,
+        "flags": [
+          "negative_value",
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "A.P. MEDICOSE": {
+    "teams": [
+      "SHAMLI (ZA-8166)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "negative_value",
+      "sales_value_missing",
+      "totals_vs_lines"
+    ],
+    "suppress_flags": [
+      "negative_value"
+    ],
+    "statements": {
+      "965999": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": 92604.16,
+        "flags": [
+          "negative_value",
+          "sales_value_missing",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "ABHISHEK & COMPANY": {
+    "teams": [
+      "ALLAHABAD (ZA-289)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "43396": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 48496.0,
+        "closing_value": null
+      }
+    }
+  },
+  "ACHARYA ENTERPRISES": {
+    "teams": [
+      "LUCKNOW (ZA-255)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "42200": {
+        "status": "PASS",
+        "sales_value": 595777,
+        "closing_value": 0
+      }
+    }
+  },
+  "ADITYA MEDICAL AGENCY": {
+    "teams": [
+      "SULTANPUR (ZA-606)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "sales_value_missing"
+    ],
+    "statements": {
+      "43025": {
+        "status": "REVIEW",
+        "sales_value": 23650.9,
+        "closing_value": 185005.94,
+        "flags": [
+          "sales_value_missing"
+        ]
+      }
+    }
+  },
+  "ADVANCE DURG HOUSE": {
+    "teams": [
+      "LUCKNOW (ZA-255)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "39442": {
+        "status": "REVIEW",
+        "sales_value": 106910.02,
+        "closing_value": 288297,
+        "flags": [
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "AGARWAL MEDICAL AGENCIES": {
+    "teams": [
+      "BAHRAICH (ZA-257)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "no_line_items"
+    ],
+    "statements": {
+      "42923": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": null,
+        "flags": [
+          "no_line_items"
+        ]
+      }
+    }
+  },
+  "AGARWAL MEDICAL HALL": {
+    "teams": [
+      "PILIBHIT (ZA-737)"
+    ],
+    "format": ".jpg",
+    "known_flags": [],
+    "statements": {
+      "967028": {
+        "status": "PASS",
+        "sales_value": 21713.35,
+        "closing_value": 121813.39
+      }
+    }
+  },
+  "AGARWAL MEDICOSE": {
+    "teams": [
+      "BIJNOR (ZA-262)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "sales_value_missing",
+      "stock_identity",
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "967329": {
+        "status": "REVIEW",
+        "sales_value": 164296.59,
+        "closing_value": 0,
+        "flags": [
+          "sales_value_missing",
+          "stock_identity",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "AGENCY HAMDARD DAWAKHANA": {
+    "teams": [
+      "AZAMGARH (ZA-292)",
+      "BIJNOR (ZA-262)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "sales_value_missing"
+    ],
+    "statements": {
+      "967222": {
+        "status": "PASS",
+        "sales_value": null,
+        "closing_value": 0
+      },
+      "967336": {
+        "status": "REVIEW",
+        "sales_value": 4777.1,
+        "closing_value": 9997.34,
+        "flags": [
+          "sales_value_missing"
+        ]
+      }
+    }
+  },
+  "AGRAWAL AND AGRAWAL": {
+    "teams": [
+      "VARANASI (ZA-291)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "36426": {
+        "status": "REVIEW",
+        "sales_value": 4245673.92,
+        "closing_value": 1249219.08,
+        "flags": [
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "AGRAWAL MEDICINE": {
+    "teams": [
+      "GORAKHPUR (ZA-288)"
+    ],
+    "format": ".jpg",
+    "known_flags": [],
+    "statements": {
+      "42754": {
+        "status": "REVIEW",
+        "sales_value": 40262.52,
+        "closing_value": 149048.15
+      }
+    }
+  },
+  "AHUJA AGENCIES": {
+    "teams": [
+      "BARABANKI (ZA-8119)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "42031": {
+        "status": "PASS",
+        "sales_value": 374210,
+        "closing_value": 0
+      }
+    }
+  },
+  "AJAY MEDICAL STORE": {
+    "teams": [
+      "MORADABAD (ZA-270)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "967903": {
+        "status": "PASS",
+        "sales_value": 56295.22,
+        "closing_value": 166789.16
+      }
+    }
+  },
+  "AKASH PHARMA": {
+    "teams": [
+      "MORADABAD (ZA-270)"
+    ],
+    "format": ".xls",
+    "known_flags": [],
+    "statements": {
+      "35395": {
+        "status": "PASS",
+        "sales_value": null,
+        "closing_value": null
+      }
+    }
+  },
+  "AKQUAMED PHARMACEUTICALS": {
+    "teams": [
+      "LUCKNOW (ZA-255)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "printed_total_vs_lines",
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "38210": {
+        "status": "REVIEW",
+        "sales_value": 3286,
+        "closing_value": 0,
+        "flags": [
+          "printed_total_vs_lines",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "ALLIED PHARMACEUTICALS": {
+    "teams": [
+      "LUCKNOW (ZA-255)"
+    ],
+    "format": ".png",
+    "known_flags": [
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "42305": {
+        "status": "REVIEW",
+        "sales_value": 121778,
+        "closing_value": 0,
+        "flags": [
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "AMAR MEDICAL DISTRIBUTERS": {
+    "teams": [
+      "SHAHJAHANPUR (ZA-587)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "negative_value"
+    ],
+    "suppress_flags": [
+      "negative_value"
+    ],
+    "statements": {
+      "965240": {
+        "status": "REVIEW",
+        "sales_value": 116133.31,
+        "closing_value": 412821.52,
+        "flags": [
+          "negative_value"
+        ]
+      }
+    }
+  },
+  "AMARDEEP MEDICAL STORES": {
+    "teams": [
+      "PADRAUNA (ZA-713)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "42248": {
+        "status": "REVIEW",
+        "sales_value": 330001,
+        "closing_value": 0,
+        "flags": [
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "AMARJEET MEDICAL HALL": {
+    "teams": [
+      "GHAZIABAD (ZA-258)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "35096": {
+        "status": "PASS",
+        "sales_value": 281607.06,
+        "closing_value": 821575.06
+      }
+    }
+  },
+  "AMBAY MEDICAL AGENCIES": {
+    "teams": [
+      "GORAKHPUR (ZA-288)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "printed_total_vs_lines",
+      "stock_identity",
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "966193": {
+        "status": "REVIEW",
+        "sales_value": 197730.36,
+        "closing_value": 165699.94,
+        "flags": [
+          "printed_total_vs_lines",
+          "stock_identity",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "AMBRISH ENTERPRISES": {
+    "teams": [
+      "BARABANKI (ZA-8119)"
+    ],
+    "format": ".xls",
+    "known_flags": [
+      "negative_value"
+    ],
+    "suppress_flags": [
+      "negative_value"
+    ],
+    "statements": {
+      "42033": {
+        "status": "REVIEW",
+        "sales_value": 85328.54,
+        "closing_value": 438731.24,
+        "flags": [
+          "negative_value"
+        ]
+      }
+    }
+  },
+  "AMIT MEDICAL AGENCIES": {
+    "teams": [
+      "LAKHIMPUR (ZA-256)",
+      "MUZAFFARNAGAR (ZA-260)"
+    ],
+    "format": ".jpg",
+    "known_flags": [],
+    "statements": {
+      "965009": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 200721.0,
+        "closing_value": 45858.0
+      },
+      "965654": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 1400333.0,
+        "closing_value": 1391830.81
+      }
+    }
+  },
+  "ANOOP DISTRIBUTORS": {
+    "teams": [
+      "MIRZAPUR (ZA-3838)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "967140": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 136872.0,
+        "closing_value": 415840.69
+      }
+    }
+  },
+  "ANOOP MEDICAL AGENCIES": {
+    "teams": [
+      "AGRA (ZA-263)"
+    ],
+    "format": ".xls",
+    "known_flags": [
+      "printed_total_vs_lines",
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "41873": {
+        "status": "REVIEW",
+        "sales_value": 19974.0,
+        "closing_value": 273030.0,
+        "flags": [
+          "printed_total_vs_lines",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "ANSHU MEDICAL STORE": {
+    "teams": [
+      "FIROZABAD (ZA-8135)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "stock_identity"
+    ],
+    "statements": {
+      "40659": {
+        "status": "REVIEW",
+        "sales_value": 0.0,
+        "closing_value": null,
+        "flags": [
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "ANUPAM MEDICAL AGENCY": {
+    "teams": [
+      "GORAKHPUR (ZA-288)"
+    ],
+    "format": ".jpg",
+    "known_flags": [],
+    "statements": {
+      "42755": {
+        "status": "PASS",
+        "sales_value": 19640.13,
+        "closing_value": 27663.98
+      }
+    }
+  },
+  "APOORVA PHARMACEUTICALS": {
+    "teams": [
+      "UNNAO (ZA-614)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "stock_identity"
+    ],
+    "statements": {
+      "35471": {
+        "status": "REVIEW",
+        "sales_value": 323041.17,
+        "closing_value": 265308.71,
+        "flags": [
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "ARCHANA MEDICAL AGENCY": {
+    "teams": [
+      "BALLIA (ZA-604)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "42011": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 260773.11,
+        "closing_value": 255817.14
+      }
+    }
+  },
+  "ARIHANT DISTRIBUTORS": {
+    "teams": [
+      "HAPUR (ZA-8136)"
+    ],
+    "format": ".xls",
+    "known_flags": [],
+    "statements": {
+      "966953": {
+        "status": "PASS",
+        "sales_value": 166702.36,
+        "closing_value": 20947.7
+      }
+    }
+  },
+  "ARJUN PHARMACEUTICAL AGENCIES": {
+    "teams": [
+      "ETAWAH (ZA-615)"
+    ],
+    "format": ".jpg",
+    "known_flags": [],
+    "statements": {
+      "968015": {
+        "status": "PASS",
+        "sales_value": null,
+        "closing_value": 0
+      }
+    }
+  },
+  "ARVIND MEDICAL AGENCY": {
+    "teams": [
+      "VARANASI (ZA-291)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "period_month",
+      "rate_mismatch",
+      "stock_identity"
+    ],
+    "statements": {
+      "42003": {
+        "status": "REVIEW",
+        "sales_value": 606587.9,
+        "closing_value": 781143.12,
+        "flags": [
+          "period_month",
+          "rate_mismatch",
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "ARVIND MEDICALS": {
+    "teams": [
+      "ROBERTSGANJ (ZA-527)"
+    ],
+    "format": ".xls",
+    "known_flags": [
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "966210": {
+        "status": "REVIEW",
+        "sales_value": 195808.0,
+        "closing_value": 322764.0,
+        "flags": [
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "ARVIND PHARMA": {
+    "teams": [
+      "ETAH (ZA-385)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "36584": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 373487.0,
+        "closing_value": 493600.78
+      }
+    }
+  },
+  "ARYA MEDICAL AGENCY": {
+    "teams": [
+      "PRATAPGARH (ZA-8160)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "negative_value"
+    ],
+    "suppress_flags": [
+      "negative_value"
+    ],
+    "statements": {
+      "967133": {
+        "status": "REVIEW",
+        "sales_value": 143808.04,
+        "closing_value": 838890.52,
+        "flags": [
+          "negative_value"
+        ]
+      }
+    }
+  },
+  "ASHISH TRADERS": {
+    "teams": [
+      "GORAKHPUR (ZA-288)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "period_month"
+    ],
+    "statements": {
+      "966925": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": null,
+        "flags": [
+          "period_month"
+        ]
+      }
+    }
+  },
+  "ASHOKA ASSOCIATES": {
+    "teams": [
+      "SHAHJAHANPUR (ZA-587)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "35271": {
+        "status": "PASS",
+        "sales_value": 117994.42,
+        "closing_value": 385624.64
+      }
+    }
+  },
+  "ASHOKA PHARMACEUTICALS": {
+    "teams": [
+      "SHAHJAHANPUR (ZA-587)"
+    ],
+    "format": ".xls",
+    "known_flags": [
+      "negative_value"
+    ],
+    "suppress_flags": [
+      "negative_value"
+    ],
+    "statements": {
+      "965241": {
+        "status": "REVIEW",
+        "sales_value": 50219.66,
+        "closing_value": 197465.65,
+        "flags": [
+          "negative_value"
+        ]
+      }
+    }
+  },
+  "ASTHA MEDICAL AGENCY": {
+    "teams": [
+      "ALLAHABAD (ZA-289)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "43398": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 1183627.0,
+        "closing_value": 400462.36
+      }
+    }
+  },
+  "ATHWARIA TRADING CORPORATION": {
+    "teams": [
+      "VARANASI (ZA-291)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "39191": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 4875.46,
+        "closing_value": 109511.92
+      }
+    }
+  },
+  "ATUL PHARMA": {
+    "teams": [
+      "AZAMGARH (ZA-292)"
+    ],
+    "format": ".jpg",
+    "known_flags": [],
+    "statements": {
+      "967223": {
+        "status": "PASS",
+        "sales_value": 290.7,
+        "closing_value": 11064.72
+      }
+    }
+  },
+  "ATUL TRADING COMPANY": {
+    "teams": [
+      "GHAZIABAD (ZA-258)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "36397": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 292082.0,
+        "closing_value": 416948.84
+      }
+    }
+  },
+  "B K DISTRIBUTORS": {
+    "teams": [
+      "HARDOI (ZA-8137)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "negative_value",
+      "sales_value_missing",
+      "stock_identity",
+      "totals_vs_lines"
+    ],
+    "suppress_flags": [
+      "negative_value"
+    ],
+    "statements": {
+      "40798": {
+        "status": "REVIEW",
+        "sales_value": 441083,
+        "closing_value": 444418.04,
+        "flags": [
+          "negative_value",
+          "sales_value_missing",
+          "stock_identity",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "BABA MEDICAL STORE": {
+    "teams": [
+      "BALLIA (ZA-604)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "42019": {
+        "status": "PASS",
+        "sales_value": 96124.65,
+        "closing_value": 97858.36
+      }
+    }
+  },
+  "BAJRANG MEDICAL HALL": {
+    "teams": [
+      "VARANASI (ZA-291)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "965464": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 48567.97,
+        "closing_value": 381061.5
+      }
+    }
+  },
+  "BALA JI PHARMACEUTICALS": {
+    "teams": [
+      "GORAKHPUR (ZA-288)"
+    ],
+    "format": ".jpg",
+    "known_flags": [],
+    "statements": {
+      "966952": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": 0
+      }
+    }
+  },
+  "BALAJI  MEDICAL  AGENCY": {
+    "teams": [
+      "JAUNPUR (ZA-289A)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "negative_value"
+    ],
+    "suppress_flags": [
+      "negative_value"
+    ],
+    "statements": {
+      "41985": {
+        "status": "REVIEW",
+        "sales_value": 150982.19,
+        "closing_value": 197729.93,
+        "flags": [
+          "negative_value"
+        ]
+      }
+    }
+  },
+  "BALAJI ENTERPRISES": {
+    "teams": [
+      "LAKHIMPUR (ZA-256)"
+    ],
+    "format": ".jpg",
+    "known_flags": [],
+    "statements": {
+      "965007": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 67931.06999999999,
+        "closing_value": 159624.79
+      }
+    }
+  },
+  "BANDA CHEMISTS & DRUGGISTS": {
+    "teams": [
+      "BANDA (ZA-611)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "967312": {
+        "status": "PASS",
+        "sales_value": null,
+        "closing_value": 0
+      }
+    }
+  },
+  "BANGAL MEDICAL STORE": {
+    "teams": [
+      "ETAH (ZA-385)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "38774": {
+        "status": "PASS",
+        "sales_value": 146,
+        "closing_value": 473803.42
+      }
+    }
+  },
+  "BANSAL MEDICAL AGENCIES": {
+    "teams": [
+      "MAU (ZA-756a)",
+      "SULTANPUR (ZA-606)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "stock_identity"
+    ],
+    "statements": {
+      "35467": {
+        "status": "PASS",
+        "sales_value": 167175.86,
+        "closing_value": 1133132.69
+      },
+      "964879": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": 0,
+        "flags": [
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "BANSAL MEDICOS": {
+    "teams": [
+      "MUSSOORIE (ZA-274)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "967392": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 107928.0,
+        "closing_value": 224690.66
+      }
+    }
+  },
+  "BAPU MEDICAL HALL": {
+    "teams": [
+      "LUCKNOW (ZA-255)"
+    ],
+    "format": ".png",
+    "known_flags": [
+      "period_month",
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "42385": {
+        "status": "REVIEW",
+        "sales_value": 123900.34,
+        "closing_value": 0,
+        "flags": [
+          "period_month",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "BARANWAL MEDICINE HOUSE": {
+    "teams": [
+      "SULTANPUR (ZA-606)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "stock_identity",
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "43228": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": 0,
+        "flags": [
+          "stock_identity",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "BAWA MEDICAL AGENCIES": {
+    "teams": [
+      "NOIDA (ZA-389)"
+    ],
+    "format": ".jpg",
+    "known_flags": [],
+    "statements": {
+      "42363": {
+        "status": "PASS",
+        "sales_value": 33812.3,
+        "closing_value": 99542.47
+      }
+    }
+  },
+  "BEEKAY TRADERS": {
+    "teams": [
+      "LUCKNOW (ZA-255)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "35799": {
+        "status": "PASS",
+        "sales_value": null,
+        "closing_value": 0
+      }
+    }
+  },
+  "BHAGWATI ENTERPRISES": {
+    "teams": [
+      "HALDWANI (ZA-273)"
+    ],
+    "format": ".jpg",
+    "known_flags": [],
+    "statements": {
+      "41288": {
+        "status": "PASS",
+        "sales_value": null,
+        "closing_value": 82055.48
+      }
+    }
+  },
+  "BHAGWATI PHARMA": {
+    "teams": [
+      "LUCKNOW (ZA-255)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "41708": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 409173.94,
+        "closing_value": 2293815.39
+      }
+    }
+  },
+  "BHAV PHARMA": {
+    "teams": [
+      "GHAZIABAD (ZA-258)"
+    ],
+    "format": ".jpg",
+    "known_flags": [],
+    "statements": {
+      "36462": {
+        "status": "REVIEW",
+        "sales_value": 30892.98,
+        "closing_value": 41812.75
+      }
+    }
+  },
+  "BHURE LAL PAHARIYA MEDICAL AGENCY": {
+    "teams": [
+      "BANDA (ZA-611)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "967314": {
+        "status": "REVIEW",
+        "sales_value": 85171,
+        "closing_value": 0,
+        "flags": [
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "BINDAL PHARMA": {
+    "teams": [
+      "SITAPUR (ZA-256A)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "negative_value"
+    ],
+    "suppress_flags": [
+      "negative_value"
+    ],
+    "statements": {
+      "43015": {
+        "status": "REVIEW",
+        "sales_value": 1843078.56,
+        "closing_value": 406295.44,
+        "flags": [
+          "negative_value"
+        ]
+      }
+    }
+  },
+  "BOBBY MEDICAL AGENCIES": {
+    "teams": [
+      "LUCKNOW (ZA-255)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "stock_identity"
+    ],
+    "statements": {
+      "41001": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": 0,
+        "flags": [
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "BOMBAY MEDICAL STORE": {
+    "teams": [
+      "HARDOI (ZA-8137)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "40806": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 112577.0,
+        "closing_value": 126313.0
+      }
+    }
+  },
+  "BRIJESH MEDICAL STORE": {
+    "teams": [
+      "SULTANPUR (ZA-606)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "41713": {
+        "status": "REVIEW",
+        "sales_value": 113238.13,
+        "closing_value": 283744.4,
+        "flags": [
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "CENTRAL PHARMA": {
+    "teams": [
+      "DEORIA (ZA-3839)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "36500": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 51446.49,
+        "closing_value": 135309.93
+      }
+    }
+  },
+  "CHAURASIA BROTHERS": {
+    "teams": [
+      "GHAZIPUR (ZA-367)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "sales_value_missing"
+    ],
+    "statements": {
+      "36623": {
+        "status": "REVIEW",
+        "sales_value": 112665.87,
+        "closing_value": 311731.28,
+        "flags": [
+          "sales_value_missing"
+        ]
+      }
+    }
+  },
+  "CHIRAYU PHARMA": {
+    "teams": [
+      "MAINPURI (ZA-8148)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "966199": {
+        "status": "PASS",
+        "sales_value": 31913.13,
+        "closing_value": 123416
+      }
+    }
+  },
+  "D K  MEDICAL AGENCY": {
+    "teams": [
+      "ALIGARH (ZA-264)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "38686": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 26261.42,
+        "closing_value": 478218.79
+      }
+    }
+  },
+  "DAUJI MEDICAL AGENCIES": {
+    "teams": [
+      "GHAZIABAD (ZA-258)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "36401": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 41992.0,
+        "closing_value": 54288.24
+      }
+    }
+  },
+  "DAYA SHANKAR MEDICAL AGENCY": {
+    "teams": [
+      "SITAPUR (ZA-256A)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "43016": {
+        "status": "PASS",
+        "sales_value": null,
+        "closing_value": 0
+      }
+    }
+  },
+  "DEEPAK AGENCIES": {
+    "teams": [
+      "BARABANKI (ZA-8119)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "sales_value_missing",
+      "stock_identity",
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "42042": {
+        "status": "REVIEW",
+        "sales_value": 0,
+        "closing_value": 1168879.29,
+        "flags": [
+          "sales_value_missing",
+          "stock_identity",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "DELHI MEDICAL AGENCY": {
+    "teams": [
+      "LUCKNOW (ZA-255)"
+    ],
+    "format": ".png",
+    "known_flags": [
+      "printed_total_vs_lines"
+    ],
+    "statements": {
+      "42322": {
+        "status": "REVIEW",
+        "sales_value": 14409.74,
+        "closing_value": 138104.83,
+        "flags": [
+          "printed_total_vs_lines"
+        ]
+      }
+    }
+  },
+  "DENIS PHARMACEUTICALS": {
+    "teams": [
+      "HALDWANI (ZA-273)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "37483": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 35028.0,
+        "closing_value": 99666.0
+      }
+    }
+  },
+  "DEVKRITI PHARMA": {
+    "teams": [
+      "VARANASI (ZA-291)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "printed_total_vs_lines",
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "966216": {
+        "status": "REVIEW",
+        "sales_value": 14404.1,
+        "closing_value": 125090.35,
+        "flags": [
+          "printed_total_vs_lines",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "DHAIRYA MEDICOSE": {
+    "teams": [
+      "MATHURA (ZA-605)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "negative_value"
+    ],
+    "suppress_flags": [
+      "negative_value"
+    ],
+    "statements": {
+      "42619": {
+        "status": "REVIEW",
+        "sales_value": 754741.0,
+        "closing_value": 2370889.0,
+        "flags": [
+          "negative_value"
+        ]
+      }
+    }
+  },
+  "DIAMOND DRUG AGENCIES": {
+    "teams": [
+      "BALRAMPUR (ZA-531)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "967261": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 78044.1,
+        "closing_value": 218753.6
+      }
+    }
+  },
+  "DIVYA JYOTI MEDICAL AGENCY": {
+    "teams": [
+      "JAUNPUR (ZA-289A)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "sales_value_missing"
+    ],
+    "statements": {
+      "41982": {
+        "status": "REVIEW",
+        "sales_value": 121859.08,
+        "closing_value": 224760.44,
+        "flags": [
+          "sales_value_missing"
+        ]
+      }
+    }
+  },
+  "DMDHS INDIA": {
+    "teams": [
+      "KASHIPUR (ZA-3836)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "42520": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 110122.48,
+        "closing_value": 229204.46
+      }
+    }
+  },
+  "DOLLY DRUG HOUSE": {
+    "teams": [
+      "AGRA (ZA-263)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "stock_identity"
+    ],
+    "statements": {
+      "965185": {
+        "status": "REVIEW",
+        "sales_value": 76866.28,
+        "closing_value": 548876.17,
+        "flags": [
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "DRUG CENTER AGENCY": {
+    "teams": [
+      "AZAMGARH (ZA-292)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "negative_value"
+    ],
+    "suppress_flags": [
+      "negative_value"
+    ],
+    "statements": {
+      "967221": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 117617.0,
+        "closing_value": 665052.78,
+        "flags": [
+          "negative_value"
+        ]
+      }
+    }
+  },
+  "DURGA MEDICAL STORE": {
+    "teams": [
+      "SIDDHARTHNAGAR (ZA-469)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "42326": {
+        "status": "PASS",
+        "sales_value": 240112.74,
+        "closing_value": 293729.56
+      }
+    }
+  },
+  "DURGA MEDICAL STORES": {
+    "teams": [
+      "GORAKHPUR (ZA-288)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "negative_value",
+      "printed_total_vs_lines",
+      "stock_identity",
+      "totals_vs_lines"
+    ],
+    "suppress_flags": [
+      "negative_value"
+    ],
+    "statements": {
+      "967200": {
+        "status": "REVIEW",
+        "sales_value": 69792.85,
+        "closing_value": 87555.13,
+        "flags": [
+          "negative_value",
+          "printed_total_vs_lines",
+          "stock_identity",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "ESKAY MEDICINE COMPANY": {
+    "teams": [
+      "MUZAFFARNAGAR (ZA-260)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "36465": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 29206.0,
+        "closing_value": 138174.65
+      }
+    }
+  },
+  "FINE REMEDIES": {
+    "teams": [
+      "MORADABAD (ZA-270)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "43027": {
+        "status": "PASS",
+        "sales_value": null,
+        "closing_value": 39510.53
+      }
+    }
+  },
+  "FRIENDS MEDICAL AGENCIES": {
+    "teams": [
+      "MORADABAD (ZA-270)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "43047": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 69083.0,
+        "closing_value": 269232.0
+      }
+    }
+  },
+  "FRIENDS MEDICAL STORE": {
+    "teams": [
+      "ETAWAH (ZA-615)"
+    ],
+    "format": ".xls",
+    "known_flags": [
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "965034": {
+        "status": "REVIEW",
+        "sales_value": 258239.0,
+        "closing_value": 500507.0,
+        "flags": [
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "G R S PHARMA": {
+    "teams": [
+      "KANPUR (ZA-266)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "stock_identity"
+    ],
+    "statements": {
+      "41874": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": 4940038.75,
+        "flags": [
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "GAALAV MEDICAL AGENCY": {
+    "teams": [
+      "MUZAFFARNAGAR (ZA-260)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "36468": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 1927.0,
+        "closing_value": 6899.23
+      }
+    }
+  },
+  "GALAXY PHARMACEUTICALS": {
+    "teams": [
+      "KANPUR (ZA-266)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "not auto-verifiable"
+    ],
+    "statements": {
+      "35110": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": 0,
+        "flags": [
+          "not auto-verifiable"
+        ]
+      }
+    }
+  },
+  "GANESHAM KARTIKEY PHARMACEUTICALS": {
+    "teams": [
+      "GHAZIPUR (ZA-367)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "39612": {
+        "status": "REVIEW",
+        "sales_value": 136899.4,
+        "closing_value": 225414.24,
+        "flags": [
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "GARG MEDICAL AGENCY": {
+    "teams": [
+      "VARANASI (ZA-291)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "stock_identity"
+    ],
+    "statements": {
+      "967153": {
+        "status": "REVIEW",
+        "sales_value": 95415.58,
+        "closing_value": 78329.14,
+        "flags": [
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "GARHWAL DRUG AGENCIES P. LTD.": {
+    "teams": [
+      "MUSSOORIE (ZA-274)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "967322": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 50076.0,
+        "closing_value": 136443.13
+      }
+    }
+  },
+  "GAURI MEDICOSE": {
+    "teams": [
+      "MORADABAD (ZA-270)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "41503": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 109591.96,
+        "closing_value": 543583.25
+      }
+    }
+  },
+  "GAYATRI MEDICAL AGENCIES": {
+    "teams": [
+      "MORADABAD (ZA-270)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "stock_identity",
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "43021": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": null,
+        "flags": [
+          "stock_identity",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "GOEL MEDICAL AGENCIES": {
+    "teams": [
+      "ALLAHABAD (ZA-289)",
+      "AZAMGARH (ZA-292)"
+    ],
+    "format": ".jpg",
+    "known_flags": [],
+    "statements": {
+      "42918": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 660151.0,
+        "closing_value": 590574.03
+      },
+      "43404": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 427668.0,
+        "closing_value": 155433.45
+      }
+    }
+  },
+  "GOGA JI MEDICAL AGENCY": {
+    "teams": [
+      "SHAHJAHANPUR (ZA-587)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "965243": {
+        "status": "REVIEW",
+        "sales_value": 11502.0,
+        "closing_value": null,
+        "flags": [
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "GOLDEN MEDICAL HALL(AGENCIES)": {
+    "teams": [
+      "BAHRAICH (ZA-257)"
+    ],
+    "format": ".jpg",
+    "known_flags": [],
+    "statements": {
+      "966194": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": 0
+      }
+    }
+  },
+  "GOPAL AGENCIES": {
+    "teams": [
+      "FARRUKHABAD (ZA-269)"
+    ],
+    "format": ".xls",
+    "known_flags": [],
+    "statements": {
+      "967045": {
+        "status": "PASS",
+        "sales_value": 49881.63,
+        "closing_value": 524865.49
+      }
+    }
+  },
+  "GOPAL PHARMA": {
+    "teams": [
+      "BASTI (ZA-293)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "36441": {
+        "status": "PASS",
+        "sales_value": 269566,
+        "closing_value": 0
+      }
+    }
+  },
+  "GOSWAMI PHARMA": {
+    "teams": [
+      "MUZAFFARNAGAR (ZA-260)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "36470": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 94221.0,
+        "closing_value": 297923.63
+      }
+    }
+  },
+  "GSB HEALTH CARE": {
+    "teams": [
+      "BIJNOR (ZA-262)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "sales_value_missing"
+    ],
+    "statements": {
+      "967328": {
+        "status": "REVIEW",
+        "sales_value": 267804.64,
+        "closing_value": 62663.9,
+        "flags": [
+          "sales_value_missing"
+        ]
+      }
+    }
+  },
+  "GULATHI MEDICAL CENTRE": {
+    "teams": [
+      "MORADABAD (ZA-270)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "35366": {
+        "status": "PASS",
+        "sales_value": 77405,
+        "closing_value": 182584
+      }
+    }
+  },
+  "GUPTA ENTERPRISES": {
+    "teams": [
+      "JAUNPUR (ZA-289A)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "stock_identity"
+    ],
+    "statements": {
+      "40855": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": null,
+        "flags": [
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "GUPTA MEDICAL AGENCIES": {
+    "teams": [
+      "SAHARANPUR (ZA-261)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "stock_identity"
+    ],
+    "statements": {
+      "41811": {
+        "status": "REVIEW",
+        "sales_value": 0,
+        "closing_value": 0,
+        "flags": [
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "GUPTA MEDICALS": {
+    "teams": [
+      "ALLAHABAD (ZA-289)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "43406": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 14743.0,
+        "closing_value": 40796.8
+      }
+    }
+  },
+  "GUPTA MEDICOS": {
+    "teams": [
+      "GHAZIABAD (ZA-258)"
+    ],
+    "format": ".jpg",
+    "known_flags": [],
+    "statements": {
+      "966998": {
+        "status": "PASS",
+        "sales_value": 38728.08,
+        "closing_value": 119591.56
+      }
+    }
+  },
+  "GURU KRIPA MEDICAL AGENCY": {
+    "teams": [
+      "PRATAPGARH (ZA-8160)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "967137": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": 0,
+        "flags": [
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "H K MEDICOSE": {
+    "teams": [
+      "BIJNOR (ZA-262)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "stock_identity"
+    ],
+    "statements": {
+      "967330": {
+        "status": "REVIEW",
+        "sales_value": 106484.35,
+        "closing_value": 0,
+        "flags": [
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "HARDITYA PHARMACY": {
+    "teams": [
+      "MEERUT (ZA-259)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "sales_value_missing",
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "38325": {
+        "status": "REVIEW",
+        "sales_value": 8425733.82,
+        "closing_value": 409312.36,
+        "flags": [
+          "sales_value_missing",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "HARE KRISHNA PHARMA": {
+    "teams": [
+      "LUCKNOW (ZA-255)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "sales_value_missing",
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "42196": {
+        "status": "REVIEW",
+        "sales_value": 26167.88,
+        "closing_value": 169712.57,
+        "flags": [
+          "sales_value_missing",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "HARI MEDICAL AGENCIES": {
+    "teams": [
+      "GONDA (ZA-3837)"
+    ],
+    "format": ".jpg",
+    "known_flags": [],
+    "statements": {
+      "967252": {
+        "status": "FIXED_LOCAL",
+        "sales_value": null,
+        "closing_value": 0
+      }
+    }
+  },
+  "HARI OM MEDICAL AGENCIES": {
+    "teams": [
+      "PILIBHIT (ZA-737)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "965869": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": null,
+        "flags": [
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "HARIOM MEDICOS": {
+    "teams": [
+      "SAHARANPUR (ZA-261)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "stock_identity"
+    ],
+    "statements": {
+      "41812": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": 0,
+        "flags": [
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "HARISH MEDICOS AGENCY": {
+    "teams": [
+      "HALDWANI (ZA-273)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "rate_mismatch",
+      "stock_identity",
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "41292": {
+        "status": "REVIEW",
+        "sales_value": 34430.46,
+        "closing_value": 138274.95,
+        "flags": [
+          "rate_mismatch",
+          "stock_identity",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "HARSH MEDIWAYS": {
+    "teams": [
+      "NOIDA (ZA-389)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "sales_value_missing",
+      "stock_identity",
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "42394": {
+        "status": "REVIEW",
+        "sales_value": 17114.34,
+        "closing_value": 70573.87,
+        "flags": [
+          "sales_value_missing",
+          "stock_identity",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "HEILES PHARMA": {
+    "teams": [
+      "AGRA (ZA-263)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "34644": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 1212207.13,
+        "closing_value": 303428.30999999994
+      }
+    }
+  },
+  "HEMANT DRUG HOUSE": {
+    "teams": [
+      "AGRA (ZA-263)"
+    ],
+    "format": ".xls",
+    "known_flags": [],
+    "statements": {
+      "42731": {
+        "status": "FIXED_LOCAL",
+        "sales_value": null,
+        "closing_value": null
+      }
+    }
+  },
+  "HIMANSHI MEDICO": {
+    "teams": [
+      "MAINPURI (ZA-8148)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "stock_identity"
+    ],
+    "statements": {
+      "965062": {
+        "status": "REVIEW",
+        "sales_value": 0,
+        "closing_value": 0,
+        "flags": [
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "INDIAN SUPPLY COMPANY": {
+    "teams": [
+      "SULTANPUR (ZA-606)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "sales_value_missing",
+      "stock_identity",
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "967237": {
+        "status": "REVIEW",
+        "sales_value": 62232.6,
+        "closing_value": 232085,
+        "flags": [
+          "sales_value_missing",
+          "stock_identity",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "INDRA MEDICAL AGENCY": {
+    "teams": [
+      "VARANASI (ZA-291)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "rate_mismatch"
+    ],
+    "statements": {
+      "966231": {
+        "status": "REVIEW",
+        "sales_value": 2451.65,
+        "closing_value": 2409.89,
+        "flags": [
+          "rate_mismatch"
+        ]
+      }
+    }
+  },
+  "J K PHARMA": {
+    "teams": [
+      "LUCKNOW (ZA-255)"
+    ],
+    "format": ".jpeg",
+    "known_flags": [
+      "negative_value",
+      "sales_value_missing",
+      "stock_identity",
+      "totals_vs_lines"
+    ],
+    "suppress_flags": [
+      "negative_value"
+    ],
+    "statements": {
+      "41895": {
+        "status": "REVIEW",
+        "sales_value": 45154,
+        "closing_value": 21222,
+        "flags": [
+          "negative_value",
+          "sales_value_missing",
+          "stock_identity",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "J M D MEDICAL AGENCY": {
+    "teams": [
+      "SHAHJAHANPUR (ZA-587)"
+    ],
+    "format": ".jpg",
+    "known_flags": [],
+    "statements": {
+      "965246": {
+        "status": "PASS",
+        "sales_value": 5826.15,
+        "closing_value": 39142.54
+      }
+    }
+  },
+  "JAI BUDDHESHWAR BABA ENTERPRISES": {
+    "teams": [
+      "LUCKNOW (ZA-255)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "printed_total_vs_lines",
+      "sales_value_missing"
+    ],
+    "statements": {
+      "42325": {
+        "status": "REVIEW",
+        "sales_value": 69357.8,
+        "closing_value": 322172.5,
+        "flags": [
+          "printed_total_vs_lines",
+          "sales_value_missing"
+        ]
+      }
+    }
+  },
+  "JAI DISTRIBUTORS": {
+    "teams": [
+      "KANPUR (ZA-266)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "stock_identity"
+    ],
+    "statements": {
+      "967194": {
+        "status": "REVIEW",
+        "sales_value": 413176.32,
+        "closing_value": 776260.97,
+        "flags": [
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "JAI DURGA ENTERPRISES": {
+    "teams": [
+      "ALLAHABAD (ZA-289)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "43413": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 283218.0,
+        "closing_value": 139574.74
+      }
+    }
+  },
+  "JAI MEDICAL AGENCY": {
+    "teams": [
+      "NOIDA (ZA-389)"
+    ],
+    "format": ".xls",
+    "known_flags": [],
+    "statements": {
+      "42282": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 1548814.56,
+        "closing_value": 1082293.27
+      }
+    }
+  },
+  "JAI RAJ DRUG AGENCY": {
+    "teams": [
+      "UNNAO (ZA-614)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "stock_identity",
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "34982": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": 0,
+        "flags": [
+          "stock_identity",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "JAIDKA ENTERPRISES": {
+    "teams": [
+      "BANDA (ZA-611)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "965231": {
+        "status": "REVIEW",
+        "sales_value": 1540,
+        "closing_value": 172146.52,
+        "flags": [
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "JAIN MEDICOS": {
+    "teams": [
+      "MUSSOORIE (ZA-274)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "967326": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 383561.0,
+        "closing_value": 321532.8
+      }
+    }
+  },
+  "JAISWAL DRUG AGENCIES": {
+    "teams": [
+      "VARANASI (ZA-291)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "sales_value_missing",
+      "stock_identity"
+    ],
+    "statements": {
+      "967208": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": 205957.96,
+        "flags": [
+          "sales_value_missing",
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "JAISWAL DRUG CENTER": {
+    "teams": [
+      "VARANASI (ZA-291)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "sales_value_missing"
+    ],
+    "statements": {
+      "38817": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": 323412.6,
+        "flags": [
+          "sales_value_missing"
+        ]
+      }
+    }
+  },
+  "JANTA MEDICAL STORE": {
+    "teams": [
+      "MUSSOORIE (ZA-274)",
+      "PRATAPGARH (ZA-8160)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "42072": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 66166.0,
+        "closing_value": 56450.21
+      },
+      "967333": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 449888.0,
+        "closing_value": 620171.17
+      }
+    }
+  },
+  "JASHWANT MEDICAL STORE": {
+    "teams": [
+      "MAU (ZA-756a)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "40695": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": 0,
+        "flags": [
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "JINDAL MEDICAL AGENCY": {
+    "teams": [
+      "MEERUT (ZA-259)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "stock_identity"
+    ],
+    "statements": {
+      "42301": {
+        "status": "REVIEW",
+        "sales_value": 0,
+        "closing_value": 0,
+        "flags": [
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "JIWAN JYOTI MEDICAL AGENCIES": {
+    "teams": [
+      "PRATAPGARH (ZA-8160)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "rate_mismatch",
+      "sales_value_missing",
+      "stock_identity"
+    ],
+    "statements": {
+      "967144": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": 411138.72,
+        "flags": [
+          "rate_mismatch",
+          "sales_value_missing",
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "JYOTI MEDICAL AGENCY": {
+    "teams": [
+      "SITAPUR (ZA-256A)"
+    ],
+    "format": ".xls",
+    "known_flags": [],
+    "statements": {
+      "43017": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 837711.83,
+        "closing_value": 265225.29
+      }
+    }
+  },
+  "K. K. ENTERPRISES": {
+    "teams": [
+      "KANPUR (ZA-266)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "965641": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": 0,
+        "flags": [
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "K.C.PHARMACEUTICALS": {
+    "teams": [
+      "LUCKNOW (ZA-255)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "sales_value_missing",
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "39082": {
+        "status": "REVIEW",
+        "sales_value": 156640.27,
+        "closing_value": 167068.2,
+        "flags": [
+          "sales_value_missing",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "KALADHAR PRASAD & CO.": {
+    "teams": [
+      "VARANASI (ZA-291)"
+    ],
+    "format": ".jpg",
+    "known_flags": [],
+    "statements": {
+      "43373": {
+        "status": "PASS",
+        "sales_value": null,
+        "closing_value": 28669.43
+      }
+    }
+  },
+  "KALASH MEDICALS": {
+    "teams": [
+      "ROBERTSGANJ (ZA-527)"
+    ],
+    "format": ".xls",
+    "known_flags": [],
+    "statements": {
+      "966212": {
+        "status": "PASS",
+        "sales_value": 98064.52,
+        "closing_value": 210131.95
+      }
+    }
+  },
+  "KALPANA MEDICAL STORE": {
+    "teams": [
+      "KASGANJ (ZA-8144)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "40352": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 25963.96,
+        "closing_value": 299873.36
+      }
+    }
+  },
+  "KAMLESH AND SONS": {
+    "teams": [
+      "ORAI (ZA-391)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "stock_identity"
+    ],
+    "statements": {
+      "965911": {
+        "status": "REVIEW",
+        "sales_value": 214442.0,
+        "closing_value": 476246.55,
+        "flags": [
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "KANHAIYA LAL PRAYAG DUTTA": {
+    "teams": [
+      "UNNAO (ZA-614)"
+    ],
+    "format": ".png",
+    "known_flags": [
+      "stock_identity",
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "35034": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": 2600,
+        "flags": [
+          "stock_identity",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "KANSAL PHARMACEUTICALS": {
+    "teams": [
+      "MEERUT (ZA-259)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "38326": {
+        "status": "FIXED_LOCAL",
+        "sales_value": null,
+        "closing_value": 225709.92
+      }
+    }
+  },
+  "KANT MEDICAL STORE": {
+    "teams": [
+      "ETAWAH (ZA-615)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "stock_identity"
+    ],
+    "statements": {
+      "966938": {
+        "status": "REVIEW",
+        "sales_value": 0,
+        "closing_value": 0,
+        "flags": [
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "KAPEESH MEDICAL STORE": {
+    "teams": [
+      "ETAWAH (ZA-615)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "negative_value"
+    ],
+    "suppress_flags": [
+      "negative_value"
+    ],
+    "statements": {
+      "966930": {
+        "status": "REVIEW",
+        "sales_value": 116547.18,
+        "closing_value": 749163.81,
+        "flags": [
+          "negative_value"
+        ]
+      }
+    }
+  },
+  "KARAN PHARMA": {
+    "teams": [
+      "LUCKNOW (ZA-255)"
+    ],
+    "format": ".png",
+    "known_flags": [
+      "sales_value_missing"
+    ],
+    "statements": {
+      "967101": {
+        "status": "REVIEW",
+        "sales_value": 58462.18,
+        "closing_value": 254768.71,
+        "flags": [
+          "sales_value_missing"
+        ]
+      }
+    }
+  },
+  "KASAUDHAN MEDICAL AND GENERAL": {
+    "teams": [
+      "SIDDHARTHNAGAR (ZA-469)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "42012": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": 0,
+        "flags": [
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "KASHI MEDICAL AGENCY": {
+    "teams": [
+      "SULTANPUR (ZA-606)"
+    ],
+    "format": ".xls",
+    "known_flags": [],
+    "statements": {
+      "42986": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 90219.27,
+        "closing_value": 412542.43
+      }
+    }
+  },
+  "KASTURI MEDICAL STORE": {
+    "teams": [
+      "DEORIA (ZA-3839)"
+    ],
+    "format": ".jpg",
+    "known_flags": [],
+    "statements": {
+      "42220": {
+        "status": "REVIEW",
+        "sales_value": 604725.0,
+        "closing_value": 54933.0
+      }
+    }
+  },
+  "KAUSHIKI PHARMA": {
+    "teams": [
+      "MAU (ZA-756a)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "stock_identity"
+    ],
+    "statements": {
+      "35469": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": null,
+        "flags": [
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "KESHARI DRUG AGENCY": {
+    "teams": [
+      "VARANASI (ZA-291)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "printed_total_vs_lines",
+      "sales_value_missing",
+      "stock_identity",
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "967152": {
+        "status": "REVIEW",
+        "sales_value": 0,
+        "closing_value": 132548.23,
+        "flags": [
+          "printed_total_vs_lines",
+          "sales_value_missing",
+          "stock_identity",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "KHAN MEDICINE CENTRE": {
+    "teams": [
+      "MAU (ZA-756a)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "negative_value",
+      "totals_vs_lines"
+    ],
+    "suppress_flags": [
+      "negative_value"
+    ],
+    "statements": {
+      "40787": {
+        "status": "REVIEW",
+        "sales_value": 303128.52,
+        "closing_value": 1452682.81,
+        "flags": [
+          "negative_value",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "KHUSHI ENTERPRISES": {
+    "teams": [
+      "NOIDA (ZA-389)"
+    ],
+    "format": ".xls",
+    "known_flags": [],
+    "statements": {
+      "42284": {
+        "status": "PASS",
+        "sales_value": 145154.12,
+        "closing_value": 228093.27
+      }
+    }
+  },
+  "KIRAN PHARMA": {
+    "teams": [
+      "BARABANKI (ZA-8119)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "stock_identity",
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "42021": {
+        "status": "REVIEW",
+        "sales_value": 42197,
+        "closing_value": 0,
+        "flags": [
+          "stock_identity",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "KOHLI MEDICAL AGENCIES": {
+    "teams": [
+      "GORAKHPUR (ZA-288)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "rate_mismatch",
+      "sales_value_missing",
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "966942": {
+        "status": "REVIEW",
+        "sales_value": 518130.26,
+        "closing_value": 485790.71,
+        "flags": [
+          "rate_mismatch",
+          "sales_value_missing",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "KRIPALU AGENCIES": {
+    "teams": [
+      "LUCKNOW (ZA-255)"
+    ],
+    "format": ".jpg",
+    "known_flags": [],
+    "statements": {
+      "42370": {
+        "status": "FIXED_LOCAL",
+        "sales_value": null,
+        "closing_value": null
+      }
+    }
+  },
+  "KRISHNA ENTERPRISES": {
+    "teams": [
+      "BARABANKI (ZA-8119)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "42023": {
+        "status": "PASS",
+        "sales_value": 156870.01,
+        "closing_value": 438856.79
+      }
+    }
+  },
+  "KRISHNA MEDICAL STORE": {
+    "teams": [
+      "SIDDHARTHNAGAR (ZA-469)"
+    ],
+    "format": ".jpg",
+    "known_flags": [],
+    "statements": {
+      "42025": {
+        "status": "FIXED_LOCAL",
+        "sales_value": null,
+        "closing_value": 0
+      }
+    }
+  },
+  "KRISHNA MEDICOS": {
+    "teams": [
+      "MORADABAD (ZA-270)"
+    ],
+    "format": ".txt",
+    "known_flags": [
+      "stock_identity"
+    ],
+    "statements": {
+      "41803": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": null,
+        "flags": [
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "KRISHNA PHARMA": {
+    "teams": [
+      "GONDA (ZA-3837)",
+      "LUCKNOW (ZA-255)"
+    ],
+    "format": ".jpg",
+    "known_flags": [],
+    "statements": {
+      "967790": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 44286,
+        "closing_value": 0
+      },
+      "42039": {
+        "status": "REVIEW",
+        "sales_value": 5231674,
+        "closing_value": 0
+      }
+    }
+  },
+  "KUKRETI MEDICINE COMPANY": {
+    "teams": [
+      "BIJNOR (ZA-262)"
+    ],
+    "format": ".jpg",
+    "known_flags": [],
+    "statements": {
+      "967331": {
+        "status": "PASS",
+        "sales_value": 42533.7,
+        "closing_value": 656465.43
+      }
+    }
+  },
+  "KUMAR MEDICAL AGENCY": {
+    "teams": [
+      "BALRAMPUR (ZA-531)",
+      "BIJNOR (ZA-262)",
+      "GHAZIABAD (ZA-258)"
+    ],
+    "format": ".jpg",
+    "known_flags": [],
+    "statements": {
+      "35801": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 31886.5,
+        "closing_value": 152363.4
+      },
+      "966996": {
+        "status": "PASS",
+        "sales_value": 33332.97,
+        "closing_value": 122055.06
+      },
+      "967335": {
+        "status": "PASS",
+        "sales_value": 14817.59,
+        "closing_value": 0
+      }
+    }
+  },
+  "KUMAR MEDICAL STORE": {
+    "teams": [
+      "FATEHPUR (ZA-8134)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "stock_identity"
+    ],
+    "statements": {
+      "42739": {
+        "status": "REVIEW",
+        "sales_value": 0,
+        "closing_value": 0,
+        "flags": [
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "KUMARSONS": {
+    "teams": [
+      "ALLAHABAD (ZA-289)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "43415": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 119670.0,
+        "closing_value": 50267.81
+      }
+    }
+  },
+  "L. P. DISTRIBUTORS PVT. LTD.": {
+    "teams": [
+      "VARANASI (ZA-291)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "rate_mismatch",
+      "sales_value_missing",
+      "stock_identity"
+    ],
+    "statements": {
+      "967209": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": 248676.18,
+        "flags": [
+          "rate_mismatch",
+          "sales_value_missing",
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "LAKSHMI SONS CHEMIST": {
+    "teams": [
+      "GHAZIABAD (ZA-258)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "36451": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 144722.0,
+        "closing_value": 110354.48
+      }
+    }
+  },
+  "LALIT PHARMA COMPANY": {
+    "teams": [
+      "HALDWANI (ZA-273)"
+    ],
+    "format": ".jpg",
+    "known_flags": [],
+    "statements": {
+      "39744": {
+        "status": "PASS",
+        "sales_value": 6738.84,
+        "closing_value": 75782.33
+      }
+    }
+  },
+  "LALITA PHARMACEUTICALS": {
+    "teams": [
+      "VARANASI (ZA-291)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "sales_value_missing",
+      "stock_identity",
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "967212": {
+        "status": "REVIEW",
+        "sales_value": 46830.63,
+        "closing_value": 132167.39,
+        "flags": [
+          "sales_value_missing",
+          "stock_identity",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "LAXMI AGENCY": {
+    "teams": [
+      "BALLIA (ZA-604)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "42556": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 28133.73,
+        "closing_value": 145448.54
+      }
+    }
+  },
+  "LAXMI MEDICAL STORE": {
+    "teams": [
+      "KASGANJ (ZA-8144)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "40364": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 150650.0,
+        "closing_value": 196403.19
+      }
+    }
+  },
+  "LAXMI MEDICOS": {
+    "teams": [
+      "GHAZIABAD (ZA-258)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "period_month"
+    ],
+    "statements": {
+      "966994": {
+        "status": "REVIEW",
+        "sales_value": 50799.86,
+        "closing_value": 176063.19,
+        "flags": [
+          "period_month"
+        ]
+      }
+    }
+  },
+  "LAXMI PHARMACEUTICALS": {
+    "teams": [
+      "LUCKNOW (ZA-255)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "35790": {
+        "status": "PASS",
+        "sales_value": 265245,
+        "closing_value": 245401
+      }
+    }
+  },
+  "LIBERTY DISTRIBUTORS": {
+    "teams": [
+      "VARANASI (ZA-291)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "967067": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 839974.94,
+        "closing_value": 759315.16
+      }
+    }
+  },
+  "LILARAM BROTHERS AND CO.": {
+    "teams": [
+      "AGRA (ZA-263)"
+    ],
+    "format": ".xls",
+    "known_flags": [
+      "negative_value"
+    ],
+    "suppress_flags": [
+      "negative_value"
+    ],
+    "statements": {
+      "43317": {
+        "status": "REVIEW",
+        "sales_value": 37729.13,
+        "closing_value": 313974.84,
+        "flags": [
+          "negative_value"
+        ]
+      }
+    }
+  },
+  "M.K PHARMACEUTICAL AGENCIES": {
+    "teams": [
+      "VARANASI (ZA-291)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "period_month",
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "42808": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": 0,
+        "flags": [
+          "period_month",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "M.S PHARMA & SURGICALS": {
+    "teams": [
+      "GHAZIABAD (ZA-258)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "36476": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 234370.0,
+        "closing_value": 212898.46
+      }
+    }
+  },
+  "M/S GIRDHARI LAL AND BROTHERS": {
+    "teams": [
+      "ALLAHABAD (ZA-289)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "43416": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 169521.0,
+        "closing_value": 17142.8
+      }
+    }
+  },
+  "MAA DURGA AGENCY": {
+    "teams": [
+      "GHAZIPUR (ZA-367)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "36422": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": null,
+        "flags": [
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "MAA DURGA DISTRIBUTORS": {
+    "teams": [
+      "MUZAFFARNAGAR (ZA-260)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "36471": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 59610.0,
+        "closing_value": 161833.5
+      }
+    }
+  },
+  "MADAAN PHARMA": {
+    "teams": [
+      "HALDWANI (ZA-273)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "stock_identity",
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "38649": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": null,
+        "flags": [
+          "stock_identity",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "MADHAV KRIPA AGENCIES": {
+    "teams": [
+      "AGRA (ZA-263)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "42732": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 1801958.0,
+        "closing_value": 8925185.0
+      }
+    }
+  },
+  "MADHUR MEDICAL STORE": {
+    "teams": [
+      "KASGANJ (ZA-8144)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "negative_value"
+    ],
+    "suppress_flags": [
+      "negative_value"
+    ],
+    "statements": {
+      "40354": {
+        "status": "REVIEW",
+        "sales_value": 111106.0,
+        "closing_value": 1039512.14,
+        "flags": [
+          "negative_value"
+        ]
+      }
+    }
+  },
+  "MAHENDRA MEDICAL STORE PRIVATE LIMI": {
+    "teams": [
+      "MEERUT (ZA-259)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "stock_identity",
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "42303": {
+        "status": "REVIEW",
+        "sales_value": 56,
+        "closing_value": 0,
+        "flags": [
+          "stock_identity",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "MALHOTRA AGENCIES": {
+    "teams": [
+      "MUSSOORIE (ZA-274)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "967325": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 224352.0,
+        "closing_value": 289854.75
+      }
+    }
+  },
+  "MALHOTRA PHARMACY": {
+    "teams": [
+      "KANPUR (ZA-266)"
+    ],
+    "format": ".jpeg",
+    "known_flags": [
+      "stock_identity"
+    ],
+    "statements": {
+      "967940": {
+        "status": "REVIEW",
+        "sales_value": 93247.79,
+        "closing_value": 183354.6,
+        "flags": [
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "MALIK MEDICAL AGENCY": {
+    "teams": [
+      "BALRAMPUR (ZA-531)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "965980": {
+        "status": "REVIEW",
+        "sales_value": 3.0,
+        "closing_value": 3711.91,
+        "flags": [
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "MANGAT RAM & SONS": {
+    "teams": [
+      "BIJNOR (ZA-262)"
+    ],
+    "format": ".jpg",
+    "known_flags": [],
+    "statements": {
+      "967332": {
+        "status": "PASS",
+        "sales_value": 15834.78,
+        "closing_value": 0
+      }
+    }
+  },
+  "MANIT PHARMA": {
+    "teams": [
+      "VARANASI (ZA-291)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "39192": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 641576.34,
+        "closing_value": 545615.59
+      }
+    }
+  },
+  "MANOJ MEDICAL AGENCIES": {
+    "teams": [
+      "BASTI (ZA-293)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "965522": {
+        "status": "REVIEW",
+        "sales_value": 678205.23,
+        "closing_value": 573709.37,
+        "flags": [
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "MARUTI DRUG HOUSE": {
+    "teams": [
+      "KANPUR (ZA-266)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "sales_value_missing"
+    ],
+    "statements": {
+      "42048": {
+        "status": "REVIEW",
+        "sales_value": 17095.15,
+        "closing_value": 185028.85,
+        "flags": [
+          "sales_value_missing"
+        ]
+      }
+    }
+  },
+  "MEDIAID SURGICALS & MEDICOSE": {
+    "teams": [
+      "PILIBHIT (ZA-737)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "965875": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": null,
+        "flags": [
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "MEDICINE CENTRE": {
+    "teams": [
+      "AZAMGARH (ZA-292)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "negative_value"
+    ],
+    "suppress_flags": [
+      "negative_value"
+    ],
+    "statements": {
+      "967954": {
+        "status": "REVIEW",
+        "sales_value": 124647.0,
+        "closing_value": 131626.09,
+        "flags": [
+          "negative_value"
+        ]
+      }
+    }
+  },
+  "MEDICINE HOUSE": {
+    "teams": [
+      "PRATAPGARH (ZA-8160)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "stock_identity",
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "965936": {
+        "status": "REVIEW",
+        "sales_value": 28,
+        "closing_value": 28,
+        "flags": [
+          "stock_identity",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "MEDICINE MART": {
+    "teams": [
+      "AZAMGARH (ZA-292)"
+    ],
+    "format": ".jpg",
+    "known_flags": [],
+    "statements": {
+      "967217": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 12656.88,
+        "closing_value": 1812.88
+      }
+    }
+  },
+  "MEDICINE POINT": {
+    "teams": [
+      "AZAMGARH (ZA-292)",
+      "BAHRAICH (ZA-257)",
+      "MIRZAPUR (ZA-3838)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "negative_value",
+      "stock_identity"
+    ],
+    "suppress_flags": [
+      "negative_value"
+    ],
+    "statements": {
+      "967953": {
+        "status": "REVIEW",
+        "sales_value": 2026.0,
+        "closing_value": null
+      },
+      "967265": {
+        "status": "REVIEW",
+        "sales_value": 34454.0,
+        "closing_value": 191276.34,
+        "flags": [
+          "negative_value",
+          "stock_identity"
+        ]
+      },
+      "965448": {
+        "status": "REVIEW",
+        "sales_value": 63495.92,
+        "closing_value": 295312.09,
+        "flags": [
+          "negative_value",
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "MEERA MEDICAL AGENCY": {
+    "teams": [
+      "FATEHPUR (ZA-8134)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "negative_value",
+      "sales_value_missing",
+      "totals_vs_lines"
+    ],
+    "suppress_flags": [
+      "negative_value"
+    ],
+    "statements": {
+      "38756": {
+        "status": "REVIEW",
+        "sales_value": 1843.56,
+        "closing_value": -789290.4,
+        "flags": [
+          "negative_value",
+          "sales_value_missing",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "MIAF PHARMA": {
+    "teams": [
+      "JAUNPUR (ZA-289A)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "42237": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 161362.0,
+        "closing_value": 156760.67
+      }
+    }
+  },
+  "MUNISH AGENCIES": {
+    "teams": [
+      "HARDOI (ZA-8137)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "sales_value_missing",
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "40810": {
+        "status": "REVIEW",
+        "sales_value": 301942.07,
+        "closing_value": 242764.46,
+        "flags": [
+          "sales_value_missing",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "N N DRUG AGENCIES": {
+    "teams": [
+      "MORADABAD (ZA-270)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "stock_identity",
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "43045": {
+        "status": "REVIEW",
+        "sales_value": 17508.0,
+        "closing_value": null,
+        "flags": [
+          "stock_identity",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "NARAYAN PHARMACEUTICALS": {
+    "teams": [
+      "KANPUR (ZA-266)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "39038": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 201203,
+        "closing_value": 502977
+      }
+    }
+  },
+  "NATH DRUGS AND PHARMACEUTICALS": {
+    "teams": [
+      "HARDOI (ZA-8137)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "sales_value_missing",
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "40795": {
+        "status": "REVIEW",
+        "sales_value": 56077.04,
+        "closing_value": 83272,
+        "flags": [
+          "sales_value_missing",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "NATIONAL AGENCY": {
+    "teams": [
+      "MIRZAPUR (ZA-3838)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "42138": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 146278.34,
+        "closing_value": 494350.7
+      }
+    }
+  },
+  "NATIONAL PHARMACEUTICALS": {
+    "teams": [
+      "LUCKNOW (ZA-255)"
+    ],
+    "format": ".png",
+    "known_flags": [],
+    "statements": {
+      "42802": {
+        "status": "PASS",
+        "sales_value": 105055.27,
+        "closing_value": 529604.79
+      }
+    }
+  },
+  "NATRAJ MEDICINE CENTER": {
+    "teams": [
+      "VARANASI (ZA-291)"
+    ],
+    "format": ".xls",
+    "known_flags": [
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "39196": {
+        "status": "REVIEW",
+        "sales_value": 319240.0,
+        "closing_value": 783452.0,
+        "flags": [
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "NAVEEN MEDICAL AGENCIES": {
+    "teams": [
+      "HALDWANI (ZA-273)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "964876": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 57904.79,
+        "closing_value": 122638.63
+      }
+    }
+  },
+  "NAVEEN MEDICAL STORE": {
+    "teams": [
+      "GORAKHPUR (ZA-288)",
+      "HALDWANI (ZA-273)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "negative_value",
+      "period_month",
+      "sales_value_missing",
+      "stock_identity",
+      "totals_vs_lines"
+    ],
+    "suppress_flags": [
+      "negative_value"
+    ],
+    "statements": {
+      "42753": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": 0,
+        "flags": [
+          "period_month",
+          "stock_identity",
+          "totals_vs_lines"
+        ]
+      },
+      "39769": {
+        "status": "REVIEW",
+        "sales_value": 28612.4,
+        "closing_value": 178450.94,
+        "flags": [
+          "negative_value",
+          "sales_value_missing",
+          "stock_identity",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "NAVEEN MEDICO AGENCIES": {
+    "teams": [
+      "GORAKHPUR (ZA-288)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "printed_total_vs_lines",
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "966948": {
+        "status": "REVIEW",
+        "sales_value": 291081.22,
+        "closing_value": 578937.74,
+        "flags": [
+          "printed_total_vs_lines",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "NEELAM CO": {
+    "teams": [
+      "LUCKNOW (ZA-255)"
+    ],
+    "format": ".png",
+    "known_flags": [
+      "printed_total_vs_lines",
+      "sales_value_missing",
+      "stock_identity",
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "42327": {
+        "status": "REVIEW",
+        "sales_value": 599275.68,
+        "closing_value": 1258165.89,
+        "flags": [
+          "printed_total_vs_lines",
+          "sales_value_missing",
+          "stock_identity",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "NEELKANTH PHARMA LOGISTICS PRIVATE": {
+    "teams": [
+      "LUCKNOW (ZA-255)",
+      "NOIDA (ZA-389)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "negative_value",
+      "sales_value_missing",
+      "totals_vs_lines"
+    ],
+    "suppress_flags": [
+      "negative_value"
+    ],
+    "statements": {
+      "967053": {
+        "status": "REVIEW",
+        "sales_value": 131479.39,
+        "closing_value": 1009436.54,
+        "flags": [
+          "negative_value",
+          "sales_value_missing",
+          "totals_vs_lines"
+        ]
+      },
+      "43249": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 3004075,
+        "closing_value": 0
+      }
+    }
+  },
+  "NEERAJ MEDICAL STORE": {
+    "teams": [
+      "KASGANJ (ZA-8144)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "negative_value",
+      "totals_vs_lines"
+    ],
+    "suppress_flags": [
+      "negative_value"
+    ],
+    "statements": {
+      "40360": {
+        "status": "REVIEW",
+        "sales_value": 382.0,
+        "closing_value": 382.0,
+        "flags": [
+          "negative_value",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "NEW ANGREGI DAWAKHANA": {
+    "teams": [
+      "PADRAUNA (ZA-713)"
+    ],
+    "format": ".jpg",
+    "known_flags": [],
+    "statements": {
+      "42244": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 112699.62,
+        "closing_value": 293365.67
+      }
+    }
+  },
+  "NEW ARCHANA MEDICAL STORE": {
+    "teams": [
+      "BALLIA (ZA-604)"
+    ],
+    "format": ".jpg",
+    "known_flags": [],
+    "statements": {
+      "42020": {
+        "status": "PASS",
+        "sales_value": null,
+        "closing_value": 0
+      }
+    }
+  },
+  "NEW BANSAL MEDICAL AGENCIES": {
+    "teams": [
+      "LAKHIMPUR (ZA-256)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "sales_value_missing",
+      "stock_identity"
+    ],
+    "statements": {
+      "36734": {
+        "status": "REVIEW",
+        "sales_value": 1578,
+        "closing_value": 0,
+        "flags": [
+          "sales_value_missing",
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "NEW FAIR DEAL AGENCIES": {
+    "teams": [
+      "MUSSOORIE (ZA-274)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "967324": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 449548.0,
+        "closing_value": 382840.83
+      }
+    }
+  },
+  "NEW GUPTA MEDICAL AGENCY": {
+    "teams": [
+      "AKBARPUR (ZA-8113)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "42501": {
+        "status": "REVIEW",
+        "sales_value": 2093.0,
+        "closing_value": 307363.74
+      }
+    }
+  },
+  "NEW GURU KRIPA MEDICAL AGENCY": {
+    "teams": [
+      "VARANASI (ZA-291)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "negative_value",
+      "stock_identity",
+      "totals_vs_lines"
+    ],
+    "suppress_flags": [
+      "negative_value"
+    ],
+    "statements": {
+      "43366": {
+        "status": "REVIEW",
+        "sales_value": 580851.05,
+        "closing_value": 1104728.99,
+        "flags": [
+          "negative_value",
+          "stock_identity",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "NEW JAISWAL MEDICOSE": {
+    "teams": [
+      "KANPUR (ZA-266)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "sales_value_missing",
+      "stock_identity",
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "967348": {
+        "status": "REVIEW",
+        "sales_value": 95194,
+        "closing_value": 38278408.8,
+        "flags": [
+          "sales_value_missing",
+          "stock_identity",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "NEW POPULAR ENTERPRISES": {
+    "teams": [
+      "GONDA (ZA-3837)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "rate_mismatch",
+      "sales_value_missing",
+      "stock_identity"
+    ],
+    "statements": {
+      "41993": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": 4798,
+        "flags": [
+          "rate_mismatch",
+          "sales_value_missing",
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "NEW SATGURU MEDICOSE": {
+    "teams": [
+      "RUDRAPUR (ZA-559)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "negative_value"
+    ],
+    "suppress_flags": [
+      "negative_value"
+    ],
+    "statements": {
+      "40404": {
+        "status": "REVIEW",
+        "sales_value": 64499.03,
+        "closing_value": 138900.83,
+        "flags": [
+          "negative_value"
+        ]
+      }
+    }
+  },
+  "NIDHI MEDICAL AGENCY": {
+    "teams": [
+      "PRATAPGARH (ZA-8160)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "966170": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 8466.0,
+        "closing_value": 12292.97
+      }
+    }
+  },
+  "NITIN CHEMIST": {
+    "teams": [
+      "ALLAHABAD (ZA-289)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "43417": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 161723.0,
+        "closing_value": 33574.94
+      }
+    }
+  },
+  "OM DRUGS HOUSE": {
+    "teams": [
+      "KASHIPUR (ZA-3836)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "negative_value"
+    ],
+    "suppress_flags": [
+      "negative_value"
+    ],
+    "statements": {
+      "965123": {
+        "status": "REVIEW",
+        "sales_value": 123491.0,
+        "closing_value": 424088.0,
+        "flags": [
+          "negative_value"
+        ]
+      }
+    }
+  },
+  "OM MEDICALS": {
+    "teams": [
+      "KANPUR (ZA-266)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "39041": {
+        "status": "PASS",
+        "sales_value": null,
+        "closing_value": 2472756
+      }
+    }
+  },
+  "OM MEDICINE CO": {
+    "teams": [
+      "AZAMGARH (ZA-292)"
+    ],
+    "format": ".jpg",
+    "known_flags": [],
+    "statements": {
+      "967225": {
+        "status": "REVIEW",
+        "sales_value": 291492.18,
+        "closing_value": 407860.37
+      }
+    }
+  },
+  "P K MEDICAL AGENCIES": {
+    "teams": [
+      "ALIGARH (ZA-264)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "41674": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 215653.0,
+        "closing_value": 613325.0
+      }
+    }
+  },
+  "P.G.MEDICAL AGENCIES": {
+    "teams": [
+      "VARANASI (ZA-291)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "negative_value"
+    ],
+    "suppress_flags": [
+      "negative_value"
+    ],
+    "statements": {
+      "967176": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": null,
+        "flags": [
+          "negative_value"
+        ]
+      }
+    }
+  },
+  "PAL MEDICOS": {
+    "teams": [
+      "MUSSOORIE (ZA-274)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "967334": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 116837.0,
+        "closing_value": 287894.98
+      }
+    }
+  },
+  "PANDIT BROTHERS": {
+    "teams": [
+      "AGRA (ZA-263)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "41685": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 96826.0,
+        "closing_value": 217875.0
+      }
+    }
+  },
+  "PARAS ENTERPRISES": {
+    "teams": [
+      "HALDWANI (ZA-273)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "37468": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 169796.41,
+        "closing_value": 372509.0
+      }
+    }
+  },
+  "PARAS MEDICAL STORE": {
+    "teams": [
+      "ETAH (ZA-385)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "966013": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 136486.0,
+        "closing_value": 1301263.79
+      }
+    }
+  },
+  "PEEKAY PHARMACEUTICALS": {
+    "teams": [
+      "DEORIA (ZA-3839)"
+    ],
+    "format": ".jpg",
+    "known_flags": [],
+    "statements": {
+      "967739": {
+        "status": "REVIEW",
+        "sales_value": 18147.98,
+        "closing_value": 0
+      }
+    }
+  },
+  "PHARMA AGENCIES": {
+    "teams": [
+      "BASTI (ZA-293)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "35039": {
+        "status": "PASS",
+        "sales_value": 177837.37,
+        "closing_value": 280415.74
+      }
+    }
+  },
+  "PHARMA CHEM DISTRIBUTORS": {
+    "teams": [
+      "KANPUR (ZA-266)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "39042": {
+        "status": "PASS",
+        "sales_value": null,
+        "closing_value": 158598
+      }
+    }
+  },
+  "PHARMA DISTRIBUTOR": {
+    "teams": [
+      "GORAKHPUR (ZA-288)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "period_month",
+      "printed_total_vs_lines"
+    ],
+    "statements": {
+      "42746": {
+        "status": "REVIEW",
+        "sales_value": 586949.71,
+        "closing_value": 385020,
+        "flags": [
+          "period_month",
+          "printed_total_vs_lines"
+        ]
+      }
+    }
+  },
+  "POPULAR MEDICAL AGENCIES": {
+    "teams": [
+      "GONDA (ZA-3837)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "sales_value_missing",
+      "stock_identity"
+    ],
+    "statements": {
+      "967792": {
+        "status": "REVIEW",
+        "sales_value": 3837315064952,
+        "closing_value": 29215,
+        "flags": [
+          "sales_value_missing",
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "POPULAR MEDICAL HALL WHOLESALE": {
+    "teams": [
+      "GONDA (ZA-3837)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "42000": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 778975.35,
+        "closing_value": 231524.8
+      }
+    }
+  },
+  "PRADEEP MEDICOS": {
+    "teams": [
+      "HATHRAS (ZA-8138)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "negative_value"
+    ],
+    "suppress_flags": [
+      "negative_value"
+    ],
+    "statements": {
+      "35466": {
+        "status": "REVIEW",
+        "sales_value": 269040.0,
+        "closing_value": 846283.0,
+        "flags": [
+          "negative_value"
+        ]
+      }
+    }
+  },
+  "PRADEEP PHARMA AGENCIES": {
+    "teams": [
+      "KASGANJ (ZA-8144)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "40356": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 161911.0,
+        "closing_value": 704994.31
+      }
+    }
+  },
+  "PRAKASH MEDICAL STORE": {
+    "teams": [
+      "HARDOI (ZA-8137)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "40802": {
+        "status": "REVIEW",
+        "sales_value": 80851.26,
+        "closing_value": 62076.6,
+        "flags": [
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "PRAKASH MEDICAL STORES": {
+    "teams": [
+      "BANDA (ZA-611)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "967313": {
+        "status": "REVIEW",
+        "sales_value": 111982,
+        "closing_value": 0,
+        "flags": [
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "PRAYAG DISTRIBUTORS": {
+    "teams": [
+      "ALLAHABAD (ZA-289)"
+    ],
+    "format": ".xls",
+    "known_flags": [],
+    "statements": {
+      "43425": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 119207.42,
+        "closing_value": 409570.49
+      }
+    }
+  },
+  "PREM MEDICAL HALL": {
+    "teams": [
+      "LUCKNOW (ZA-255)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "42204": {
+        "status": "REVIEW",
+        "sales_value": 303224.15,
+        "closing_value": 0,
+        "flags": [
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "PRIYA MEDICAL STORE": {
+    "teams": [
+      "HAPUR (ZA-8136)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "stock_identity",
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "42414": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": 0,
+        "flags": [
+          "stock_identity",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "PURVANCHAL AGENCIES": {
+    "teams": [
+      "JAUNPUR (ZA-289A)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "sales_value_missing"
+    ],
+    "statements": {
+      "41981": {
+        "status": "REVIEW",
+        "sales_value": 122341.3,
+        "closing_value": 206431.31,
+        "flags": [
+          "sales_value_missing"
+        ]
+      }
+    }
+  },
+  "PURWANCHAL MEDICAL STORE": {
+    "teams": [
+      "BALLIA (ZA-604)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "sales_value_missing"
+    ],
+    "statements": {
+      "967760": {
+        "status": "REVIEW",
+        "sales_value": 21052.95,
+        "closing_value": 174505.95,
+        "flags": [
+          "sales_value_missing"
+        ]
+      }
+    }
+  },
+  "PUSHKAR PHARMA": {
+    "teams": [
+      "LUCKNOW (ZA-255)"
+    ],
+    "format": ".png",
+    "known_flags": [
+      "sales_value_missing",
+      "stock_identity",
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "42318": {
+        "status": "REVIEW",
+        "sales_value": 25409.53,
+        "closing_value": 187586.52,
+        "flags": [
+          "sales_value_missing",
+          "stock_identity",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "R K  MEDICOSE": {
+    "teams": [
+      "MORADABAD (ZA-270)"
+    ],
+    "format": ".jpg",
+    "known_flags": [],
+    "statements": {
+      "967266": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 138902.0,
+        "closing_value": 35.0
+      }
+    }
+  },
+  "R P DRUG DISTRIBUTORS": {
+    "teams": [
+      "BIJNOR (ZA-262)"
+    ],
+    "format": ".jpg",
+    "known_flags": [],
+    "statements": {
+      "967337": {
+        "status": "PASS",
+        "sales_value": 199130.48,
+        "closing_value": 978260.88
+      }
+    }
+  },
+  "R R AND SONS PHARMACEUTICALS": {
+    "teams": [
+      "LUCKNOW (ZA-255)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "967086": {
+        "status": "PASS",
+        "sales_value": 685006.55,
+        "closing_value": 483078.51
+      }
+    }
+  },
+  "R. K. ENTERPRISES": {
+    "teams": [
+      "VARANASI (ZA-291)"
+    ],
+    "format": ".jpg",
+    "known_flags": [],
+    "statements": {
+      "967066": {
+        "status": "PASS",
+        "sales_value": null,
+        "closing_value": 213512.98
+      }
+    }
+  },
+  "R.L.ENTERPRISES": {
+    "teams": [
+      "MATHURA (ZA-605)"
+    ],
+    "format": ".jpg",
+    "known_flags": [],
+    "statements": {
+      "42942": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 39909.11,
+        "closing_value": 66335.51
+      }
+    }
+  },
+  "RAGHAV PHARMA": {
+    "teams": [
+      "KANPUR (ZA-266)"
+    ],
+    "format": ".jpg",
+    "known_flags": [],
+    "statements": {
+      "36277": {
+        "status": "PASS",
+        "sales_value": 106517.62,
+        "closing_value": 59726.98
+      }
+    }
+  },
+  "RAGHUBIR MEDICAL AGENCY": {
+    "teams": [
+      "MAINPURI (ZA-8148)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "966198": {
+        "status": "PASS",
+        "sales_value": 221914.62,
+        "closing_value": 476287.18
+      }
+    }
+  },
+  "RAI MEDICALS": {
+    "teams": [
+      "ALLAHABAD (ZA-289)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "43427": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 48557.0,
+        "closing_value": null
+      }
+    }
+  },
+  "RAJ MEDICAL AGENCIES": {
+    "teams": [
+      "GORAKHPUR (ZA-288)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "printed_total_vs_lines",
+      "stock_identity"
+    ],
+    "statements": {
+      "42742": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": 1558,
+        "flags": [
+          "printed_total_vs_lines",
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "RAJ MEDICOSE": {
+    "teams": [
+      "RUDRAPUR (ZA-559)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "sales_value_missing",
+      "stock_identity",
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "967040": {
+        "status": "REVIEW",
+        "sales_value": 34216.54,
+        "closing_value": 99232.8,
+        "flags": [
+          "sales_value_missing",
+          "stock_identity",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "RAJDHANI DRUG HOUSE": {
+    "teams": [
+      "AGRA (ZA-263)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "965176": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 921048.98,
+        "closing_value": 2238797.07
+      }
+    }
+  },
+  "RAJEEV DISTRIBUTORS": {
+    "teams": [
+      "MORADABAD (ZA-270)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "printed_total_vs_lines",
+      "stock_identity",
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "967273": {
+        "status": "REVIEW",
+        "sales_value": 0.0,
+        "closing_value": 10596.0,
+        "flags": [
+          "printed_total_vs_lines",
+          "stock_identity",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "RAJENDRA MEDICAL AGENCY": {
+    "teams": [
+      "VARANASI (ZA-291)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [
+      "stock_identity"
+    ],
+    "statements": {
+      "36461": {
+        "status": "REVIEW",
+        "sales_value": 148810.12,
+        "closing_value": null,
+        "flags": [
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "RAJESH MEDICAL AGENCIES": {
+    "teams": [
+      "BAHRAICH (ZA-257)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "rate_mismatch",
+      "stock_identity",
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "965436": {
+        "status": "REVIEW",
+        "sales_value": 64738,
+        "closing_value": 5547.09,
+        "flags": [
+          "rate_mismatch",
+          "stock_identity",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "RAJKAMAL MEDICAL AGENCY": {
+    "teams": [
+      "DEORIA (ZA-3839)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "stock_identity",
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "42227": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": 0,
+        "flags": [
+          "stock_identity",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "RAJPAL MEDICAL AGS": {
+    "teams": [
+      "MUZAFFARNAGAR (ZA-260)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "36518": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 1161402.0,
+        "closing_value": 1548232.01
+      }
+    }
+  },
+  "RAKESH PHARMA": {
+    "teams": [
+      "BASTI (ZA-293)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "965520": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 194637.19,
+        "closing_value": 301004.55
+      }
+    }
+  },
+  "RAMA KRISHNA DRUG DISTRIBUTORS": {
+    "teams": [
+      "GHAZIABAD (ZA-258)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "rate_mismatch"
+    ],
+    "statements": {
+      "966997": {
+        "status": "REVIEW",
+        "sales_value": 178565.46,
+        "closing_value": 262277.42,
+        "flags": [
+          "rate_mismatch"
+        ]
+      }
+    }
+  },
+  "RANA AGENCIES": {
+    "teams": [
+      "ETAWAH (ZA-615)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "966933": {
+        "status": "PASS",
+        "sales_value": 8930.74,
+        "closing_value": 337370.62
+      }
+    }
+  },
+  "RATAN MEDICAL AGENCIES": {
+    "teams": [
+      "ETAH (ZA-385)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "negative_value",
+      "stock_identity"
+    ],
+    "suppress_flags": [
+      "negative_value"
+    ],
+    "statements": {
+      "38588": {
+        "status": "REVIEW",
+        "sales_value": 9445.15,
+        "closing_value": 200814.09,
+        "flags": [
+          "negative_value",
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "RATHI PHARMACEUTICALS": {
+    "teams": [
+      "ALIGARH (ZA-264)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "38704": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 71294.99,
+        "closing_value": 535785.84
+      }
+    }
+  },
+  "RAVI AGENCY": {
+    "teams": [
+      "GHAZIPUR (ZA-367)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "35774": {
+        "status": "PASS",
+        "sales_value": 507986,
+        "closing_value": 0
+      }
+    }
+  },
+  "RAVI BROTHERS": {
+    "teams": [
+      "MORADABAD (ZA-270)"
+    ],
+    "format": ".txt",
+    "known_flags": [
+      "stock_identity"
+    ],
+    "statements": {
+      "41808": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": null,
+        "flags": [
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "RAWAT MEDICAL AGENCIES": {
+    "teams": [
+      "BANDA (ZA-611)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [
+      "stock_identity"
+    ],
+    "statements": {
+      "40009": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": null,
+        "flags": [
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "REGAL AGENCIES": {
+    "teams": [
+      "MUSSOORIE (ZA-274)"
+    ],
+    "format": ".xls",
+    "known_flags": [
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "967180": {
+        "status": "REVIEW",
+        "sales_value": 397700.0,
+        "closing_value": 1.0328013270038354e+17,
+        "flags": [
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "RUDRAPUR DRUG HOUSE": {
+    "teams": [
+      "RUDRAPUR (ZA-559)"
+    ],
+    "format": ".jpg",
+    "known_flags": [],
+    "statements": {
+      "967035": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 181770.0,
+        "closing_value": 691095.0
+      }
+    }
+  },
+  "S K  ENTERPRISES": {
+    "teams": [
+      "VARANASI (ZA-291)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "36417": {
+        "status": "REVIEW",
+        "sales_value": 72038.08,
+        "closing_value": 1005535.43,
+        "flags": [
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "S P PHARMA": {
+    "teams": [
+      "VARANASI (ZA-291)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "sales_value_missing"
+    ],
+    "statements": {
+      "967065": {
+        "status": "REVIEW",
+        "sales_value": 261169.85,
+        "closing_value": 0,
+        "flags": [
+          "sales_value_missing"
+        ]
+      }
+    }
+  },
+  "S S MEDICOS": {
+    "teams": [
+      "MORADABAD (ZA-270)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "negative_value"
+    ],
+    "suppress_flags": [
+      "negative_value"
+    ],
+    "statements": {
+      "967303": {
+        "status": "REVIEW",
+        "sales_value": 534287.0,
+        "closing_value": 415516.0,
+        "flags": [
+          "negative_value"
+        ]
+      }
+    }
+  },
+  "S.A.MEDICAL AGENCIES": {
+    "teams": [
+      "MORADABAD (ZA-270)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "43031": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 768188.0,
+        "closing_value": 413880.0
+      }
+    }
+  },
+  "S.K.AGENCIES": {
+    "teams": [
+      "RUDRAPUR (ZA-559)"
+    ],
+    "format": ".jpg",
+    "known_flags": [],
+    "statements": {
+      "967037": {
+        "status": "PASS",
+        "sales_value": 146950,
+        "closing_value": 167555
+      }
+    }
+  },
+  "SADHNA MEDICAL STORE": {
+    "teams": [
+      "ALLAHABAD (ZA-289)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "43432": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 193535.0,
+        "closing_value": 97038.0
+      }
+    }
+  },
+  "SADHVI MEDICAL AGENCY": {
+    "teams": [
+      "MORADABAD (ZA-270)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "printed_total_vs_lines",
+      "sales_value_missing",
+      "stock_identity",
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "967904": {
+        "status": "REVIEW",
+        "sales_value": 1797.0,
+        "closing_value": 457560.0,
+        "flags": [
+          "printed_total_vs_lines",
+          "sales_value_missing",
+          "stock_identity",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "SAINIK MEDICAL STORE": {
+    "teams": [
+      "ETAH (ZA-385)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "stock_identity"
+    ],
+    "statements": {
+      "965831": {
+        "status": "REVIEW",
+        "sales_value": 18883.0,
+        "closing_value": 68436.46,
+        "flags": [
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "SANA MEDICAL AGENCIES": {
+    "teams": [
+      "PRATAPGARH (ZA-8160)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "967125": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 53481.0,
+        "closing_value": 36614.2
+      }
+    }
+  },
+  "SANJU AND COMPANY": {
+    "teams": [
+      "VARANASI (ZA-291)"
+    ],
+    "format": ".jpg",
+    "known_flags": [],
+    "statements": {
+      "41983": {
+        "status": "PASS",
+        "sales_value": 1532269.78,
+        "closing_value": 241404.69
+      }
+    }
+  },
+  "SANT DRUG CENTRE": {
+    "teams": [
+      "ORAI (ZA-391)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "965959": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 118626.17,
+        "closing_value": 201627.93
+      }
+    }
+  },
+  "SARAL PHARMA": {
+    "teams": [
+      "VARANASI (ZA-291)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "stock_identity"
+    ],
+    "statements": {
+      "967740": {
+        "status": "REVIEW",
+        "sales_value": 0,
+        "closing_value": 0,
+        "flags": [
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "SARAN MEDICAL AGENCY": {
+    "teams": [
+      "BALRAMPUR (ZA-531)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "negative_value",
+      "sales_value_missing",
+      "stock_identity",
+      "totals_vs_lines"
+    ],
+    "suppress_flags": [
+      "negative_value"
+    ],
+    "statements": {
+      "35803": {
+        "status": "REVIEW",
+        "sales_value": 9016.7,
+        "closing_value": 3844.5,
+        "flags": [
+          "negative_value",
+          "sales_value_missing",
+          "stock_identity",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "SATYAM MEDICAL AGENCY & SUPPLY": {
+    "teams": [
+      "ROBERTSGANJ (ZA-527)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "965930": {
+        "status": "REVIEW",
+        "sales_value": 265322.39,
+        "closing_value": 640649.47
+      }
+    }
+  },
+  "SATYAM PHARMA": {
+    "teams": [
+      "MUZAFFARNAGAR (ZA-260)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "36519": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 5235.0,
+        "closing_value": 37312.27
+      }
+    }
+  },
+  "SAURABH MEDICAL AGENCIES": {
+    "teams": [
+      "RAEBARELI (ZA-536)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "41332": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 40684.47,
+        "closing_value": 144308.72
+      }
+    }
+  },
+  "SEEMA MEDICAL STORE": {
+    "teams": [
+      "MUZAFFARNAGAR (ZA-260)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "36522": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 17151.0,
+        "closing_value": 85201.48
+      },
+      "36524": {
+        "status": "FIXED_LOCAL",
+        "sales_value": null,
+        "closing_value": null
+      }
+    }
+  },
+  "SEEMA MEDICOSE AGENCY": {
+    "teams": [
+      "MEERUT (ZA-259)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "stock_identity"
+    ],
+    "statements": {
+      "42306": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": 0,
+        "flags": [
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "SEHGAL PHARMA": {
+    "teams": [
+      "NOIDA (ZA-389)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "stock_identity",
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "43358": {
+        "status": "REVIEW",
+        "sales_value": 247876.56,
+        "closing_value": 0,
+        "flags": [
+          "stock_identity",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "SHANTI MEDICINE COMPANY": {
+    "teams": [
+      "GHAZIABAD (ZA-258)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "967983": {
+        "status": "PASS",
+        "sales_value": 16931.87,
+        "closing_value": 52665.21
+      }
+    }
+  },
+  "SHANTI PHARMACEUTICALS AGENCY": {
+    "teams": [
+      "VARANASI (ZA-291)"
+    ],
+    "format": ".jpg",
+    "known_flags": [],
+    "statements": {
+      "967746": {
+        "status": "PASS",
+        "sales_value": null,
+        "closing_value": 166909.98
+      }
+    }
+  },
+  "SHARAD MEDICOS": {
+    "teams": [
+      "MORADABAD (ZA-270)"
+    ],
+    "format": ".xls",
+    "known_flags": [],
+    "statements": {
+      "967301": {
+        "status": "PASS",
+        "sales_value": 26088.8,
+        "closing_value": 83712.18
+      }
+    }
+  },
+  "SHARDA MEDICOSE": {
+    "teams": [
+      "MUSSOORIE (ZA-274)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "965690": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 217545.0,
+        "closing_value": 179966.51
+      }
+    }
+  },
+  "SHARMA MEDICAL AGENCY": {
+    "teams": [
+      "NOIDA (ZA-389)"
+    ],
+    "format": ".xls",
+    "known_flags": [
+      "negative_value"
+    ],
+    "suppress_flags": [
+      "negative_value"
+    ],
+    "statements": {
+      "35570": {
+        "status": "REVIEW",
+        "sales_value": 246387.43,
+        "closing_value": 328725.22,
+        "flags": [
+          "negative_value"
+        ]
+      }
+    }
+  },
+  "SHARMA PHARMA": {
+    "teams": [
+      "NOIDA (ZA-389)"
+    ],
+    "format": ".xls",
+    "known_flags": [],
+    "statements": {
+      "42279": {
+        "status": "PASS",
+        "sales_value": 78692.23999999999,
+        "closing_value": 390200.18
+      }
+    }
+  },
+  "SHASHI TRADERS": {
+    "teams": [
+      "BASTI (ZA-293)"
+    ],
+    "format": ".xls",
+    "known_flags": [],
+    "statements": {
+      "35374": {
+        "status": "PASS",
+        "sales_value": 339938.02,
+        "closing_value": 166620.81
+      }
+    }
+  },
+  "SHIKHER PHARMA": {
+    "teams": [
+      "LUCKNOW (ZA-255)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "period_month",
+      "sales_value_missing"
+    ],
+    "statements": {
+      "42203": {
+        "status": "REVIEW",
+        "sales_value": 76247.05,
+        "closing_value": 1139678.7,
+        "flags": [
+          "period_month",
+          "sales_value_missing"
+        ]
+      }
+    }
+  },
+  "SHIV MEDICAL AGENCY": {
+    "teams": [
+      "SITAPUR (ZA-256A)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "42981": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 36375.76,
+        "closing_value": 231253.41
+      }
+    }
+  },
+  "SHIV MEDICAL STORE": {
+    "teams": [
+      "ETAH (ZA-385)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "965998": {
+        "status": "PASS",
+        "sales_value": 2288.93,
+        "closing_value": 45971.52
+      }
+    }
+  },
+  "SHIV SHAKTI PHARMA": {
+    "teams": [
+      "MUZAFFARNAGAR (ZA-260)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "36525": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 1247585.0,
+        "closing_value": 1007048.28
+      }
+    }
+  },
+  "SHIV SHAKTI PHARMACEUTICALS": {
+    "teams": [
+      "SAHARANPUR (ZA-261)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "stock_identity"
+    ],
+    "statements": {
+      "41813": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": 0,
+        "flags": [
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "SHIVANITIN AGENCIES PRIVATE LIMITED": {
+    "teams": [
+      "MUSSOORIE (ZA-274)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "967323": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 1193751.0,
+        "closing_value": 731550.25
+      }
+    }
+  },
+  "SHRADHANI ENTERPRISES": {
+    "teams": [
+      "LUCKNOW (ZA-255)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "negative_value"
+    ],
+    "suppress_flags": [
+      "negative_value"
+    ],
+    "statements": {
+      "42199": {
+        "status": "REVIEW",
+        "sales_value": 70965.9,
+        "closing_value": 250435.9,
+        "flags": [
+          "negative_value"
+        ]
+      }
+    }
+  },
+  "SHREE DISTRIBUTORS": {
+    "teams": [
+      "ALLAHABAD (ZA-289)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "43433": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 92226.0,
+        "closing_value": 60623.5
+      }
+    }
+  },
+  "SHREE MITTAL BROTHERS": {
+    "teams": [
+      "GORAKHPUR (ZA-288)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "42756": {
+        "status": "REVIEW",
+        "sales_value": 1237,
+        "closing_value": 0,
+        "flags": [
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "SHREE PARAS MEDICAL STORE": {
+    "teams": [
+      "ETAWAH (ZA-615)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "stock_identity"
+    ],
+    "statements": {
+      "966944": {
+        "status": "REVIEW",
+        "sales_value": 0,
+        "closing_value": 0,
+        "flags": [
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "SHREE RAM TRADERS": {
+    "teams": [
+      "SAHARANPUR (ZA-261)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "stock_identity"
+    ],
+    "statements": {
+      "41814": {
+        "status": "REVIEW",
+        "sales_value": 0,
+        "closing_value": 0,
+        "flags": [
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "SHREE SATI PHARMA": {
+    "teams": [
+      "GORAKHPUR (ZA-288)"
+    ],
+    "format": ".jpg",
+    "known_flags": [],
+    "statements": {
+      "42761": {
+        "status": "PASS",
+        "sales_value": 78576.87,
+        "closing_value": 135014.45
+      }
+    }
+  },
+  "SHREE SHANKAR AGENCIES": {
+    "teams": [
+      "LAKHIMPUR (ZA-256)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "sales_value_missing",
+      "stock_identity"
+    ],
+    "statements": {
+      "967815": {
+        "status": "REVIEW",
+        "sales_value": 181930.82,
+        "closing_value": 321411.88,
+        "flags": [
+          "sales_value_missing",
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "SHREE VARDHMAN CHEMIST": {
+    "teams": [
+      "BIJNOR (ZA-262)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "stock_identity",
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "967338": {
+        "status": "REVIEW",
+        "sales_value": 137550.26,
+        "closing_value": 0,
+        "flags": [
+          "stock_identity",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "SHREYA MEDICAL AGENCY": {
+    "teams": [
+      "VARANASI (ZA-291)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "sales_value_missing"
+    ],
+    "statements": {
+      "965465": {
+        "status": "REVIEW",
+        "sales_value": 532305.69,
+        "closing_value": 930317.94,
+        "flags": [
+          "sales_value_missing"
+        ]
+      }
+    }
+  },
+  "SHRI DAYAL MEDICAL AGENCIES": {
+    "teams": [
+      "KANPUR (ZA-266)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "stock_identity"
+    ],
+    "statements": {
+      "967195": {
+        "status": "REVIEW",
+        "sales_value": 47,
+        "closing_value": 857219.09,
+        "flags": [
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "SHRI KRISHNA DISTRIBUTORS": {
+    "teams": [
+      "MIRZAPUR (ZA-3838)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "sales_value_missing",
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "39748": {
+        "status": "REVIEW",
+        "sales_value": 22478.97,
+        "closing_value": 156920.04,
+        "flags": [
+          "sales_value_missing",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "SHRI PHARMACEUTICALS": {
+    "teams": [
+      "ORAI (ZA-391)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "965435": {
+        "status": "PASS",
+        "sales_value": null,
+        "closing_value": 182135.85
+      }
+    }
+  },
+  "SHRI RAM AND KRISHNA MEDICAL A": {
+    "teams": [
+      "SULTANPUR (ZA-606)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "sales_value_missing"
+    ],
+    "statements": {
+      "967240": {
+        "status": "REVIEW",
+        "sales_value": 738401.07,
+        "closing_value": 214028.47,
+        "flags": [
+          "sales_value_missing"
+        ]
+      }
+    }
+  },
+  "SHRI RAM DRUG HOUSE": {
+    "teams": [
+      "SULTANPUR (ZA-606)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "stock_identity"
+    ],
+    "statements": {
+      "967242": {
+        "status": "REVIEW",
+        "sales_value": 0,
+        "closing_value": 0,
+        "flags": [
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "SHRI RAM DUTT PHARAMA": {
+    "teams": [
+      "RAEBARELI (ZA-536)"
+    ],
+    "format": ".xls",
+    "known_flags": [
+      "negative_value"
+    ],
+    "suppress_flags": [
+      "negative_value"
+    ],
+    "statements": {
+      "41336": {
+        "status": "REVIEW",
+        "sales_value": 76398.01,
+        "closing_value": 478341.85,
+        "flags": [
+          "negative_value"
+        ]
+      }
+    }
+  },
+  "SHRI RAM MEDICAL STORE": {
+    "teams": [
+      "BANDA (ZA-611)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "40014": {
+        "status": "PASS",
+        "sales_value": null,
+        "closing_value": 177403.2
+      }
+    }
+  },
+  "SHRI RANI SATI ASSOCIATES": {
+    "teams": [
+      "GORAKHPUR (ZA-288)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "42026": {
+        "status": "PASS",
+        "sales_value": 119356.52,
+        "closing_value": 88105.28
+      }
+    }
+  },
+  "SHRI SAI MEDICAL AGENCY": {
+    "teams": [
+      "JAUNPUR (ZA-289A)"
+    ],
+    "format": ".xls",
+    "known_flags": [],
+    "statements": {
+      "38637": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 73737.6,
+        "closing_value": 191870.8
+      }
+    }
+  },
+  "SHRI SATGURU MEDICINE": {
+    "teams": [
+      "LUCKNOW (ZA-255)"
+    ],
+    "format": ".png",
+    "known_flags": [
+      "stock_identity",
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "40889": {
+        "status": "REVIEW",
+        "sales_value": 675846,
+        "closing_value": 78925.2,
+        "flags": [
+          "stock_identity",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "SHRI SHAKTI PHARMA": {
+    "teams": [
+      "MAU (ZA-756a)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "sales_value_missing",
+      "stock_identity",
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "40519": {
+        "status": "REVIEW",
+        "sales_value": 0,
+        "closing_value": 189550.56,
+        "flags": [
+          "sales_value_missing",
+          "stock_identity",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "SHRI SHARMA MEDICAL HALL": {
+    "teams": [
+      "DEORIA (ZA-3839)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "negative_value",
+      "stock_identity",
+      "totals_vs_lines"
+    ],
+    "suppress_flags": [
+      "negative_value"
+    ],
+    "statements": {
+      "42225": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": 0,
+        "flags": [
+          "negative_value",
+          "stock_identity",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "SHRI SHYAM ENTERPRISES": {
+    "teams": [
+      "KANPUR (ZA-266)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [
+      "stock_identity"
+    ],
+    "statements": {
+      "39046": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": null,
+        "flags": [
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "SHRI SITARAM MEDICAL AGENCIES": {
+    "teams": [
+      "BANDA (ZA-611)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "negative_value",
+      "sales_value_missing",
+      "stock_identity",
+      "totals_vs_lines"
+    ],
+    "suppress_flags": [
+      "negative_value"
+    ],
+    "statements": {
+      "39435": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": 1312106.76,
+        "flags": [
+          "negative_value",
+          "sales_value_missing",
+          "stock_identity",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "SHRIRAM PHARMACEUTICALS": {
+    "teams": [
+      "GHAZIABAD (ZA-258)"
+    ],
+    "format": ".jpg",
+    "known_flags": [],
+    "statements": {
+      "966995": {
+        "status": "PASS",
+        "sales_value": 15128.45,
+        "closing_value": 83763.72
+      }
+    }
+  },
+  "SHUBH PHARMACEUTICAL DISTRIBUTORS": {
+    "teams": [
+      "ALLAHABAD (ZA-289)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "stock_identity"
+    ],
+    "statements": {
+      "43435": {
+        "status": "REVIEW",
+        "sales_value": 67618.27,
+        "closing_value": 162019.99,
+        "flags": [
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "SHUKLA PHARMACEUTICAL AND DISTRIBUT": {
+    "teams": [
+      "UNNAO (ZA-614)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "34977": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 54.61,
+        "closing_value": 16693.73
+      }
+    }
+  },
+  "SHYAM & SONS": {
+    "teams": [
+      "BASTI (ZA-293)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "34627": {
+        "status": "REVIEW",
+        "sales_value": 105272.93,
+        "closing_value": 419578.13,
+        "flags": [
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "SHYAM MEDICAL AGENCIES": {
+    "teams": [
+      "LUCKNOW (ZA-255)"
+    ],
+    "format": ".png",
+    "known_flags": [
+      "stock_identity"
+    ],
+    "statements": {
+      "42778": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": 434490.14,
+        "flags": [
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "SHYAM MEDICAL AGENCY": {
+    "teams": [
+      "FATEHPUR (ZA-8134)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [
+      "stock_identity"
+    ],
+    "statements": {
+      "38760": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": null,
+        "flags": [
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "SINGH MEDICAL STORE": {
+    "teams": [
+      "PILIBHIT (ZA-737)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "965886": {
+        "status": "PASS",
+        "sales_value": 107278.88,
+        "closing_value": 237432.34
+      }
+    }
+  },
+  "SINGHAL DISTRIBUTORS": {
+    "teams": [
+      "LUCKNOW (ZA-255)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "sales_value_missing",
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "39074": {
+        "status": "REVIEW",
+        "sales_value": 1304613.7,
+        "closing_value": 516240.32,
+        "flags": [
+          "sales_value_missing",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "SINGHAL MEDICAL STORE": {
+    "teams": [
+      "MUZAFFARNAGAR (ZA-260)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "36526": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 31684.0,
+        "closing_value": 37913.58
+      }
+    }
+  },
+  "SONAL DRUG HOUSE": {
+    "teams": [
+      "ETAH (ZA-385)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "38673": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 40821.31,
+        "closing_value": 216422.43
+      }
+    }
+  },
+  "SONI DISTRIBUTORS": {
+    "teams": [
+      "FATEHPUR (ZA-8134)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "42166": {
+        "status": "REVIEW",
+        "sales_value": 602597,
+        "closing_value": 0,
+        "flags": [
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "SRI DISTRIBUTORS": {
+    "teams": [
+      "BARABANKI (ZA-8119)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "sales_value_missing"
+    ],
+    "statements": {
+      "42027": {
+        "status": "REVIEW",
+        "sales_value": 166344.49,
+        "closing_value": 288053.11,
+        "flags": [
+          "sales_value_missing"
+        ]
+      }
+    }
+  },
+  "SSB PHARMA": {
+    "teams": [
+      "ALIGARH (ZA-264)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "negative_value",
+      "totals_vs_lines"
+    ],
+    "suppress_flags": [
+      "negative_value"
+    ],
+    "statements": {
+      "965698": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": null,
+        "flags": [
+          "negative_value",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "SUDHAKAR AND COMPANY": {
+    "teams": [
+      "BIJNOR (ZA-262)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "sales_value_missing",
+      "stock_identity",
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "967339": {
+        "status": "REVIEW",
+        "sales_value": 43646.14,
+        "closing_value": 0,
+        "flags": [
+          "sales_value_missing",
+          "stock_identity",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "SUDHIR DRUG HOUSE": {
+    "teams": [
+      "FARRUKHABAD (ZA-269)"
+    ],
+    "format": ".xls",
+    "known_flags": [],
+    "statements": {
+      "967319": {
+        "status": "PASS",
+        "sales_value": 456264.2,
+        "closing_value": 0
+      }
+    }
+  },
+  "SUN BIOTECH MEDICOSE AND SURGICALS": {
+    "teams": [
+      "RUDRAPUR (ZA-559)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "negative_value",
+      "printed_total_vs_lines",
+      "totals_vs_lines"
+    ],
+    "suppress_flags": [
+      "negative_value"
+    ],
+    "statements": {
+      "967038": {
+        "status": "REVIEW",
+        "sales_value": 58607.0,
+        "closing_value": 143665.0,
+        "flags": [
+          "negative_value",
+          "printed_total_vs_lines",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "SUNEY MEDICAL STORE": {
+    "teams": [
+      "PILIBHIT (ZA-737)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "967033": {
+        "status": "REVIEW",
+        "sales_value": 48810.0,
+        "closing_value": 170589.0,
+        "flags": [
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "SUNNY AGENCIES": {
+    "teams": [
+      "LUCKNOW (ZA-255)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "41539": {
+        "status": "REVIEW",
+        "sales_value": 108561.12,
+        "closing_value": 402101.88,
+        "flags": [
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "SUPREME DISTRIBUTORS": {
+    "teams": [
+      "ALLAHABAD (ZA-289)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "43436": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 383204.0,
+        "closing_value": 262258.92
+      }
+    }
+  },
+  "SURAJ ENTERPRISES": {
+    "teams": [
+      "ALLAHABAD (ZA-289)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "43440": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 1512919.0,
+        "closing_value": 1039769.82
+      }
+    }
+  },
+  "SWASTIK DRUG HOUSE": {
+    "teams": [
+      "FIROZABAD (ZA-8135)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "stock_identity",
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "40658": {
+        "status": "REVIEW",
+        "sales_value": 271432.91,
+        "closing_value": 635117.19,
+        "flags": [
+          "stock_identity",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "SWATI MEDICAL AGENCIES": {
+    "teams": [
+      "GORAKHPUR (ZA-288)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "42744": {
+        "status": "REVIEW",
+        "sales_value": 48074.0,
+        "closing_value": 122251.0,
+        "flags": [
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "TANYA AGENCIES": {
+    "teams": [
+      "FARRUKHABAD (ZA-269)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "967320": {
+        "status": "PASS",
+        "sales_value": 104433.43,
+        "closing_value": 316153.8
+      }
+    }
+  },
+  "THE PAL MEDICAL STORE": {
+    "teams": [
+      "VARANASI (ZA-291)"
+    ],
+    "format": ".xls",
+    "known_flags": [
+      "negative_value"
+    ],
+    "suppress_flags": [
+      "negative_value"
+    ],
+    "statements": {
+      "967062": {
+        "status": "REVIEW",
+        "sales_value": 146314.93,
+        "closing_value": 759416.05,
+        "flags": [
+          "negative_value"
+        ]
+      }
+    }
+  },
+  "UNIQUE MEDICOS": {
+    "teams": [
+      "MUZAFFARNAGAR (ZA-260)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "stock_identity"
+    ],
+    "statements": {
+      "967315": {
+        "status": "REVIEW",
+        "sales_value": 0,
+        "closing_value": 0,
+        "flags": [
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "USHA MEDICINE CO": {
+    "teams": [
+      "MEERUT (ZA-259)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "stock_identity"
+    ],
+    "statements": {
+      "42307": {
+        "status": "REVIEW",
+        "sales_value": 0,
+        "closing_value": 0,
+        "flags": [
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "V K  ENTERPRISES": {
+    "teams": [
+      "SAHARANPUR (ZA-261)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "stock_identity"
+    ],
+    "statements": {
+      "41815": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": 0,
+        "flags": [
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "V S DRUG HOUSE": {
+    "teams": [
+      "AGRA (ZA-263)"
+    ],
+    "format": ".xls",
+    "known_flags": [],
+    "statements": {
+      "41687": {
+        "status": "PASS",
+        "sales_value": 356329.3,
+        "closing_value": 1308524.94
+      }
+    }
+  },
+  "V.K.ENTERPRISES": {
+    "teams": [
+      "MUSSOORIE (ZA-274)"
+    ],
+    "format": ".xlsx",
+    "known_flags": [],
+    "statements": {
+      "967321": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 324365.0,
+        "closing_value": 322421.67
+      }
+    }
+  },
+  "V.R. MEDICOSE": {
+    "teams": [
+      "GHAZIABAD (ZA-258)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "36831": {
+        "status": "PASS",
+        "sales_value": 83228.63,
+        "closing_value": 309250.85
+      }
+    }
+  },
+  "VAISHNO MEDICOSE": {
+    "teams": [
+      "HALDWANI (ZA-273)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "38670": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 496470.07,
+        "closing_value": 827571.48
+      }
+    }
+  },
+  "VANSHAJ MEDICAL AGENCY": {
+    "teams": [
+      "ALLAHABAD (ZA-289)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "966134": {
+        "status": "PASS",
+        "sales_value": null,
+        "closing_value": 228204.07
+      }
+    }
+  },
+  "VARSHNEY MEDICAL AGENCIES": {
+    "teams": [
+      "KASGANJ (ZA-8144)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "40357": {
+        "status": "PASS",
+        "sales_value": 128900.7,
+        "closing_value": 807873.92
+      }
+    }
+  },
+  "VEDANSH PHARMA": {
+    "teams": [
+      "GORAKHPUR (ZA-288)"
+    ],
+    "format": ".jpg",
+    "known_flags": [],
+    "statements": {
+      "42758": {
+        "status": "PASS",
+        "sales_value": 82106.8,
+        "closing_value": 83663.05
+      }
+    }
+  },
+  "VENKATESHWAR DISTRIBUTORS": {
+    "teams": [
+      "KANPUR (ZA-266)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "41877": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 60,
+        "closing_value": 236004.09
+      }
+    }
+  },
+  "VENUS MEDICAL AGENCIES": {
+    "teams": [
+      "MEERUT (ZA-259)"
+    ],
+    "format": ".pdf",
+    "known_flags": [
+      "negative_value",
+      "sales_value_missing",
+      "totals_vs_lines"
+    ],
+    "suppress_flags": [
+      "negative_value"
+    ],
+    "statements": {
+      "40538": {
+        "status": "REVIEW",
+        "sales_value": null,
+        "closing_value": 99223.88,
+        "flags": [
+          "negative_value",
+          "sales_value_missing",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "VERMA MEDICAL & DISTRIBUTERS": {
+    "teams": [
+      "BARABANKI (ZA-8119)"
+    ],
+    "format": ".xls",
+    "known_flags": [],
+    "statements": {
+      "42035": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 127114.23,
+        "closing_value": 246564.85
+      }
+    }
+  },
+  "VIJAY MEDICALS": {
+    "teams": [
+      "VARANASI (ZA-291)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "printed_total_vs_lines",
+      "sales_value_missing",
+      "totals_vs_lines"
+    ],
+    "statements": {
+      "966220": {
+        "status": "REVIEW",
+        "sales_value": 42726.8,
+        "closing_value": 131555.41,
+        "flags": [
+          "printed_total_vs_lines",
+          "sales_value_missing",
+          "totals_vs_lines"
+        ]
+      }
+    }
+  },
+  "VIMAL MEDICALS": {
+    "teams": [
+      "AZAMGARH (ZA-292)"
+    ],
+    "format": ".jpg",
+    "known_flags": [],
+    "statements": {
+      "967950": {
+        "status": "PASS",
+        "sales_value": null,
+        "closing_value": 0
+      }
+    }
+  },
+  "VINEET MEDICAL STORE": {
+    "teams": [
+      "MORADABAD (ZA-270)"
+    ],
+    "format": ".txt",
+    "known_flags": [],
+    "statements": {
+      "42773": {
+        "status": "PASS",
+        "sales_value": null,
+        "closing_value": 0
+      }
+    }
+  },
+  "VIRAT MEDICAL AGENCY": {
+    "teams": [
+      "NOIDA (ZA-389)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "42264": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 53156.05,
+        "closing_value": 68856.1
+      }
+    }
+  },
+  "VISHAL MEDICO AGENCIES": {
+    "teams": [
+      "HALDWANI (ZA-273)"
+    ],
+    "format": ".xls",
+    "known_flags": [],
+    "statements": {
+      "38674": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 9274.04,
+        "closing_value": 74921.38
+      }
+    }
+  },
+  "VISHAL MEDICOSE": {
+    "teams": [
+      "MEERUT (ZA-259)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "printed_total_vs_lines",
+      "stock_identity"
+    ],
+    "statements": {
+      "40584": {
+        "status": "REVIEW",
+        "sales_value": 89191.8,
+        "closing_value": 231919.91,
+        "flags": [
+          "printed_total_vs_lines",
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "VISHNU CHEMIST": {
+    "teams": [
+      "KANPUR (ZA-266)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "41876": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 157779.04999999996,
+        "closing_value": 509068.42
+      }
+    }
+  },
+  "VIVEK MEDICAL AGENCIES": {
+    "teams": [
+      "LAKHIMPUR (ZA-256)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "printed_total_vs_lines",
+      "rate_mismatch",
+      "stock_identity"
+    ],
+    "statements": {
+      "36736": {
+        "status": "REVIEW",
+        "sales_value": 366034.4700000001,
+        "closing_value": 553057.39,
+        "flags": [
+          "printed_total_vs_lines",
+          "rate_mismatch",
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "WELFARE DISTRIBUTORS": {
+    "teams": [
+      "VARANASI (ZA-291)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "37425": {
+        "status": "PASS",
+        "sales_value": null,
+        "closing_value": 73912.4
+      }
+    }
+  },
+  "YASH  PHARMA": {
+    "teams": [
+      "LUCKNOW (ZA-255)"
+    ],
+    "format": ".png",
+    "known_flags": [],
+    "statements": {
+      "964895": {
+        "status": "PASS",
+        "sales_value": 103764.2,
+        "closing_value": 508380.13
+      }
+    }
+  },
+  "YASH PHARMA": {
+    "teams": [
+      "VARANASI (ZA-291)"
+    ],
+    "format": ".jpg",
+    "known_flags": [
+      "stock_identity"
+    ],
+    "statements": {
+      "966222": {
+        "status": "REVIEW",
+        "sales_value": 0,
+        "closing_value": 0,
+        "flags": [
+          "stock_identity"
+        ]
+      }
+    }
+  },
+  "YOGI PHARMA": {
+    "teams": [
+      "KANPUR (ZA-266)"
+    ],
+    "format": ".pdf",
+    "known_flags": [],
+    "statements": {
+      "967349": {
+        "status": "FIXED_LOCAL",
+        "sales_value": 2895351.89,
+        "closing_value": 2432734.77
+      }
+    }
+  }
+}
