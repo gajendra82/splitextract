@@ -91,7 +91,7 @@ def empty_result(source_file: str = "", source_format: str = "") -> Dict[str, An
         },
     }
 
-
+    
 def empty_line_item() -> Dict[str, Any]:
     return {
         "product_code": None,
@@ -14843,6 +14843,15 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
                     "SV_ITEM_SUM_DRIFT file=%s total=%.2f sum=%.2f drift=%.0f%%",
                     name, _dr_stored_sv, _dr_item_sum, _dr_drift * 100,
                 )
+                # Auto-correct: when items exist and drift is large, trust item sum
+                if len(_dr_items) >= 3 and _dr_item_sum > 0:
+                    _dr_extra["sv_auto_corrected"] = True
+                    _dr_extra["sv_original_total"] = _dr_stored_sv
+                    result["totals"]["sales_value"] = round(_dr_item_sum, 2)
+                    logger.info(
+                        "SV_AUTO_CORRECTED file=%s old=%.2f new=%.2f items=%d",
+                        name, _dr_stored_sv, _dr_item_sum, len(_dr_items),
+                    )
     except Exception:
         logger.exception("SV_DRIFT_CHECK failed file=%s", name)
 
@@ -14889,6 +14898,11 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
         if not _cs_items:
             _cs -= 60
             _cs_reasons.append("no_line_items")
+            # SV present but no items is especially suspicious (likely wrong cell/column)
+            _cs_sv_check = float((result.get("totals") or {}).get("sales_value") or 0)
+            if _cs_sv_check > 0:
+                _cs -= 10
+                _cs_reasons.append("sv_without_items")
         # SV validation failure
         _sv_val = _cs_extra.get("sv_validation") or {}
         if _sv_val.get("severity") == "high":
@@ -15073,11 +15087,13 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
         _ar_already_retried = _ar_extra.get("auto_retry_attempted", False)
         _ar_gemini_fb = str(_ar_extra.get("gemini_fallback") or "")
         _ar_method = str(_ar_extra.get("extraction_method") or "")
+        _ar_items_count = len(result.get("line_items") or [])
+        _ar_force_retry = _ar_items_count == 0 and not _ar_already_retried
         if (
-            _ar_cs < 40
+            (_ar_cs <= 40 or _ar_force_retry)
             and not _ar_already_retried
             and _ar_gemini_fb != "accepted"
-            and ext in {".pdf"} | IMAGE_EXTENSIONS
+            and ext in {".pdf", ".xlsx", ".xls"} | IMAGE_EXTENSIONS
         ):
             logger.info(
                 "AUTO_RETRY_TRIGGERED file=%s confidence=%d method=%s",
@@ -15093,6 +15109,23 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
                     _ar_retry_result = _gemini_column_remap_stock_pdf(file_bytes, name)
                 except Exception:
                     logger.info("AUTO_RETRY pdf column_remap failed file=%s", name)
+            elif ext in {".xlsx", ".xls"}:
+                # For XLSX: try Gemini-based extraction as fallback
+                try:
+                    from services.gemini_extraction_fallback import maybe_apply_gemini_fallback
+                    _ar_xlsx_copy = {
+                        "line_items": [],
+                        "totals": {"sales_value": None, "closing_value": None, "extra": {}},
+                        "source_file": result.get("source_file", ""),
+                        "source_format": result.get("source_format", ""),
+                    }
+                    _ar_retry_result = maybe_apply_gemini_fallback(
+                        _ar_xlsx_copy, file_bytes, name, ext
+                    )
+                    if _ar_retry_result and not (_ar_retry_result.get("line_items") or []):
+                        _ar_retry_result = None
+                except Exception:
+                    logger.info("AUTO_RETRY xlsx gemini_fallback failed file=%s", name)
             if ext in IMAGE_EXTENSIONS:
                 # For images: try two-pass column-aware Gemini extraction
                 try:
