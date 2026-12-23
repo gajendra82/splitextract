@@ -15524,6 +15524,151 @@ def _oric_money_footer_totals(result: Dict[str, Any], name: str) -> Dict[str, An
     return result
 
 
+_PAIR_GRID_NUM_RE = re.compile(r"^-?\d+(?:\.\d+)?$")
+
+
+def _pair_grid_numbers(cells: Any) -> List[float]:
+    out: List[float] = []
+    for c in cells or []:
+        if c is None:
+            continue
+        t = str(c).replace(",", "").strip()
+        if _PAIR_GRID_NUM_RE.match(t):
+            out.append(float(t))
+    return out
+
+
+def _pair_grid_row_from_numbers(nums: List[float]) -> Optional[List[float]]:
+    """8 numbers -> [oq, ov, rq, rv, sq, sv, cq, cv]; 7 numbers -> the one 0-insert
+    that balances with whole quantities, if exactly one distinct result does."""
+
+    def _ok(v: List[float]) -> bool:
+        qty = (v[0], v[2], v[4], v[6])
+        return all(abs(q - round(q)) < 1e-6 and q >= 0 for q in qty) and abs(
+            v[0] + v[2] - v[4] - v[6]
+        ) <= 1.0
+
+    if len(nums) == 8:
+        return list(nums)
+    if len(nums) == 7:
+        found = {tuple(nums[:i] + [0.0] + nums[i:]) for i in range(8)}
+        good = [list(v) for v in found if _ok(list(v))]
+        if len(good) == 1:
+            return good[0]
+    return None
+
+
+def _letter_header_pair_grid_remap(result: Dict[str, Any], name: str) -> Dict[str, Any]:
+    """Headerless spreadsheet photo: Opening|Receipt|Sale|Closing as qty/value pairs.
+
+    #1ac6e814 (OWM sheet on a phone, only column letters A..K visible): vision
+    returned each row's 8 numbers correctly but, with no header, the receipt
+    pair was mapped to sales (330 / 29,069.15 instead of 75 / 10,128.54).
+    Applies only to vision_table images whose column headers are blank or bare
+    letters, whose printed TOTAL row has exactly 8 numbers with
+    opening + receipt - sale = closing, and when >= 70% of rows balance after the
+    remap. Totals come from the printed TOTAL row.
+    """
+    try:
+        totals = result.get("totals") or {}
+        extra = totals.get("extra") or {}
+        if str(extra.get("extraction_method") or "") != "vision_table":
+            return result
+        items = [i for i in (result.get("line_items") or []) if isinstance(i, dict)]
+        if len(items) < 3:
+            return result
+        headers = (items[0].get("extra") or {}).get("vision_column_headers") or []
+        if not headers or not all(
+            (str(h or "").strip() == "") or re.fullmatch(r"[A-Z]", str(h).strip())
+            for h in headers
+        ):
+            return result
+        total_rows = extra.get("vision_table_total_rows") or []
+        if not total_rows or not isinstance(total_rows[0], dict):
+            return result
+        tnums = _pair_grid_numbers((total_rows[0].get("extra") or {}).get("vision_raw_cells"))
+        if len(tnums) != 8:
+            return result
+        if not (
+            all(abs(tnums[i] - round(tnums[i])) < 1e-6 for i in (0, 2, 4, 6))
+            and abs(tnums[0] + tnums[2] - tnums[4] - tnums[6]) <= 1.0
+            and tnums[0] + tnums[2] + tnums[6] > 0
+        ):
+            return result
+
+        def _f(v: Any) -> float:
+            try:
+                return float(v or 0)
+            except (TypeError, ValueError):
+                return 0.0
+
+        def _bal(o: float, r: float, s_: float, c: float) -> bool:
+            return abs(o + r - s_ - c) <= 1.0
+
+        mapped: List[Optional[List[float]]] = []
+        for it in items:
+            mapped.append(
+                _pair_grid_row_from_numbers(
+                    _pair_grid_numbers(((it.get("extra") or {}).get("vision_raw_cells") or [])[1:])
+                )
+            )
+        usable = [m for m in mapped if m is not None]
+        if len(usable) < max(3, int(0.7 * len(items))):
+            return result
+        new_bal = sum(1 for m in usable if _bal(m[0], m[2], m[4], m[6]))
+        old_bal = sum(
+            1
+            for it in items
+            if _bal(_f(it.get("opening_qty")), _f(it.get("receipts_qty")), _f(it.get("sales_qty")), _f(it.get("closing_qty")))
+        )
+        # The old mapping can balance too (receipt read as sale: 0+112-56=56);
+        # the printed TOTAL row identity above is what fixes the column order.
+        if new_bal < 0.7 * len(usable):
+            logger.info(
+                "PAIR_GRID_REMAP skipped file=%s balanced_new=%s balanced_old=%s usable=%s",
+                name, new_bal, old_bal, len(usable),
+            )
+            return result
+        for it, m in zip(items, mapped):
+            if m is None:
+                continue
+            ie = it.setdefault("extra", {})
+            it["opening_qty"], it["receipts_qty"], it["sales_qty"], it["closing_qty"] = m[0], m[2], m[4], m[6]
+            it["sales_value"], it["closing_value"] = m[5], m[7]
+            for k, v in (("opening_value", m[1]), ("receipts_value", m[3])):
+                ie[k] = v
+                if k in it:
+                    it[k] = v
+            ie.pop("purchase_return", None)
+            ie.pop("other_outward_qty", None)
+        totals["opening_qty"], totals["receipts_qty"] = tnums[0], tnums[2]
+        totals["sales_qty"], totals["closing_qty"] = tnums[4], tnums[6]
+        totals["sales_value"], totals["closing_value"] = tnums[5], tnums[7]
+        for k, v in (("opening_value", tnums[1]), ("receipts_value", tnums[3])):
+            if k in totals:
+                totals[k] = v
+            extra[k] = v
+        if "purchase_qty" in totals:
+            totals["purchase_qty"] = tnums[2]
+        if "purchase_value" in totals:
+            totals["purchase_value"] = tnums[3]
+        extra["sales_value_source"] = "printed_total_row"
+        extra["letter_header_pair_grid_remap"] = {
+            "total_row": tnums,
+            "rows_remapped": len(usable),
+            "rows_balanced": new_bal,
+            "rows_balanced_before": old_bal,
+        }
+        result["totals"] = totals
+        logger.info(
+            "PAIR_GRID_REMAP applied file=%s total_row=%s balanced %s->%s of %s",
+            name, tnums, old_bal, new_bal, len(items),
+        )
+    except Exception:
+        logger.exception("PAIR_GRID_REMAP failed file=%s", name)
+    return result
+
+
 def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
     """Dispatch by extension and return unified sales-statement JSON."""
     try:
@@ -16784,6 +16929,7 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
 
     result = _drop_printed_total_rows(result, name)
     result = _oric_money_footer_totals(result, name)
+    result = _letter_header_pair_grid_remap(result, name)
     final = _group_statements_by_stockist_month(result)
     _store_cached_extraction(
         _orig_image_bytes or file_bytes, name, ext, final
