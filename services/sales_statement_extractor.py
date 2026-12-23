@@ -15188,7 +15188,7 @@ def _log_sales_reader(filename: str, ext: str, result: Dict[str, Any]) -> None:
 # v39: format-specific fallbacks (stock_format_fallbacks).
 # v42 (200 merge 2026-12-22): 158 release (v41) + origin/dilip (v24) add-ons
 # together; neither side's cached result may hide the other's readers.
-_EXTRACTION_RESULT_CACHE_VERSION = "ss-extract-v43"
+_EXTRACTION_RESULT_CACHE_VERSION = "ss-extract-v44"
 
 
 def _extraction_result_cache_active() -> bool:
