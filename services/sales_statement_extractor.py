@@ -15412,6 +15412,47 @@ _TOTAL_SUM_FIELDS = (
 )
 
 
+def _last_row_is_dominant_total(it: Dict[str, Any], above: List[Dict[str, Any]], _f: Any) -> bool:
+    """Last row that is the printed TOTAL under a product name (#Govind r2:
+    YASHTIMADHU 2524 | 0 | 853 | 1671 while the rows above sum to 2524 opening).
+
+    Needs its own opening + receipts - sales = closing, and one non-zero qty field
+    equal to the sum of the rows above (+/-1%) that is >= 5x any single row.
+    """
+    if len(above) < 5:
+        return False
+    o, r, s_, c = (_f(it.get(k)) for k in ("opening_qty", "receipts_qty", "sales_qty", "closing_qty"))
+    if abs(o + r - s_ - c) > 1.0:
+        return False
+    for fld in ("opening_qty", "receipts_qty", "sales_qty", "closing_qty"):
+        v = _f(it.get(fld))
+        if v <= 0:
+            continue
+        tot = sum(_f(x.get(fld)) for x in above)
+        biggest = max((_f(x.get(fld)) for x in above), default=0.0)
+        if tot and abs(v - tot) <= abs(tot) * 0.01 and v >= 5.0 * max(biggest, 1.0):
+            return True
+    return False
+
+
+def _balanced_printed_total_from_dropped(dropped: List[Any], _f: Any) -> Optional[Dict[str, float]]:
+    """Figures of a dropped TOTAL row that balances and prints money, else None."""
+    for it, _reason in dropped:
+        o, r, s_, c = (_f(it.get(k)) for k in ("opening_qty", "receipts_qty", "sales_qty", "closing_qty"))
+        if (o + c) <= 0 or abs(o + r - s_ - c) > 1.0:
+            continue
+        sv, cv = _f(it.get("sales_value")), _f(it.get("closing_value"))
+        if sv <= 0 and cv <= 0:
+            continue
+        out = {"opening_qty": o, "receipts_qty": r, "sales_qty": s_, "closing_qty": c}
+        if sv > 0:
+            out["sales_value"] = sv
+        if cv > 0:
+            out["closing_value"] = cv
+        return out
+    return None
+
+
 def _drop_printed_total_rows(result: Dict[str, Any], name: str) -> Dict[str, Any]:
     """A printed TOTAL / GRAND TOTAL row is never a product (#Govind photo: the
     TOTAL row was attached to the last product name, doubling the statement).
@@ -15449,6 +15490,8 @@ def _drop_printed_total_rows(result: Dict[str, Any], name: str) -> Dict[str, Any
                         hits += 1
                 if hits >= 2:
                     reason = "equals_sum_of_rows_above"
+                elif idx == len(items) - 1 and _last_row_is_dominant_total(it, above, _f):
+                    reason = "last_row_dominant_sum"
             if reason:
                 dropped.append((it, reason))
             else:
@@ -15458,7 +15501,20 @@ def _drop_printed_total_rows(result: Dict[str, Any], name: str) -> Dict[str, Any
         result["line_items"] = keep
         totals = result.setdefault("totals", {})
         extra = totals.setdefault("extra", {})
-        for it, _r in dropped:
+        printed = _balanced_printed_total_from_dropped(dropped, _f)
+        if printed and str(extra.get("sales_value_source") or "") in (
+            "",
+            "line_item_sum",
+            "line_sales_value_sum",
+        ):
+            for fld, val in printed.items():
+                totals[fld] = val
+            extra["printed_total_row"] = dict(printed)
+            extra["sales_value_source"] = "printed_total_row"
+            dropped_for_reduce: List[Any] = []
+        else:
+            dropped_for_reduce = list(dropped)
+        for it, _r in dropped_for_reduce:
             for fld in _TOTAL_SUM_FIELDS:
                 tv, rv = totals.get(fld), _f(it.get(fld))
                 if tv in (None, "") or not rv:
@@ -110533,7 +110589,9 @@ Do not move Purchase into Sales. Do not move Closing Amt into closing_qty.
 Total is Opening + Purchase. It is not closing_qty.
 Closing Stock is the closing quantity. Closing Amt is money.
 
-Include EVERY printed product row before TOTAL. Do not drop a row when the next
+Include EVERY printed product row before TOTAL. When a TOTAL row with numbers is printed,
+also return it as one more line item with product_name "TOTAL" and its own printed numbers.
+Never add the TOTAL numbers to the last product. Do not drop a row when the next
 product shares a brand prefix — SEPTILIN SYRUP and SEPTILIN TABLETS are two
 separate rows; keep both with their own packing and numbers.
 Ignore phone buttons such as Done, Free trial, Add text, and Undo.
@@ -111179,7 +111237,15 @@ def _header_driven_image_bands(file_bytes: bytes) -> List[bytes]:
     """Phone screenshots are split so the lower rows are not dropped."""
     from PIL import Image
 
-    image = Image.open(io.BytesIO(file_bytes)).convert("RGB")
+    image = Image.open(io.BytesIO(file_bytes))
+    # Phone photos store sideways pixels with EXIF Orientation=6/8; without this
+    # Gemini read #Govind (3264x2448, ori 6) turned 90 degrees and rows drifted.
+    # safe_exif_transpose_image keeps stale tags on already-upright pixels.
+    try:
+        image, _ = safe_exif_transpose_image(image)
+    except Exception:
+        pass
+    image = image.convert("RGB")
     width, height = image.size
     scale = 2 if max(width, height) < 1800 else 1
 
@@ -111299,6 +111365,47 @@ def _header_driven_looks_like_sale_closing_shift(
     )
 
 
+def _header_driven_printed_total_row(
+    parsed_bands: List[Dict[str, Any]], roles: set
+) -> Optional[Dict[str, float]]:
+    """The printed TOTAL row of a header-driven photo, when it balances.
+
+    #Govind: TOTAL 2524 | 0 | 853 | 1671 with Issue Value 114,666.53 and Closing
+    Value 235,824.09. The row is skipped as a product (_HEADER_DRIVEN_SKIP_NAME);
+    its figures become the statement totals only when opening + receipts -
+    sales = closing (within 1) and a sales or closing figure is printed.
+    """
+    for parsed in reversed(parsed_bands or []):
+        for raw in reversed((parsed or {}).get("line_items") or []):
+            if not isinstance(raw, dict):
+                continue
+            name = str(raw.get("product_name") or "").strip()
+            if not re.match(r"^(grand\s*)?totals?\b", name, re.I):
+                continue
+            vals = {
+                k: raw.get(k)
+                for k in ("opening_qty", "receipts_qty", "sales_qty", "closing_qty")
+            }
+            if vals["opening_qty"] in (None, "") or vals["closing_qty"] in (None, ""):
+                continue
+            o, r, s_, c = (_to_float(vals[k]) for k in vals)
+            if abs(o + r - s_ - c) > 1.0 or (o + c) <= 0:
+                continue
+            out: Dict[str, float] = {
+                "opening_qty": o,
+                "receipts_qty": r,
+                "sales_qty": s_,
+                "closing_qty": c,
+            }
+            for key in ("sales_value", "closing_value"):
+                if key in roles and raw.get(key) not in (None, ""):
+                    out[key] = _to_float(raw.get(key))
+            if "sales_value" not in out and "closing_value" not in out:
+                continue
+            return out
+    return None
+
+
 def _extract_header_driven_stock_photo(
     file_bytes: bytes,
     filename: str,
@@ -111396,6 +111503,15 @@ def _extract_header_driven_stock_photo(
     extra = result["totals"].setdefault("extra", {})
     extra["extraction_method"] = "header_driven_stock_photo"
     extra["layout"] = "header_driven_stock_photo"
+    printed_total = _header_driven_printed_total_row(parsed_bands, roles)
+    if printed_total:
+        for key, value in printed_total.items():
+            result["totals"][key] = value
+        extra["printed_total_row"] = dict(printed_total)
+        extra["sales_value_source"] = "printed_total_row"
+        logger.info(
+            "HEADER_DRIVEN_PRINTED_TOTAL file=%s total=%s", filename, printed_total
+        )
     extra["column_roles"] = sorted(roles)
     extra["no_sales_value"] = "sales_value" not in roles
     return result
