@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import contextvars
+import hashlib
 import io
 import itertools
 import json
@@ -25595,15 +25596,91 @@ def _exif_transpose_is_upright_conflict(raw_im: Any, oriented_im: Any) -> bool:
             return False
         raw_proj = _ssa_portrait_buffer_is_already_upright(raw_im)
         tr_proj = _ssa_portrait_buffer_is_already_upright(oriented_im)
-        return bool(
+        if bool(
             raw_proj is not None
             and tr_proj is not None
             and tr_proj > 0.0
             and raw_proj >= 6.0
             and raw_proj >= tr_proj * 6.0
-        )
+        ):
+            return True
+        # Projection inconclusive (phone photo of a screen on a busy background,
+        # #1ac6e814 raw 1.37 vs 0.73; #d7a70c80): ask Tesseract OSD on both.
+        return _exif_stale_tag_by_osd(raw_im, oriented_im)
     except Exception:
         return False
+
+
+_EXIF_STALE_OSD_CACHE: Dict[Any, bool] = {}
+_EXIF_STALE_OSD_MIN_CONFIDENCE = 3.0
+
+
+def _exif_stale_tag_osd_enabled() -> bool:
+    return os.getenv("EXIF_STALE_TAG_OSD", "true").strip().lower() not in {
+        "0",
+        "false",
+        "no",
+        "off",
+    }
+
+
+def _osd_rotation_confidence(image: Any) -> Tuple[Optional[int], float]:
+    """Tesseract OSD (Rotate, confidence) on a bounded copy; (None, 0) on failure."""
+    try:
+        work = image if image.mode in ("RGB", "L") else image.convert("RGB")
+        longest = max(work.size)
+        if longest > 1800:
+            scale = 1800.0 / float(longest)
+            work = work.resize(
+                (max(1, int(work.size[0] * scale)), max(1, int(work.size[1] * scale)))
+            )
+        osd = _a2z_tesseract().image_to_osd(work)
+        rotation: Optional[int] = None
+        confidence = 0.0
+        for line in osd.splitlines():
+            if line.startswith("Rotate:"):
+                rotation = int(line.split(":", 1)[1].strip())
+            elif line.startswith("Orientation confidence:"):
+                confidence = float(line.split(":", 1)[1].strip())
+        return rotation, confidence
+    except Exception:
+        return None, 0.0
+
+
+def _exif_stale_tag_by_osd(raw_im: Any, oriented_im: Any) -> bool:
+    """True when OSD says the raw pixels are upright and the EXIF turn is not.
+
+    Requires raw Rotate 0 at confidence >= 3 and the transposed buffer asking
+    for 90/270. Genuine Orientation=6 photos read raw Rotate 90/270 and keep
+    the transpose. Read-only: never changes a value.
+    """
+    if not _exif_stale_tag_osd_enabled():
+        return False
+    try:
+        thumb = raw_im.copy()
+        thumb.thumbnail((64, 64))
+        key = (tuple(raw_im.size), hashlib.sha1(thumb.convert("L").tobytes()).hexdigest())
+    except Exception:
+        key = None
+    if key is not None and key in _EXIF_STALE_OSD_CACHE:
+        return _EXIF_STALE_OSD_CACHE[key]
+    raw_rot, raw_conf = _osd_rotation_confidence(raw_im)
+    stale = False
+    if raw_rot == 0 and raw_conf >= _EXIF_STALE_OSD_MIN_CONFIDENCE:
+        tr_rot, tr_conf = _osd_rotation_confidence(oriented_im)
+        stale = tr_rot in (90, 270)
+        logger.info(
+            "EXIF_STALE_TAG_OSD raw_rotate=0 raw_conf=%.2f tr_rotate=%s tr_conf=%.2f stale=%s",
+            raw_conf,
+            tr_rot,
+            tr_conf,
+            stale,
+        )
+    if key is not None:
+        if len(_EXIF_STALE_OSD_CACHE) > 256:
+            _EXIF_STALE_OSD_CACHE.clear()
+        _EXIF_STALE_OSD_CACHE[key] = stale
+    return stale
 
 
 def safe_exif_transpose_image(image: Any) -> Tuple[Any, bool]:
