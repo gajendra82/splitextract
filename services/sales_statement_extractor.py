@@ -15453,6 +15453,19 @@ def _balanced_printed_total_from_dropped(dropped: List[Any], _f: Any) -> Optiona
     return None
 
 
+def _printed_total_money_agrees(printed: Dict[str, float], totals: Dict[str, Any], _f: Any) -> bool:
+    """True when every money figure of the printed TOTAL row that the statement
+    totals also carry is equal (+/-1), and at least one such figure exists."""
+    compared = 0
+    for fld in ("sales_value", "closing_value"):
+        if fld not in printed or totals.get(fld) in (None, ""):
+            continue
+        if abs(_f(totals.get(fld)) - printed[fld]) > 1.0:
+            return False
+        compared += 1
+    return compared > 0
+
+
 def _drop_printed_total_rows(result: Dict[str, Any], name: str) -> Dict[str, Any]:
     """A printed TOTAL / GRAND TOTAL row is never a product (#Govind photo: the
     TOTAL row was attached to the last product name, doubling the statement).
@@ -15514,6 +15527,18 @@ def _drop_printed_total_rows(result: Dict[str, Any], name: str) -> Dict[str, Any
             dropped_for_reduce: List[Any] = []
         else:
             dropped_for_reduce = list(dropped)
+            # Totals already came from another printed source (Govind run 3:
+            # total_value_footer gave the money but no qty). When the dropped,
+            # balanced TOTAL row prints the same money, fill only the empty qty totals.
+            if printed and _printed_total_money_agrees(printed, totals, _f):
+                filled = []
+                for fld in ("opening_qty", "receipts_qty", "sales_qty", "closing_qty"):
+                    if totals.get(fld) in (None, "") and fld in printed:
+                        totals[fld] = printed[fld]
+                        filled.append(fld)
+                if filled:
+                    extra["printed_total_row"] = dict(printed)
+                    extra["printed_total_row_qty_filled"] = filled
         for it, _r in dropped_for_reduce:
             for fld in _TOTAL_SUM_FIELDS:
                 tv, rv = totals.get(fld), _f(it.get(fld))
