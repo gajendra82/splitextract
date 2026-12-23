@@ -15556,6 +15556,85 @@ def _drop_printed_total_rows(result: Dict[str, Any], name: str) -> Dict[str, Any
     return result
 
 
+_TOTALS_MISMATCH_QTY_FIELDS = ("opening_qty", "receipts_qty", "sales_qty", "closing_qty")
+_TOTALS_MISMATCH_MONEY_FIELDS = ("sales_value", "closing_value")
+
+
+def _printed_total_mismatch_flag(result: Dict[str, Any], name: str) -> Dict[str, Any]:
+    """Informational flag only (user decision 2026-12-23, #42143): when the
+    statement has a printed TOTAL row (totals.extra.printed_total_row), compare it
+    with the column sums of the product rows and set
+    totals.extra.totals_mismatch (bool) and totals.extra.totals_mismatch_detail.
+    Changes nothing else: no totals, rows, validation_result or other status.
+    Qty fields must agree within 1; money within max(1, 0.1%).
+    """
+    try:
+        totals = result.get("totals")
+        if not isinstance(totals, dict):
+            return result
+        extra = totals.get("extra")
+        if not isinstance(extra, dict):
+            return result
+        printed = extra.get("printed_total_row")
+        source = "printed_total_row"
+        remap = extra.get("letter_header_pair_grid_remap")
+        tnums = remap.get("total_row") if isinstance(remap, dict) else None
+        if isinstance(tnums, (list, tuple)) and len(tnums) == 8:
+            # Headerless pair grid (MediVision 1ac6e814): printed_total_row still
+            # holds the pre-remap column guess; the remapped TOTAL row is the print.
+            printed = {
+                "opening_qty": tnums[0], "receipts_qty": tnums[2], "sales_qty": tnums[4],
+                "closing_qty": tnums[6], "sales_value": tnums[5], "closing_value": tnums[7],
+            }
+            source = "letter_header_pair_grid_remap"
+        if not isinstance(printed, dict) or not printed:
+            return result
+        items = [
+            i for i in (result.get("line_items") or [])
+            if isinstance(i, dict) and not _TOTAL_LABEL_RE.match(str(i.get("product_name") or ""))
+        ]
+        if not items:
+            return result
+
+        def _num(v: Any) -> Optional[float]:
+            if v is None or v == "" or isinstance(v, bool):
+                return None
+            try:
+                return float(str(v).replace(",", ""))
+            except (TypeError, ValueError):
+                return None
+
+        compared: List[str] = []
+        diffs: Dict[str, Dict[str, float]] = {}
+        for fld in _TOTALS_MISMATCH_QTY_FIELDS + _TOTALS_MISMATCH_MONEY_FIELDS:
+            p = _num(printed.get(fld))
+            if p is None:
+                continue
+            vals = [(_num(i.get(fld)) or 0.0) for i in items]
+            if fld in _TOTALS_MISMATCH_MONEY_FIELDS and not any(vals):
+                # Qty-only rows with a printed value footer (#39701, #39572):
+                # the rows carry no money, so there is nothing to compare.
+                continue
+            s = round(sum(vals), 2)
+            tol = 1.0 if fld in _TOTALS_MISMATCH_QTY_FIELDS else max(1.0, abs(p) * 0.001)
+            compared.append(fld)
+            if abs(s - p) > tol:
+                diffs[fld] = {"printed": p, "columns": s, "diff": round(s - p, 2)}
+        if not compared:
+            return result
+        extra["totals_mismatch"] = bool(diffs)
+        extra["totals_mismatch_detail"] = {
+            "source": source,
+            "compared_fields": compared,
+            "mismatches": diffs,
+        }
+        if diffs:
+            logger.info("TOTALS_MISMATCH file=%s fields=%s", name, diffs)
+    except Exception:
+        logger.exception("TOTALS_MISMATCH flag failed file=%s", name)
+    return result
+
+
 def _oric_money_footer_totals(result: Dict[str, Any], name: str) -> Dict[str, Any]:
     """ORIC qty-only print whose TOTAL row is money (#42220 KASTURI: TOTAL
     139703 | 554963 | 604725 | 54933 under OPENING|RECEIPT|ISSUE|CLOSING, row qty
@@ -17014,6 +17093,7 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
     result = _drop_printed_total_rows(result, name)
     result = _oric_money_footer_totals(result, name)
     result = _letter_header_pair_grid_remap(result, name)
+    result = _printed_total_mismatch_flag(result, name)
     final = _group_statements_by_stockist_month(result)
     _store_cached_extraction(
         _orig_image_bytes or file_bytes, name, ext, final
