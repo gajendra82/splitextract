@@ -1,0 +1,31 @@
+{
+  "sid": 967123,
+  "stockist": "UNKNOWN",
+  "division": "ZEAL",
+  "file_type": "image",
+  "products": [
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 74,
+      "rate": 94.55,
+      "sv": 6996.7,
+      "method": "rate_validated"
+    },
+    {
+      "product": "LIV.52 TABS (FC) 100 S",
+      "qty": 2,
+      "rate": 148.6,
+      "sv": 297.2,
+      "method": "heuristic"
+    },
+    {
+      "product": "RENALKA SYRUP 100ML",
+      "qty": 6,
+      "rate": 75.65,
+      "sv": 453.9,
+      "method": "heuristic"
+    }
+  ],
+  "total_sv": 7747.8,
+  "method": "ocr_extraction"
+}

@@ -1,0 +1,100 @@
+{
+  "statement_id": 36252,
+  "stockist_name": "FAIRDEAL AGENCIES",
+  "method": "pdf_text_extract",
+  "total_zeal_products": 13,
+  "total_sales_value": 40003.71,
+  "products": [
+    {
+      "original_name": "AACTARIL SOAP        75GM",
+      "matched_product": "AACTARIL SOAP 75G INDIA",
+      "sales_qty": 16,
+      "secondary_rate": 77.68,
+      "sales_value": 1242.88
+    },
+    {
+      "original_name": "ABANA TAB 60'S",
+      "matched_product": "ABANA TABS 60 S",
+      "sales_qty": 11,
+      "secondary_rate": 148.6,
+      "sales_value": 1634.6
+    },
+    {
+      "original_name": "CLARINA  FACE WASH 60ML",
+      "matched_product": "CLARINA ANTIACNE FACE WASH GEL 60ML",
+      "sales_qty": 1,
+      "secondary_rate": 108.19,
+      "sales_value": 108.19
+    },
+    {
+      "original_name": "CONFIDO TAB 60'S",
+      "matched_product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "sales_qty": 34,
+      "secondary_rate": 172.23,
+      "sales_value": 5855.82
+    },
+    {
+      "original_name": "LIV 52 SYP 100ML",
+      "matched_product": "LIV.52 SYRUP 100ML",
+      "sales_qty": 27,
+      "secondary_rate": 94.55,
+      "sales_value": 2552.85
+    },
+    {
+      "original_name": "LIV 52 SYP. 200ML",
+      "matched_product": "LIV.52 SYRUP 200ML",
+      "sales_qty": 42,
+      "secondary_rate": 158.05,
+      "sales_value": 6638.1
+    },
+    {
+      "original_name": "LIV 52 TABS 100'S",
+      "matched_product": "LIV.52 SYRUP 100ML",
+      "sales_qty": 32,
+      "secondary_rate": 94.55,
+      "sales_value": 3025.6
+    },
+    {
+      "original_name": "ORO-T ORAL RINSE 200100ML",
+      "matched_product": "ORO-T ORAL RINSE (LIQUID) 100ML IND",
+      "sales_qty": 20,
+      "secondary_rate": 113.47,
+      "sales_value": 2269.4
+    },
+    {
+      "original_name": "PILEX FORT OINTMEN30 GM",
+      "matched_product": "PILEX OINTMENT 30G",
+      "sales_qty": 58,
+      "secondary_rate": 66.19,
+      "sales_value": 3839.02
+    },
+    {
+      "original_name": "PILEX FORTE TAB      30 'S",
+      "matched_product": "PILEX FORTE TABLETS 2X30 S (INDIA)",
+      "sales_qty": 4,
+      "secondary_rate": 111.45,
+      "sales_value": 445.8
+    },
+    {
+      "original_name": "PILEX TAB 60'S",
+      "matched_product": "PILEX TABS (FC) 60 S (AQ)",
+      "sales_qty": 59,
+      "secondary_rate": 165.47,
+      "sales_value": 9762.73
+    },
+    {
+      "original_name": "PURIM TAB 60'S",
+      "matched_product": "PURIM TABS (FC) 60 S",
+      "sales_qty": 14,
+      "secondary_rate": 120.23,
+      "sales_value": 1683.22
+    },
+    {
+      "original_name": "TENTEX FORTE TAB     10'S",
+      "matched_product": "TENTEX FORTE TABS 10 S",
+      "sales_qty": 10,
+      "secondary_rate": 94.55,
+      "sales_value": 945.5
+    }
+  ]
+}

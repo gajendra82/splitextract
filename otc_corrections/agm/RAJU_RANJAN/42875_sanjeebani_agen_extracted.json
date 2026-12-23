@@ -1,0 +1,22 @@
+{
+  "sid": 42875,
+  "stockist": "SANJEEBANI AGENCIES",
+  "division": "ZEAL",
+  "file_type": "image",
+  "products": [
+    {
+      "product": "RENALKA SYRUP 100ML",
+      "qty": 28,
+      "rate": 75.65,
+      "sv": 2118.2
+    },
+    {
+      "product": "RENALKA SYRUP 200ML",
+      "qty": 30,
+      "rate": 141.84,
+      "sv": 4255.2
+    }
+  ],
+  "total_sv": 6373.4,
+  "method": "ocr_zeal_extract"
+}

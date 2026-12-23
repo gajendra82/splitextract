@@ -1,0 +1,24 @@
+{
+  "sid": 41733,
+  "stockist": "UNKNOWN",
+  "division": "ZEAL",
+  "file_type": "image",
+  "products": [
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 11,
+      "rate": 94.55,
+      "sv": 1040.05,
+      "method": "heuristic"
+    },
+    {
+      "product": "LIV.52 SUGAR FREE SYRUP 200ML IND",
+      "qty": 11,
+      "rate": 164.13,
+      "sv": 1805.43,
+      "method": "heuristic"
+    }
+  ],
+  "total_sv": 2845.48,
+  "method": "ocr_extraction"
+}

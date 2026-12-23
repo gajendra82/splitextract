@@ -1,0 +1,201 @@
+{
+  "sid": 41397,
+  "stockist": "M/S GOYAL PHARMA",
+  "division": "ZANDRA+OTC-RX+ZEAL",
+  "file_type": "pdf",
+  "products": [
+    {
+      "product": "HADJOD TABLETS 60 S INDIA",
+      "qty": 9,
+      "rate": 220.63,
+      "sv": 1985.67
+    },
+    {
+      "product": "KAPIKACHHU TABS 60 S INDIA",
+      "qty": 6,
+      "rate": 203.66,
+      "sv": 1221.96
+    },
+    {
+      "product": "SHALLAKI TABLETS 60 S INDIA",
+      "qty": 25,
+      "rate": 203.66,
+      "sv": 5091.5
+    },
+    {
+      "product": "TRIPHALA TABLETS 60 S INDIA",
+      "qty": 25,
+      "rate": 203.66,
+      "sv": 5091.5
+    },
+    {
+      "product": "AACTARIL SOAP 75G INDIA",
+      "qty": 3,
+      "rate": 77.68,
+      "sv": 233.04
+    },
+    {
+      "product": "ABANA TABS 60 S",
+      "qty": 25,
+      "rate": 148.6,
+      "sv": 3715.0
+    },
+    {
+      "product": "ALTHEA LOTION 100ML INDIA",
+      "qty": 20,
+      "rate": 164.13,
+      "sv": 3282.6
+    },
+    {
+      "product": "BLEMINOR ANTIBLEMISH CREAM 30ML",
+      "qty": 16,
+      "rate": 173.58,
+      "sv": 2777.28
+    },
+    {
+      "product": "CLARINA ANTI ACNE CREAM 30G",
+      "qty": 12,
+      "rate": 129.68,
+      "sv": 1556.16
+    },
+    {
+      "product": "CLARINA ANTIACNE FACE WASH GEL 60ML",
+      "qty": 23,
+      "rate": 108.19,
+      "sv": 2488.37
+    },
+    {
+      "product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "qty": 74,
+      "rate": 172.23,
+      "sv": 12745.02
+    },
+    {
+      "product": "DIABECON TABS (FC) 60 S (AQ)",
+      "qty": 6,
+      "rate": 132.39,
+      "sv": 794.34
+    },
+    {
+      "product": "DIABECON TABS (DS) 60 S",
+      "qty": 20,
+      "rate": 192.49,
+      "sv": 3849.8
+    },
+    {
+      "product": "DIAREX TABS (FC) 30 S (AQ)",
+      "qty": 6,
+      "rate": 88.47,
+      "sv": 530.82
+    },
+    {
+      "product": "HAIR ZONE SOLUTION 60ML",
+      "qty": 21,
+      "rate": 264.44,
+      "sv": 5553.24
+    },
+    {
+      "product": "HERBOLAX CAPSULES 10 S",
+      "qty": 40,
+      "rate": 56.74,
+      "sv": 2269.6
+    },
+    {
+      "product": "HERBOLAX TABS (SC) 100 S",
+      "qty": 12,
+      "rate": 148.6,
+      "sv": 1783.2
+    },
+    {
+      "product": "HIMCOLIN GEL 30G",
+      "qty": 33,
+      "rate": 205.33,
+      "sv": 6775.89
+    },
+    {
+      "product": "LIV. 52 HB CAPSULES 3X10 S",
+      "qty": 24,
+      "rate": 151.96,
+      "sv": 3647.04
+    },
+    {
+      "product": "LIV.52 SUGAR FREE SYRUP 200ML IND",
+      "qty": 23,
+      "rate": 164.13,
+      "sv": 3774.99
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 56,
+      "rate": 94.55,
+      "sv": 5294.8
+    },
+    {
+      "product": "LIV.52 SYRUP 200ML",
+      "qty": 1024,
+      "rate": 158.05,
+      "sv": 161843.2
+    },
+    {
+      "product": "LIV.52 TABS (FC) 100 S",
+      "qty": 91,
+      "rate": 148.6,
+      "sv": 13522.6
+    },
+    {
+      "product": "OPHTHACARE EYE DROPS 10ML",
+      "qty": 6,
+      "rate": 69.57,
+      "sv": 417.42
+    },
+    {
+      "product": "ORO-T ORAL RINSE (LIQUID) 100ML IND",
+      "qty": 20,
+      "rate": 113.47,
+      "sv": 2269.4
+    },
+    {
+      "product": "OXITARD CAPSULE 3X10 S",
+      "qty": 30,
+      "rate": 85.1,
+      "sv": 2553.0
+    },
+    {
+      "product": "PILEX FORTE OINTMENT 30G IND",
+      "qty": 89,
+      "rate": 108.06,
+      "sv": 9617.34
+    },
+    {
+      "product": "PILEX FORTE TABLETS 2X30 S (INDIA)",
+      "qty": 30,
+      "rate": 111.45,
+      "sv": 3343.5
+    },
+    {
+      "product": "PILEX TABS (FC) 60 S (AQ)",
+      "qty": 230,
+      "rate": 165.47,
+      "sv": 38058.1
+    },
+    {
+      "product": "RENALKA SYRUP 200ML",
+      "qty": 3,
+      "rate": 141.84,
+      "sv": 425.52
+    },
+    {
+      "product": "TENTEX FORTE TABS 10 S",
+      "qty": 80,
+      "rate": 94.55,
+      "sv": 7564.0
+    },
+    {
+      "product": "VEGECORT CREAM 30G INDIA",
+      "qty": 10,
+      "rate": 105.17,
+      "sv": 1051.7
+    }
+  ],
+  "total_sv": 315127.6
+}

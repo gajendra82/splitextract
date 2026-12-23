@@ -1,0 +1,34 @@
+{
+  "sid": 35828,
+  "stockist": "QUALITY MEDICINE",
+  "division": "ZEAL",
+  "file_type": "pdf",
+  "products": [
+    {
+      "product": "PILEX FORTE OINTMENT 30G IND",
+      "qty": 2,
+      "rate": 108.06,
+      "sv": 216.12
+    },
+    {
+      "product": "PILEX TABS (FC) 60 S (AQ)",
+      "qty": 106,
+      "rate": 165.47,
+      "sv": 17539.82
+    },
+    {
+      "product": "RENALKA SYRUP 100ML",
+      "qty": 9,
+      "rate": 75.65,
+      "sv": 680.85
+    },
+    {
+      "product": "RENALKA SYRUP 200ML",
+      "qty": 16,
+      "rate": 141.84,
+      "sv": 2269.44
+    }
+  ],
+  "total_sv": 20706.23,
+  "method": "manual_zeal_page"
+}

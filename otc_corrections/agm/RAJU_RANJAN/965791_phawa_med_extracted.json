@@ -1,0 +1,64 @@
+{
+  "sid": 965791,
+  "stockist": "PHAWA MEDICINE",
+  "division": "ZEAL",
+  "file_type": "pdf",
+  "products": [
+    {
+      "product": "LIV.52 TABS (FC) 100 S",
+      "qty": 60,
+      "rate": 148.6,
+      "sv": 8916.0
+    },
+    {
+      "product": "LIV. 52 HB CAPSULES 3X10 S",
+      "qty": 12,
+      "rate": 151.96,
+      "sv": 1823.52
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 238,
+      "rate": 94.55,
+      "sv": 22502.9
+    },
+    {
+      "product": "LIV.52 SYRUP 200ML",
+      "qty": 237,
+      "rate": 158.05,
+      "sv": 37457.85
+    },
+    {
+      "product": "OPHTHACARE EYE DROPS 10ML",
+      "qty": 92,
+      "rate": 69.57,
+      "sv": 6400.44
+    },
+    {
+      "product": "PILEX FORTE OINTMENT 30G IND",
+      "qty": 88,
+      "rate": 108.06,
+      "sv": 9509.28
+    },
+    {
+      "product": "PILEX TABS (FC) 60 S (AQ)",
+      "qty": 116,
+      "rate": 165.47,
+      "sv": 19194.52
+    },
+    {
+      "product": "RENALKA SYRUP 100ML",
+      "qty": 59,
+      "rate": 75.65,
+      "sv": 4463.35
+    },
+    {
+      "product": "TENTEX FORTE TABS 10 S",
+      "qty": 8,
+      "rate": 94.55,
+      "sv": 756.4
+    }
+  ],
+  "total_sv": 111024.26,
+  "method": "manual_zeal_page"
+}

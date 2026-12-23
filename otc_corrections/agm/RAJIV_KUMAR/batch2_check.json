@@ -1,0 +1,92 @@
+[
+  {
+    "id": 40855,
+    "name": "GUPTA ENTERPRISES",
+    "gap": 412114,
+    "error": "'str' object has no attribute 'parent'"
+  },
+  {
+    "id": 967904,
+    "name": "SADHVI MEDICAL AGENCY",
+    "gap": 323042,
+    "error": "'str' object has no attribute 'parent'"
+  },
+  {
+    "id": 966953,
+    "name": "ARIHANT DISTRIBUTORS",
+    "gap": 292581,
+    "error": "'str' object has no attribute 'parent'"
+  },
+  {
+    "id": 965999,
+    "name": "A.P. MEDICOSE",
+    "gap": 253850,
+    "error": "'str' object has no attribute 'parent'"
+  },
+  {
+    "id": 43030,
+    "name": "A Pharma",
+    "gap": 250537,
+    "error": "'str' object has no attribute 'parent'"
+  },
+  {
+    "id": 39038,
+    "name": "Narayan pharmaceuticals",
+    "gap": 248700,
+    "error": "'str' object has no attribute 'parent'"
+  },
+  {
+    "id": 968229,
+    "name": "NEW SIDDHARTH MEDICAL AGENCY",
+    "gap": 243375,
+    "error": "'str' object has no attribute 'parent'"
+  },
+  {
+    "id": 967346,
+    "name": "AWASTHI MEDICALS",
+    "gap": 230647,
+    "error": "'str' object has no attribute 'parent'"
+  },
+  {
+    "id": 967144,
+    "name": "JIWAN JYOTI MEDICAL AGENCIES",
+    "gap": 216131,
+    "error": "'str' object has no attribute 'parent'"
+  },
+  {
+    "id": 42739,
+    "name": "KUMAR MEDICAL STORE",
+    "gap": 214906,
+    "error": "'str' object has no attribute 'parent'"
+  },
+  {
+    "id": 41813,
+    "name": "SHIV SHAKTI PHARMACEUTICALS",
+    "gap": 213749,
+    "error": "'str' object has no attribute 'parent'"
+  },
+  {
+    "id": 35374,
+    "name": "SHASHI TRADERS",
+    "gap": 199139,
+    "error": "'str' object has no attribute 'parent'"
+  },
+  {
+    "id": 38637,
+    "name": "SHRI SAI MEDICAL AGENCY",
+    "gap": 182066,
+    "error": "'str' object has no attribute 'parent'"
+  },
+  {
+    "id": 965007,
+    "name": "BALAJI ENTERPRISES",
+    "gap": 177250,
+    "error": "'str' object has no attribute 'parent'"
+  },
+  {
+    "id": 42225,
+    "name": "SHRI SHARMA MEDICAL HALL",
+    "gap": 174719,
+    "error": "'str' object has no attribute 'parent'"
+  }
+]

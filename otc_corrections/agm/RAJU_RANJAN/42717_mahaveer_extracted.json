@@ -1,0 +1,46 @@
+{
+  "sid": 42717,
+  "stockist": "MAHAVEER PHARMACEUTICALS",
+  "division": "ZEAL",
+  "file_type": "pdf",
+  "products": [
+    {
+      "product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "qty": 203,
+      "rate": 172.23,
+      "sv": 34962.69
+    },
+    {
+      "product": "PILEX FORTE OINTMENT 30G IND",
+      "qty": 1,
+      "rate": 108.06,
+      "sv": 108.06
+    },
+    {
+      "product": "PILEX FORTE TABLETS 2X30 S (INDIA)",
+      "qty": 56,
+      "rate": 111.45,
+      "sv": 6241.2
+    },
+    {
+      "product": "LIV. 52 HB CAPSULES 3X10 S",
+      "qty": 84,
+      "rate": 151.96,
+      "sv": 12764.64
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 700,
+      "rate": 94.55,
+      "sv": 66185.0
+    },
+    {
+      "product": "LIV.52 SYRUP 200ML",
+      "qty": 8,
+      "rate": 158.05,
+      "sv": 1264.4
+    }
+  ],
+  "total_sv": 121525.99,
+  "method": "manual_mixed_div"
+}

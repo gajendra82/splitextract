@@ -1,0 +1,31 @@
+{
+  "statement_id": 964997,
+  "stockist": "M.S.LIFE DRUG HOUSE PVT LTD",
+  "month": "2026-11",
+  "products": [
+    {
+      "product": "ORO-T ORAL RINSE (LIQUID) 100ML IND",
+      "source_name": "ORO-T ORAL  RINSE  LIQ",
+      "qty": 10,
+      "rate": 113.47,
+      "sv": 1134.7
+    },
+    {
+      "product": "PILEX FORTE OINTMENT 30G IND",
+      "source_name": "PILEX  FORTE  OINT  30GM",
+      "qty": 167,
+      "rate": 108.06,
+      "sv": 18046.02
+    },
+    {
+      "product": "PILEX FORTE TABLETS 2X30 S (INDIA)",
+      "source_name": "PILEX FORTE TAB  2",
+      "qty": 44,
+      "rate": 111.45,
+      "sv": 4903.8
+    }
+  ],
+  "total_sv": 24084.52,
+  "method": "xls_zeal_match",
+  "gap": 575098
+}

@@ -1,0 +1,21 @@
+{
+  "sid": 966989,
+  "stockist": "DRUG DEAL AGENCIES",
+  "division": "ZANDRA+OTC-RX+ZEAL",
+  "file_type": "pdf",
+  "products": [
+    {
+      "product": "DIABECON TABS (DS) 60 S",
+      "qty": 400,
+      "rate": 192.49,
+      "sv": 76996.0
+    },
+    {
+      "product": "RENALKA SYRUP 200ML",
+      "qty": 1,
+      "rate": 141.84,
+      "sv": 141.84
+    }
+  ],
+  "total_sv": 77137.84
+}

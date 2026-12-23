@@ -1,0 +1,196 @@
+{
+  "statement_id": 967751,
+  "stockist": "SRINATH MEDICAL AGENCIES",
+  "month": "2026-11",
+  "products": [
+    {
+      "product": "ABANA TABS 60 S",
+      "qty": 55,
+      "rate": 148.6,
+      "sv": 8173.0
+    },
+    {
+      "product": "AMALAKI TABLETS 60 S INDIA",
+      "qty": 27,
+      "rate": 220.63,
+      "sv": 5957.01
+    },
+    {
+      "product": "BAEL TABLETS 60 S  INDIA",
+      "qty": 4,
+      "rate": 159.52,
+      "sv": 638.08
+    },
+    {
+      "product": "CLARINA ANTI ACNE CREAM 30G",
+      "qty": 9,
+      "rate": 129.68,
+      "sv": 1167.12
+    },
+    {
+      "product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "qty": 17,
+      "rate": 172.23,
+      "sv": 2927.91
+    },
+    {
+      "product": "DIABECON TABS (DS) 60 S",
+      "qty": 64,
+      "rate": 192.49,
+      "sv": 12319.36
+    },
+    {
+      "product": "DIABECON TABS (FC) 60 S (AQ)",
+      "qty": 14,
+      "rate": 132.39,
+      "sv": 1853.46
+    },
+    {
+      "product": "DIAREX TABS (FC) 30 S (AQ)",
+      "qty": 13,
+      "rate": 88.47,
+      "sv": 1150.11
+    },
+    {
+      "product": "HADJOD TABLETS 60 S INDIA",
+      "qty": 7,
+      "rate": 220.63,
+      "sv": 1544.41
+    },
+    {
+      "product": "HAIR ZONE SOLUTION 60ML",
+      "qty": 10,
+      "rate": 264.44,
+      "sv": 2644.4
+    },
+    {
+      "product": "HERBOLAX CAPSULES 10 S",
+      "qty": 11,
+      "rate": 56.74,
+      "sv": 624.14
+    },
+    {
+      "product": "HERBOLAX TABS (SC) 100 S",
+      "qty": 7,
+      "rate": 148.6,
+      "sv": 1040.2
+    },
+    {
+      "product": "HIMCOLIN GEL 30G",
+      "qty": 15,
+      "rate": 205.33,
+      "sv": 3079.95
+    },
+    {
+      "product": "KAPIKACHHU TABS 60 S INDIA",
+      "qty": 42,
+      "rate": 203.66,
+      "sv": 8553.72
+    },
+    {
+      "product": "LIV. 52 HB CAPSULES 3X10 S",
+      "qty": 12,
+      "rate": 151.96,
+      "sv": 1823.52
+    },
+    {
+      "product": "LIV.52 SYRUP 200ML",
+      "qty": 49,
+      "rate": 158.05,
+      "sv": 7744.45
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 1,
+      "rate": 94.55,
+      "sv": 94.55
+    },
+    {
+      "product": "LIV.52 TABS (FC) 100 S",
+      "qty": 267,
+      "rate": 148.6,
+      "sv": 39676.2
+    },
+    {
+      "product": "MANJISHTHA TABS 60 S INDI",
+      "qty": 11,
+      "rate": 203.66,
+      "sv": 2240.26
+    },
+    {
+      "product": "OXITARD CAPSULE 3X10 S",
+      "qty": 9,
+      "rate": 85.1,
+      "sv": 765.9
+    },
+    {
+      "product": "PILEX FORTE OINTMENT 30G IND",
+      "qty": 34,
+      "rate": 108.06,
+      "sv": 3674.04
+    },
+    {
+      "product": "PILEX FORTE TABLETS 2X30 S (INDIA)",
+      "qty": 12,
+      "rate": 111.45,
+      "sv": 1337.4
+    },
+    {
+      "product": "PILEX KIT (COMBI PACK) INDIA",
+      "qty": 15,
+      "rate": 273.56,
+      "sv": 4103.4
+    },
+    {
+      "product": "PILEX TABS (FC) 60 S (AQ)",
+      "qty": 26,
+      "rate": 165.47,
+      "sv": 4302.22
+    },
+    {
+      "product": "PURIM TABS (FC) 60 S",
+      "qty": 30,
+      "rate": 120.23,
+      "sv": 3606.9
+    },
+    {
+      "product": "SHALLAKI TABLETS 60 S INDIA",
+      "qty": 23,
+      "rate": 203.66,
+      "sv": 4684.18
+    },
+    {
+      "product": "TAGARA (VALERIAN) TABLETS 60 S INDIA",
+      "qty": 149,
+      "rate": 220.63,
+      "sv": 32873.87
+    },
+    {
+      "product": "TENTEX FORTE TABS 10 S",
+      "qty": 8,
+      "rate": 94.55,
+      "sv": 756.4
+    },
+    {
+      "product": "TRIPHALA TABLETS 60 S INDIA",
+      "qty": 45,
+      "rate": 203.66,
+      "sv": 9164.7
+    },
+    {
+      "product": "VRIKSHAMLA TABLETS 60 S INDIA",
+      "qty": 45,
+      "rate": 220.63,
+      "sv": 9928.35
+    },
+    {
+      "product": "YASHTIMADHU TABLETS 60 S INDIA",
+      "qty": 18,
+      "rate": 203.66,
+      "sv": 3665.88
+    }
+  ],
+  "total_sv": 182115.09,
+  "method": "ocr_manual_read",
+  "gap": 207727
+}

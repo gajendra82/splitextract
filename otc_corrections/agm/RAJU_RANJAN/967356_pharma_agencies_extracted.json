@@ -1,0 +1,82 @@
+{
+  "sid": 967356,
+  "stockist": "PHARMA AGENCIES",
+  "division": "ZEAL",
+  "file_type": "pdf",
+  "products": [
+    {
+      "product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "qty": 234,
+      "rate": 172.23,
+      "sv": 40301.82
+    },
+    {
+      "product": "HAIR ZONE SOLUTION 60ML",
+      "qty": 4,
+      "rate": 264.44,
+      "sv": 1057.76
+    },
+    {
+      "product": "HIMCOLIN GEL 30G",
+      "qty": 50,
+      "rate": 205.33,
+      "sv": 10266.5
+    },
+    {
+      "product": "LIV.52 TABS (FC) 100 S",
+      "qty": 158,
+      "rate": 148.6,
+      "sv": 23478.8
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 1350,
+      "rate": 94.55,
+      "sv": 127642.5
+    },
+    {
+      "product": "LIV.52 SYRUP 200ML",
+      "qty": 1924,
+      "rate": 158.05,
+      "sv": 304088.2
+    },
+    {
+      "product": "LIV. 52 HB CAPSULES 3X10 S",
+      "qty": 183,
+      "rate": 151.96,
+      "sv": 27808.68
+    },
+    {
+      "product": "ORO-T ORAL RINSE (LIQUID) 100ML IND",
+      "qty": 57,
+      "rate": 113.47,
+      "sv": 6467.79
+    },
+    {
+      "product": "PILEX TABS (FC) 60 S (AQ)",
+      "qty": 97,
+      "rate": 165.47,
+      "sv": 16050.59
+    },
+    {
+      "product": "PILEX FORTE OINTMENT 30G IND",
+      "qty": 87,
+      "rate": 108.06,
+      "sv": 9401.22
+    },
+    {
+      "product": "RENALKA SYRUP 200ML",
+      "qty": 499,
+      "rate": 141.84,
+      "sv": 70778.16
+    },
+    {
+      "product": "TENTEX FORTE TABS 10 S",
+      "qty": 15,
+      "rate": 94.55,
+      "sv": 1418.25
+    }
+  ],
+  "total_sv": 638760.27,
+  "method": "manual_zeal_page"
+}

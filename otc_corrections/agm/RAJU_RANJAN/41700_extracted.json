@@ -1,0 +1,99 @@
+{
+  "sid": 41700,
+  "division": "ZEAL",
+  "file_type": "pdf",
+  "products": [
+    {
+      "product": "AACTARIL SOAP 75G INDIA",
+      "qty": 1,
+      "rate": 77.68,
+      "sv": 77.68
+    },
+    {
+      "product": "ABANA TABS 60 S",
+      "qty": 1,
+      "rate": 148.6,
+      "sv": 148.6,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "DIABECON TABS (DS) 60 S",
+      "qty": 10,
+      "rate": 192.49,
+      "sv": 1924.9,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "HADJOD TABLETS 60 S INDIA",
+      "qty": 4,
+      "rate": 220.63,
+      "sv": 882.52,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "HAIR ZONE SOLUTION 60ML",
+      "qty": 32,
+      "rate": 264.44,
+      "sv": 8462.08
+    },
+    {
+      "product": "HIMCOLIN GEL 30G",
+      "qty": 25,
+      "rate": 205.33,
+      "sv": 5133.25
+    },
+    {
+      "product": "LIV. 52 HB CAPSULES 3X10 S",
+      "qty": 1,
+      "rate": 151.96,
+      "sv": 151.96,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 14,
+      "rate": 94.55,
+      "sv": 1323.7
+    },
+    {
+      "product": "LIV.52 TABS (FC) 100 S",
+      "qty": 50,
+      "rate": 148.6,
+      "sv": 7430.0
+    },
+    {
+      "product": "PILEX FORTE OINTMENT 30G IND",
+      "qty": 39,
+      "rate": 108.06,
+      "sv": 4214.34
+    },
+    {
+      "product": "PILEX TABS (FC) 60 S (AQ)",
+      "qty": 36,
+      "rate": 165.47,
+      "sv": 5956.92,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "QUISTA DN 200G VANILLA\u00a0INDIA",
+      "qty": 1,
+      "rate": 278.12,
+      "sv": 278.12,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "RENALKA SYRUP 100ML",
+      "qty": 2,
+      "rate": 75.65,
+      "sv": 151.3
+    },
+    {
+      "product": "TENTEX FORTE TABS 10 S",
+      "qty": 13,
+      "rate": 94.55,
+      "sv": 1229.15
+    }
+  ],
+  "total_sv": 37364.52,
+  "method": "pdf_multiline_retry"
+}

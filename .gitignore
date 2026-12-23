@@ -66,3 +66,15 @@ _gt_r*.png
 tmp_ocr_header.py
 # Stockist audit run data (downloads, truth, tracker)
 audit_runs/
+
+# OTC corrections - downloaded statement files (images, PDFs, XLS)
+otc_corrections/agm/**/*_file
+otc_corrections/agm/**/*_file_*
+otc_corrections/agm/**/*.jpg
+otc_corrections/agm/**/*.jpeg
+otc_corrections/agm/**/*.png
+otc_corrections/agm/**/*.pdf
+otc_corrections/agm/**/*.xls
+otc_corrections/agm/**/*.xlsx
+otc_corrections/agm/**/*.doc
+otc_corrections/agm/**/ocr_batch_results.json

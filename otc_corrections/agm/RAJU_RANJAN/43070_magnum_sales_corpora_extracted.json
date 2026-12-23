@@ -1,0 +1,243 @@
+{
+  "sid": 43070,
+  "stockist": "MAGNUM SALES CORPORATION",
+  "division": "ZANDRA+OTC-RX+ZEAL",
+  "file_type": "pdf",
+  "products": [
+    {
+      "product": "ABANA TABS 60 S",
+      "qty": 45,
+      "rate": 148.6,
+      "sv": 6687.0
+    },
+    {
+      "product": "CHIROPEX CREAM 30GM INDIA",
+      "qty": 24,
+      "rate": 53.37,
+      "sv": 1280.88
+    },
+    {
+      "product": "CLEARVITAL CREAM 30G INDIA",
+      "qty": 100,
+      "rate": 78.14,
+      "sv": 7814.0
+    },
+    {
+      "product": "HIOWNA VANILLA FLAVR.(ADULT) 200GM INDIA",
+      "qty": 400,
+      "rate": 168.86,
+      "sv": 67544.0
+    },
+    {
+      "product": "PUREHANDS ADVANCED 100ML (BLUE) INDIA",
+      "qty": 100,
+      "rate": 90.16,
+      "sv": 9016.0
+    },
+    {
+      "product": "PURIM TABS (FC) 60 S",
+      "qty": 60,
+      "rate": 120.23,
+      "sv": 7213.8
+    },
+    {
+      "product": "AACTARIL SOAP 75G INDIA",
+      "qty": 75,
+      "rate": 77.68,
+      "sv": 5826.0
+    },
+    {
+      "product": "ALTHEA CREAM 60GM INDIA",
+      "qty": 60,
+      "rate": 64.16,
+      "sv": 3849.6
+    },
+    {
+      "product": "ALTHEA LOTION 100ML INDIA",
+      "qty": 100,
+      "rate": 164.13,
+      "sv": 16413.0
+    },
+    {
+      "product": "BLEMINOR ANTIBLEMISH CREAM 30ML",
+      "qty": 30,
+      "rate": 173.58,
+      "sv": 5207.4
+    },
+    {
+      "product": "CLARINA ANTI ACNE CREAM 30G",
+      "qty": 4,
+      "rate": 129.68,
+      "sv": 518.72
+    },
+    {
+      "product": "CLARINA ANTIACNE FACE WASH GEL 60ML",
+      "qty": 5,
+      "rate": 108.19,
+      "sv": 540.95
+    },
+    {
+      "product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "qty": 44,
+      "rate": 172.23,
+      "sv": 7578.12
+    },
+    {
+      "product": "DIABECON TABS (DS) 60 S",
+      "qty": 60,
+      "rate": 192.49,
+      "sv": 11549.4
+    },
+    {
+      "product": "DIABECON TABS (FC) 60 S (AQ)",
+      "qty": 60,
+      "rate": 132.39,
+      "sv": 7943.4
+    },
+    {
+      "product": "DIAREX SYRUP 100ML INDIA",
+      "qty": 100,
+      "rate": 81.74,
+      "sv": 8174.0
+    },
+    {
+      "product": "DIAREX TABS (FC) 30 S (AQ)",
+      "qty": 30,
+      "rate": 88.47,
+      "sv": 2654.1
+    },
+    {
+      "product": "HAIR ZONE SOLUTION 60ML",
+      "qty": 3,
+      "rate": 264.44,
+      "sv": 793.32
+    },
+    {
+      "product": "HERBOLAX CAPSULES 10 S",
+      "qty": 10,
+      "rate": 56.74,
+      "sv": 567.4
+    },
+    {
+      "product": "HERBOLAX TABS (SC) 100 S",
+      "qty": 100,
+      "rate": 148.6,
+      "sv": 14860.0
+    },
+    {
+      "product": "HIMCOLIN GEL 30G",
+      "qty": 9,
+      "rate": 205.33,
+      "sv": 1847.97
+    },
+    {
+      "product": "LIV.52 SYRUP 200ML",
+      "qty": 6,
+      "rate": 158.05,
+      "sv": 948.3
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 100,
+      "rate": 94.55,
+      "sv": 9455.0
+    },
+    {
+      "product": "LIV.52 TABS (FC) 100 S",
+      "qty": 93,
+      "rate": 148.6,
+      "sv": 13819.8
+    },
+    {
+      "product": "OPHTHACARE EYE DROPS 10ML",
+      "qty": 10,
+      "rate": 69.57,
+      "sv": 695.7
+    },
+    {
+      "product": "ORO-T ORAL RINSE (LIQUID) 100ML IND",
+      "qty": 100,
+      "rate": 113.47,
+      "sv": 11347.0
+    },
+    {
+      "product": "ORO-T ORAL RINSE (LIQUID) 200ML INDIA",
+      "qty": 200,
+      "rate": 110.78,
+      "sv": 22156.0
+    },
+    {
+      "product": "ORO-T ORAL RINSE (LIQUID) 300ML INDIA",
+      "qty": 300,
+      "rate": 135.08,
+      "sv": 40524.0
+    },
+    {
+      "product": "OXITARD CAPSULE 3X10 S",
+      "qty": 10,
+      "rate": 85.1,
+      "sv": 851.0
+    },
+    {
+      "product": "PILEX FORTE OINTMENT 30G IND",
+      "qty": 54,
+      "rate": 108.06,
+      "sv": 5835.24
+    },
+    {
+      "product": "PILEX FORTE TABLETS 2X30 S (INDIA)",
+      "qty": 8,
+      "rate": 111.45,
+      "sv": 891.6
+    },
+    {
+      "product": "PILEX OINTMENT 30G",
+      "qty": 30,
+      "rate": 66.19,
+      "sv": 1985.7
+    },
+    {
+      "product": "PILEX TABS (FC) 60 S (AQ)",
+      "qty": 97,
+      "rate": 165.47,
+      "sv": 16050.59
+    },
+    {
+      "product": "RENALKA SYRUP 100ML",
+      "qty": 11,
+      "rate": 75.65,
+      "sv": 832.15
+    },
+    {
+      "product": "RENALKA SYRUP 200ML",
+      "qty": 27,
+      "rate": 141.84,
+      "sv": 3829.68
+    },
+    {
+      "product": "TALEKT CAPSULES 60 S",
+      "qty": 76,
+      "rate": 70.92,
+      "sv": 5389.92
+    },
+    {
+      "product": "TALEKT SYRUP 120ML",
+      "qty": 76,
+      "rate": 120.23,
+      "sv": 9137.48
+    },
+    {
+      "product": "SHALLAKI TABLETS 60 S INDIA",
+      "qty": 60,
+      "rate": 203.66,
+      "sv": 12219.6
+    },
+    {
+      "product": "TRIPHALA TABLETS 60 S INDIA",
+      "qty": 6,
+      "rate": 203.66,
+      "sv": 1221.96
+    }
+  ],
+  "total_sv": 345069.78
+}

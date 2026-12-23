@@ -1,0 +1,24 @@
+{
+  "sid": 965182,
+  "stockist": "UNKNOWN",
+  "division": "ZEAL",
+  "file_type": "image",
+  "products": [
+    {
+      "product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "qty": 1,
+      "rate": 172.23,
+      "sv": 172.23,
+      "method": "heuristic"
+    },
+    {
+      "product": "PILEX TABS (FC) 60 S (AQ)",
+      "qty": 1,
+      "rate": 165.47,
+      "sv": 165.47,
+      "method": "heuristic"
+    }
+  ],
+  "total_sv": 337.7,
+  "method": "ocr_extraction"
+}

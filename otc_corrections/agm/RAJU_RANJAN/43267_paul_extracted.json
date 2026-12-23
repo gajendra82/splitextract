@@ -1,0 +1,150 @@
+{
+  "statement_id": 43267,
+  "stockist": "PAUL & CO",
+  "month": "2026-11",
+  "products": [
+    {
+      "product": "AACTARIL SOAP 75G INDIA",
+      "source_name": "AACTRARIL SOAP 75GM",
+      "qty": 26,
+      "rate": 77.68,
+      "sv": 2019.68
+    },
+    {
+      "product": "BLEMINOR ANTIBLEMISH CREAM 30ML",
+      "source_name": "BLEMINOR CREAM 30ML",
+      "qty": 24,
+      "rate": 173.58,
+      "sv": 4165.92
+    },
+    {
+      "product": "CLARINA ANTI ACNE CREAM 30G",
+      "source_name": "CLARINA ANTI ACNE CREAM 30GM",
+      "qty": 28,
+      "rate": 129.68,
+      "sv": 3631.04
+    },
+    {
+      "product": "CLARINA ANTIACNE FACE WASH GEL 60ML",
+      "source_name": "CLARINA FACE WASH 1*60ML",
+      "qty": 72,
+      "rate": 108.19,
+      "sv": 7789.68
+    },
+    {
+      "product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "source_name": "CONFIDO TAB 60S",
+      "qty": 127,
+      "rate": 172.23,
+      "sv": 21873.21
+    },
+    {
+      "product": "HAIR ZONE SOLUTION 60ML",
+      "source_name": "HAIR ZONE OIL 60ML",
+      "qty": 50,
+      "rate": 264.44,
+      "sv": 13222.0
+    },
+    {
+      "product": "HIMCOLIN GEL 30G",
+      "source_name": "HIMCOLIN GEL 30GM",
+      "qty": 43,
+      "rate": 205.33,
+      "sv": 8829.19
+    },
+    {
+      "product": "LIV.52 SUGAR FREE SYRUP 200ML IND",
+      "source_name": "LIV 52 SUGAR FREE 200ML",
+      "qty": 242,
+      "rate": 164.13,
+      "sv": 39719.46
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "source_name": "LIV 52 SYP 100ML",
+      "qty": 456,
+      "rate": 94.55,
+      "sv": 43114.8
+    },
+    {
+      "product": "LIV.52 SYRUP 200ML",
+      "source_name": "LIV 52 SYP 200ML",
+      "qty": 1256,
+      "rate": 158.05,
+      "sv": 198510.8
+    },
+    {
+      "product": "LIV.52 TABS (FC) 100 S",
+      "source_name": "LIV 52 TAB 100S",
+      "qty": 168,
+      "rate": 148.6,
+      "sv": 24964.8
+    },
+    {
+      "product": "OPHTHACARE EYE DROPS 10ML",
+      "source_name": "OPTHACARE EYE DROP 5ML",
+      "qty": 90,
+      "rate": 69.57,
+      "sv": 6261.3
+    },
+    {
+      "product": "ORO-T ORAL RINSE (LIQUID) 100ML IND",
+      "source_name": "ORO T ORAL RINSE 100ML",
+      "qty": 50,
+      "rate": 113.47,
+      "sv": 5673.5
+    },
+    {
+      "product": "PILEX FORTE OINTMENT 30G IND",
+      "source_name": "PILEX FORTE OINTMENT 30G",
+      "qty": 221,
+      "rate": 108.06,
+      "sv": 23881.26
+    },
+    {
+      "product": "PILEX FORTE TABLETS 2X30 S (INDIA)",
+      "source_name": "PILEX FORTE TABLETS",
+      "qty": 28,
+      "rate": 111.45,
+      "sv": 3120.6
+    },
+    {
+      "product": "PILEX KIT (COMBI PACK) INDIA",
+      "source_name": "PILEX KIT COMBI PACK",
+      "qty": 43,
+      "rate": 273.56,
+      "sv": 11763.08
+    },
+    {
+      "product": "PILEX TABS (FC) 60 S (AQ)",
+      "source_name": "PILEX TAB 60S",
+      "qty": 309,
+      "rate": 165.47,
+      "sv": 51130.23
+    },
+    {
+      "product": "RENALKA SYRUP 200ML",
+      "source_name": "RENALKA 200ML",
+      "qty": 74,
+      "rate": 141.84,
+      "sv": 10496.16
+    },
+    {
+      "product": "RENALKA SYRUP 100ML",
+      "source_name": "RENALKA SYP 100ML",
+      "qty": 59,
+      "rate": 75.65,
+      "sv": 4463.35
+    },
+    {
+      "product": "TENTEX FORTE TABS 10 S",
+      "source_name": "TENTEX FORTE TAB 10S",
+      "qty": 147,
+      "rate": 94.55,
+      "sv": 13898.85
+    }
+  ],
+  "total_sv": 498528.91,
+  "method": "pdf_text_extract",
+  "gap": 276439
+}

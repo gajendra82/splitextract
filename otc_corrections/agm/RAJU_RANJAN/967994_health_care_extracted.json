@@ -1,0 +1,129 @@
+{
+  "sid": 967994,
+  "stockist": "HEALTH CARE",
+  "division": "ZANDRA+OTC-RX+ZEAL",
+  "file_type": "pdf",
+  "products": [
+    {
+      "product": "AACTARIL SOAP 75G INDIA",
+      "qty": 65,
+      "rate": 77.68,
+      "sv": 5049.2
+    },
+    {
+      "product": "CLARINA ANTIACNE FACE WASH GEL 60ML",
+      "qty": 12,
+      "rate": 108.19,
+      "sv": 1298.28
+    },
+    {
+      "product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "qty": 1,
+      "rate": 172.23,
+      "sv": 172.23
+    },
+    {
+      "product": "DIABECON TABS (DS) 60 S",
+      "qty": 59,
+      "rate": 192.49,
+      "sv": 11356.91
+    },
+    {
+      "product": "HADJOD TABLETS 60 S INDIA",
+      "qty": 3,
+      "rate": 220.63,
+      "sv": 661.89
+    },
+    {
+      "product": "HAIR ZONE SOLUTION 60ML",
+      "qty": 28,
+      "rate": 264.44,
+      "sv": 7404.32
+    },
+    {
+      "product": "HERBOLAX CAPSULES 10 S",
+      "qty": 28,
+      "rate": 56.74,
+      "sv": 1588.72
+    },
+    {
+      "product": "HIMCOLIN GEL 30G",
+      "qty": 2,
+      "rate": 205.33,
+      "sv": 410.66
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 200,
+      "rate": 94.55,
+      "sv": 18910.0
+    },
+    {
+      "product": "LIV.52 SYRUP 200ML",
+      "qty": 10,
+      "rate": 158.05,
+      "sv": 1580.5
+    },
+    {
+      "product": "LIV. 52 HB CAPSULES 3X10 S",
+      "qty": 28,
+      "rate": 151.96,
+      "sv": 4254.88
+    },
+    {
+      "product": "OPHTHACARE EYE DROPS 10ML",
+      "qty": 10,
+      "rate": 69.57,
+      "sv": 695.7
+    },
+    {
+      "product": "OXITARD CAPSULE 3X10 S",
+      "qty": 3,
+      "rate": 85.1,
+      "sv": 255.3
+    },
+    {
+      "product": "PILEX FORTE OINTMENT 30G IND",
+      "qty": 65,
+      "rate": 108.06,
+      "sv": 7023.9
+    },
+    {
+      "product": "PILEX FORTE TABLETS 2X30 S (INDIA)",
+      "qty": 15,
+      "rate": 111.45,
+      "sv": 1671.75
+    },
+    {
+      "product": "RENALKA SYRUP 200ML",
+      "qty": 9,
+      "rate": 141.84,
+      "sv": 1276.56
+    },
+    {
+      "product": "RENALKA SYRUP 100ML",
+      "qty": 33,
+      "rate": 75.65,
+      "sv": 2496.45
+    },
+    {
+      "product": "TENTEX FORTE TABS 10 S",
+      "qty": 120,
+      "rate": 94.55,
+      "sv": 11346.0
+    },
+    {
+      "product": "TRIPHALA TABLETS 60 S INDIA",
+      "qty": 2,
+      "rate": 203.66,
+      "sv": 407.32
+    },
+    {
+      "product": "VASAKA SYRUP 200ML INDIA",
+      "qty": 2,
+      "rate": 128.98,
+      "sv": 257.96
+    }
+  ],
+  "total_sv": 78118.53
+}

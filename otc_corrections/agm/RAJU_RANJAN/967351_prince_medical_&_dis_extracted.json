@@ -1,0 +1,45 @@
+{
+  "sid": 967351,
+  "stockist": "PRINCE MEDICAL & DISTRIBUTORS",
+  "division": "ZANDRA+OTC-RX+ZEAL",
+  "file_type": "pdf",
+  "products": [
+    {
+      "product": "ALTHEA CREAM 60GM INDIA",
+      "qty": 60,
+      "rate": 64.16,
+      "sv": 3849.6
+    },
+    {
+      "product": "CHIROPEX CREAM 30GM INDIA",
+      "qty": 30,
+      "rate": 53.37,
+      "sv": 1601.1
+    },
+    {
+      "product": "CLARINA ANTIACNE KIT",
+      "qty": 1,
+      "rate": 153.26,
+      "sv": 153.26
+    },
+    {
+      "product": "CLARINA ANTIACNE FACE MASK 75ML",
+      "qty": 75,
+      "rate": 72.13,
+      "sv": 5409.75
+    },
+    {
+      "product": "CLEARVITAL CREAM 30G INDIA",
+      "qty": 30,
+      "rate": 78.14,
+      "sv": 2344.2
+    },
+    {
+      "product": "ORO-T ORAL RINSE (LIQUID) 300ML INDIA",
+      "qty": 300,
+      "rate": 135.08,
+      "sv": 40524.0
+    }
+  ],
+  "total_sv": 53881.91
+}

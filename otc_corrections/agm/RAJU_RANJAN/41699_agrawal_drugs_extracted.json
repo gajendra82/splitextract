@@ -1,0 +1,69 @@
+{
+  "sid": 41699,
+  "stockist": "AGRAWAL DRUGS",
+  "division": "ZANDRA+OTC-RX+ZEAL",
+  "file_type": "pdf",
+  "products": [
+    {
+      "product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "qty": 119,
+      "rate": 172.23,
+      "sv": 20495.37
+    },
+    {
+      "product": "HADJOD TABLETS 60 S INDIA",
+      "qty": 6,
+      "rate": 220.63,
+      "sv": 1323.78
+    },
+    {
+      "product": "LIV. 52 HB CAPSULES 3X10 S",
+      "qty": 252,
+      "rate": 151.96,
+      "sv": 38293.92
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 1027,
+      "rate": 94.55,
+      "sv": 97102.85
+    },
+    {
+      "product": "LIV.52 SYRUP 200ML",
+      "qty": 1296,
+      "rate": 158.05,
+      "sv": 204832.8
+    },
+    {
+      "product": "LIV.52 TABS (FC) 100 S",
+      "qty": 20,
+      "rate": 148.6,
+      "sv": 2972.0
+    },
+    {
+      "product": "PILEX TABS (FC) 60 S (AQ)",
+      "qty": 81,
+      "rate": 165.47,
+      "sv": 13403.07
+    },
+    {
+      "product": "PILEX FORTE OINTMENT 30G IND",
+      "qty": 29,
+      "rate": 108.06,
+      "sv": 3133.74
+    },
+    {
+      "product": "RENALKA SYRUP 100ML",
+      "qty": 2,
+      "rate": 75.65,
+      "sv": 151.3
+    },
+    {
+      "product": "TENTEX FORTE TABS 10 S",
+      "qty": 25,
+      "rate": 94.55,
+      "sv": 2363.75
+    }
+  ],
+  "total_sv": 384072.58
+}

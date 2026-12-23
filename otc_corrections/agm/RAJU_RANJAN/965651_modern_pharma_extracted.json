@@ -1,0 +1,213 @@
+{
+  "sid": 965651,
+  "stockist": "MODERN PHARMA COMPANY",
+  "division": "ZANDRA+OTC-RX+ZEAL",
+  "file_type": "pdf",
+  "products": [
+    {
+      "product": "AACTARIL SOAP 75G INDIA",
+      "qty": 8,
+      "rate": 77.68,
+      "sv": 621.44
+    },
+    {
+      "product": "ABANA TABS 60 S",
+      "qty": 33,
+      "rate": 148.6,
+      "sv": 4903.8
+    },
+    {
+      "product": "ALTHEA LOTION 100ML INDIA",
+      "qty": 5,
+      "rate": 164.13,
+      "sv": 820.65
+    },
+    {
+      "product": "AMALAKI TABLETS 60 S INDIA",
+      "qty": 8,
+      "rate": 220.63,
+      "sv": 1765.04
+    },
+    {
+      "product": "BLEMINOR ANTIBLEMISH CREAM 30ML",
+      "qty": 8,
+      "rate": 173.58,
+      "sv": 1388.64
+    },
+    {
+      "product": "CLARINA ANTI ACNE CREAM 30G",
+      "qty": 12,
+      "rate": 129.68,
+      "sv": 1556.16
+    },
+    {
+      "product": "CLARINA ANTIACNE FACE WASH GEL 60ML",
+      "qty": 23,
+      "rate": 108.19,
+      "sv": 2488.37
+    },
+    {
+      "product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "qty": 55,
+      "rate": 172.23,
+      "sv": 9472.65
+    },
+    {
+      "product": "DIAREX TABS (FC) 30 S (AQ)",
+      "qty": 4,
+      "rate": 88.47,
+      "sv": 353.88
+    },
+    {
+      "product": "HADJOD TABLETS 60 S INDIA",
+      "qty": 4,
+      "rate": 220.63,
+      "sv": 882.52
+    },
+    {
+      "product": "HAIR ZONE SOLUTION 60ML",
+      "qty": 23,
+      "rate": 264.44,
+      "sv": 6082.12
+    },
+    {
+      "product": "HERBOLAX CAPSULES 10 S",
+      "qty": 8,
+      "rate": 56.74,
+      "sv": 453.92
+    },
+    {
+      "product": "HIMCOLIN GEL 30G",
+      "qty": 23,
+      "rate": 205.33,
+      "sv": 4722.59
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML (SUGAR FREE) INDIA",
+      "qty": 10,
+      "rate": 113.47,
+      "sv": 1134.7
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 196,
+      "rate": 94.55,
+      "sv": 18531.8
+    },
+    {
+      "product": "LIV.52 SYRUP 200ML",
+      "qty": 425,
+      "rate": 158.05,
+      "sv": 67171.25
+    },
+    {
+      "product": "LIV.52 SUGAR FREE SYRUP 200ML IND",
+      "qty": 27,
+      "rate": 164.13,
+      "sv": 4431.51
+    },
+    {
+      "product": "LIV. 52 HB CAPSULES 3X10 S",
+      "qty": 19,
+      "rate": 151.96,
+      "sv": 2887.24
+    },
+    {
+      "product": "LIV.52 TABS (FC) 100 S",
+      "qty": 378,
+      "rate": 148.6,
+      "sv": 56170.8
+    },
+    {
+      "product": "MANJISHTHA TABS 60 S INDI",
+      "qty": 14,
+      "rate": 203.66,
+      "sv": 2851.24
+    },
+    {
+      "product": "OPHTHACARE EYE DROPS 10ML",
+      "qty": 59,
+      "rate": 69.57,
+      "sv": 4104.63
+    },
+    {
+      "product": "ORO-T ORAL RINSE (LIQUID) 100ML IND",
+      "qty": 15,
+      "rate": 113.47,
+      "sv": 1702.05
+    },
+    {
+      "product": "PILEX FORTE OINTMENT 30G IND",
+      "qty": 98,
+      "rate": 108.06,
+      "sv": 10589.88
+    },
+    {
+      "product": "PILEX FORTE TABLETS 2X30 S (INDIA)",
+      "qty": 18,
+      "rate": 111.45,
+      "sv": 2006.1
+    },
+    {
+      "product": "PILEX TABS (FC) 60 S (AQ)",
+      "qty": 150,
+      "rate": 165.47,
+      "sv": 24820.5
+    },
+    {
+      "product": "PURIM TABS (FC) 60 S",
+      "qty": 12,
+      "rate": 120.23,
+      "sv": 1442.76
+    },
+    {
+      "product": "SHALLAKI TABLETS 60 S INDIA",
+      "qty": 1,
+      "rate": 203.66,
+      "sv": 203.66
+    },
+    {
+      "product": "SHIGRU TABLETS 60 S INDIA",
+      "qty": 1,
+      "rate": 203.66,
+      "sv": 203.66
+    },
+    {
+      "product": "TAGARA (VALERIAN) TABLETS 60 S INDIA",
+      "qty": 7,
+      "rate": 220.63,
+      "sv": 1544.41
+    },
+    {
+      "product": "TALEKT SYRUP 120ML",
+      "qty": 5,
+      "rate": 120.23,
+      "sv": 601.15
+    },
+    {
+      "product": "TALEKT TABLETS 60 S INDIA",
+      "qty": 11,
+      "rate": 141.84,
+      "sv": 1560.24
+    },
+    {
+      "product": "TENTEX FORTE TABS 10 S",
+      "qty": 69,
+      "rate": 94.55,
+      "sv": 6523.95
+    },
+    {
+      "product": "TRIKATU TABLETS 60 S INDIA",
+      "qty": 12,
+      "rate": 203.66,
+      "sv": 2443.92
+    },
+    {
+      "product": "TRIPHALA TABLETS 60 S INDIA",
+      "qty": 42,
+      "rate": 203.66,
+      "sv": 8553.72
+    }
+  ],
+  "total_sv": 254990.95
+}

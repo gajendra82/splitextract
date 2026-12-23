@@ -1,0 +1,24 @@
+{
+  "sid": 36179,
+  "stockist": "UNKNOWN",
+  "division": "ZEAL",
+  "file_type": "image",
+  "products": [
+    {
+      "product": "AACTARIL SOAP 75G INDIA",
+      "qty": 1,
+      "rate": 77.68,
+      "sv": 77.68,
+      "method": "heuristic"
+    },
+    {
+      "product": "AMALAKI TABLETS 60 S INDIA",
+      "qty": 3,
+      "rate": 220.63,
+      "sv": 661.89,
+      "method": "heuristic"
+    }
+  ],
+  "total_sv": 739.5699999999999,
+  "method": "ocr_extraction"
+}

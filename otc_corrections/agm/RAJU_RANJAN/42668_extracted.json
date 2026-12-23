@@ -1,0 +1,83 @@
+{
+  "sid": 42668,
+  "division": "ZEAL",
+  "file_type": "pdf",
+  "products": [
+    {
+      "product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "qty": 14,
+      "rate": 172.23,
+      "sv": 2411.22
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 1,
+      "rate": 94.55,
+      "sv": 94.55
+    },
+    {
+      "product": "LIV.52 TABS (FC) 100 S",
+      "qty": 26,
+      "rate": 148.6,
+      "sv": 3863.6
+    },
+    {
+      "product": "PILEX FORTE OINTMENT 30G IND",
+      "qty": 42,
+      "rate": 108.06,
+      "sv": 4538.52
+    },
+    {
+      "product": "PILEX TABS (FC) 60 S (AQ)",
+      "qty": 42,
+      "rate": 165.47,
+      "sv": 6949.74
+    },
+    {
+      "product": "TENTEX FORTE TABS 10 S",
+      "qty": 69,
+      "rate": 94.55,
+      "sv": 6523.95
+    },
+    {
+      "product": "BLEMINOR ANTIBLEMISH CREAM 30ML",
+      "qty": 3,
+      "rate": 173.58,
+      "sv": 520.74,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "CLARINA ANTI ACNE CREAM 30G",
+      "qty": 3,
+      "rate": 129.68,
+      "sv": 389.04,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "DIABECON TABS (DS) 60 S",
+      "qty": 37,
+      "rate": 192.49,
+      "sv": 7122.13
+    },
+    {
+      "product": "HAIR ZONE SOLUTION 60ML",
+      "qty": 28,
+      "rate": 264.44,
+      "sv": 7404.32
+    },
+    {
+      "product": "ORO-T ORAL RINSE (LIQUID) 100ML IND",
+      "qty": 45,
+      "rate": 113.47,
+      "sv": 5106.15
+    },
+    {
+      "product": "RENALKA SYRUP 100ML",
+      "qty": 22,
+      "rate": 75.65,
+      "sv": 1664.3
+    }
+  ],
+  "total_sv": 46588.26,
+  "method": "pdf_multiline_retry"
+}

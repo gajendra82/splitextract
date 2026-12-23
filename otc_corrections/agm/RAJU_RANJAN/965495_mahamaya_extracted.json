@@ -1,0 +1,52 @@
+{
+  "sid": 965495,
+  "stockist": "MAHAMAYA PHARMACEUTICAL",
+  "division": "ZEAL",
+  "file_type": "pdf",
+  "products": [
+    {
+      "product": "QUISTA ACTIVE 200G (CF) IND",
+      "qty": 14,
+      "rate": 278.12,
+      "sv": 3893.68
+    },
+    {
+      "product": "RENALKA SYRUP 200ML",
+      "qty": 19,
+      "rate": 141.84,
+      "sv": 2694.96
+    },
+    {
+      "product": "RENALKA SYRUP 100ML",
+      "qty": 12,
+      "rate": 75.65,
+      "sv": 907.8
+    },
+    {
+      "product": "SHALLAKI TABLETS 60 S INDIA",
+      "qty": 6,
+      "rate": 203.66,
+      "sv": 1221.96
+    },
+    {
+      "product": "TENTEX FORTE TABS 10 S",
+      "qty": 11,
+      "rate": 94.55,
+      "sv": 1040.05
+    },
+    {
+      "product": "TRIPHALA TABLETS 60 S INDIA",
+      "qty": 5,
+      "rate": 203.66,
+      "sv": 1018.3
+    },
+    {
+      "product": "VASAKA SYRUP 200ML INDIA",
+      "qty": 10,
+      "rate": 128.98,
+      "sv": 1289.8
+    }
+  ],
+  "total_sv": 12066.55,
+  "method": "manual_zeal_page"
+}

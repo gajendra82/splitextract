@@ -1,0 +1,64 @@
+{
+  "sid": 42413,
+  "stockist": "LAXMI MEDICAL HALL",
+  "division": "ZEAL",
+  "file_type": "pdf",
+  "products": [
+    {
+      "product": "CLARINA ANTI ACNE CREAM 30G",
+      "qty": 36,
+      "rate": 129.68,
+      "sv": 4668.48
+    },
+    {
+      "product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "qty": 19,
+      "rate": 172.23,
+      "sv": 3272.37
+    },
+    {
+      "product": "HAIR ZONE SOLUTION 60ML",
+      "qty": 3,
+      "rate": 264.44,
+      "sv": 793.32
+    },
+    {
+      "product": "HIMCOLIN GEL 30G",
+      "qty": 4,
+      "rate": 205.33,
+      "sv": 821.32
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 9,
+      "rate": 94.55,
+      "sv": 850.95
+    },
+    {
+      "product": "LIV.52 SYRUP 200ML",
+      "qty": 48,
+      "rate": 158.05,
+      "sv": 7586.4
+    },
+    {
+      "product": "LIV.52 TABS (FC) 100 S",
+      "qty": 2,
+      "rate": 148.6,
+      "sv": 297.2
+    },
+    {
+      "product": "PILEX FORTE OINTMENT 30G IND",
+      "qty": 27,
+      "rate": 108.06,
+      "sv": 2917.62
+    },
+    {
+      "product": "PILEX TABS (FC) 60 S (AQ)",
+      "qty": 44,
+      "rate": 165.47,
+      "sv": 7280.68
+    }
+  ],
+  "total_sv": 28488.34,
+  "method": "pdf-sales-amount-estimated"
+}

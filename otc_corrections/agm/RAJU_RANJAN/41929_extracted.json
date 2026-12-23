@@ -1,0 +1,24 @@
+{
+  "sid": 41929,
+  "stockist": "UNKNOWN",
+  "division": "ZEAL",
+  "file_type": "image",
+  "products": [
+    {
+      "product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "qty": 7,
+      "rate": 172.23,
+      "sv": 1205.61,
+      "method": "heuristic"
+    },
+    {
+      "product": "PILEX FORTE OINTMENT 30G IND",
+      "qty": 96,
+      "rate": 108.06,
+      "sv": 10373.76,
+      "method": "rate_validated"
+    }
+  ],
+  "total_sv": 11579.37,
+  "method": "ocr_extraction"
+}

@@ -1,0 +1,111 @@
+{
+  "sid": 965512,
+  "stockist": "SANTOSH MEDICAL AGENCY",
+  "division": "ZANDRA+OTC-RX+ZEAL",
+  "file_type": "pdf",
+  "products": [
+    {
+      "product": "AACTARIL SOAP 75G INDIA",
+      "qty": 7,
+      "rate": 77.68,
+      "sv": 543.76
+    },
+    {
+      "product": "BLEMINOR ANTIBLEMISH CREAM 30ML",
+      "qty": 30,
+      "rate": 173.58,
+      "sv": 5207.4
+    },
+    {
+      "product": "CLARINA ANTIACNE FACE MASK 75ML",
+      "qty": 75,
+      "rate": 72.13,
+      "sv": 5409.75
+    },
+    {
+      "product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "qty": 21,
+      "rate": 172.23,
+      "sv": 3616.83
+    },
+    {
+      "product": "DIABECON TABS (DS) 60 S",
+      "qty": 15,
+      "rate": 192.49,
+      "sv": 2887.35
+    },
+    {
+      "product": "DIAREX TABS (FC) 30 S (AQ)",
+      "qty": 30,
+      "rate": 88.47,
+      "sv": 2654.1
+    },
+    {
+      "product": "HAIR ZONE SOLUTION 60ML",
+      "qty": 9,
+      "rate": 264.44,
+      "sv": 2379.96
+    },
+    {
+      "product": "HERBOLAX CAPSULES 10 S",
+      "qty": 9,
+      "rate": 56.74,
+      "sv": 510.66
+    },
+    {
+      "product": "HIMCOLIN GEL 30G",
+      "qty": 12,
+      "rate": 205.33,
+      "sv": 2463.96
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 433,
+      "rate": 94.55,
+      "sv": 40940.15
+    },
+    {
+      "product": "LIV.52 TABS (FC) 100 S",
+      "qty": 100,
+      "rate": 148.6,
+      "sv": 14860.0
+    },
+    {
+      "product": "ORO-T ORAL RINSE (LIQUID) 100ML IND",
+      "qty": 6,
+      "rate": 113.47,
+      "sv": 680.82
+    },
+    {
+      "product": "ORO-T ORAL RINSE (LIQUID) 300ML INDIA",
+      "qty": 130,
+      "rate": 135.08,
+      "sv": 17560.4
+    },
+    {
+      "product": "PILEX FORTE OINTMENT 30G IND",
+      "qty": 130,
+      "rate": 108.06,
+      "sv": 14047.8
+    },
+    {
+      "product": "RENALKA SYRUP 200ML",
+      "qty": 10,
+      "rate": 141.84,
+      "sv": 1418.4
+    },
+    {
+      "product": "RENALKA SYRUP 100ML",
+      "qty": 65,
+      "rate": 75.65,
+      "sv": 4917.25
+    },
+    {
+      "product": "TENTEX FORTE TABS 10 S",
+      "qty": 56,
+      "rate": 94.55,
+      "sv": 5294.8
+    }
+  ],
+  "total_sv": 125393.39
+}

@@ -1,0 +1,75 @@
+{
+  "sid": 965189,
+  "stockist": "DRUG INTERNATIONAL",
+  "division": "ZANDRA+OTC-RX+ZEAL",
+  "file_type": "jpg",
+  "products": [
+    {
+      "product": "AACTARIL SOAP 75G INDIA",
+      "qty": 144,
+      "rate": 77.68,
+      "sv": 11185.92
+    },
+    {
+      "product": "ABANA TABS 60 S",
+      "qty": 120,
+      "rate": 148.6,
+      "sv": 17832.0
+    },
+    {
+      "product": "ALTHEA LOTION 100ML INDIA",
+      "qty": 100,
+      "rate": 164.13,
+      "sv": 16413.0
+    },
+    {
+      "product": "CLARINA ANTI ACNE CREAM 30G",
+      "qty": 5,
+      "rate": 129.68,
+      "sv": 648.4
+    },
+    {
+      "product": "CLARINA ANTIACNE FACE WASH GEL 60ML",
+      "qty": 1,
+      "rate": 108.19,
+      "sv": 108.19
+    },
+    {
+      "product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "qty": 1,
+      "rate": 172.23,
+      "sv": 172.23
+    },
+    {
+      "product": "HADJOD TABLETS 60 S INDIA",
+      "qty": 60,
+      "rate": 220.63,
+      "sv": 13237.8
+    },
+    {
+      "product": "HAIR ZONE SOLUTION 60ML",
+      "qty": 3,
+      "rate": 264.44,
+      "sv": 793.32
+    },
+    {
+      "product": "HERBOLAX CAPSULES 10 S",
+      "qty": 1,
+      "rate": 56.74,
+      "sv": 56.74
+    },
+    {
+      "product": "HIMCOLIN GEL 30G",
+      "qty": 3,
+      "rate": 205.33,
+      "sv": 615.99
+    },
+    {
+      "product": "HIOWNA VANILLA FLAVR.(ADULT) 200GM INDIA",
+      "qty": 3,
+      "rate": 168.86,
+      "sv": 506.58
+    }
+  ],
+  "total_sv": 61570.17
+}

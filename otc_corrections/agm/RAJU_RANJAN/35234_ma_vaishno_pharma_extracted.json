@@ -1,0 +1,69 @@
+{
+  "sid": 35234,
+  "stockist": "Ma Vaishno Pharma",
+  "division": "ZANDRA+OTC-RX+ZEAL",
+  "file_type": "pdf",
+  "products": [
+    {
+      "product": "LIV.52 SYRUP 200ML",
+      "qty": 200,
+      "rate": 158.05,
+      "sv": 31610.0
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 100,
+      "rate": 94.55,
+      "sv": 9455.0
+    },
+    {
+      "product": "HADJOD TABLETS 60 S INDIA",
+      "qty": 60,
+      "rate": 220.63,
+      "sv": 13237.8
+    },
+    {
+      "product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "qty": 60,
+      "rate": 172.23,
+      "sv": 10333.8
+    },
+    {
+      "product": "HIMCOLIN GEL 30G",
+      "qty": 30,
+      "rate": 205.33,
+      "sv": 6159.9
+    },
+    {
+      "product": "OPHTHACARE EYE DROPS 10ML",
+      "qty": 1,
+      "rate": 69.57,
+      "sv": 69.57
+    },
+    {
+      "product": "PILEX FORTE OINTMENT 30G IND",
+      "qty": 30,
+      "rate": 108.06,
+      "sv": 3241.8
+    },
+    {
+      "product": "TENTEX FORTE TABS 10 S",
+      "qty": 1,
+      "rate": 94.55,
+      "sv": 94.55
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML (SUGAR FREE) INDIA",
+      "qty": 100,
+      "rate": 113.47,
+      "sv": 11347.0
+    },
+    {
+      "product": "PILEX KIT (COMBI PACK) INDIA",
+      "qty": 1,
+      "rate": 273.56,
+      "sv": 273.56
+    }
+  ],
+  "total_sv": 85822.98
+}

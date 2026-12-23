@@ -1,0 +1,126 @@
+{
+  "sid": 39572,
+  "division": "ZEAL",
+  "file_type": "pdf",
+  "products": [
+    {
+      "product": "ABANA TABS 60 S",
+      "qty": 5,
+      "rate": 148.6,
+      "sv": 743.0,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "CLARINA ANTI ACNE CREAM 30G",
+      "qty": 11,
+      "rate": 129.68,
+      "sv": 1426.48,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "qty": 5,
+      "rate": 172.23,
+      "sv": 861.15,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "DIABECON TABS (DS) 60 S",
+      "qty": 39,
+      "rate": 192.49,
+      "sv": 7507.11,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "DIAREX SYRUP 100ML INDIA",
+      "qty": 5,
+      "rate": 81.74,
+      "sv": 408.7
+    },
+    {
+      "product": "HAIR ZONE SOLUTION 60ML",
+      "qty": 5,
+      "rate": 264.44,
+      "sv": 1322.2,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "HERBOLAX CAPSULES 10 S",
+      "qty": 200,
+      "rate": 56.74,
+      "sv": 11348.0,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "HIMCOLIN GEL 30G",
+      "qty": 1,
+      "rate": 205.33,
+      "sv": 205.33
+    },
+    {
+      "product": "LIV.52 TABS (FC) 100 S",
+      "qty": 3,
+      "rate": 148.6,
+      "sv": 445.8,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 106,
+      "rate": 94.55,
+      "sv": 10022.3,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "OPHTHACARE EYE DROPS 10ML",
+      "qty": 5,
+      "rate": 69.57,
+      "sv": 347.85,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "ORO-T ORAL RINSE (LIQUID) 100ML IND",
+      "qty": 50,
+      "rate": 113.47,
+      "sv": 5673.5,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "PILEX FORTE OINTMENT 30G IND",
+      "qty": 16,
+      "rate": 108.06,
+      "sv": 1728.96,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "PILEX TABS (FC) 60 S (AQ)",
+      "qty": 18,
+      "rate": 165.47,
+      "sv": 2978.46,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "PUREHANDS ADVANCED 100ML (BLUE) INDIA",
+      "qty": 2,
+      "rate": 90.16,
+      "sv": 180.32,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "RENALKA SYRUP 100ML",
+      "qty": 28,
+      "rate": 75.65,
+      "sv": 2118.2,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "TENTEX FORTE TABS 10 S",
+      "qty": 26,
+      "rate": 94.55,
+      "sv": 2458.3,
+      "method_note": "heuristic_4th"
+    }
+  ],
+  "total_sv": 49775.659999999996,
+  "method": "pdf_multiline_retry"
+}

@@ -1,0 +1,163 @@
+{
+  "statement_id": 966137,
+  "stockist_name": "NEW BENGAL DRUG HOUSE",
+  "method": "xls_zeal_match",
+  "total_zeal_products": 22,
+  "total_sales_value": 391535.75,
+  "products": [
+    {
+      "original_name": "AACTARIL SOAP 75 GM",
+      "matched_product": "AACTARIL SOAP 75G INDIA",
+      "sales_qty": 48,
+      "secondary_rate": 77.68,
+      "sales_value": 3728.64
+    },
+    {
+      "original_name": "CLARINA ANTI ACNE CREAM  30 GM",
+      "matched_product": "CLARINA ANTI ACNE CREAM 30G",
+      "sales_qty": 40,
+      "secondary_rate": 129.68,
+      "sales_value": 5187.2
+    },
+    {
+      "original_name": "CLARINA FACE WASH GEL 60 ML",
+      "matched_product": "CLARINA ANTIACNE FACE WASH GEL 60ML",
+      "sales_qty": 31,
+      "secondary_rate": 108.19,
+      "sales_value": 3353.89
+    },
+    {
+      "original_name": "CONFIDO TABLETS      60'S",
+      "matched_product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "sales_qty": 202,
+      "secondary_rate": 172.23,
+      "sales_value": 34790.46
+    },
+    {
+      "original_name": "DIABECON TABLETS  60'S",
+      "matched_product": "DIABECON TABS (FC) 60 S (AQ)",
+      "sales_qty": 3,
+      "secondary_rate": 132.39,
+      "sales_value": 397.17
+    },
+    {
+      "original_name": "DIABECON-DS TAB 60'S",
+      "matched_product": "DIABECON TABS (DS) 60 S",
+      "sales_qty": 32,
+      "secondary_rate": 192.49,
+      "sales_value": 6159.68
+    },
+    {
+      "original_name": "DIAREX    SYP      100ML",
+      "matched_product": "DIAREX SYRUP 100ML INDIA",
+      "sales_qty": 8,
+      "secondary_rate": 81.74,
+      "sales_value": 653.92
+    },
+    {
+      "original_name": "DIAREX    TAB     30'S",
+      "matched_product": "DIAREX TABS (FC) 30 S (AQ)",
+      "sales_qty": 1,
+      "secondary_rate": 88.47,
+      "sales_value": 88.47
+    },
+    {
+      "original_name": "HAIR ZONE SOLUTION  60ML",
+      "matched_product": "HAIR ZONE SOLUTION 60ML",
+      "sales_qty": 35,
+      "secondary_rate": 264.44,
+      "sales_value": 9255.4
+    },
+    {
+      "original_name": "HIMCOLIN   GEL       30G",
+      "matched_product": "HIMCOLIN GEL 30G",
+      "sales_qty": 71,
+      "secondary_rate": 205.33,
+      "sales_value": 14578.43
+    },
+    {
+      "original_name": "LIV.52 HB CAPSULES   10'S",
+      "matched_product": "LIV. 52 HB CAPSULES 3X10 S",
+      "sales_qty": 75,
+      "secondary_rate": 151.96,
+      "sales_value": 11397.0
+    },
+    {
+      "original_name": "LIV.52 SYRUP      100ML",
+      "matched_product": "LIV.52 SYRUP 100ML",
+      "sales_qty": 629,
+      "secondary_rate": 94.55,
+      "sales_value": 59471.95
+    },
+    {
+      "original_name": "LIV.52 SYRUP      200ML",
+      "matched_product": "LIV.52 SYRUP 200ML",
+      "sales_qty": 837,
+      "secondary_rate": 158.05,
+      "sales_value": 132287.85
+    },
+    {
+      "original_name": "LIV.52 TABLETS   100'S",
+      "matched_product": "LIV.52 SYRUP 100ML",
+      "sales_qty": 289,
+      "secondary_rate": 94.55,
+      "sales_value": 27324.95
+    },
+    {
+      "original_name": "OPHTHACARE EYE DROPS 10ML",
+      "matched_product": "OPHTHACARE EYE DROPS 10ML",
+      "sales_qty": 21,
+      "secondary_rate": 69.57,
+      "sales_value": 1460.97
+    },
+    {
+      "original_name": "ORO-T ORAL RINSE LIQUID 100ML",
+      "matched_product": "ORO-T ORAL RINSE (LIQUID) 100ML IND",
+      "sales_qty": 5,
+      "secondary_rate": 113.47,
+      "sales_value": 567.35
+    },
+    {
+      "original_name": "PILEX  TAB   60'S",
+      "matched_product": "PILEX TABS (FC) 60 S (AQ)",
+      "sales_qty": 126,
+      "secondary_rate": 165.47,
+      "sales_value": 20849.22
+    },
+    {
+      "original_name": "PILEX FORTE  TAB    30'S",
+      "matched_product": "PILEX FORTE TABLETS 2X30 S (INDIA)",
+      "sales_qty": 46,
+      "secondary_rate": 111.45,
+      "sales_value": 5126.7
+    },
+    {
+      "original_name": "PILEX FORTE OINTMENT  30GM",
+      "matched_product": "PILEX FORTE OINTMENT 30G IND",
+      "sales_qty": 97,
+      "secondary_rate": 108.06,
+      "sales_value": 10481.82
+    },
+    {
+      "original_name": "RENALKA SYRUP    100ML",
+      "matched_product": "RENALKA SYRUP 100ML",
+      "sales_qty": 106,
+      "secondary_rate": 75.65,
+      "sales_value": 8018.9
+    },
+    {
+      "original_name": "RENALKA SYRUP    200ML",
+      "matched_product": "RENALKA SYRUP 200ML",
+      "sales_qty": 87,
+      "secondary_rate": 141.84,
+      "sales_value": 12340.08
+    },
+    {
+      "original_name": "TENTEX FORTE TABS  10'S",
+      "matched_product": "TENTEX FORTE TABS 10 S",
+      "sales_qty": 254,
+      "secondary_rate": 94.55,
+      "sales_value": 24015.7
+    }
+  ]
+}

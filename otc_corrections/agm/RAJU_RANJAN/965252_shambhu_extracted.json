@@ -1,0 +1,121 @@
+{
+  "statement_id": 965252,
+  "stockist_name": "SHAMBHU PHARMA",
+  "method": "xlsx_zeal_match",
+  "total_zeal_products": 16,
+  "total_sales_value": 72306.09,
+  "products": [
+    {
+      "original_name": "AACTARIL SOAP",
+      "matched_product": "AACTARIL SOAP 75G INDIA",
+      "sales_qty": 4,
+      "secondary_rate": 77.68,
+      "sales_value": 310.72
+    },
+    {
+      "original_name": "ABANA TAB",
+      "matched_product": "ABANA TABS 60 S",
+      "sales_qty": 7,
+      "secondary_rate": 148.6,
+      "sales_value": 1040.2
+    },
+    {
+      "original_name": "CONFIDO TABLET",
+      "matched_product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "sales_qty": 25,
+      "secondary_rate": 172.23,
+      "sales_value": 4305.75
+    },
+    {
+      "original_name": "DIABECON DS TAB",
+      "matched_product": "DIABECON TABS (DS) 60 S",
+      "sales_qty": 8,
+      "secondary_rate": 192.49,
+      "sales_value": 1539.92
+    },
+    {
+      "original_name": "DIABECON TAB",
+      "matched_product": "DIABECON TABS (FC) 60 S (AQ)",
+      "sales_qty": 2,
+      "secondary_rate": 132.39,
+      "sales_value": 264.78
+    },
+    {
+      "original_name": "HAIRZONE SOLUTION",
+      "matched_product": "HAIR ZONE SOLUTION 60ML",
+      "sales_qty": 15,
+      "secondary_rate": 264.44,
+      "sales_value": 3966.6
+    },
+    {
+      "original_name": "HIMCOLIN GEL 30 GM",
+      "matched_product": "HIMCOLIN GEL 30G",
+      "sales_qty": 2,
+      "secondary_rate": 205.33,
+      "sales_value": 410.66
+    },
+    {
+      "original_name": "LIV52  HB TAB",
+      "matched_product": "LIV. 52 HB CAPSULES 3X10 S",
+      "sales_qty": 9,
+      "secondary_rate": 151.96,
+      "sales_value": 1367.64
+    },
+    {
+      "original_name": "LIV52 SYP 100 ML",
+      "matched_product": "LIV.52 SYRUP 100ML",
+      "sales_qty": 27,
+      "secondary_rate": 94.55,
+      "sales_value": 2552.85
+    },
+    {
+      "original_name": "LIV52 SYP 200 ML",
+      "matched_product": "LIV.52 SYRUP 200ML",
+      "sales_qty": 168,
+      "secondary_rate": 158.05,
+      "sales_value": 26552.4
+    },
+    {
+      "original_name": "LIV52 TAB",
+      "matched_product": "LIV.52 TABS (FC) 100 S",
+      "sales_qty": 57,
+      "secondary_rate": 148.6,
+      "sales_value": 8470.2
+    },
+    {
+      "original_name": "PILEX  FORTE OINT",
+      "matched_product": "PILEX FORTE OINTMENT 30G IND",
+      "sales_qty": 22,
+      "secondary_rate": 108.06,
+      "sales_value": 2377.32
+    },
+    {
+      "original_name": "PILEX FORT TAB",
+      "matched_product": "PILEX TABS (FC) 60 S (AQ)",
+      "sales_qty": 6,
+      "secondary_rate": 165.47,
+      "sales_value": 992.82
+    },
+    {
+      "original_name": "PILEX TAB",
+      "matched_product": "PILEX TABS (FC) 60 S (AQ)",
+      "sales_qty": 82,
+      "secondary_rate": 165.47,
+      "sales_value": 13568.54
+    },
+    {
+      "original_name": "RENALKA SYP 200ML",
+      "matched_product": "RENALKA SYRUP 200ML",
+      "sales_qty": 1,
+      "secondary_rate": 141.84,
+      "sales_value": 141.84
+    },
+    {
+      "original_name": "TENTEX FORTE TAB",
+      "matched_product": "TENTEX FORTE TABS 10 S",
+      "sales_qty": 47,
+      "secondary_rate": 94.55,
+      "sales_value": 4443.85
+    }
+  ]
+}

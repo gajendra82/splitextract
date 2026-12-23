@@ -1,0 +1,213 @@
+{
+  "sid": 42911,
+  "stockist": "PADMALAYA TRADING CO",
+  "division": "ZANDRA+OTC-RX+ZEAL",
+  "file_type": "pdf",
+  "products": [
+    {
+      "product": "AACTARIL SOAP 75G INDIA",
+      "qty": 75,
+      "rate": 77.68,
+      "sv": 5826.0
+    },
+    {
+      "product": "ALTHEA CREAM 60GM INDIA",
+      "qty": 60,
+      "rate": 64.16,
+      "sv": 3849.6
+    },
+    {
+      "product": "ALTHEA LOTION 100ML INDIA",
+      "qty": 100,
+      "rate": 164.13,
+      "sv": 16413.0
+    },
+    {
+      "product": "BLEMINOR ANTIBLEMISH CREAM 30ML",
+      "qty": 30,
+      "rate": 173.58,
+      "sv": 5207.4
+    },
+    {
+      "product": "CHIROPEX CREAM 30GM INDIA",
+      "qty": 30,
+      "rate": 53.37,
+      "sv": 1601.1
+    },
+    {
+      "product": "CLARINA ANTI ACNE CREAM 30G",
+      "qty": 30,
+      "rate": 129.68,
+      "sv": 3890.4
+    },
+    {
+      "product": "CLARINA ANTIACNE FACE WASH GEL 60ML",
+      "qty": 60,
+      "rate": 108.19,
+      "sv": 6491.4
+    },
+    {
+      "product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "qty": 60,
+      "rate": 172.23,
+      "sv": 10333.8
+    },
+    {
+      "product": "HAIR ZONE SOLUTION 60ML",
+      "qty": 60,
+      "rate": 264.44,
+      "sv": 15866.4
+    },
+    {
+      "product": "HEAL LIP 10G INDIA",
+      "qty": 10,
+      "rate": 42.07,
+      "sv": 420.7
+    },
+    {
+      "product": "HERBOLAX CAPSULES 10 S",
+      "qty": 10,
+      "rate": 56.74,
+      "sv": 567.4
+    },
+    {
+      "product": "HERBOLAX TABS (SC) 100 S",
+      "qty": 100,
+      "rate": 148.6,
+      "sv": 14860.0
+    },
+    {
+      "product": "HIOWNA VANILLA FLAVR.(ADULT) 200GM INDIA",
+      "qty": 200,
+      "rate": 168.86,
+      "sv": 33772.0
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 100,
+      "rate": 94.55,
+      "sv": 9455.0
+    },
+    {
+      "product": "ORO-T ORAL RINSE (LIQUID) 100ML IND",
+      "qty": 100,
+      "rate": 113.47,
+      "sv": 11347.0
+    },
+    {
+      "product": "PILEX FORTE OINTMENT 30G IND",
+      "qty": 30,
+      "rate": 108.06,
+      "sv": 3241.8
+    },
+    {
+      "product": "PILEX FORTE TABLETS 2X30 S (INDIA)",
+      "qty": 30,
+      "rate": 111.45,
+      "sv": 3343.5
+    },
+    {
+      "product": "PILEX KIT (COMBI PACK) INDIA",
+      "qty": 1,
+      "rate": 273.56,
+      "sv": 273.56
+    },
+    {
+      "product": "PILEX OINTMENT 30G",
+      "qty": 30,
+      "rate": 66.19,
+      "sv": 1985.7
+    },
+    {
+      "product": "PUREHANDS ADVANCED 100ML (BLUE) INDIA",
+      "qty": 500,
+      "rate": 90.16,
+      "sv": 45080.0
+    },
+    {
+      "product": "TALEKT CAPSULES 60 S",
+      "qty": 60,
+      "rate": 70.92,
+      "sv": 4255.2
+    },
+    {
+      "product": "TENTEX FORTE TABS 10 S",
+      "qty": 10,
+      "rate": 94.55,
+      "sv": 945.5
+    },
+    {
+      "product": "VEGECORT CREAM 30G INDIA",
+      "qty": 30,
+      "rate": 105.17,
+      "sv": 3155.1
+    },
+    {
+      "product": "DIAREX TABS (FC) 30 S (AQ)",
+      "qty": 30,
+      "rate": 88.47,
+      "sv": 2654.1
+    },
+    {
+      "product": "QUISTA ACTIVE 200G (CF) IND",
+      "qty": 200,
+      "rate": 278.12,
+      "sv": 55624.0
+    },
+    {
+      "product": "TRIKATU TABLETS 60 S INDIA",
+      "qty": 200,
+      "rate": 203.66,
+      "sv": 40732.0
+    },
+    {
+      "product": "ABANA TABS 60 S",
+      "qty": 60,
+      "rate": 148.6,
+      "sv": 8916.0
+    },
+    {
+      "product": "DIABECON TABS (DS) 60 S",
+      "qty": 60,
+      "rate": 192.49,
+      "sv": 11549.4
+    },
+    {
+      "product": "DIABECON TABS (FC) 60 S (AQ)",
+      "qty": 60,
+      "rate": 132.39,
+      "sv": 7943.4
+    },
+    {
+      "product": "HADJOD TABLETS 60 S INDIA",
+      "qty": 60,
+      "rate": 220.63,
+      "sv": 13237.8
+    },
+    {
+      "product": "LIV. 52 HB CAPSULES 3X10 S",
+      "qty": 10,
+      "rate": 151.96,
+      "sv": 1519.6
+    },
+    {
+      "product": "OXITARD CAPSULE 3X10 S",
+      "qty": 10,
+      "rate": 85.1,
+      "sv": 851.0
+    },
+    {
+      "product": "QUISTA DN 400G (VANILLA FLAVOUR) INDIA",
+      "qty": 400,
+      "rate": 474.44,
+      "sv": 189776.0
+    },
+    {
+      "product": "ANTI HAIR LOSS CREAM 100ML",
+      "qty": 50,
+      "rate": 225.38,
+      "sv": 11269.0
+    }
+  ],
+  "total_sv": 546253.86
+}

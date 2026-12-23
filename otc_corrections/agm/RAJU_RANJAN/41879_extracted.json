@@ -1,0 +1,52 @@
+{
+  "sid": 41879,
+  "division": "ZEAL",
+  "file_type": "pdf",
+  "products": [
+    {
+      "product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "qty": 200,
+      "rate": 172.23,
+      "sv": 34446.0
+    },
+    {
+      "product": "LIV. 52 HB CAPSULES 3X10 S",
+      "qty": 66,
+      "rate": 151.96,
+      "sv": 10029.36
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 2280,
+      "rate": 94.55,
+      "sv": 215574.0
+    },
+    {
+      "product": "LIV.52 TABS (FC) 100 S",
+      "qty": 5,
+      "rate": 148.6,
+      "sv": 743.0,
+      "method_note": "heuristic_4th"
+    },
+    {
+      "product": "PILEX FORTE OINTMENT 30G IND",
+      "qty": 1,
+      "rate": 108.06,
+      "sv": 108.06
+    },
+    {
+      "product": "PILEX TABS (FC) 60 S (AQ)",
+      "qty": 47,
+      "rate": 165.47,
+      "sv": 7777.09
+    },
+    {
+      "product": "TENTEX FORTE TABS 10 S",
+      "qty": 340,
+      "rate": 94.55,
+      "sv": 32147.0
+    }
+  ],
+  "total_sv": 300824.51,
+  "method": "pdf_multiline_retry"
+}

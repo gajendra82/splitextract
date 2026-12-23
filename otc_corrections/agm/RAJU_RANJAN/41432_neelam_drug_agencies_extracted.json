@@ -1,0 +1,123 @@
+{
+  "sid": 41432,
+  "stockist": "NEELAM DRUG AGENCIES",
+  "division": "ZANDRA+OTC-RX+ZEAL",
+  "file_type": "pdf",
+  "products": [
+    {
+      "product": "AACTARIL SOAP 75G INDIA",
+      "qty": 1,
+      "rate": 77.68,
+      "sv": 77.68
+    },
+    {
+      "product": "BLEMINOR ANTIBLEMISH CREAM 30ML",
+      "qty": 4,
+      "rate": 173.58,
+      "sv": 694.32
+    },
+    {
+      "product": "CLARINA ANTI ACNE CREAM 30G",
+      "qty": 12,
+      "rate": 129.68,
+      "sv": 1556.16
+    },
+    {
+      "product": "CLARINA ANTIACNE FACE WASH GEL 60ML",
+      "qty": 5,
+      "rate": 108.19,
+      "sv": 540.95
+    },
+    {
+      "product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "qty": 5,
+      "rate": 172.23,
+      "sv": 861.15
+    },
+    {
+      "product": "HAIR ZONE SOLUTION 60ML",
+      "qty": 1,
+      "rate": 264.44,
+      "sv": 264.44
+    },
+    {
+      "product": "HERBOLAX CAPSULES 10 S",
+      "qty": 4,
+      "rate": 56.74,
+      "sv": 226.96
+    },
+    {
+      "product": "HIMCOLIN GEL 30G",
+      "qty": 5,
+      "rate": 205.33,
+      "sv": 1026.65
+    },
+    {
+      "product": "LIV. 52 HB CAPSULES 3X10 S",
+      "qty": 4,
+      "rate": 151.96,
+      "sv": 607.84
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML (SUGAR FREE) INDIA",
+      "qty": 3,
+      "rate": 113.47,
+      "sv": 340.41
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 8,
+      "rate": 94.55,
+      "sv": 756.4
+    },
+    {
+      "product": "LIV.52 SYRUP 200ML",
+      "qty": 9,
+      "rate": 158.05,
+      "sv": 1422.45
+    },
+    {
+      "product": "LIV.52 TABS (FC) 100 S",
+      "qty": 12,
+      "rate": 148.6,
+      "sv": 1783.2
+    },
+    {
+      "product": "PILEX FORTE OINTMENT 30G IND",
+      "qty": 4,
+      "rate": 108.06,
+      "sv": 432.24
+    },
+    {
+      "product": "PILEX FORTE TABLETS 2X30 S (INDIA)",
+      "qty": 4,
+      "rate": 111.45,
+      "sv": 445.8
+    },
+    {
+      "product": "PILEX TABS (FC) 60 S (AQ)",
+      "qty": 3,
+      "rate": 165.47,
+      "sv": 496.41
+    },
+    {
+      "product": "RENALKA SYRUP 200ML",
+      "qty": 8,
+      "rate": 141.84,
+      "sv": 1134.72
+    },
+    {
+      "product": "SHALLAKI TABLETS 60 S INDIA",
+      "qty": 10,
+      "rate": 203.66,
+      "sv": 2036.6
+    },
+    {
+      "product": "TENTEX FORTE TABS 10 S",
+      "qty": 3,
+      "rate": 94.55,
+      "sv": 283.65
+    }
+  ],
+  "total_sv": 14988.03
+}

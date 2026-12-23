@@ -1,0 +1,66 @@
+{
+  "sid": 965181,
+  "stockist": "UNKNOWN",
+  "division": "ZEAL",
+  "file_type": "image",
+  "products": [
+    {
+      "product": "HADJOD TABLETS 60 S INDIA",
+      "qty": 1,
+      "rate": 220.63,
+      "sv": 220.63,
+      "method": "heuristic"
+    },
+    {
+      "product": "HERBOLAX CAPSULES 10 S",
+      "qty": 144,
+      "rate": 56.74,
+      "sv": 8170.56,
+      "method": "rate_validated"
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 15,
+      "rate": 94.55,
+      "sv": 1418.25,
+      "method": "heuristic"
+    },
+    {
+      "product": "LIV.52 TABS (FC) 100 S",
+      "qty": 56,
+      "rate": 148.6,
+      "sv": 8321.6,
+      "method": "rate_validated"
+    },
+    {
+      "product": "PILEX FORTE OINTMENT 30G IND",
+      "qty": 6,
+      "rate": 108.06,
+      "sv": 648.36,
+      "method": "rate_validated"
+    },
+    {
+      "product": "PILEX TABS (FC) 60 S (AQ)",
+      "qty": 165,
+      "rate": 165.47,
+      "sv": 27302.55,
+      "method": "rate_validated"
+    },
+    {
+      "product": "QUISTA ACTIVE 200G (CF) IND",
+      "qty": 219,
+      "rate": 278.12,
+      "sv": 60908.28,
+      "method": "rate_validated"
+    },
+    {
+      "product": "RENALKA SYRUP 100ML",
+      "qty": 22,
+      "rate": 75.65,
+      "sv": 1664.3,
+      "method": "heuristic"
+    }
+  ],
+  "total_sv": 108654.53,
+  "method": "ocr_extraction"
+}

@@ -1,0 +1,34 @@
+{
+  "sid": 42040,
+  "stockist": "UNIVERSAL MEDICO",
+  "division": "ZEAL",
+  "file_type": "pdf",
+  "products": [
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 28,
+      "rate": 94.55,
+      "sv": 2647.4
+    },
+    {
+      "product": "LIV.52 SYRUP 200ML",
+      "qty": 109,
+      "rate": 158.05,
+      "sv": 17227.45
+    },
+    {
+      "product": "LIV.52 TABS (FC) 100 S",
+      "qty": 128,
+      "rate": 148.6,
+      "sv": 19020.800000000003
+    },
+    {
+      "product": "RENALKA SYRUP 200ML",
+      "qty": 1,
+      "rate": 141.84,
+      "sv": 141.84
+    }
+  ],
+  "total_sv": 39037.49,
+  "method": "pdf-swilerp-multiline"
+}

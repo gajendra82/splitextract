@@ -1,0 +1,344 @@
+{
+  "968045": {
+    "id": 968045,
+    "name": "D L AGENCIES",
+    "portal_sv": 0,
+    "portal_cv": 0,
+    "rows": 0,
+    "primary": 7347237.0,
+    "flag": "NEED"
+  },
+  "38778": {
+    "id": 38778,
+    "name": "ANCHIT ASSOCIATES",
+    "portal_sv": 0,
+    "portal_cv": 0,
+    "rows": 0,
+    "primary": 4163247.0,
+    "flag": "NEED"
+  },
+  "42710": {
+    "id": 42710,
+    "name": "ALPHA SALES CORPORATION",
+    "portal_sv": 1663169,
+    "portal_cv": 0,
+    "rows": 21,
+    "primary": 2020543.2,
+    "flag": "ok"
+  },
+  "38875": {
+    "id": 38875,
+    "name": "LIFE CARE PHARMACY",
+    "portal_sv": 0,
+    "portal_cv": 0,
+    "rows": 0,
+    "primary": 1339290.0,
+    "flag": "NEED"
+  },
+  "42126": {
+    "id": 42126,
+    "name": "ESS KAY MEDICOSE",
+    "portal_sv": 0,
+    "portal_cv": 0,
+    "rows": 51,
+    "primary": 921419.4,
+    "flag": "NEED"
+  },
+  "39004": {
+    "id": 39004,
+    "name": "GOEL MEDICAL AGENCIES",
+    "portal_sv": 806167,
+    "portal_cv": 288091.8,
+    "rows": 29,
+    "primary": 802674.0,
+    "flag": "ok"
+  },
+  "40983": {
+    "id": 40983,
+    "name": "Nainani Healthcare Private Limited",
+    "portal_sv": 0,
+    "portal_cv": 0,
+    "rows": 0,
+    "primary": 792136.8,
+    "flag": "NEED"
+  },
+  "966002": {
+    "id": 966002,
+    "name": "MEDILINK",
+    "portal_sv": 209769.76,
+    "portal_cv": 0,
+    "rows": 47,
+    "primary": 709380.0,
+    "flag": "ok"
+  },
+  "39701": {
+    "id": 39701,
+    "name": "GURUNATH PHARMA PVT. LTD",
+    "portal_sv": 261376.27,
+    "portal_cv": 0,
+    "rows": 33,
+    "primary": 58125.6,
+    "flag": "ok"
+  },
+  "964891": {
+    "id": 964891,
+    "name": "MOHIT AYURVEDIC STORE",
+    "portal_sv": 13534,
+    "portal_cv": 82,
+    "rows": 3,
+    "primary": 0.0,
+    "flag": "ok"
+  },
+  "37469": {
+    "id": 37469,
+    "name": "CLINIVEX PHARMACEUTICALS PVT LTD",
+    "portal_sv": 72074.24,
+    "portal_cv": 136935.6,
+    "rows": 42,
+    "primary": 388322.4,
+    "flag": "ok"
+  },
+  "38103": {
+    "id": 38103,
+    "name": "ANIL PHARMA AGENCIES",
+    "portal_sv": 0,
+    "portal_cv": 0,
+    "rows": 0,
+    "primary": 285365.6,
+    "flag": "NEED"
+  },
+  "37894": {
+    "id": 37894,
+    "name": "GUPTA MEDICOS",
+    "portal_sv": 0,
+    "portal_cv": 0,
+    "rows": 0,
+    "primary": 245604.6,
+    "flag": "NEED"
+  },
+  "42246": {
+    "id": 42246,
+    "name": "HINDUSTAN DRUG SUPPLIERS",
+    "portal_sv": 325065,
+    "portal_cv": 0,
+    "rows": 30,
+    "primary": 230151.6,
+    "flag": "ok"
+  },
+  "967863": {
+    "id": 967863,
+    "name": "NAGAL ENTERPRISES",
+    "portal_sv": 124822.99,
+    "portal_cv": 292563.1,
+    "rows": 39,
+    "primary": 206632.8,
+    "flag": "ok"
+  },
+  "36552": {
+    "id": 36552,
+    "name": "NIKHIL PHARMA",
+    "portal_sv": 71022.85,
+    "portal_cv": 86028.71,
+    "rows": 16,
+    "primary": 196560.0,
+    "flag": "ok"
+  },
+  "42009": {
+    "id": 42009,
+    "name": "DEEPAK AGENCIES",
+    "portal_sv": 83455,
+    "portal_cv": 0,
+    "rows": 38,
+    "primary": 196399.8,
+    "flag": "ok"
+  },
+  "40077": {
+    "id": 40077,
+    "name": "TULSIYAN DRUG AGENCIES",
+    "portal_sv": 0,
+    "portal_cv": 0,
+    "rows": 24,
+    "primary": 193764.0,
+    "flag": "NEED"
+  },
+  "42704": {
+    "id": 42704,
+    "name": "M.M.Medicals",
+    "portal_sv": 0,
+    "portal_cv": 0,
+    "rows": 22,
+    "primary": 161408.4,
+    "flag": "NEED"
+  },
+  "38160": {
+    "id": 38160,
+    "name": "GAURIJA PHARMA",
+    "portal_sv": 0,
+    "portal_cv": 240187.6,
+    "rows": 56,
+    "primary": 74733.6,
+    "flag": "NEED"
+  },
+  "968567": {
+    "id": 968567,
+    "name": "NAVKAR PHARMA",
+    "portal_sv": 0,
+    "portal_cv": 0,
+    "rows": 20,
+    "primary": 67410.0,
+    "flag": "NEED"
+  },
+  "36540": {
+    "id": 36540,
+    "name": "NAVJEEVAN DRUG AGENCIES",
+    "portal_sv": 0,
+    "portal_cv": 0,
+    "rows": 63,
+    "primary": 66075.6,
+    "flag": "NEED"
+  },
+  "38812": {
+    "id": 38812,
+    "name": "Goyal Pharma",
+    "portal_sv": 0,
+    "portal_cv": 0,
+    "rows": 0,
+    "primary": 65670.0,
+    "flag": "NEED"
+  },
+  "37890": {
+    "id": 37890,
+    "name": "TODI DRUG AGENCIES",
+    "portal_sv": 62412.91999999999,
+    "portal_cv": 131026.2,
+    "rows": 19,
+    "primary": 63840.0,
+    "flag": "ok"
+  },
+  "39414": {
+    "id": 39414,
+    "name": "Jitesh Pharma Distributors LLP",
+    "portal_sv": 90054.4,
+    "portal_cv": 129739.2,
+    "rows": 22,
+    "primary": 61010.4,
+    "flag": "ok"
+  },
+  "40829": {
+    "id": 40829,
+    "name": "RISE PHARMACEUTICALS",
+    "portal_sv": 407335,
+    "portal_cv": 0,
+    "rows": 22,
+    "primary": 49140.0,
+    "flag": "ok"
+  },
+  "36229": {
+    "id": 36229,
+    "name": "RAJ AGENCIES",
+    "portal_sv": 0,
+    "portal_cv": 0,
+    "rows": 3,
+    "primary": 41607.6,
+    "flag": "NEED"
+  },
+  "40986": {
+    "id": 40986,
+    "name": "UJAGAR SINGH SETHI & BROS",
+    "portal_sv": 0,
+    "portal_cv": 0,
+    "rows": 0,
+    "primary": 41562.0,
+    "flag": "NEED"
+  },
+  "42703": {
+    "id": 42703,
+    "name": "GANDHI PHARMA",
+    "portal_sv": 0,
+    "portal_cv": 0,
+    "rows": 17,
+    "primary": 39942.0,
+    "flag": "NEED"
+  },
+  "42240": {
+    "id": 42240,
+    "name": "VARDHAMAN MEDICAL AGENCIES",
+    "portal_sv": 43037,
+    "portal_cv": 0,
+    "rows": 41,
+    "primary": 35364.0,
+    "flag": "ok"
+  },
+  "40186": {
+    "id": 40186,
+    "name": "SAI MEDICOS",
+    "portal_sv": 33863.12,
+    "portal_cv": 0,
+    "rows": 24,
+    "primary": 34066.2,
+    "flag": "ok"
+  },
+  "38154": {
+    "id": 38154,
+    "name": "PAUL MEDICAL HALL",
+    "portal_sv": 0,
+    "portal_cv": 82099.2,
+    "rows": 11,
+    "primary": 28877.4,
+    "flag": "NEED"
+  },
+  "40467": {
+    "id": 40467,
+    "name": "SITARAM ENTERPRISES",
+    "portal_sv": 0,
+    "portal_cv": 0,
+    "rows": 0,
+    "primary": 23559.0,
+    "flag": "NEED"
+  },
+  "40468": {
+    "id": 40468,
+    "name": "SITARAM ENTERPRISES",
+    "portal_sv": 0,
+    "portal_cv": 0,
+    "rows": 0,
+    "primary": 23559.0,
+    "flag": "NEED"
+  },
+  "42085": {
+    "id": 42085,
+    "name": "S G PHARMA TRADERS",
+    "portal_sv": 20536,
+    "portal_cv": 0,
+    "rows": 12,
+    "primary": 22831.2,
+    "flag": "ok"
+  },
+  "37610": {
+    "id": 37610,
+    "name": "PADMAVATI DISTRIBUTORS",
+    "portal_sv": 0,
+    "portal_cv": 0,
+    "rows": 0,
+    "primary": 19656.0,
+    "flag": "NEED"
+  },
+  "967179": {
+    "id": 967179,
+    "name": "LUXMI MEDICAL HALL",
+    "portal_sv": 12997.05,
+    "portal_cv": 40163.9,
+    "rows": 54,
+    "primary": 0.0,
+    "flag": "ok"
+  },
+  "39477": {
+    "id": 39477,
+    "name": "KAMAL DRUG DISTRIBUTORS",
+    "portal_sv": 17637,
+    "portal_cv": 11544,
+    "rows": 5,
+    "primary": 0.0,
+    "flag": "ok"
+  }
+}

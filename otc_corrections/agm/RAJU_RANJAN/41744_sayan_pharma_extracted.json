@@ -1,0 +1,22 @@
+{
+  "sid": 41744,
+  "stockist": "M/S SAYAN PHARMA",
+  "division": "ZEAL",
+  "file_type": "pdf",
+  "products": [
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 980,
+      "rate": 94.55,
+      "sv": 92659.0
+    },
+    {
+      "product": "LIV.52 SYRUP 200ML",
+      "qty": 829,
+      "rate": 158.05,
+      "sv": 131023.45
+    }
+  ],
+  "total_sv": 223682.45,
+  "method": "manual_zeal_page"
+}

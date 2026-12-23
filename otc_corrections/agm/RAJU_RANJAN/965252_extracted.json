@@ -1,0 +1,94 @@
+{
+  "sid": 965252,
+  "stockist": "SHAMBHU MEDICAL",
+  "division": "ZEAL",
+  "file_type": "xlsx",
+  "products": [
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 12,
+      "rate": 94.55,
+      "sv": 1134.6
+    },
+    {
+      "product": "AACTARIL SOAP 75G INDIA",
+      "qty": 4,
+      "rate": 77.68,
+      "sv": 310.72
+    },
+    {
+      "product": "ABANA TABS 60 S",
+      "qty": 7,
+      "rate": 148.6,
+      "sv": 1040.2
+    },
+    {
+      "product": "DIABECON TABS (DS) 60 S",
+      "qty": 8,
+      "rate": 192.49,
+      "sv": 1539.92
+    },
+    {
+      "product": "HIMCOLIN GEL 30G",
+      "qty": 2,
+      "rate": 205.33,
+      "sv": 410.66
+    },
+    {
+      "product": "LIV.52 TABS (FC) 100 S",
+      "qty": 9,
+      "rate": 148.6,
+      "sv": 1337.4
+    },
+    {
+      "product": "LIV.52 SYRUP 200ML",
+      "qty": 168,
+      "rate": 158.05,
+      "sv": 26552.4
+    },
+    {
+      "product": "PILEX FORTE OINTMENT 30G IND",
+      "qty": 22,
+      "rate": 108.06,
+      "sv": 2377.32
+    },
+    {
+      "product": "PILEX TABS (FC) 60 S (AQ)",
+      "qty": 6,
+      "rate": 165.47,
+      "sv": 992.82
+    },
+    {
+      "product": "PURIM TABS (FC) 60 S",
+      "qty": 5,
+      "rate": 120.23,
+      "sv": 601.15
+    },
+    {
+      "product": "QUISTA ACTIVE 200G (CF) IND",
+      "qty": 1,
+      "rate": 278.12,
+      "sv": 278.12
+    },
+    {
+      "product": "RENALKA SYRUP 100ML",
+      "qty": 3,
+      "rate": 75.65,
+      "sv": 226.95
+    },
+    {
+      "product": "RENALKA SYRUP 200ML",
+      "qty": 1,
+      "rate": 141.84,
+      "sv": 141.84
+    },
+    {
+      "product": "TENTEX FORTE TABS 10 S",
+      "qty": 47,
+      "rate": 94.55,
+      "sv": 4443.85
+    }
+  ],
+  "total_sv": 41387.950000000004,
+  "method": "xlsx_out_qty_col9"
+}

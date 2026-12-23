@@ -1,0 +1,171 @@
+{
+  "statement_id": 967310,
+  "stockist": "S C PAUL AND WHOLESALE PVT LTD",
+  "month": "2026-11",
+  "products": [
+    {
+      "product": "AACTARIL SOAP 75G INDIA",
+      "source_name": "AACTARIL SOAP 75GM",
+      "qty": 16,
+      "rate": 77.68,
+      "sv": 1242.88
+    },
+    {
+      "product": "BLEMINOR ANTIBLEMISH CREAM 30ML",
+      "source_name": "BLEMINOR ANTI BLEMISH CR. 30ML",
+      "qty": 14,
+      "rate": 173.58,
+      "sv": 2430.12
+    },
+    {
+      "product": "CLARINA ANTI ACNE CREAM 30G",
+      "source_name": "CLARINA ANTI ACNE CREAM 30 GM",
+      "qty": 7,
+      "rate": 129.68,
+      "sv": 907.76
+    },
+    {
+      "product": "CLARINA ANTIACNE FACE WASH GEL 60ML",
+      "source_name": "CLARINA ANTIACNE F/WASH GEL 60 ML",
+      "qty": 33,
+      "rate": 108.19,
+      "sv": 3570.27
+    },
+    {
+      "product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "source_name": "CONFIDO TAB 60 TAB",
+      "qty": 103,
+      "rate": 172.23,
+      "sv": 17739.69
+    },
+    {
+      "product": "HAIR ZONE SOLUTION 60ML",
+      "source_name": "HAIR ZONE SOLUTION 60 ML",
+      "qty": 25,
+      "rate": 264.44,
+      "sv": 6611.0
+    },
+    {
+      "product": "HERBOLAX CAPSULES 10 S",
+      "source_name": "HERBOLAX CAP",
+      "qty": 19,
+      "rate": 56.74,
+      "sv": 1078.06
+    },
+    {
+      "product": "HERBOLAX TABS (SC) 100 S",
+      "source_name": "HERBOLAX TAB",
+      "qty": 4,
+      "rate": 148.6,
+      "sv": 594.4
+    },
+    {
+      "product": "HIMCOLIN GEL 30G",
+      "source_name": "HIMCOLIN GEL 30 GM",
+      "qty": 36,
+      "rate": 205.33,
+      "sv": 7391.88
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "source_name": "LIV 52 SYRUP 100 ML",
+      "qty": 116,
+      "rate": 94.55,
+      "sv": 10967.8
+    },
+    {
+      "product": "LIV.52 SYRUP 200ML",
+      "source_name": "LIV 52 SYRUP. 200 ML",
+      "qty": 286,
+      "rate": 158.05,
+      "sv": 45202.3
+    },
+    {
+      "product": "LIV.52 TABS (FC) 100 S",
+      "source_name": "LIV 52 TAB 100 TAB",
+      "qty": 222,
+      "rate": 148.6,
+      "sv": 32989.2
+    },
+    {
+      "product": "LIV.52 SUGAR FREE SYRUP 200ML IND",
+      "source_name": "LIV-52 SYRUP",
+      "qty": 3,
+      "rate": 164.13,
+      "sv": 492.39
+    },
+    {
+      "product": "OPHTHACARE EYE DROPS 10ML",
+      "source_name": "OPHTHACARE EYE DROPS 10 ML",
+      "qty": 4,
+      "rate": 69.57,
+      "sv": 278.28
+    },
+    {
+      "product": "ORO-T ORAL RINSE (LIQUID) 100ML IND",
+      "source_name": "ORO-T ORAL RINSE.  100ML 100 ML",
+      "qty": 8,
+      "rate": 113.47,
+      "sv": 907.76
+    },
+    {
+      "product": "PILEX FORTE OINTMENT 30G IND",
+      "source_name": "PILEX FORTE OINT 30 GM",
+      "qty": 80,
+      "rate": 108.06,
+      "sv": 8644.8
+    },
+    {
+      "product": "PILEX FORTE TABLETS 2X30 S (INDIA)",
+      "source_name": "PILEX FORTE TAB 1X30\"S",
+      "qty": 31,
+      "rate": 111.45,
+      "sv": 3454.95
+    },
+    {
+      "product": "PILEX KIT (COMBI PACK) INDIA",
+      "source_name": "PILEX KIT",
+      "qty": 2,
+      "rate": 273.56,
+      "sv": 547.12
+    },
+    {
+      "product": "PILEX TABS (FC) 60 S (AQ)",
+      "source_name": "PILEX TAB 60 TAB",
+      "qty": 166,
+      "rate": 165.47,
+      "sv": 27468.02
+    },
+    {
+      "product": "RENALKA SYRUP 100ML",
+      "source_name": "RENALKA SYRUP 100 ML",
+      "qty": 38,
+      "rate": 75.65,
+      "sv": 2874.7
+    },
+    {
+      "product": "RENALKA SYRUP 200ML",
+      "source_name": "RENALKA SYRUP. 200 ml",
+      "qty": 43,
+      "rate": 141.84,
+      "sv": 6099.12
+    },
+    {
+      "product": "SHALLAKI TABLETS 60 S INDIA",
+      "source_name": "SHALLAKI TABS 60 'S",
+      "qty": 15,
+      "rate": 203.66,
+      "sv": 3054.9
+    },
+    {
+      "product": "TENTEX FORTE TABS 10 S",
+      "source_name": "TENTEX FORTE TAB 10 TAB",
+      "qty": 137,
+      "rate": 94.55,
+      "sv": 12953.35
+    }
+  ],
+  "total_sv": 197500.75,
+  "method": "xlsx_zeal_match",
+  "gap": 325946
+}

@@ -1,0 +1,17 @@
+{
+  "sid": 35887,
+  "stockist": "UNKNOWN",
+  "division": "ZEAL",
+  "file_type": "image",
+  "products": [
+    {
+      "product": "RENALKA SYRUP 100ML",
+      "qty": 70,
+      "rate": 75.65,
+      "sv": 5295.5,
+      "method": "rate_validated"
+    }
+  ],
+  "total_sv": 5295.5,
+  "method": "ocr_extraction"
+}

@@ -1,0 +1,45 @@
+{
+  "sid": 967840,
+  "stockist": "UNKNOWN",
+  "division": "ZEAL",
+  "file_type": "image",
+  "products": [
+    {
+      "product": "TENTEX FORTE TABS 10 S",
+      "qty": 23,
+      "rate": 94.55,
+      "sv": 2174.65,
+      "method": "heuristic"
+    },
+    {
+      "product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "qty": 28,
+      "rate": 172.23,
+      "sv": 4822.44,
+      "method": "rate_validated"
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 19,
+      "rate": 94.55,
+      "sv": 1796.45,
+      "method": "rate_validated"
+    },
+    {
+      "product": "PILEX TABS (FC) 60 S (AQ)",
+      "qty": 31,
+      "rate": 165.47,
+      "sv": 5129.57,
+      "method": "rate_validated"
+    },
+    {
+      "product": "QUISTA ACTIVE 200G (CF) IND",
+      "qty": 6,
+      "rate": 278.12,
+      "sv": 1668.72,
+      "method": "heuristic"
+    }
+  ],
+  "total_sv": 15591.83,
+  "method": "ocr_extraction"
+}

@@ -1,0 +1,17 @@
+{
+  "sid": 39919,
+  "stockist": "UNKNOWN",
+  "division": "ZEAL",
+  "file_type": "image",
+  "products": [
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 8,
+      "rate": 94.55,
+      "sv": 756.4,
+      "method": "heuristic"
+    }
+  ],
+  "total_sv": 756.4,
+  "method": "ocr_extraction"
+}

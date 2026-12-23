@@ -1,0 +1,17 @@
+{
+  "sid": 40635,
+  "stockist": "UNKNOWN",
+  "division": "ZEAL",
+  "file_type": "image",
+  "products": [
+    {
+      "product": "QUISTA DN 200G VANILLA\u00a0INDIA",
+      "qty": 2,
+      "rate": 278.12,
+      "sv": 556.24,
+      "method": "heuristic"
+    }
+  ],
+  "total_sv": 556.24,
+  "method": "ocr_extraction"
+}

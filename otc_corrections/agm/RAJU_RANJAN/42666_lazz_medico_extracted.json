@@ -1,0 +1,59 @@
+{
+  "statement_id": 42666,
+  "stockist": "LAZZ MEDICO PRIVATE LIMITED",
+  "month": "2026-11",
+  "products": [
+    {
+      "product": "DIAREX TABS (FC) 30 S (AQ)",
+      "qty": 15,
+      "rate": 88.47,
+      "sv": 1327.05
+    },
+    {
+      "product": "HERBOLAX CAPSULES 10 S",
+      "qty": 20,
+      "rate": 56.74,
+      "sv": 1134.8
+    },
+    {
+      "product": "HERBOLAX TABS (SC) 100 S",
+      "qty": 42,
+      "rate": 148.6,
+      "sv": 6241.2
+    },
+    {
+      "product": "LIV. 52 HB CAPSULES 3X10 S",
+      "qty": 127,
+      "rate": 151.96,
+      "sv": 19298.92
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 662,
+      "rate": 94.55,
+      "sv": 62592.1
+    },
+    {
+      "product": "LIV.52 SYRUP 200ML",
+      "qty": 525,
+      "rate": 158.05,
+      "sv": 82976.25
+    },
+    {
+      "product": "LIV.52 TABS (FC) 100 S",
+      "qty": 601,
+      "rate": 148.6,
+      "sv": 89308.6
+    },
+    {
+      "product": "ORO-T ORAL RINSE (LIQUID) 100ML IND",
+      "qty": 30,
+      "rate": 113.47,
+      "sv": 3404.1
+    }
+  ],
+  "total_sv": 266283.02,
+  "method": "text_pdf_zeal_division",
+  "gap": 2336825,
+  "notes": "PDF says HIMALAYA ZEAL DIVISION. Some products not in rates file."
+}

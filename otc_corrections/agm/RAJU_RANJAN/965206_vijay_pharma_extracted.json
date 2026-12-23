@@ -1,0 +1,21 @@
+{
+  "sid": 965206,
+  "stockist": "VIJAY PHARMA",
+  "division": "ZANDRA+OTC-RX+ZEAL",
+  "file_type": "jpg",
+  "products": [
+    {
+      "product": "PILEX KIT (COMBI PACK) INDIA",
+      "qty": 263,
+      "rate": 273.56,
+      "sv": 71946.28
+    },
+    {
+      "product": "RENALKA SYRUP 100ML",
+      "qty": 22,
+      "rate": 75.65,
+      "sv": 1664.3
+    }
+  ],
+  "total_sv": 73610.58
+}

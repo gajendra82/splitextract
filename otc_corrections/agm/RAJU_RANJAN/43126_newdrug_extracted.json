@@ -1,0 +1,122 @@
+{
+  "statement_id": 43126,
+  "stockist": "NEW DRUG AGENCY",
+  "month": "2026-11",
+  "products": [
+    {
+      "product": "PILEX OINTMENT 30G",
+      "source_name": "PILEX(FORTE)OINT",
+      "qty": 65,
+      "rate": 66.19,
+      "sv": 4302.35
+    },
+    {
+      "product": "ORO-T ORAL RINSE (LIQUID) 100ML IND",
+      "source_name": "ORO(T)LIQ",
+      "qty": 11,
+      "rate": 113.47,
+      "sv": 1248.17
+    },
+    {
+      "product": "HIMCOLIN GEL 30G",
+      "source_name": "HIMCOLIN OINT",
+      "qty": 9,
+      "rate": 205.33,
+      "sv": 1847.97
+    },
+    {
+      "product": "LIV.52 TABS (FC) 100 S",
+      "source_name": "LIV 52 TAB",
+      "qty": 100,
+      "rate": 148.6,
+      "sv": 14860.0
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "source_name": "LIV 52 SYR(100ML)",
+      "qty": 210,
+      "rate": 94.55,
+      "sv": 19855.5
+    },
+    {
+      "product": "LIV.52 SYRUP 200ML",
+      "source_name": "LIV 52 SYP(200ML)",
+      "qty": 419,
+      "rate": 158.05,
+      "sv": 66222.95
+    },
+    {
+      "product": "OPHTHACARE EYE DROPS 10ML",
+      "source_name": "OPHTHACARE DROP",
+      "qty": 7,
+      "rate": 69.57,
+      "sv": 486.99
+    },
+    {
+      "product": "PILEX TABS (FC) 60 S (AQ)",
+      "source_name": "PILEX TAB",
+      "qty": 75,
+      "rate": 165.47,
+      "sv": 12410.25
+    },
+    {
+      "product": "TENTEX FORTE TABS 10 S",
+      "source_name": "TENTEX FORTE TAB",
+      "qty": 115,
+      "rate": 94.55,
+      "sv": 10873.25
+    },
+    {
+      "product": "RENALKA SYRUP 100ML",
+      "source_name": "RENALKA SYR",
+      "qty": 56,
+      "rate": 75.65,
+      "sv": 4236.4
+    },
+    {
+      "product": "HAIR ZONE SOLUTION 60ML",
+      "source_name": "HAIRZONE SOLUTION",
+      "qty": 20,
+      "rate": 264.44,
+      "sv": 5288.8
+    },
+    {
+      "product": "PILEX FORTE TABLETS 2X30 S (INDIA)",
+      "source_name": "PILEX FORTE TAB",
+      "qty": 59,
+      "rate": 111.45,
+      "sv": 6575.55
+    },
+    {
+      "product": "AACTARIL SOAP 75G INDIA",
+      "source_name": "AACTARIL SOAP",
+      "qty": 56,
+      "rate": 77.68,
+      "sv": 4350.08
+    },
+    {
+      "product": "CLARINA ANTI ACNE CREAM 30G",
+      "source_name": "CLARINA CREAM",
+      "qty": 11,
+      "rate": 129.68,
+      "sv": 1426.48
+    },
+    {
+      "product": "CLARINA ANTIACNE FACE WASH GEL 60ML",
+      "source_name": "CLARINA FACEWASH",
+      "qty": 50,
+      "rate": 108.19,
+      "sv": 5409.5
+    },
+    {
+      "product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "source_name": "CONFIDO TAB",
+      "qty": 70,
+      "rate": 172.23,
+      "sv": 12056.1
+    }
+  ],
+  "total_sv": 171450.34,
+  "method": "pdf_text_extract",
+  "gap": 352828
+}

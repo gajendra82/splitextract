@@ -1,0 +1,171 @@
+{
+  "sid": 36891,
+  "stockist": "SHIBAJI DRUGS.",
+  "division": "ZANDRA+OTC-RX+ZEAL",
+  "file_type": "pdf",
+  "products": [
+    {
+      "product": "AACTARIL SOAP 75G INDIA",
+      "qty": 1,
+      "rate": 77.68,
+      "sv": 77.68
+    },
+    {
+      "product": "ABANA TABS 60 S",
+      "qty": 60,
+      "rate": 148.6,
+      "sv": 8916.0
+    },
+    {
+      "product": "AMALAKI TABLETS 60 S INDIA",
+      "qty": 1,
+      "rate": 220.63,
+      "sv": 220.63
+    },
+    {
+      "product": "BAEL TABLETS 60 S  INDIA",
+      "qty": 1,
+      "rate": 159.52,
+      "sv": 159.52
+    },
+    {
+      "product": "CLARINA ANTI ACNE CREAM 30G",
+      "qty": 1,
+      "rate": 129.68,
+      "sv": 129.68
+    },
+    {
+      "product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "qty": 60,
+      "rate": 172.23,
+      "sv": 10333.8
+    },
+    {
+      "product": "DIABECON TABS (DS) 60 S",
+      "qty": 60,
+      "rate": 192.49,
+      "sv": 11549.4
+    },
+    {
+      "product": "DIABECON TABS (FC) 60 S (AQ)",
+      "qty": 60,
+      "rate": 132.39,
+      "sv": 7943.4
+    },
+    {
+      "product": "DIAREX SYRUP 100ML INDIA",
+      "qty": 100,
+      "rate": 81.74,
+      "sv": 8174.0
+    },
+    {
+      "product": "HAIR ZONE SOLUTION 60ML",
+      "qty": 1,
+      "rate": 264.44,
+      "sv": 264.44
+    },
+    {
+      "product": "HERBOLAX CAPSULES 10 S",
+      "qty": 10,
+      "rate": 56.74,
+      "sv": 567.4
+    },
+    {
+      "product": "HIMCOLIN GEL 30G",
+      "qty": 30,
+      "rate": 205.33,
+      "sv": 6159.9
+    },
+    {
+      "product": "HIOWNA VANILLA FLAVR.(ADULT) 200GM INDIA",
+      "qty": 1,
+      "rate": 168.86,
+      "sv": 168.86
+    },
+    {
+      "product": "LIV. 52 HB CAPSULES 3X10 S",
+      "qty": 10,
+      "rate": 151.96,
+      "sv": 1519.6
+    },
+    {
+      "product": "OPHTHACARE EYE DROPS 10ML",
+      "qty": 10,
+      "rate": 69.57,
+      "sv": 695.7
+    },
+    {
+      "product": "ORO-T ORAL RINSE (LIQUID) 100ML IND",
+      "qty": 1,
+      "rate": 113.47,
+      "sv": 113.47
+    },
+    {
+      "product": "OXITARD CAPSULE 3X10 S",
+      "qty": 3,
+      "rate": 85.1,
+      "sv": 255.3
+    },
+    {
+      "product": "PILEX FORTE OINTMENT 30G IND",
+      "qty": 1,
+      "rate": 108.06,
+      "sv": 108.06
+    },
+    {
+      "product": "PILEX FORTE TABLETS 2X30 S (INDIA)",
+      "qty": 30,
+      "rate": 111.45,
+      "sv": 3343.5
+    },
+    {
+      "product": "PILEX OINTMENT 30G",
+      "qty": 1,
+      "rate": 66.19,
+      "sv": 66.19
+    },
+    {
+      "product": "PUREHANDS ADVANCED 100ML (BLUE) INDIA",
+      "qty": 500,
+      "rate": 90.16,
+      "sv": 45080.0
+    },
+    {
+      "product": "PURIM TABS (FC) 60 S",
+      "qty": 1,
+      "rate": 120.23,
+      "sv": 120.23
+    },
+    {
+      "product": "QUISTA ACTIVE 200G (MMF) INDIA",
+      "qty": 200,
+      "rate": 278.12,
+      "sv": 55624.0
+    },
+    {
+      "product": "QUISTA ACTIVE 200G (CF) IND",
+      "qty": 200,
+      "rate": 278.12,
+      "sv": 55624.0
+    },
+    {
+      "product": "TALEKT CAPSULES 60 S",
+      "qty": 1,
+      "rate": 70.92,
+      "sv": 70.92
+    },
+    {
+      "product": "TENTEX FORTE TABS 10 S",
+      "qty": 10,
+      "rate": 94.55,
+      "sv": 945.5
+    },
+    {
+      "product": "TRIPHALA SYRUP 200ML",
+      "qty": 200,
+      "rate": 118.81,
+      "sv": 23762.0
+    }
+  ],
+  "total_sv": 241993.18
+}

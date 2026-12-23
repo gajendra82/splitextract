@@ -1,0 +1,51 @@
+{
+  "statement_id": 41879,
+  "stockist_name": "ALL-HIMALAYA DISTRIBUTOR",
+  "method": "pdf_text_extract",
+  "total_zeal_products": 6,
+  "total_sales_value": 1310880.75,
+  "products": [
+    {
+      "original_name": "CONFIDO TAB",
+      "matched_product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "sales_qty": 180,
+      "secondary_rate": 172.23,
+      "sales_value": 31001.4
+    },
+    {
+      "original_name": "LIV 52 HB CAP",
+      "matched_product": "LIV. 52 HB CAPSULES 3X10 S",
+      "sales_qty": 336,
+      "secondary_rate": 151.96,
+      "sales_value": 51058.56
+    },
+    {
+      "original_name": "LIV.52 SYRUP 100ML",
+      "matched_product": "LIV.52 SYRUP 100ML",
+      "sales_qty": 1335,
+      "secondary_rate": 94.55,
+      "sales_value": 126224.25
+    },
+    {
+      "original_name": "LIV-52,200ML",
+      "matched_product": "LIV.52 SYRUP 200ML",
+      "sales_qty": 6845,
+      "secondary_rate": 158.05,
+      "sales_value": 1081852.25
+    },
+    {
+      "original_name": "PILEX FORTE OINT",
+      "matched_product": "PILEX FORTE OINTMENT 30G IND",
+      "sales_qty": 120,
+      "secondary_rate": 108.06,
+      "sales_value": 12967.2
+    },
+    {
+      "original_name": "PILEX TAB",
+      "matched_product": "PILEX TABS (FC) 60 S (AQ)",
+      "sales_qty": 47,
+      "secondary_rate": 165.47,
+      "sales_value": 7777.09
+    }
+  ]
+}

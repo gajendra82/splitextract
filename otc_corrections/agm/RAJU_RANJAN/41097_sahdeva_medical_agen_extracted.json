@@ -1,0 +1,105 @@
+{
+  "sid": 41097,
+  "stockist": "SAHDEVA MEDICAL AGENCY",
+  "division": "ZANDRA+OTC-RX+ZEAL",
+  "file_type": "pdf",
+  "products": [
+    {
+      "product": "AACTARIL SOAP 75G INDIA",
+      "qty": 61,
+      "rate": 77.68,
+      "sv": 4738.48
+    },
+    {
+      "product": "CLARINA ANTIACNE FACE WASH GEL 60ML",
+      "qty": 816,
+      "rate": 108.19,
+      "sv": 88283.04
+    },
+    {
+      "product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "qty": 36,
+      "rate": 172.23,
+      "sv": 6200.28
+    },
+    {
+      "product": "HADJOD TABLETS 60 S INDIA",
+      "qty": 32,
+      "rate": 220.63,
+      "sv": 7060.16
+    },
+    {
+      "product": "HIMCOLIN GEL 30G",
+      "qty": 50,
+      "rate": 205.33,
+      "sv": 10266.5
+    },
+    {
+      "product": "LIV. 52 HB CAPSULES 3X10 S",
+      "qty": 10,
+      "rate": 151.96,
+      "sv": 1519.6
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 30,
+      "rate": 94.55,
+      "sv": 2836.5
+    },
+    {
+      "product": "LIV.52 SYRUP 200ML",
+      "qty": 678,
+      "rate": 158.05,
+      "sv": 107157.9
+    },
+    {
+      "product": "LIV.52 SUGAR FREE SYRUP 200ML IND",
+      "qty": 18,
+      "rate": 164.13,
+      "sv": 2954.34
+    },
+    {
+      "product": "ORO-T ORAL RINSE (LIQUID) 100ML IND",
+      "qty": 36,
+      "rate": 113.47,
+      "sv": 4084.92
+    },
+    {
+      "product": "OXITARD CAPSULE 3X10 S",
+      "qty": 36,
+      "rate": 85.1,
+      "sv": 3063.6
+    },
+    {
+      "product": "PILEX KIT (COMBI PACK) INDIA",
+      "qty": 3,
+      "rate": 273.56,
+      "sv": 820.68
+    },
+    {
+      "product": "PILEX TABS (FC) 60 S (AQ)",
+      "qty": 3,
+      "rate": 165.47,
+      "sv": 496.41
+    },
+    {
+      "product": "RENALKA SYRUP 100ML",
+      "qty": 50,
+      "rate": 75.65,
+      "sv": 3782.5
+    },
+    {
+      "product": "RENALKA SYRUP 200ML",
+      "qty": 50,
+      "rate": 141.84,
+      "sv": 7092.0
+    },
+    {
+      "product": "SHALLAKI TABLETS 60 S INDIA",
+      "qty": 198,
+      "rate": 203.66,
+      "sv": 40324.68
+    }
+  ],
+  "total_sv": 290681.59
+}

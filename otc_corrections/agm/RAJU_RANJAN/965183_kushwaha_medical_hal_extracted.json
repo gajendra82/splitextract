@@ -1,0 +1,81 @@
+{
+  "sid": 965183,
+  "stockist": "KUSHWAHA MEDICAL HALL",
+  "division": "ZANDRA+OTC-RX+ZEAL",
+  "file_type": "jpg",
+  "products": [
+    {
+      "product": "CLARINA ANTIACNE FACE WASH GEL 60ML",
+      "qty": 7,
+      "rate": 108.19,
+      "sv": 757.33
+    },
+    {
+      "product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "qty": 508,
+      "rate": 172.23,
+      "sv": 87492.84
+    },
+    {
+      "product": "DIABECON TABS (FC) 60 S (AQ)",
+      "qty": 5,
+      "rate": 132.39,
+      "sv": 661.95
+    },
+    {
+      "product": "DIABECON TABS (DS) 60 S",
+      "qty": 1,
+      "rate": 192.49,
+      "sv": 192.49
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 50,
+      "rate": 94.55,
+      "sv": 4727.5
+    },
+    {
+      "product": "LIV.52 SYRUP 200ML",
+      "qty": 109,
+      "rate": 158.05,
+      "sv": 17227.45
+    },
+    {
+      "product": "LIV. 52 HB CAPSULES 3X10 S",
+      "qty": 23,
+      "rate": 151.96,
+      "sv": 3495.08
+    },
+    {
+      "product": "PILEX FORTE TABLETS 2X30 S (INDIA)",
+      "qty": 3,
+      "rate": 111.45,
+      "sv": 334.35
+    },
+    {
+      "product": "PILEX TABS (FC) 60 S (AQ)",
+      "qty": 23,
+      "rate": 165.47,
+      "sv": 3805.81
+    },
+    {
+      "product": "PURIM TABS (FC) 60 S",
+      "qty": 100,
+      "rate": 120.23,
+      "sv": 12023.0
+    },
+    {
+      "product": "QUISTA ACTIVE 200G (CF) IND",
+      "qty": 6,
+      "rate": 278.12,
+      "sv": 1668.72
+    },
+    {
+      "product": "RENALKA SYRUP 100ML",
+      "qty": 6,
+      "rate": 75.65,
+      "sv": 453.9
+    }
+  ],
+  "total_sv": 132840.42
+}

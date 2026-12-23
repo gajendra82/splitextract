@@ -1,0 +1,94 @@
+{
+  "sid": 39929,
+  "stockist": "NEW SAHA DRUG HOUSE",
+  "division": "ZEAL",
+  "file_type": "xlsx",
+  "products": [
+    {
+      "product": "CLARINA ANTIACNE FACE WASH GEL 60ML",
+      "qty": 12,
+      "rate": 108.19,
+      "sv": 1298.28
+    },
+    {
+      "product": "CONFIDO TABS (FC) 60 S (AQ)",
+      "qty": 9,
+      "rate": 172.23,
+      "sv": 1550.07
+    },
+    {
+      "product": "DIABECON TABS (DS) 60 S",
+      "qty": 10,
+      "rate": 192.49,
+      "sv": 1924.9
+    },
+    {
+      "product": "HERBOLAX CAPSULES 10 S",
+      "qty": 15,
+      "rate": 56.74,
+      "sv": 851.1
+    },
+    {
+      "product": "HIMCOLIN GEL 30G",
+      "qty": 5,
+      "rate": 205.33,
+      "sv": 1026.65
+    },
+    {
+      "product": "LIV.52 SYRUP 100ML",
+      "qty": 55,
+      "rate": 94.55,
+      "sv": 5200.25
+    },
+    {
+      "product": "LIV.52 TABS (FC) 100 S",
+      "qty": 10,
+      "rate": 148.6,
+      "sv": 1486.0
+    },
+    {
+      "product": "LIV.52 SYRUP 200ML",
+      "qty": 83,
+      "rate": 158.05,
+      "sv": 13118.15
+    },
+    {
+      "product": "LIV. 52 HB CAPSULES 3X10 S",
+      "qty": 9,
+      "rate": 151.96,
+      "sv": 1367.64
+    },
+    {
+      "product": "ORO-T ORAL RINSE (LIQUID) 100ML IND",
+      "qty": 2,
+      "rate": 113.47,
+      "sv": 226.94
+    },
+    {
+      "product": "OXITARD CAPSULE 3X10 S",
+      "qty": 9,
+      "rate": 85.1,
+      "sv": 765.9
+    },
+    {
+      "product": "PILEX TABS (FC) 60 S (AQ)",
+      "qty": 29,
+      "rate": 165.47,
+      "sv": 4798.63
+    },
+    {
+      "product": "PILEX FORTE OINTMENT 30G IND",
+      "qty": 18,
+      "rate": 108.06,
+      "sv": 1945.08
+    },
+    {
+      "product": "TENTEX FORTE TABS 10 S",
+      "qty": 10,
+      "rate": 94.55,
+      "sv": 945.5
+    }
+  ],
+  "total_sv": 36505.09,
+  "method": "xlsx_out_qty_col6"
+}
