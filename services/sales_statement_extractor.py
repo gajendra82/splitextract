@@ -15187,7 +15187,7 @@ def _log_sales_reader(filename: str, ext: str, result: Dict[str, Any]) -> None:
 # v39: format-specific fallbacks (stock_format_fallbacks).
 # v42 (200 merge 2026-12-22): 158 release (v41) + origin/dilip (v24) add-ons
 # together; neither side's cached result may hide the other's readers.
-_EXTRACTION_RESULT_CACHE_VERSION = "ss-extract-v42"
+_EXTRACTION_RESULT_CACHE_VERSION = "ss-extract-v43"
 
 
 def _extraction_result_cache_active() -> bool:
@@ -90136,6 +90136,34 @@ def _ssa_dump_vision_table_needs_rescue(result: Optional[Dict[str, Any]]) -> boo
     return dump_hits >= 2 or open_val_hits >= 2
 
 
+_SSA_DUMP_VT_RESCUE_MAX_IDENTITY_FAIL_SHARE = 1.0 / 3.0
+
+
+def _ssa_dump_vt_rescue_identity_ok(result: Optional[Dict[str, Any]]) -> Tuple[bool, int, int]:
+    """SSA dump rescue after a money-in-qty vision table must balance its rows.
+
+    Returns (ok, fails, data_rows). A rescue whose rows mostly break
+    opening + receipt - sales = closing has read the grid shifted (#42143:
+    32 of 53 rows broken, each SKU carrying its neighbour's quantities) and
+    must not replace the vision-table read. Read-only: never writes a value.
+    """
+    items = [i for i in ((result or {}).get("line_items") or []) if isinstance(i, dict)]
+    fails = rows = 0
+    for it in items:
+        o = _to_float(it.get("opening_qty"))
+        r = _to_float(it.get("receipts_qty"))
+        s_ = _to_float(it.get("sales_qty"))
+        c = _ssa_dump_effective_closing_qty(it)
+        if abs(o) + abs(r) + abs(s_) + abs(c) < 0.01:
+            continue
+        rows += 1
+        if not _ssa_dump_row_balances(o, r, s_, c):
+            fails += 1
+    if rows == 0:
+        return False, 0, 0
+    return (fails / rows) <= _SSA_DUMP_VT_RESCUE_MAX_IDENTITY_FAIL_SHARE, fails, rows
+
+
 def _ssa_dump_row_balances(
     opening: float, receipt: float, sales: float, closing: float
 ) -> bool:
@@ -116306,7 +116334,20 @@ def _parse_image(file_bytes: bytes, filename: str, ext: str) -> Dict[str, Any]:
                         ):
                             rescue_money = _ssa_dump_money_in_qty_row_count(ssa_rescue)
                             vt_money = _ssa_dump_money_in_qty_row_count(result)
-                            if rescue_money < vt_money:
+                            (
+                                _rescue_id_ok,
+                                _rescue_id_fails,
+                                _rescue_id_rows,
+                            ) = _ssa_dump_vt_rescue_identity_ok(ssa_rescue)
+                            if rescue_money < vt_money and not _rescue_id_ok:
+                                logger.info(
+                                    "[SalesStatement] file=%s SSA dump VT rescue "
+                                    "rejected reason=identity_fails fails=%s rows=%s",
+                                    filename,
+                                    _rescue_id_fails,
+                                    _rescue_id_rows,
+                                )
+                            if rescue_money < vt_money and _rescue_id_ok:
                                 extra_r = ssa_rescue.setdefault("totals", {}).setdefault(
                                     "extra", {}
                                 )
