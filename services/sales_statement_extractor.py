@@ -15535,6 +15535,9 @@ def _pair_grid_numbers(cells: Any) -> List[float]:
         t = str(c).replace(",", "").strip()
         if _PAIR_GRID_NUM_RE.match(t):
             out.append(float(t))
+    # Expiry "- -" sometimes reads as a trailing 0 (#1ac6e814 TOTAL row).
+    while len(out) > 8 and out[-1] == 0.0:
+        out.pop()
     return out
 
 
