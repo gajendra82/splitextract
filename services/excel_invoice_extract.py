@@ -915,6 +915,215 @@ def _unpivot_hospital_qty_sheet(
     return [_finalize_invoice(groups[key], worksheet_name) for key in order]
 
 
+# 25 Dec 2026 Zydus Institute outward-detail workbooks: customer lives in
+# "Ledger Account", which is not a global customer alias. Detect and map only
+# this layout so Hospital Name / Customer / GRN sheets stay unchanged.
+ZYDUS_OUTWARD_LEDGER_LAYOUT = "zydus_outward_ledger_account_layout"
+_GSTIN_IN_TEXT = re.compile(
+    r"GSTIN\s*No\s*:\s*([0-9A-Z]{15})",
+    re.I,
+)
+
+
+def _header_col_index(headers: List[Any], *names: str) -> Optional[int]:
+    wants = {HeaderNormalizer.normalize_key(name) for name in names}
+    for idx, header in enumerate(headers):
+        if HeaderNormalizer.normalize_key(header) in wants:
+            return idx
+    return None
+
+
+def _preheader_texts(
+    rows: List[Tuple[int, List[Any], bool]], header_row_idx: int
+) -> List[str]:
+    texts: List[str] = []
+    for row_num, values, is_hidden in rows:
+        if row_num >= header_row_idx:
+            break
+        if is_hidden:
+            continue
+        for value in values:
+            text = _normalize_whitespace(value)
+            if text:
+                texts.append(text)
+    return texts
+
+
+def _is_zydus_outward_ledger_layout(
+    rows: List[Tuple[int, List[Any], bool]],
+    header_row_idx: int,
+    headers: List[Any],
+    col_map: Dict[int, str],
+) -> bool:
+    """True for Outward Detail(s) sheets with InvDate/InvNo/Product/Ledger Account."""
+    blob = " ".join(_preheader_texts(rows, header_row_idx)).lower()
+    if "outward detail" not in blob:
+        return False
+    keys = {
+        HeaderNormalizer.normalize_key(header)
+        for header in headers
+        if header not in (None, "")
+    }
+    if not {"invdate", "invno", "productname", "ledgeraccount"}.issubset(keys):
+        return False
+    mapped = set(col_map.values())
+    return "invoice_no" in mapped and "product_description" in mapped
+
+
+def _zydus_outward_preheader_identity(
+    rows: List[Tuple[int, List[Any], bool]], header_row_idx: int
+) -> Tuple[str, str]:
+    vendor = ""
+    gstin = ""
+    for row_num, values, is_hidden in rows:
+        if row_num >= header_row_idx:
+            break
+        if is_hidden or _is_empty_row(values):
+            continue
+        first = _normalize_whitespace(values[0] if values else "")
+        if row_num == 1 and first and not vendor:
+            vendor = first
+        for value in values:
+            match = _GSTIN_IN_TEXT.search(_cell_to_str(value))
+            if match and not gstin:
+                gstin = match.group(1).upper()
+    return vendor, gstin
+
+
+def _apply_zydus_outward_ledger_layout(
+    invoices: List[Dict[str, Any]],
+    rows: List[Tuple[int, List[Any], bool]],
+    header_row_idx: int,
+    headers: List[Any],
+) -> List[Dict[str, Any]]:
+    """Fill missing identity from Ledger Account / City / Area and drop empty footers."""
+    vendor, gstin = _zydus_outward_preheader_identity(rows, header_row_idx)
+    inv_idx = _header_col_index(headers, "InvNo")
+    ledger_idx = _header_col_index(headers, "Ledger Account")
+    area_idx = _header_col_index(headers, "Area")
+    city_idx = _header_col_index(headers, "City")
+
+    by_invoice: Dict[str, Dict[str, str]] = {}
+    for row_num, values, is_hidden in rows:
+        if row_num <= header_row_idx or is_hidden or _is_empty_row(values):
+            continue
+        if inv_idx is None or inv_idx >= len(values):
+            continue
+        inv_no = _normalize_invoice_number(values[inv_idx])
+        if not inv_no:
+            continue
+        slot = by_invoice.setdefault(inv_no, {"customer": "", "address": ""})
+        if ledger_idx is not None and ledger_idx < len(values) and not slot["customer"]:
+            slot["customer"] = _normalize_whitespace(values[ledger_idx])
+        if not slot["address"]:
+            area = (
+                _normalize_whitespace(values[area_idx])
+                if area_idx is not None and area_idx < len(values)
+                else ""
+            )
+            city = (
+                _normalize_whitespace(values[city_idx])
+                if city_idx is not None and city_idx < len(values)
+                else ""
+            )
+            if area and city:
+                slot["address"] = f"{area}, {city}"
+            else:
+                slot["address"] = area or city
+
+    kept: List[Dict[str, Any]] = []
+    for invoice in invoices:
+        invoice_no = str(invoice.get("invoice_no") or "").strip()
+        items = invoice.get("line_items") or []
+        if invoice_no.upper().startswith("UNKNOWN") and not items:
+            continue
+        ident = by_invoice.get(invoice_no) or {}
+        if ident.get("customer") and not _normalize_whitespace(invoice.get("customer")):
+            invoice["customer"] = ident["customer"]
+        if ident.get("address") and not _normalize_whitespace(
+            invoice.get("customer_address")
+        ):
+            invoice["customer_address"] = ident["address"]
+        if vendor and not _normalize_whitespace(invoice.get("vendor")):
+            invoice["vendor"] = vendor
+        if gstin and not _normalize_whitespace(invoice.get("vendor_gstin")):
+            invoice["vendor_gstin"] = gstin
+        # A2 is the distributor GSTIN. These workbooks have no hospital GSTIN.
+        customer_gstin = re.sub(
+            r"[^A-Za-z0-9]", "", str(invoice.get("customer_gstin") or "")
+        ).upper()
+        distributor_gstin = re.sub(
+            r"[^A-Za-z0-9]", "", str(gstin or invoice.get("vendor_gstin") or "")
+        ).upper()
+        if customer_gstin and distributor_gstin and customer_gstin == distributor_gstin:
+            invoice["customer_gstin"] = ""
+        kept.append(invoice)
+    return kept
+
+
+def clear_zydus_outward_distributor_gstin_from_customer(
+    invoices: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Drop customer_gstin when it is only the distributor GSTIN from this layout."""
+    for invoice in invoices:
+        customer_gstin = re.sub(
+            r"[^A-Za-z0-9]", "", str(invoice.get("customer_gstin") or "")
+        ).upper()
+        distributor_gstin = re.sub(
+            r"[^A-Za-z0-9]", "", str(invoice.get("vendor_gstin") or "")
+        ).upper()
+        if customer_gstin and distributor_gstin and customer_gstin == distributor_gstin:
+            invoice["customer_gstin"] = ""
+    return invoices
+
+
+def zydus_outward_invoices_missing_customer(
+    invoices: List[Dict[str, Any]],
+) -> bool:
+    """True when a numbered invoice has line items but no customer identity."""
+    for invoice in invoices:
+        invoice_no = str(invoice.get("invoice_no") or "").strip()
+        if not invoice_no or invoice_no.upper().startswith("UNKNOWN"):
+            continue
+        if not (invoice.get("line_items") or []):
+            continue
+        if not _normalize_whitespace(invoice.get("customer")):
+            return True
+    return False
+
+
+def merge_missing_excel_identity_fields(
+    invoices: List[Dict[str, Any]],
+    fallback_invoices: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Copy only empty identity fields from fallback invoices matched by invoice_no."""
+    by_no = {
+        str(inv.get("invoice_no") or "").strip().upper(): inv
+        for inv in fallback_invoices
+        if str(inv.get("invoice_no") or "").strip()
+        and not str(inv.get("invoice_no") or "").upper().startswith("UNKNOWN")
+    }
+    identity_fields = (
+        "customer",
+        "customer_address",
+        "customer_gstin",
+        "vendor",
+        "vendor_gstin",
+    )
+    for invoice in invoices:
+        key = str(invoice.get("invoice_no") or "").strip().upper()
+        source = by_no.get(key)
+        if not source:
+            continue
+        for field_name in identity_fields:
+            if _normalize_whitespace(invoice.get(field_name)):
+                continue
+            incoming = _normalize_whitespace(source.get(field_name))
+            if incoming:
+                invoice[field_name] = incoming
+    return invoices
+
+
 def _extract_invoices_from_sheet(
     rows: List[Tuple[int, List[Any], bool]],
     worksheet_name: str,
@@ -958,6 +1167,20 @@ def _extract_invoices_from_sheet(
             unknown_start,
         )
 
+    zydus_outward = _is_zydus_outward_ledger_layout(
+        rows, header_row_idx, headers, col_map
+    )
+    if zydus_outward:
+        metadata.warnings.append(ZYDUS_OUTWARD_LEDGER_LAYOUT)
+        if "customer" not in set(col_map.values()):
+            ledger_idx = _header_col_index(headers, "Ledger Account")
+            if ledger_idx is not None:
+                col_map[ledger_idx] = "customer"
+                logger.info(
+                    "Zydus outward layout on '%s': mapped Ledger Account -> customer",
+                    worksheet_name,
+                )
+
     logger.info(
         "Headers detected on '%s' row %s: %s",
         worksheet_name,
@@ -977,6 +1200,12 @@ def _extract_invoices_from_sheet(
         if invoice_no.upper().startswith("UNKNOWN"):
             shifted += 1
             invoice["invoice_no"] = f"UNKNOWN_{shifted}"
+    if zydus_outward:
+        invoices = _apply_zydus_outward_ledger_layout(
+            invoices, rows, header_row_idx, headers
+        )
+        if zydus_outward_invoices_missing_customer(invoices):
+            metadata.warnings.append("pod_excel_missing_customer_identity")
     return invoices
 
 

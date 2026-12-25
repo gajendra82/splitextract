@@ -9,10 +9,14 @@ from services.sales_statement_extractor import (
 )
 from services.file_type_detector import FileKind, FileTypeDetector
 from services.excel_invoice_extract import (
+    ZYDUS_OUTWARD_LEDGER_LAYOUT,
     build_excel_ocr_text,
+    clear_zydus_outward_distributor_gstin_from_customer,
     extract_invoices_from_excel,
     invoices_are_usable,
+    merge_missing_excel_identity_fields,
     workbook_to_tsv_for_llm,
+    zydus_outward_invoices_missing_customer,
 )
 from services.prompts import build_excel_table_prompt
 from services.reliability import (
@@ -43644,6 +43648,33 @@ def build_split_extract_response_from_excel(
             parse_result.invoices = llm_invoices
             parse_result.success = True
             parse_result.metadata.warnings.append("gemini_excel_table_fallback")
+    elif (
+        ZYDUS_OUTWARD_LEDGER_LAYOUT in (parse_result.metadata.warnings or [])
+        and zydus_outward_invoices_missing_customer(parse_result.invoices)
+    ):
+        # Affected 25 Dec outward layout only: recover missing hospital identity.
+        # Keep invoice numbers and line items from the structured parse.
+        logger.info(
+            "Zydus outward Excel missing customer for %s — identity-only Gemini merge",
+            source_filename,
+        )
+        llm_invoices = extract_invoices_from_excel_via_gemini(
+            excel_path,
+            source_filename,
+            ocr_stats,
+        )
+        if llm_invoices:
+            merge_missing_excel_identity_fields(parse_result.invoices, llm_invoices)
+            parse_result.metadata.warnings.append(
+                "gemini_excel_identity_fallback"
+            )
+        clear_zydus_outward_distributor_gstin_from_customer(parse_result.invoices)
+        if zydus_outward_invoices_missing_customer(parse_result.invoices):
+            parse_result.metadata.warnings.append(
+                "pod_excel_incomplete_missing_customer"
+            )
+    elif ZYDUS_OUTWARD_LEDGER_LAYOUT in (parse_result.metadata.warnings or []):
+        clear_zydus_outward_distributor_gstin_from_customer(parse_result.invoices)
 
     excel_meta = parse_result.metadata.to_dict()
 
