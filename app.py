@@ -48145,11 +48145,19 @@ async def root():
 @app.post("/validate-document")
 def validate_document_quality(
     file: UploadFile = File(...),
+    policy: str = Form("standard"),
 ):
     """
     Standalone quality check — call before uploading to /split-and-extract.
     Returns quality report without running OCR or extraction.
+
+    policy: "standard" (default, original behaviour) or "mobile" (separate rules for
+    phone photos; PDF and Excel files are checked exactly as in "standard").
     """
+    # Local import on purpose: a module-level one would also change /split-and-extract.
+    from services.config import EXTRACTION_CONFIG
+    from services.document_quality_gate import gate_config_for_policy
+
     source_filename = file.filename or "uploaded_file"
     filename_lower = source_filename.lower()
 
@@ -48163,6 +48171,11 @@ def validate_document_quality(
     if not file_extension:
         raise HTTPException(status_code=400, detail="Unsupported file format.")
 
+    try:
+        _qg_cfg = gate_config_for_policy(policy, EXTRACTION_CONFIG, file_extension)
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Unknown quality policy.")
+
     fd, temp_path = tempfile.mkstemp(suffix=file_extension)
     os.close(fd)
     try:
@@ -48170,12 +48183,6 @@ def validate_document_quality(
             while chunk := file.file.read(5 * 1024 * 1024):
                 buf.write(chunk)
 
-        _qg_cfg = QualityGateConfig(
-            enabled=True,
-            min_dpi=EXTRACTION_CONFIG.quality_gate_min_dpi,
-            min_sharpness=EXTRACTION_CONFIG.quality_gate_min_sharpness,
-            min_contrast_stddev=EXTRACTION_CONFIG.quality_gate_min_contrast,
-        )
         report = validate_document(temp_path, file_extension, _qg_cfg)
         status_code = 200 if report.valid else 422
         return JSONResponse(

@@ -159,6 +159,35 @@ class ExtractionConfig:
         default_factory=lambda: _env_float("QUALITY_GATE_MIN_CONTRAST", 30.0)
     )
 
+    # Mobile policy of /validate-document, image files only. /split-and-extract never
+    # reads these. The pixel minimum is provisional (field photo review, Dec 2026).
+    mobile_quality_gate_min_width_px: int = field(
+        default_factory=lambda: _env_int("MOBILE_QUALITY_GATE_MIN_WIDTH_PX", 1200)
+    )
+    mobile_quality_gate_min_height_px: int = field(
+        default_factory=lambda: _env_int("MOBILE_QUALITY_GATE_MIN_HEIGHT_PX", 1600)
+    )
+    mobile_quality_gate_min_sharpness: float = field(
+        default_factory=lambda: _env_float(
+            "MOBILE_QUALITY_GATE_MIN_SHARPNESS", _env_float("QUALITY_GATE_MIN_SHARPNESS", 50.0)
+        )
+    )
+    mobile_quality_gate_min_contrast: float = field(
+        default_factory=lambda: _env_float(
+            "MOBILE_QUALITY_GATE_MIN_CONTRAST", _env_float("QUALITY_GATE_MIN_CONTRAST", 30.0)
+        )
+    )
+    # Milder contrast/brightness problems are warnings; beyond these the photo is rejected.
+    mobile_quality_gate_reject_contrast_below: float = field(
+        default_factory=lambda: _env_float("MOBILE_QUALITY_GATE_REJECT_CONTRAST_BELOW", 8.0)
+    )
+    mobile_quality_gate_reject_brightness_below: float = field(
+        default_factory=lambda: _env_float("MOBILE_QUALITY_GATE_REJECT_BRIGHTNESS_BELOW", 15.0)
+    )
+    mobile_quality_gate_reject_brightness_above: float = field(
+        default_factory=lambda: _env_float("MOBILE_QUALITY_GATE_REJECT_BRIGHTNESS_ABOVE", 254.0)
+    )
+
 
 # Singleton used across services
 EXTRACTION_CONFIG = ExtractionConfig()

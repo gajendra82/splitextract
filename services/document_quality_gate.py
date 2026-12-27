@@ -47,9 +47,53 @@ class QualityGateConfig:
     # A4 at 300 DPI = 2480x3508px
     min_width_px: int = 2400
     min_height_px: int = 3400
+    # Phone photo rules, for image files only:
+    #  - resolution is measured in pixels; the DPI tag is ignored, because phones
+    #    write a constant there (usually 72)
+    #  - contrast/brightness outside the limits above is a warning, and rejects only
+    #    beyond the reject_* limits below
+    #  - a sharpness failure rejects
+    photo_rules: bool = False
+    reject_contrast_below: float = 8.0
+    reject_brightness_below: float = 15.0
+    reject_brightness_above: float = 254.0
 
 
 DEFAULT_GATE_CONFIG = QualityGateConfig()
+
+STANDARD_POLICY = "standard"
+MOBILE_POLICY = "mobile"
+IMAGE_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".tiff", ".tif", ".bmp"})
+
+
+def gate_config_for_policy(policy: str, settings, file_extension: str) -> QualityGateConfig:
+    """Thresholds for a /validate-document policy.
+
+    `settings` is services.config.EXTRACTION_CONFIG. "standard" is the original
+    behaviour. "mobile" differs for image files only, with its own settings, so it
+    can be tuned without touching PDFs or /split-and-extract.
+    Raises ValueError for unknown policies.
+    """
+    if policy not in (STANDARD_POLICY, MOBILE_POLICY):
+        raise ValueError(f"Unknown quality policy: {policy}")
+    if policy == STANDARD_POLICY or file_extension.lower() not in IMAGE_EXTENSIONS:
+        return QualityGateConfig(
+            enabled=True,
+            min_dpi=settings.quality_gate_min_dpi,
+            min_sharpness=settings.quality_gate_min_sharpness,
+            min_contrast_stddev=settings.quality_gate_min_contrast,
+        )
+    return QualityGateConfig(
+        enabled=True,
+        min_sharpness=settings.mobile_quality_gate_min_sharpness,
+        min_contrast_stddev=settings.mobile_quality_gate_min_contrast,
+        min_width_px=settings.mobile_quality_gate_min_width_px,
+        min_height_px=settings.mobile_quality_gate_min_height_px,
+        photo_rules=True,
+        reject_contrast_below=settings.mobile_quality_gate_reject_contrast_below,
+        reject_brightness_below=settings.mobile_quality_gate_reject_brightness_below,
+        reject_brightness_above=settings.mobile_quality_gate_reject_brightness_above,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -63,6 +107,7 @@ class CheckResult:
     value: Optional[str] = None
     minimum: Optional[str] = None
     message: Optional[str] = None
+    warning: bool = False  # passed, but outside the recommended range
 
 
 @dataclass
@@ -80,10 +125,12 @@ class QualityReport:
             "overall_score": self.overall_score,
             "checks": {
                 c.name: {
-                    "pass": c.passed,
+                    # numpy comparisons give numpy.bool_, which json cannot encode.
+                    "pass": bool(c.passed),
                     **({"value": c.value} if c.value is not None else {}),
                     **({"minimum": c.minimum} if c.minimum is not None else {}),
                     **({"message": c.message} if c.message else {}),
+                    **({"warning": True} if c.warning else {}),
                 }
                 for c in self.checks
             },
@@ -168,6 +215,23 @@ def _check_resolution(
     )
 
 
+def _check_photo_resolution(image: np.ndarray, cfg: QualityGateConfig) -> CheckResult:
+    """Pixel-only resolution check, for either orientation."""
+    h, w = image.shape[:2]
+    short_min, long_min = sorted([cfg.min_width_px, cfg.min_height_px])
+    passed = min(w, h) >= short_min and max(w, h) >= long_min
+    return CheckResult(
+        name="resolution",
+        passed=passed,
+        value=f"{w}x{h}px",
+        minimum=f"{short_min}x{long_min}px",
+        message=None if passed else (
+            f"Image resolution too low for OCR ({w}x{h}px, minimum {short_min}x{long_min}px). "
+            "Please use the original photo at full camera resolution."
+        ),
+    )
+
+
 def _check_sharpness(image: np.ndarray, cfg: QualityGateConfig) -> CheckResult:
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if len(image.shape) == 3 else image
     laplacian_var = cv2.Laplacian(gray, cv2.CV_64F).var()
@@ -208,6 +272,24 @@ def _check_contrast(image: np.ndarray, cfg: QualityGateConfig) -> CheckResult:
             "Please use better lighting or adjust scanner settings."
         ),
     )
+
+
+def _check_photo_contrast(image: np.ndarray, cfg: QualityGateConfig) -> CheckResult:
+    """Same measurement as _check_contrast; only severe results reject."""
+    result = _check_contrast(image, cfg)
+    if result.passed:
+        return result
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if len(image.shape) == 3 else image
+    brightness, contrast = float(np.mean(gray)), float(np.std(gray))
+    severe = (
+        contrast < cfg.reject_contrast_below
+        or brightness < cfg.reject_brightness_below
+        or brightness > cfg.reject_brightness_above
+    )
+    if not severe:
+        result.passed = True
+        result.warning = True
+    return result
 
 
 def _check_blank(image: np.ndarray, cfg: QualityGateConfig) -> CheckResult:
@@ -437,7 +519,13 @@ def _validate_image_file(file_path: str, cfg: QualityGateConfig) -> QualityRepor
             pass
 
     checks = validate_image(image, cfg, explicit_dpi)
+    if cfg.photo_rules:
+        # cv2.imread has already applied the EXIF orientation to these dimensions.
+        checks[0] = _check_photo_resolution(image, cfg)
+        checks[2] = _check_photo_contrast(image, cfg)
     score = _compute_score(checks)
+    if cfg.photo_rules and not checks[1].passed:
+        score = 0  # too blurry
     failed = [c for c in checks if not c.passed]
     suggestions = _build_suggestions(failed, cfg)
     valid = score >= 50
@@ -484,7 +572,7 @@ def _compute_score(checks: List[CheckResult]) -> int:
     for c in checks:
         w = weights.get(c.name, 10)
         total_weight += w
-        if c.passed:
+        if c.passed and not c.warning:
             earned += w
     return int(round(earned / max(total_weight, 1) * 100))
 
