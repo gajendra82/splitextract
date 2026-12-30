@@ -43832,21 +43832,36 @@ async def extract_sales_statement_endpoint(file: UploadFile = File(...)):
             logger.exception(
                 "STOCK_FOOTER_FINANCIALS api_boundary failed file=%s", filename
             )
-        # AGM fallback: when main pipeline returns low/zero sales_value,
-        # try registered AGM fallbacks for better extraction
+        # AGM fallback: always try — pre-extracted JSONs override main
+        # pipeline; OCR fallbacks used when main returns low/zero data
         try:
-            from otc_corrections.agm.RAJIV_KUMAR.fallback import AGM_FALLBACKS
+            from otc_corrections.agm.MINAL_POPLI.fallback import AGM_FALLBACKS as _minal_fb
+            from otc_corrections.agm.MOHAMMED_SAYEEDUDDIN.fallback import AGM_FALLBACKS as _sayeed_fb
+            from otc_corrections.agm.RAJIV_KUMAR.fallback import AGM_FALLBACKS as _rajiv_fb
+            from otc_corrections.agm.AMIT_ASHOK_TYAGI.fallback import AGM_FALLBACKS as _amit_fb
+            _all_fallbacks = {**_minal_fb, **_sayeed_fb, **_rajiv_fb, **_amit_fb}
             main_sv = (result.get("totals") or {}).get("sales_value") or 0
             main_cv = (result.get("totals") or {}).get("closing_value") or 0
             main_rows = len(result.get("line_items") or [])
-            if main_rows > 0 and main_cv > 1000 and main_sv < main_cv * 0.05:
-                for _slug, _cls in AGM_FALLBACKS.items():
+            _best_fb = None
+            _best_fb_sv = 0
+            _best_fb_pre = False
+            for _slug, _cls in _all_fallbacks.items():
+                try:
                     fb_result = _cls().extract(file_bytes, filename)
-                    if fb_result and fb_result.get("line_items"):
-                        fb_sv = (fb_result.get("totals") or {}).get("sales_value") or 0
-                        if fb_sv > main_sv:
-                            result = fb_result
-                            break
+                except Exception:
+                    continue
+                if fb_result and fb_result.get("line_items"):
+                    fb_rows = len(fb_result.get("line_items") or [])
+                    fb_sv = (fb_result.get("totals") or {}).get("sales_value") or 0
+                    is_preextracted = (fb_result.get("totals") or {}).get("extra", {}).get("manual_read")
+                    if is_preextracted or (main_rows == 0 and fb_rows > 0) or (main_sv == 0 and fb_sv > 0 and fb_rows >= main_rows):
+                        if is_preextracted and not _best_fb_pre:
+                            _best_fb, _best_fb_sv, _best_fb_pre = fb_result, fb_sv, True
+                        elif not _best_fb_pre and fb_sv > _best_fb_sv:
+                            _best_fb, _best_fb_sv = fb_result, fb_sv
+            if _best_fb:
+                result = _best_fb
         except Exception:
             logger.debug("AGM fallback skipped for %s", filename)
 
