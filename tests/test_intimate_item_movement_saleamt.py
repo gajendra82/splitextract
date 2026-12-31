@@ -8,7 +8,9 @@ from pathlib import Path
 from services.sales_statement_extractor import (
     _SALES_STATEMENT_TEXT_PROMPT,
     _SALES_STATEMENT_VISION_PROMPT,
+    _apply_item_movement_totals_stock_value,
     _apply_parsed_sales_json,
+    _item_movement_qty_write_enabled,
     _fix_item_movement_qty_columns,
     _fix_item_movement_stkvalue_in_closing_value,
     _looks_like_item_movement_report,
@@ -386,7 +388,22 @@ class TestItemMovementSaleAmtMapping(unittest.TestCase):
                 "extra": {},
             },
         }
-        result = _apply_parsed_sales_json(empty_result("x.jpg", "jpg"), parsed)
+        import copy
+
+        live = _apply_parsed_sales_json(empty_result("x.jpg", "jpg"), parsed)
+        self.assertFalse(_item_movement_qty_write_enabled())
+        live_arjuna = next(
+            i for i in live["line_items"] if i["product_name"] == "ARJUNA TAB (HIM)"
+        )
+        self.assertEqual(live_arjuna["opening_qty"], 0.0)
+        self.assertTrue(
+            any(
+                c.get("source") == "item_movement_qty"
+                for c in (live_arjuna.get("extra") or {}).get("candidates") or []
+            )
+        )
+        result = copy.deepcopy(live)
+        _apply_item_movement_totals_stock_value(result, parsed)
         by_name = {i["product_name"]: i for i in result["line_items"]}
 
         arjuna = by_name["ARJUNA TAB (HIM)"]

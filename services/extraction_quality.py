@@ -523,7 +523,11 @@ def _score_financial_extraction(result: Dict[str, Any], extra: Dict[str, Any]) -
         score = min(score, max(0, 100 - 20 * len(missing)))
     if extra.get("footer_financial_complete") is False:
         score = min(score, 70)
-    printed_auth = bool(extra.get("printed_values_authoritative"))
+    printed_auth = bool(extra.get("printed_values_authoritative")) or (
+        isinstance(fv, dict) and fv.get("printed_values_authoritative") is True
+    ) or (
+        isinstance(footer, dict) and footer.get("printed_values_authoritative") is True
+    )
     footer_complete = extra.get("footer_financial_complete") is True or (
         isinstance(fv, dict) and fv.get("printed_footer_complete") is True
     )
@@ -591,8 +595,15 @@ def _score_quantity_extraction(
     denom = max(scored_rows, 1)
     numeric_pct = 100.0 * numeric_rows / denom
     movement_pct = 100.0 * movement_rows / denom
-    if scored_rows == 0 and blank_rows > 0:
-        score = 100
+    tex_early = totals_extra if isinstance(totals_extra, dict) else {}
+    # Deterministic ZL Opening_bal|Primary|Closing spreadsheets routinely include
+    # inactive catalog SKUs whose printed Opening/Primary/Closing cells are all 0.
+    is_zl_sparse = (
+        str(tex_early.get("extraction_method") or "") == "zl_secondary_xlsx"
+        or str(tex_early.get("layout") or "") == "zl_opening_primary_closing"
+    )
+    if (scored_rows == 0 and blank_rows > 0) or (is_zl_sparse and numeric_pct >= 99.9):
+        score = int(round(numeric_pct)) if scored_rows > 0 else 100
     else:
         score = int(round(0.7 * numeric_pct + 0.3 * min(100.0, movement_pct * 1.2)))
     footer_mismatch_fields: List[str] = []

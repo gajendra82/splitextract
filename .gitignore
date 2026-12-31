@@ -6,6 +6,8 @@
 credentials/
 *.json.key
 *-a13495addaeb.json
+split-extract-*.json
+
 invoice-ai-production-*.json
 *-b871490c6765.json
 
@@ -78,3 +80,5 @@ otc_corrections/agm/**/*.xls
 otc_corrections/agm/**/*.xlsx
 otc_corrections/agm/**/*.doc
 otc_corrections/agm/**/ocr_batch_results.json
+# Extraction result cache — do not commit or delete
+.extraction_cache/

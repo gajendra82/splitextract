@@ -1,0 +1,17 @@
+{
+  "_source": "https://developers.openai.com/api/docs/pricing and /guides/fast-mode, read 2026-12-17. USD per 1M tokens; cache_write is the 30-minute rate. Re-check before relying on cost figures. Keys under 'tiers' are the service_tier values the API returns; a tier not listed here has no cost.",
+  "gpt-6.3-astra": {
+    "long_context_threshold_input_tokens": 272000,
+    "tier_aliases": {"priority": "fast"},
+    "tiers": {
+      "default": {
+        "standard": {"input": 8.0, "cached_input": 0.4, "cache_write": 10.0, "output": 40.0},
+        "long_context": {"input": 16.0, "cached_input": 0.8, "cache_write": 20.0, "output": 60.0}
+      },
+      "fast": {
+        "standard": {"input": 16.0, "cached_input": 0.8, "cache_write": 20.0, "output": 80.0},
+        "long_context": {"input": 32.0, "cached_input": 1.6, "cache_write": 40.0, "output": 120.0}
+      }
+    }
+  }
+}

@@ -1959,17 +1959,21 @@ def extract_multipage_image_stock_statement(
     def _try_ssa_qty_value_continuation(
         file_bytes: bytes, filename: str, ext: str
     ) -> Optional[Dict[str, Any]]:
-        if os.getenv("STOCK_MULTIPAGE_SSA_CONTINUATION", "1").strip().lower() in {
-            "0", "false", "no", "off"
-        }:
-            return None
+        """Header-less later page of a qty/value statement. One budgeted read."""
         try:
             from services.sales_statement_extractor import (
                 _extract_ssa_qty_value_vision,
                 _ocr_image_to_text,
+                _sales_gemini_budget_open,
                 _ssa_qty_value_recon_ratio,
             )
 
+            if not _sales_gemini_budget_open():
+                logger.info(
+                    "MULTI_PAGE_SSA_CONTINUATION status=skip_budget file=%s",
+                    filename,
+                )
+                return None
             peek = _ocr_image_to_text(file_bytes, psm=6, enhance=False) or ""
             # Page with its own column header goes through the normal path.
             if re.search(r"OPENING|RECEIPT|ITEM\s+DESC|CLOSING", peek, re.I):
@@ -2139,7 +2143,9 @@ def extract_multipage_image_stock_statement(
                         len(page_result.get("line_items") or []),
                     )
             if page_result is None and prior_ssa_qty_value:
-                page_result = _try_ssa_qty_value_continuation(file_bytes, safe_name, ext)
+                page_result = _try_ssa_qty_value_continuation(
+                    file_bytes, safe_name, ext
+                )
                 if page_result is not None:
                     logger.info(
                         "MULTI_PAGE_SSA_CONTINUATION request_id=%s page_number=%s rows=%s",

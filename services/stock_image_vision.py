@@ -1260,6 +1260,114 @@ def repair_op_pur_sale_stk_rate_misfile(result: Dict[str, Any]) -> Dict[str, Any
     return result
 
 
+def _is_closing_stock_as_on_payload(
+    raw: Optional[Dict[str, Any]], result: Optional[Dict[str, Any]]
+) -> bool:
+    """True for Description | Total Stock sheets with no movement columns."""
+    raw = raw or {}
+    result = result or {}
+    title = str(result.get("report_title") or raw.get("report_title") or "")
+    if re.search(r"CLOSING\s+STOCK\s+AS\s+ON", title, re.I):
+        return True
+    extra = (
+        (result.get("totals") or {}).get("extra")
+        if isinstance(result.get("totals"), dict)
+        else {}
+    )
+    if isinstance(extra, dict) and str(extra.get("layout") or "") == (
+        "closing_stock_as_on_total_stock"
+    ):
+        return True
+    cols = list(raw.get("detected_columns") or [])
+    if isinstance(extra, dict) and isinstance(extra.get("column_map"), list):
+        cols = list(extra.get("column_map") or []) + cols
+    headers = " ".join(
+        str(c.get("header") or c.get("header_text") or c.get("semantic") or "")
+        for c in cols
+        if isinstance(c, dict)
+    )
+    if not re.search(r"Total\s*Stock|TotalStock", headers, re.I):
+        reasons = " ".join(
+            str(c.get("reason") or "") for c in cols if isinstance(c, dict)
+        )
+        if "closing_as_on_total_stock" not in reasons:
+            return False
+    if re.search(
+        r"\bOpening\b|\bReceipt\b|\bPurchase\b|\bSale\b|\bIssue\b|\bOpn\b",
+        headers,
+        re.I,
+    ):
+        return False
+    return bool(headers) or "closing_as_on_total_stock" in " ".join(
+        str(c.get("reason") or "") for c in cols if isinstance(c, dict)
+    )
+
+
+def _stamp_closing_stock_as_on_total_stock(
+    result: Dict[str, Any], raw: Dict[str, Any]
+) -> Dict[str, Any]:
+    """Promote printed Total Stock to closing_qty.
+
+    Absent movement columns stay None with field_source missing. Statement
+    closing qty is copied only from a printed grand total, never a line sum.
+    """
+    if not isinstance(result, dict) or not _is_closing_stock_as_on_payload(raw, result):
+        return result
+    totals = result.setdefault("totals", {})
+    if not isinstance(totals, dict):
+        return result
+    extra_t = totals.setdefault("extra", {})
+    if not isinstance(extra_t, dict):
+        return result
+    extra_t["layout"] = "closing_stock_as_on_total_stock"
+    extra_t["stock_identity_kind"] = "closing_only"
+    extra_t["no_sales_value"] = True
+    absent = (
+        "opening_qty",
+        "receipts_qty",
+        "sales_qty",
+        "sales_value",
+        "closing_value",
+    )
+    for item in result.get("line_items") or []:
+        if not isinstance(item, dict):
+            continue
+        extra = item.setdefault("extra", {})
+        if not isinstance(extra, dict):
+            continue
+        fs = extra.setdefault("field_source", {})
+        if not isinstance(fs, dict):
+            fs = {}
+            extra["field_source"] = fs
+        printed_total = extra.get("total_stock")
+        closing_now = item.get("closing_qty")
+        if printed_total not in (None, "") and closing_now in (None, "", 0, 0.0):
+            if fs.get("closing_qty") != "printed":
+                item["closing_qty"] = _number(printed_total)
+                fs["closing_qty"] = "printed"
+                extra.pop("total_stock", None)
+        elif item.get("closing_qty") not in (None, ""):
+            fs["closing_qty"] = fs.get("closing_qty") or "printed"
+        for field in absent:
+            item[field] = None
+            fs[field] = "missing"
+    raw_tot = raw.get("totals") if isinstance(raw.get("totals"), dict) else {}
+    raw_extra = raw_tot.get("extra") if isinstance(raw_tot.get("extra"), dict) else {}
+    printed_gt = raw_extra.get("closing_qty")
+    if printed_gt in (None, ""):
+        printed_gt = raw_tot.get("closing_qty")
+    if printed_gt not in (None, "") and extra_t.get("closing_qty") in (None, ""):
+        extra_t["closing_qty"] = _number(printed_gt)
+        extra_t["total_row_source"] = "closing_as_on_grand_total"
+    logger.info(
+        "CLOSING_STOCK_AS_ON_TOTAL_STOCK file=%s rows=%s closing_qty=%s",
+        result.get("source_file"),
+        len(result.get("line_items") or []),
+        extra_t.get("closing_qty"),
+    )
+    return result
+
+
 def normalize_stock_gemini_extraction(
     raw: Dict[str, Any], filename: str, ext: str
 ) -> Dict[str, Any]:
@@ -1288,7 +1396,7 @@ def normalize_stock_gemini_extraction(
             continue
         if re.search(
             r"^\d{2,4}\s+HIMALAYA|HIMALAYA\s*-?\s*ZEAL|Division\s*Total|"
-            r"^Total\b|^Done$|free\s*trial",
+            r"^Grand\s*Total\b|^Sub[-\s]?Total\b|^Total\b|^Done$|free\s*trial",
             name,
             re.I,
         ):
@@ -1374,6 +1482,7 @@ def normalize_stock_gemini_extraction(
             ex = item.get("extra") if isinstance(item.get("extra"), dict) else None
             if isinstance(ex, dict):
                 ex.pop("cells", None)
+    result = _stamp_closing_stock_as_on_total_stock(result, raw)
     # Drop transit mis-filed as total_stock when Op/Sales/Cl already balance.
     for item in result["line_items"]:
         extra = item.get("extra") if isinstance(item.get("extra"), dict) else None
@@ -1694,6 +1803,112 @@ def _keep_ssa_structured_on_invalid_json(
         if would:
             return False
     return True
+
+
+def oric_cell_counts_as_absent_legacy(qty: Any) -> bool:
+    """Anuja's original absence test. A printed zero counts as absent."""
+    return not (qty or 0)
+
+
+def oric_cell_is_missing(qty: Any) -> bool:
+    """Protected path. Printed zero and negative quantities stay present."""
+    return qty is None
+
+
+def _maybe_oric_vision_fallback(
+    selected: Dict[str, Any],
+    *,
+    parsed: Any,
+    raw: Any,
+    result: Dict[str, Any],
+    file_bytes: bytes,
+    filename: str,
+    ext: str,
+    decision: Any,
+    image_meta: Any,
+) -> Dict[str, Any]:
+    """Re-read an OPENING/RECEIPT/ISSUE/CLOSING photo when qty cells are missing.
+
+    The live gate uses oric_cell_is_missing, so a printed 0 does not trigger a
+    replacement. oric_cell_counts_as_absent_legacy keeps Anuja's original test
+    for direct tests and is not used here.
+    """
+    try:
+        det_cols = raw.get("detected_columns") or [] if isinstance(raw, dict) else []
+        headers = {
+            (c.get("header") or "").upper().strip()
+            for c in det_cols
+            if isinstance(c, dict)
+        }
+        is_oric = (
+            "OPENING" in headers
+            and "CLOSING" in headers
+            and ("RECEIPT" in headers or "ISSUE" in headers)
+        )
+        if not is_oric:
+            return selected
+        items = selected.get("line_items") or []
+        count = len(items)
+        if count < 3:
+            return selected
+        null_open = sum(1 for it in items if oric_cell_is_missing(it.get("opening_qty")))
+        null_issue = sum(1 for it in items if oric_cell_is_missing(it.get("sales_qty")))
+        has_close = sum(
+            1 for it in items if (it.get("closing_qty") or 0) > 0
+        )
+        if not (
+            (null_open / count >= 0.7 or null_issue / count >= 0.7)
+            and has_close / count >= 0.3
+        ):
+            return selected
+        from services.sales_statement_extractor import (
+            _extract_ssa_oric_qty_only_vision,
+            _ssa_oric_vision_result_usable,
+        )
+        from services.stock_row_classifier import gemini_call_budget, get_gemini_calls
+
+        if get_gemini_calls(result) >= gemini_call_budget(result):
+            return selected
+        logger.info(
+            "STOCK_IMAGE_GEMINI file=%s status=oric_fallback_attempt "
+            "opening_missing=%s/%s issue_missing=%s/%s",
+            filename,
+            null_open,
+            count,
+            null_issue,
+            count,
+        )
+        fallback = _extract_ssa_oric_qty_only_vision(
+            file_bytes, filename, ext, ocr_items=None
+        )
+        if not (
+            fallback
+            and fallback.get("line_items")
+            and _ssa_oric_vision_result_usable(fallback)
+        ):
+            return selected
+        extra = fallback.setdefault("totals", {}).setdefault("extra", {})
+        selected_extra = (selected.get("totals") or {}).get("extra") or {}
+        extra["quality_decision"] = decision
+        extra["structured_extraction"] = selected_extra.get("structured_extraction")
+        extra["GEMINI_RAW_EXTRACTION"] = parsed
+        extra["final_selected_extraction"] = "gemini"
+        extra["stock_image_vision_decided"] = True
+        extra["stock_image_gemini_status"] = "oric_vision_fallback"
+        extra["gemini_input"] = image_meta
+        logger.info(
+            "STOCK_IMAGE_GEMINI file=%s status=oric_vision_fallback rows=%s",
+            filename,
+            len(fallback.get("line_items") or []),
+        )
+        return fallback
+    except Exception as exc:
+        logger.info(
+            "STOCK_IMAGE_GEMINI file=%s oric_fallback failed: %s",
+            filename,
+            type(exc).__name__,
+        )
+        return selected
 
 
 def apply_direct_stock_image_gemini(
@@ -2832,4 +3047,15 @@ def apply_direct_stock_image_gemini(
             selected_extra.pop("stock_image_vision_decided", None)
     except Exception:
         pass
+    selected = _maybe_oric_vision_fallback(
+        selected,
+        parsed=parsed,
+        raw=raw,
+        result=result,
+        file_bytes=file_bytes,
+        filename=filename,
+        ext=ext,
+        decision=decision,
+        image_meta=image_meta,
+    )
     return selected

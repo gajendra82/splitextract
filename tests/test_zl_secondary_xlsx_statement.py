@@ -6,6 +6,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from openpyxl import Workbook
 
@@ -131,13 +132,7 @@ class TestZlSecondaryParse(unittest.TestCase):
         self.assertEqual(result["period_to"], "2026-08-31")
         self.assertEqual(result["totals"]["extra"].get("customer_code"), "0000700210")
         self.assertEqual(result["totals"]["extra"].get("division"), "ZL")
-        # Business rule (2026-12): sales = Opening + Primary − Closing, derived,
-        # valued at Mrp (15 Dec, this template only).
-        self.assertEqual(result["totals"]["sales_value"], round(60 * 115, 2))
-        self.assertEqual(
-            result["line_items"][0]["extra"].get("sales_value_at_secondary_rate"),
-            round(60 * 77.68, 2),
-        )
+        self.assertIsNone(result["totals"]["sales_value"])
         self.assertIsNone(result["totals"]["closing_value"])
         self.assertEqual(len(result["line_items"]), 2)
 
@@ -147,9 +142,9 @@ class TestZlSecondaryParse(unittest.TestCase):
         self.assertEqual(first["opening_qty"], 60.0)
         self.assertEqual(first["receipts_qty"], 0.0)
         self.assertEqual(first["closing_qty"], 0.0)
-        self.assertEqual(first["sales_qty"], 60.0)
-        self.assertEqual(first["sales_value"], round(60 * 115, 2))
-        self.assertEqual(first["extra"]["field_source"]["sales_qty"], "derived")
+        self.assertIsNone(first["sales_qty"])
+        self.assertIsNone(first["sales_value"])
+        self.assertEqual(first["extra"]["field_source"]["sales_qty"], "missing")
         cand = next(
             c
             for c in first["extra"]["candidates"]
@@ -166,6 +161,25 @@ class TestZlSecondaryParse(unittest.TestCase):
         self.assertEqual(zero_row["closing_qty"], 0.0)
         # Must not use Customer_name as product
         self.assertNotEqual(zero_row["product_name"], "AMBICA AGENCIES")
+
+    def test_derived_sales_write_remains_available_when_enabled(self):
+        """Remote write path stays in the parser. The default gate leaves it off."""
+        with patch(
+            "services.sales_statement_extractor._zl_secondary_write_derived_sales_enabled",
+            return_value=True,
+        ):
+            result = extract_sales_statement(
+                Path(self.path).read_bytes(), "zl_sample.xlsx"
+            )
+        self.assertEqual(result["totals"]["sales_value"], round(60 * 115, 2))
+        first = result["line_items"][0]
+        self.assertEqual(first["sales_qty"], 60.0)
+        self.assertEqual(first["sales_value"], round(60 * 115, 2))
+        self.assertEqual(first["extra"]["field_source"]["sales_qty"], "derived")
+        self.assertEqual(
+            first["extra"].get("sales_value_at_secondary_rate"),
+            round(60 * 77.68, 2),
+        )
 
     def test_closing_value_is_closing_qty_times_secondary_rate(self):
         path = _write_zl_xlsx(
@@ -215,19 +229,26 @@ class TestZlSecondaryParse(unittest.TestCase):
             ]
         )
         try:
-            result = extract_sales_statement(Path(path).read_bytes(), "national.xlsx")
+            raw = Path(path).read_bytes()
+            result = extract_sales_statement(raw, "national.xlsx")
+            with patch(
+                "services.sales_statement_extractor._zl_secondary_write_derived_sales_enabled",
+                return_value=True,
+            ):
+                written = extract_sales_statement(raw, "national.xlsx")
         finally:
             Path(path).unlink(missing_ok=True)
         self.assertEqual(
             result["totals"]["extra"].get("extraction_method"), "zl_secondary_xlsx"
         )
-        # CONFIDO 132+0-126=6, LIV.52 1+175-124=52 at Mrp.
-        self.assertEqual(result["totals"]["sales_value"], round(6 * 255 + 52 * 234, 2))
+        self.assertIsNone(result["totals"]["sales_value"])
+        # CONFIDO 132+0-126=6, LIV.52 1+175-124=52 at Mrp. Written only when the gate is on.
+        self.assertEqual(written["totals"]["sales_value"], round(6 * 255 + 52 * 234, 2))
         confido = result["line_items"][0]
         self.assertEqual(confido["opening_qty"], 132.0)
         self.assertEqual(confido["receipts_qty"], 0.0)
         self.assertEqual(confido["closing_qty"], 126.0)
-        self.assertEqual(confido["sales_qty"], 6.0)
+        self.assertIsNone(confido["sales_qty"])
         self.assertEqual(confido["closing_value"], round(126 * 172.23, 2))
         self.assertEqual(confido["extra"]["unit_rate"], 172.23)
         self.assertEqual(confido["extra"]["expected_closing"], 126.0)
@@ -241,6 +262,90 @@ class TestZlSecondaryParse(unittest.TestCase):
             round(126 * 172.23 + 124 * 158.05, 2),
         )
         self.assertTrue(result["totals"]["extra"]["stock_validation"]["is_valid"])
+
+    def test_negative_primary_with_sparse_movement_reconciles_cleanly(self):
+        header = [
+            "Customer_name",
+            "Material_code",
+            "Material_name",
+            "Mrp",
+            "Secondaryrate",
+            "Opening_bal_qty",
+            "Primary_qty",
+            "Closing_bal_qty",
+            "Year",
+            "Month",
+            "Division",
+            "Customer_code",
+        ]
+        rows = [header]
+        for code, name, mrp, rate, pri in (
+            ("7000918", "AYURSLIM CAPS 3x60 s", "861", 584.5, "-1.00"),
+            ("7000143", "GASEX SYRUP ELAICHI FLVR 200ml", "150", 101.31, "-4.00"),
+            ("7002552", "HIMCOCID SUSPENSION 200ML", "145", 97.94, "-2.00"),
+        ):
+            rows.append(
+                [
+                    "SHIV SHAKTI PHARMA",
+                    code,
+                    name,
+                    mrp,
+                    rate,
+                    "0",
+                    pri,
+                    "0",
+                    "2026",
+                    "10",
+                    "ZI                  ",
+                    "0000709395",
+                ]
+            )
+        for idx in range(25):
+            rows.append(
+                [
+                    "SHIV SHAKTI PHARMA",
+                    f"709{idx:04d}",
+                    f"SAMPLE ITEM {idx}",
+                    "110",
+                    74.67,
+                    "0",
+                    "0.00",
+                    "0",
+                    "2026",
+                    "10",
+                    "ZI                  ",
+                    "0000709395",
+                ]
+            )
+        path = _write_zl_xlsx(rows)
+        try:
+            result = extract_sales_statement(
+                Path(path).read_bytes(), "0000709395_ZI_2026_10_29458.xlsx"
+            )
+        finally:
+            Path(path).unlink(missing_ok=True)
+        extra = result["totals"]["extra"]
+        self.assertEqual(result["stockist_name"], "SHIV SHAKTI PHARMA")
+        self.assertEqual(result["period_from"], "2026-10-01")
+        self.assertEqual(result["period_to"], "2026-10-31")
+        self.assertEqual(extra.get("division"), "ZI")
+        self.assertEqual(extra.get("customer_code"), "0000709395")
+        self.assertEqual(extra.get("receipts_qty"), -7.0)
+        self.assertEqual(len(result["line_items"]), 28)
+        self.assertEqual(extra.get("stock_identity_fail_count"), 0)
+        self.assertTrue((extra.get("stock_validation") or {}).get("is_valid"))
+        self.assertTrue((extra.get("source_reconciliation") or {}).get("is_valid"))
+        self.assertEqual(
+            (extra.get("shadow_row_classification") or {}).get("valid_ratio"), 1.0
+        )
+        self.assertEqual((extra.get("extraction_quality") or {}).get("quality"), "good")
+        self.assertEqual((extra.get("extraction_quality") or {}).get("score"), 100)
+        gasex = next(
+            i for i in result["line_items"] if i["product_code"] == "7000143"
+        )
+        self.assertEqual(gasex["receipts_qty"], -4.0)
+        self.assertIsNone(gasex["sales_qty"])
+        self.assertEqual(gasex["extra"].get("row_status"), "VALID")
 
 
 @unittest.skipUnless(SAMPLE.exists(), "ZL sample xlsx not on this machine")

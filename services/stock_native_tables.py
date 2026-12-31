@@ -932,6 +932,67 @@ _DOTTED_MOVEMENT_HEADER_RE = re.compile(
 _DECORATED_HEADER_JOIN_RE = re.compile(r"(={2,}>)(<={2,})")
 
 
+
+# A split OCR decimal ("9322." then "38") sits in the same column.
+_SPLIT_DECIMAL_MAX_GAP = 8.0
+
+
+def _token_x_span(token: Dict[str, Any]):
+    x0 = token.get("x0")
+    x1 = token.get("x1")
+    if x0 is not None and x1 is not None:
+        try:
+            left, right = float(x0), float(x1)
+        except (TypeError, ValueError):
+            return None
+        if right >= left:
+            return left, right
+    centre = token.get("x")
+    if centre is None:
+        centre = token.get("x_center")
+    if centre is None:
+        return None
+    try:
+        mid = float(centre)
+    except (TypeError, ValueError):
+        return None
+    half = max(3.0, 2.4 * max(len(str(token.get("text") or "")), 1))
+    return mid - half, mid + half
+
+
+def _join_split_decimal_tokens(tokens: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Join 9322. + 38 only when the fraction sits within one column gap."""
+    if not tokens:
+        return []
+    out: List[Dict[str, Any]] = []
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        if not isinstance(tok, dict):
+            i += 1
+            continue
+        text = str(tok.get("text") or "").strip()
+        if i + 1 < len(tokens) and re.fullmatch(r"-?\d+\.", text):
+            nxt = tokens[i + 1]
+            ntext = str(nxt.get("text") or "").strip() if isinstance(nxt, dict) else ""
+            if isinstance(nxt, dict) and re.fullmatch(r"\d{1,2}", ntext):
+                left = _token_x_span(tok)
+                right = _token_x_span(nxt)
+                if left is not None and right is not None:
+                    gap = right[0] - left[1]
+                    if 0.0 <= gap <= _SPLIT_DECIMAL_MAX_GAP:
+                        merged = dict(tok)
+                        merged["text"] = f"{text}{ntext}"
+                        if nxt.get("x1") is not None:
+                            merged["x1"] = nxt.get("x1")
+                        out.append(merged)
+                        i += 2
+                        continue
+        out.append(dict(tok))
+        i += 1
+    return out
+
+
 def _split_decorated_glued_headers(text: str) -> Optional[Tuple[str, str]]:
     """Split adjacent <=> movement bands that PDF fonts emit as one token."""
     raw = str(text or "").strip()
@@ -963,6 +1024,20 @@ def _split_glued_header_text(text: str) -> Optional[Tuple[str, str]]:
     if parse_number(text) is not None:
         return None
     if _exact_header_alias(text):
+        return None
+    # Whole qty/value words — never VAL|UE via pack "UE" or QTY|LM splits.
+    if normalize_header(text) in {
+        "value",
+        "val",
+        "qty",
+        "qnty",
+        "qnt",
+        "quantity",
+        "amount",
+        "amt",
+        "stock",
+        "stk",
+    }:
         return None
     # Truncated wrap fragment (OPENIN ⊂ OPENING): leave for wrap-glue, do not
     # split on a short secondary alias such as purchase "IN".

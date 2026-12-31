@@ -167,6 +167,7 @@ class TestMargTwoRowStockSalesAnalysis(unittest.TestCase):
         self.assertEqual(roles["sales_qty"], 3)
 
     def test_bare_receipt_issue_header_maps_issue_to_sales(self):
+        # OPENING|RECEIPT|ISSUE|CLOSING. ISSUE is the sale qty column.
         # #27471 P S ENTERPRISES: ITEM DESCRIPTION|OPENING|RECEIPT|ISSUE|CLOSING.
         from services.sales_statement_extractor import (
             _find_marg_erp_xls_header,
@@ -318,12 +319,16 @@ class TestSaleClosingOnlyTrailingColumns(unittest.TestCase):
         from services.sales_statement_extractor import _parse_sale_closing_only_text_pdf
 
         r = _parse_sale_closing_only_text_pdf(_SALE_CLOSING_SEP, "x.pdf")
-        items = {i["product_name"].split("  ")[0].rsplit(" ", 1)[0]: i for i in r["line_items"]}
-        self.assertEqual(set(items), {"AACTARIL SOAP", "ABANA TAB.", "BONNISAN DROPS"})
+        items = {i["product_name"]: i for i in r["line_items"]}
+        self.assertEqual(
+            set(items),
+            {"AACTARIL SOAP 75GM.", "ABANA TAB.", "BONNISAN DROPS 30ML."},
+        )
+        self.assertEqual(items["ABANA TAB."]["packing"], "60'S")
         self.assertEqual(items["ABANA TAB."]["closing_qty"], 22.0)
         self.assertEqual(items["ABANA TAB."]["closing_value"], 3311.0)
-        self.assertEqual(items["BONNISAN DROPS"]["sales_qty"], 3.0)
-        self.assertEqual(items["BONNISAN DROPS"]["closing_qty"], 117.0)
+        self.assertEqual(items["BONNISAN DROPS 30ML."]["sales_qty"], 3.0)
+        self.assertEqual(items["BONNISAN DROPS 30ML."]["closing_qty"], 117.0)
         self.assertIsNone(items["ABANA TAB."]["opening_qty"])
         self.assertEqual(r["totals"]["sales_value"], 198.0)
 
@@ -911,13 +916,21 @@ class TestOpPurSlValueClStockReport(unittest.TestCase):
             p.insert_text((10, 30 + n * 12), ln, fontsize=6, fontname="cour")
         r = _parse_op_pur_slvalue_cl_stock_report(doc, "x.pdf")
         self.assertIsNotNone(r)
-        self.assertEqual([i["sales_qty"] for i in r["line_items"]], [0, 6, 300, 12])
+        self.assertEqual([i["sales_qty"] for i in r["line_items"]], [None, None, None, None])
+        derived = [
+            c["fields"]["sales_qty"]
+            for i in r["line_items"]
+            for c in (i.get("extra") or {}).get("candidates") or []
+            if c.get("source") == "op_pur_slvalue_cl"
+        ]
+        self.assertEqual(derived, [0, 6, 300, 12])
         self.assertEqual(r["totals"]["sales_qty"], 318)
         self.assertEqual(r["totals"]["extra"]["printed_sales_qty_total"], 318)
         self.assertAlmostEqual(r["totals"]["sales_value"], 55326.69, places=2)
 
 
 class TestSaleClosingOnlyAnalysis(unittest.TestCase):
+    """STOCK & SALES ANALYSIS with only SALE and CLOSING qty/value."""
     """#26071: STOCK & SALES ANALYSIS with only SALE and CLOSING qty/value."""
 
     def test_rows_and_running_total(self):
@@ -946,6 +959,14 @@ class TestSaleClosingOnlyAnalysis(unittest.TestCase):
         self.assertEqual(r["totals"]["sales_value"], 10261)
         self.assertEqual(r["totals"]["closing_qty"], 16)
         self.assertEqual(r["totals"]["extra"]["printed_sales_qty_total"], 65)
+
+    def test_opening_sheet_stays_on_the_other_reader(self):
+        import pymupdf
+        from services.sales_statement_extractor import _parse_sale_closing_only_analysis
+        doc = pymupdf.open()
+        p = doc.new_page()
+        p.insert_text((10, 40), "OPENING RECEIPT <===SALE===> <==CLOSING==>", fontsize=8)
+        self.assertIsNone(_parse_sale_closing_only_analysis(doc, "x.pdf"))
 
 
 class TestSwilRetrn8Expiry(unittest.TestCase):

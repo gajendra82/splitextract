@@ -212,6 +212,25 @@ def resolve_request_id(header_value: Optional[str] = None) -> str:
     return uuid.uuid4().hex[:12]
 
 
+class RequestIdConflict(ValueError):
+    """X-Request-ID and the body request_id were both sent and they differ."""
+
+
+def resolve_paired_request_id(
+    header_value: Optional[str] = None,
+    body_value: Optional[str] = None,
+) -> str:
+    """Use the header, the body id, or a generated id. Disagreeing ids are an error."""
+    header = (header_value or "").strip()
+    body = (body_value or "").strip()
+    if header and body and header[:128] != body[:128]:
+        raise RequestIdConflict("X-Request-ID does not match request_id.")
+    chosen = header or body
+    if chosen:
+        return chosen[:128]
+    return uuid.uuid4().hex[:12]
+
+
 def stage_label(stage: Optional[str]) -> str:
     key = (stage or "").strip() or "preparing"
     return STAGE_LABELS.get(key, key.replace("_", " ").title())
@@ -331,6 +350,20 @@ def begin_sales_progress(
         )
     except Exception:
         pass
+
+
+def annotate_sales_progress(request_id: str, **fields: Any) -> None:
+    """Record route audit fields without changing the current stage."""
+    if not request_id:
+        return
+    now = time.time()
+    with _progress_lock:
+        entry = _sales_request_progress.get(request_id)
+        if entry is None:
+            return
+        for key, value in fields.items():
+            entry[key] = value
+        entry["updated_at"] = now
 
 
 def update_sales_progress(request_id: str, stage: str, **fields: Any) -> None:
@@ -546,13 +579,26 @@ async def _sales_background_worker(worker_index: int) -> None:
     assert _bg_queue is not None
     while True:
         job = await _bg_queue.get()
+        request_id = str((job or {}).get("request_id") or "")
         try:
             await _run_sales_background_job(job, worker_index=worker_index)
+        except asyncio.CancelledError:
+            progress = get_sales_progress(request_id) or {}
+            # The job body marks a terminal status in its own finally. Requeue
+            # only when this worker was cancelled before that happened, so the
+            # same request id and the same bytes stay on this queue.
+            if not progress.get("final_status") and _bg_queue is not None:
+                _bg_queue.put_nowait(job)
+                logger.warning(
+                    "sales_background_requeued request_id=%s reason=worker_cancelled",
+                    request_id,
+                )
+            raise
         except Exception:
             logger.exception(
                 "sales_background_worker_crash worker=%s request_id=%s",
                 worker_index,
-                (job or {}).get("request_id"),
+                request_id,
             )
         finally:
             _bg_queue.task_done()
@@ -564,11 +610,16 @@ async def _run_sales_background_job(
     worker_index: int = 0,
 ) -> None:
     """Run one extraction job using the shared extraction slot + existing extractor."""
-    # Same extract_sales_statement binding the sync endpoint uses (app module).
-    try:
-        from app import extract_sales_statement
-    except Exception:  # pragma: no cover - fallback if app not loaded
-        from services.sales_statement_extractor import extract_sales_statement
+    from services.sales_extraction_mode import routed_extract_callable
+
+    # Existing mode still calls the app extract_sales_statement binding.
+    # Direct Gemini uses that same module's prompts and does not switch back.
+    extract_fn = routed_extract_callable(
+        job.get("extraction_mode"),
+        job.get("quality_classification"),
+        direct_gemini_model=job.get("direct_gemini_model"),
+        media_resolution=job.get("media_resolution"),
+    )
 
     request_id = str(job.get("request_id") or "")
     filename = str(job.get("filename") or "upload")
@@ -626,7 +677,7 @@ async def _run_sales_background_job(
             sales_result = await asyncio.wait_for(
                 asyncio.to_thread(
                     run_sales_extract_with_deadline,
-                    extract_sales_statement,
+                    extract_fn,
                     file_bytes,
                     filename,
                     request_id,
@@ -721,7 +772,15 @@ async def _run_sales_background_job(
             vision_fallback=bool(extra.get("gemini_fallback")),
             extraction_duration_seconds=extraction_duration_seconds,
         )
-        if extra.get("extraction_failed"):
+        from services.sales_extraction_mode import (
+            capture_route_audit,
+            should_persist_extraction,
+        )
+
+        route_audit = capture_route_audit(sales_result)
+        if extra.get("extraction_failed") or not should_persist_extraction(
+            sales_result
+        ):
             from services.stock_photo_quality import photo_quality_client_detail
 
             photo_detail = photo_quality_client_detail(extra, filename)
@@ -740,6 +799,10 @@ async def _run_sales_background_job(
                 (photo_detail or {}).get("reasons") if photo_detail else reasons
             )
             final_status = "extraction_failed"
+            if not isinstance(route_audit, dict):
+                route_audit = (get_sales_progress(request_id) or {}).get(
+                    "extraction_route_audit"
+                )
             update_sales_progress(
                 request_id,
                 "failed",
@@ -749,9 +812,19 @@ async def _run_sales_background_job(
                     "reasons": fail_reasons,
                     "gemini_fallback": extra.get("gemini_fallback"),
                     "source_file": filename,
+                    "extraction_route_audit": route_audit,
                 },
             )
             raise RuntimeError("extraction_failed")
+
+        from services.sales_extraction_mode import restore_route_audit
+
+        if not isinstance(route_audit, dict):
+            route_audit = (get_sales_progress(request_id) or {}).get(
+                "extraction_route_audit"
+            )
+        sales_result = restore_route_audit(sales_result, route_audit)
+        extra = ((sales_result.get("totals") or {}).get("extra") or {})
 
         # Optional POD wrapper — same rule as the sync endpoint.
         response_payload: Any = sales_result
@@ -790,12 +863,19 @@ async def _run_sales_background_job(
     except Exception as exc:
         progress = get_sales_progress(request_id) or {}
         if not progress.get("error"):
+            code = getattr(exc, "code", None)
+            reasons = ["gemini_429"] if code == 429 or "429" in str(exc) else [
+                type(exc).__name__
+            ]
             update_sales_progress(
                 request_id,
                 "failed",
                 error={
                     "error": "extraction_failed",
                     "message": str(exc)[:500],
+                    "reasons": reasons,
+                    "recoverable": True,
+                    "source_file": filename,
                 },
             )
         if final_status == "failed" and not isinstance(
@@ -856,11 +936,30 @@ async def submit_sales_extraction_background(
     use_blob_storage: bool = False,
     blob_container: Optional[str] = None,
     target_invoices_blob_folder: Optional[str] = None,
+    extraction_mode: Optional[str] = None,
+    quality_classification: Optional[str] = None,
+    direct_gemini_model: Optional[str] = None,
+    media_resolution: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Schedule extraction for already-buffered bytes; return accept metadata.
 
     Does not run OCR/Gemini inline. Process-local queue only — lost on restart.
+    A process restart drops queued jobs; clients should resubmit. The stored
+    extraction_mode is the value used for that resubmit, with no route switch.
     """
+    from services.sales_extraction_mode import (
+        normalize_direct_gemini_overrides,
+        normalize_extraction_request,
+        select_extraction_route,
+    )
+
+    mode, quality = normalize_extraction_request(
+        extraction_mode, quality_classification
+    )
+    model_override, media_override = normalize_direct_gemini_overrides(
+        direct_gemini_model, media_resolution
+    )
+    route = select_extraction_route(mode, quality)
     with _bg_scheduled_lock:
         already = request_id in _bg_scheduled_ids
         active = sales_job_is_active(request_id)
@@ -878,6 +977,9 @@ async def submit_sales_extraction_background(
                 "request_id": request_id,
                 "status": progress.get("status") or "queued",
                 "stage": progress.get("stage") or "queued",
+                "extraction_mode": progress.get("extraction_mode"),
+                "quality_classification": progress.get("quality_classification"),
+                "extraction_route": progress.get("extraction_route"),
             }
         _bg_scheduled_ids.add(request_id)
 
@@ -885,6 +987,18 @@ async def submit_sales_extraction_background(
         request_id, filename, stage="queued", batch_id=batch_id
     )
     update_sales_progress(request_id, "queued", file_type=file_type)
+    annotate_sales_progress(
+        request_id,
+        extraction_mode=mode,
+        quality_classification=quality,
+        extraction_route=route,
+        fallback_route=None,
+        gemini_model=model_override,
+        media_resolution=media_override if route == "direct_gemini" else None,
+        retry_count=0,
+        json_validation=None,
+        route_status="queued",
+    )
 
     job = {
         "request_id": request_id,
@@ -900,6 +1014,10 @@ async def submit_sales_extraction_background(
         "use_blob_storage": use_blob_storage,
         "blob_container": blob_container,
         "target_invoices_blob_folder": target_invoices_blob_folder,
+        "extraction_mode": mode,
+        "quality_classification": quality,
+        "direct_gemini_model": model_override,
+        "media_resolution": media_override,
     }
     try:
         await enqueue_sales_background_job(job)
@@ -919,6 +1037,11 @@ async def submit_sales_extraction_background(
         "request_id": request_id,
         "status": "queued",
         "stage": "queued",
+        "extraction_mode": mode,
+        "quality_classification": quality,
+        "extraction_route": route,
+        "direct_gemini_model": model_override,
+        "media_resolution": media_override,
     }
 
 
@@ -1574,14 +1697,30 @@ def note_gemini_provider_429(
     model: str = "",
     label: str = "gemini",
     attempt: int = 1,
+    retry_after_seconds: Optional[float] = None,
 ) -> float:
-    """Record a Vertex 429 and extend the process-wide cooldown. Returns cooldown seconds."""
+    """Record a Vertex 429 and extend the process-wide cooldown. Returns cooldown seconds.
+
+    A provider Retry-After / retryDelay is the wait. The local 120s cap applies
+    only when the provider did not name a delay. The sales deadline still
+    aborts the wait in ``wait_gemini_provider_cooldown``.
+    """
     global _provider_cooldown_until_mono, _provider_429_streak, _provider_cooldown_active
     request_id = getattr(_deadline_local, "request_id", None) or "unknown"
     with _provider_cooldown_lock:
         _provider_429_streak = int(_provider_429_streak or 0) + 1
         streak = _provider_429_streak
-        cooldown = _compute_429_cooldown_seconds(streak)
+        provider_delay = None
+        try:
+            if retry_after_seconds is not None and float(retry_after_seconds) > 0:
+                provider_delay = float(retry_after_seconds)
+        except (TypeError, ValueError):
+            provider_delay = None
+        cooldown = (
+            provider_delay
+            if provider_delay is not None
+            else _compute_429_cooldown_seconds(streak)
+        )
         new_until = time.monotonic() + cooldown
         if new_until > _provider_cooldown_until_mono:
             _provider_cooldown_until_mono = new_until
@@ -1633,6 +1772,8 @@ def note_gemini_provider_success() -> None:
 def note_gemini_provider_transient(code: str) -> None:
     if code == "503":
         _bump_gemini_metric("gemini_503_count")
+    elif code == "504":
+        _bump_gemini_metric("gemini_timeout_count")
     elif code == "timeout":
         _bump_gemini_metric("gemini_timeout_count")
 
@@ -1685,6 +1826,7 @@ def wait_gemini_provider_cooldown(
                 )
             return
         waited = True
+        mark_sales_stage("gemini_retry")
         deadline_rem = sales_deadline_remaining_seconds()
         logger.info(
             "gemini_provider_waiting_cooldown request_id=%s gemini_label=%s model=%s "
@@ -1823,7 +1965,11 @@ def sales_generate_content_via_vertex(
     Vertex 429 cooldown. The Gemini semaphore is never held during cooldown sleep.
     """
     from services.vertex_gemini_client import (
+        GeminiModelNotFoundError,
         GeminiProviderError,
+        gemini_model_is_unavailable,
+        is_gemini_model_not_found_error,
+        mark_gemini_model_unavailable,
         generate_content_via_vertex as _raw,
     )
 
@@ -1833,6 +1979,8 @@ def sales_generate_content_via_vertex(
     max_retries = int(GEMINI_PROVIDER_429_MAX_RETRIES)
 
     while True:
+        if gemini_model_is_unavailable(model):
+            raise GeminiModelNotFoundError(model)
         check_sales_deadline("gemini_request")
         rem = sales_deadline_remaining_seconds()
         if rem is not None and rem < 3.0:
@@ -1870,7 +2018,12 @@ def sales_generate_content_via_vertex(
         )
         try:
             with gemini_call_slot(label):
-                response = _raw(model=model, payload=payload, timeout=eff_timeout)
+                response = _raw(
+                    model=model,
+                    payload=payload,
+                    timeout=eff_timeout,
+                    label=label,
+                )
             note_gemini_provider_success()
             return response
         except GeminiProviderError as exc:
@@ -1879,7 +2032,10 @@ def sales_generate_content_via_vertex(
                 attempt_429 += 1
                 _bump_gemini_metric("gemini_retry_count")
                 note_gemini_provider_429(
-                    model=model, label=label, attempt=attempt_429
+                    model=model,
+                    label=label,
+                    attempt=attempt_429,
+                    retry_after_seconds=getattr(exc, "retry_after_seconds", None),
                 )
                 if attempt_429 >= max_retries:
                     logger.warning(
@@ -1895,14 +2051,40 @@ def sales_generate_content_via_vertex(
                         if sales_deadline_remaining_seconds() is None
                         else round(sales_deadline_remaining_seconds() or 0.0, 1),
                     )
-                    raise
+                    raise GeminiProviderError(
+                        429,
+                        (
+                            "HTTP 429 retry limit reached after "
+                            f"{attempt_429} attempts for the same request"
+                        ),
+                        retry_after_seconds=getattr(
+                            exc, "retry_after_seconds", None
+                        ),
+                    ) from exc
                 continue
-            if code == 503:
+            # 5xx (incl. 504 Deadline expired) share the transient budget with
+            # TimeoutError. Exhaustion re-raises the original provider error —
+            # callers must not open a second same-model quota-path call.
+            if 500 <= code <= 599:
                 attempt_transient += 1
-                note_gemini_provider_transient("503")
+                note_gemini_provider_transient(str(code))
                 _bump_gemini_metric("gemini_retry_count")
                 note_sales_gemini_retry()
                 if attempt_transient >= max_retries:
+                    logger.warning(
+                        "gemini_provider_retry_exhausted request_id=%s "
+                        "gemini_label=%s model=%s attempt=%s provider_status=%s "
+                        "max_retries=%s remaining_deadline=%s",
+                        request_id,
+                        label,
+                        model,
+                        attempt_transient,
+                        code,
+                        max_retries,
+                        None
+                        if sales_deadline_remaining_seconds() is None
+                        else round(sales_deadline_remaining_seconds() or 0.0, 1),
+                    )
                     raise
                 backoff = min(
                     float(GEMINI_PROVIDER_429_MAX_COOLDOWN_SECONDS),
@@ -1938,7 +2120,12 @@ def sales_generate_content_via_vertex(
             )
             sales_sleep_respecting_deadline(backoff, "gemini_retry")
             continue
+        except GeminiModelNotFoundError:
+            raise
         except Exception as exc:
+            if is_gemini_model_not_found_error(exc):
+                mark_gemini_model_unavailable(model)
+                raise GeminiModelNotFoundError(model) from exc
             code = getattr(exc, "code", None)
             try:
                 code_i = int(code) if code is not None else None

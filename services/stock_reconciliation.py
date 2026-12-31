@@ -888,6 +888,49 @@ def apply_printed_financial_validation(result: Dict[str, Any]) -> Dict[str, Any]
     printed_row = extra.get("printed_total_row")
     if not isinstance(printed_row, dict):
         printed_row = {}
+    _zl_no_printed_money_footer = (
+        layout == "zl_opening_primary_closing"
+        or method
+        in {
+            "zl_secondary_xlsx",
+            "zl_opening_bal_pdf",
+            "zl_opening_bal_sheet_vision",
+            "zl_opening_bal_scan_vision",
+            "zl_opening_bal_year_month_vision",
+        }
+    ) and not printed_row and not bool(extra.get("has_printed_sales_value"))
+    if _zl_no_printed_money_footer:
+        extra["financial_validation"] = {
+            "kind": "printed_footer_vs_line_sums",
+            "printed_values_authoritative": False,
+            "value_identity_enforced": False,
+            "value_identity_applicable": False,
+            "applicable": False,
+            "line_sums": {
+                "opening_value": None,
+                "purchase_value": None,
+                "sales_value": None,
+                "closing_value": None
+                if totals.get("closing_value") in (None, "")
+                else round(_f(totals.get("closing_value")), 2),
+            },
+            "printed_totals": {},
+            "mismatches": [],
+            "mismatch_count": 0,
+            "row_value_identity_break_count": 0,
+            "is_valid": None,
+            "corrected_values": False,
+            "unresolved_reason": "zl_secondary_rate_no_printed_money_footer",
+        }
+        logger.info(
+            "STOCK_FINANCIAL_VALIDATION applicable=False unresolved=zl_no_printed_money_footer "
+            "method=%s",
+            method or layout or "-",
+        )
+        return result
+    printed_row = extra.get("printed_total_row")
+    if not isinstance(printed_row, dict):
+        printed_row = {}
     company_summary = (
         layout == "company_summary_op_in_out"
         or method == "company_summary_op_in_out_xls"
@@ -1682,6 +1725,33 @@ def reconcile_row(item: Dict[str, Any]) -> Dict[str, Any]:
             "adjustments": {},
         }
 
+    # Opening_bal_qty|Primary_qty|Closing_bal_qty exports omit any Sale column:
+    # Opening + Primary != Closing whenever sales or negative credit returns occurred.
+    from services.stock_row_classifier import (
+        is_zl_opening_primary_closing_missing_sales,
+    )
+
+    if is_zl_opening_primary_closing_missing_sales(item):
+        closing_f = _f(closing)
+        return {
+            "expected_total_qty": round(opening + purchase, 4),
+            "expected_closing_qty": closing_f,
+            "actual_closing_qty": closing_f,
+            "quantity_difference": 0.0,
+            "total_ok": True,
+            "closing_ok": True,
+            "valid": True,
+            "skipped": "zl_opening_primary_missing_sales",
+            "opening_qty": opening,
+            "purchase_qty": purchase,
+            "sales_qty": None,
+            "extracted_closing_qty": closing_f,
+            "base_source": "zl_opening_primary_closing",
+            "sales_return_in_total": False,
+            "base_qty": round(opening + purchase, 4),
+            "adjustments": {},
+        }
+
     # Op.Qty|Pur.Qty|Sale.Qty|Bal: keep printed Bal; document often unbalanced.
     if _op_qty_pur_sale_bal_doc_gap_recon_enabled() and _op_qty_pur_sale_bal_row(item):
         closing_f = None if closing in (None, "") else _f(closing)
@@ -1982,6 +2052,65 @@ def sync_br_trf_other_outward_for_identity(item: Dict[str, Any]) -> None:
     )
 
 
+def sales_qty_total_looks_like_money(total_qty: Any, line_sum: Any) -> bool:
+    """Anuja's test: a qty total far above the line sum looks like money."""
+    try:
+        total_f = float(total_qty)
+        line_f = float(line_sum)
+    except (TypeError, ValueError):
+        return False
+    if line_f <= 0 or total_f <= 0:
+        return False
+    ratio = total_f / line_f
+    has_decimals = abs(total_f - round(total_f)) > 0.01
+    return ratio > 20 and (has_decimals or ratio > 50)
+
+
+def legacy_replace_sales_qty_with_line_sum(totals: Dict[str, Any], line_sum: float) -> None:
+    """Anuja's original write of the line sum over totals.sales_qty.
+
+    Isolated from the protected path, which keeps the printed total.
+    """
+    if not isinstance(totals, dict):
+        return
+    totals["sales_qty"] = line_sum
+    extra = totals.get("extra")
+    if isinstance(extra, dict):
+        extra["sales_qty"] = line_sum
+        extra["final_sales_qty_value_guard"] = True
+
+
+def note_sales_qty_value_leak(totals: Dict[str, Any], line_items: Any) -> bool:
+    """Record Anuja's value-leak finding without replacing the printed total."""
+    if not isinstance(totals, dict):
+        return False
+    line_sum = 0.0
+    for it in line_items or []:
+        if not isinstance(it, dict) or it.get("sales_qty") in (None, ""):
+            continue
+        try:
+            line_sum += float(it.get("sales_qty"))
+        except (TypeError, ValueError):
+            continue
+    printed = totals.get("sales_qty")
+    if not sales_qty_total_looks_like_money(printed, line_sum):
+        return False
+    extra = totals.setdefault("extra", {})
+    if not isinstance(extra, dict):
+        return False
+    extra["sales_qty_value_leak_candidate"] = {
+        "printed_sales_qty": printed,
+        "line_sum": line_sum,
+        "would_replace": True,
+    }
+    logger.info(
+        "SALES_QTY_VALUE_LEAK_CANDIDATE printed=%s line_sum=%s",
+        printed,
+        line_sum,
+    )
+    return True
+
+
 def apply_stock_reconciliation(
     result: Dict[str, Any],
     *,
@@ -2046,9 +2175,17 @@ def apply_stock_reconciliation(
         # Stamp row_status from classifier (blank printed stock → VALID, not
         # MISSING_VALUE). Never rewrite qty/value cells here.
         try:
-            from services.stock_row_classifier import classify_row, read_row_fields
+            from services.stock_row_classifier import (
+                classify_line_item,
+                classify_row,
+                is_zl_opening_primary_closing_missing_sales,
+                read_row_fields,
+            )
 
-            _status, _info = classify_row(read_row_fields(item))
+            if is_zl_opening_primary_closing_missing_sales(item):
+                _status, _info = classify_line_item(item)
+            else:
+                _status, _info = classify_row(read_row_fields(item))
             extra["row_status"] = _status.value
             if _info.get("reason"):
                 extra["row_status_reason"] = _info.get("reason")
@@ -2748,6 +2885,8 @@ def apply_stock_reconciliation(
                 _opbal_printed_footer
                 or _preserve_printed_issue
                 or extra_t.get("has_printed_sales_value")
+                or bool(extra_t.get("cumulative_continuation_footer"))
+                or bool(extra_t.get("footer_cumulative_partial_page"))
             )
             if _unexplained_qty and not _keep_printed_footer_gap:
                 extra_t["total_mismatch"] = True

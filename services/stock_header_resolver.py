@@ -36,6 +36,7 @@ CANONICAL_FIELDS = (
     "total_qty",
     "closing_qty",
     "closing_value",
+    "dump_qty",
     "order_qty",
     "ignore",
 )
@@ -290,6 +291,9 @@ ALIASES: Dict[str, List[str]] = {
         "hsn",
         "dump",
         "dump qty",
+        "dump stock",
+        "dump stk",
+        "dumpstk",
         "scrap",
         "scrap qty",
         "box",  # case size beside Pack / before OPSTK
@@ -347,6 +351,11 @@ ALIASES: Dict[str, List[str]] = {
         "o/b",
         "opbal",
         "op bal",
+        "op bal qty",
+        "opbal qty",
+        "op.bal. qty",
+        "op. bal. qty",
+        "op bal. qty",
         # OpenBalQty — must beat closing "bal qty" infix inside openbalqty.
         "openbalqty",
         "open bal qty",
@@ -943,8 +952,8 @@ _VALUE_MARKERS = frozenset(ALIASES["value_marker"])
 _RATE_ALIASES = frozenset(ALIASES["rate"])
 
 
-_NORM_HDR_LEAD_RE = re.compile(r"^[<\s\|§~•·\-–—_/=*]+")
-_NORM_HDR_TRAIL_RE = re.compile(r"[>\s\|§~•·\-–—_/=*]+$")
+_NORM_HDR_LEAD_RE = re.compile(r"^[\s\|§~•·\-–—_/=*<>]+")
+_NORM_HDR_TRAIL_RE = re.compile(r"[\s\|§~•·\-–—_/=*<>]+$")
 _NORM_HDR_SEP_RE = re.compile(r"[._/\-–—]+")
 _WS_RE = re.compile(r"\s+")
 _ALNUM_ONLY_RE = re.compile(r"[^a-z0-9]+")
@@ -959,6 +968,7 @@ def normalize_header(text: Any) -> str:
     # SALE+FREE is combined period sales — preserve '+' as the word "plus"
     # so it does not collapse into the free-out alias "sale free".
     s = s.replace("+", " plus ")
+    # Grid/OCR chrome often prefixes headers (|, —, ~, §, *, <==OPENING==> bands).
     # Grid/OCR chrome often prefixes headers (|, —, ~, §, *, <==OPENING==>).
     # Lead/trail compiled patterns already include < / > for banner chrome.
     s = _NORM_HDR_LEAD_RE.sub("", s)
@@ -2062,13 +2072,29 @@ def _promote_adjacent_same_group_qty_to_value(
                     changed = True
                     continue
         # Sales|Sales|Sales (Qty|Free|Value): middle is free_out, third is value.
+        # Only when all three share the same normalized header text (true triplet).
         if bare_same_band and group == "sales" and i + 1 < len(prelim):
             third = prelim[i + 1]
             if isinstance(third, dict):
                 norm_third = normalize_header(third.get("header_text"))
-                if norm_third == norm_left and str(
-                    third.get("group") or ""
-                ) == "sales":
+                fourth = prelim[i + 2] if i + 2 < len(prelim) else None
+                prev = prelim[i - 2] if i > 1 else None
+
+                def _same_sales(col: Any) -> bool:
+                    return (
+                        isinstance(col, dict)
+                        and normalize_header(col.get("header_text")) == norm_left
+                        and str(col.get("group") or "") == "sales"
+                    )
+
+                # Exactly three adjacent Sales. A longer run stays on the
+                # group-wise rule (extra Sales columns are ignore).
+                if (
+                    norm_third == norm_left
+                    and str(third.get("group") or "") == "sales"
+                    and not _same_sales(fourth)
+                    and not _same_sales(prev)
+                ):
                     right["canonical"] = "free_out_qty"
                     right["group"] = "free"
                     right["is_value"] = False
@@ -2628,6 +2654,175 @@ _CALENDAR_MONTH_LMS_NORMS = frozenset(
 def _header_is_calendar_month_lms(header_text: Any) -> bool:
     """True for Sep|Aug-style history bands aliased to LMS (not printed L.M.S.)."""
     return normalize_header(header_text) in _CALENDAR_MONTH_LMS_NORMS
+
+
+def _lastmon_open_comp_enabled() -> bool:
+    """STOCK_HEADER_LASTMON_OPEN_COMP — LASTMON|OPEN|Receipts|Issues band map.
+
+    When Vision collapses COMP/FREE/SALE child headers into repeated parent
+    Receipts/Issues labels, assign COMP→purchase, FREE→free_in/out, CUST→
+    sales_return, SALE→sales_qty by position after OPEN. Default ON.
+    """
+    return os.getenv("STOCK_HEADER_LASTMON_OPEN_COMP", "true").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+
+
+
+
+def _header_is_receipts_parent_band(norm: str) -> bool:
+    compact = re.sub(r"\s+", "", norm or "")
+    if not compact:
+        return False
+    if compact in {"receipts", "receipt", "reciepts", "reciept"}:
+        return True
+    # Vision often emits "<-----Receipts----->" chrome around the band name.
+    return bool(re.fullmatch(r"receipts?", compact)) or (
+        "receipt" in compact
+        and not any(
+            tok in compact
+            for tok in ("comp", "free", "repl", "cust", "value", "qty")
+        )
+    )
+
+
+
+
+def _header_is_issues_parent_band(norm: str) -> bool:
+    compact = re.sub(r"\s+", "", norm or "")
+    if not compact:
+        return False
+    if compact in {"issues", "issue"}:
+        return True
+    return "issue" in compact and not any(
+        tok in compact
+        for tok in ("sale", "free", "repl", "exp", "eb", "ts", "value", "qty")
+    )
+
+
+
+
+def _apply_lastmon_open_comp_band_sequence(
+    prelim: List[Dict[str, Any]],
+    errors: List[Dict[str, Any]],
+) -> None:
+    """Map collapsed Receipts/Issues parent bands on LASTMON|OPEN sheets."""
+    if not _lastmon_open_comp_enabled() or len(prelim) < 8:
+        return
+    has_lms = any(
+        c.get("canonical") == "lms"
+        or re.search(
+            r"(?i)\blastmon\b|\blast\s*mon\b|\blstsl\b|\blms\b",
+            str(c.get("header_text") or ""),
+        )
+        for c in prelim
+    )
+    open_idx = next(
+        (
+            i
+            for i, c in enumerate(prelim)
+            if c.get("canonical") == "opening_qty"
+            or normalize_header(c.get("header_text")) in {"open", "opening", "op"}
+        ),
+        None,
+    )
+    if not has_lms or open_idx is None:
+        return
+
+    i = open_idx + 1
+    receipt_run: List[int] = []
+    while i < len(prelim) and _header_is_receipts_parent_band(
+        normalize_header(prelim[i].get("header_text"))
+    ):
+        receipt_run.append(i)
+        i += 1
+    issue_run: List[int] = []
+    while i < len(prelim) and _header_is_issues_parent_band(
+        normalize_header(prelim[i].get("header_text"))
+    ):
+        issue_run.append(i)
+        i += 1
+    # Need collapsed parent bands (not already COMP/FREE/SALE child labels).
+    if len(receipt_run) < 3 and len(issue_run) < 3:
+        return
+
+    receipt_plan = [
+        ("purchase_qty", "purchase", 0.88),
+        ("free_in_qty", None, 0.8),
+        ("ignore", None, 0.0),  # REPL Co. Replacement
+        ("sales_return_qty", "sales_return", 0.8),  # CUST
+    ]
+    for j, idx in enumerate(receipt_run[:4]):
+        canon, group, conf = receipt_plan[j]
+        prelim[idx]["canonical"] = canon
+        prelim[idx]["group"] = group
+        prelim[idx]["is_value"] = False
+        prelim[idx]["confidence"] = conf
+        prelim[idx]["reason"] = "lastmon_receipts_band"
+    issue_plan = [
+        ("sales_qty", "sales", 0.88),
+        ("free_out_qty", None, 0.8),
+        ("ignore", None, 0.0),  # Issues REPL
+        ("expiry_damage_qty", "expiry_damage", 0.75),  # E&B
+        ("ignore", None, 0.0),  # T&S (or 2nd expiry)
+    ]
+    for j, idx in enumerate(issue_run[:5]):
+        canon, group, conf = issue_plan[j]
+        prelim[idx]["canonical"] = canon
+        prelim[idx]["group"] = group
+        prelim[idx]["is_value"] = False
+        prelim[idx]["confidence"] = conf
+        prelim[idx]["reason"] = "lastmon_issues_band"
+    # Trailing Cl.Stk / Cl.Stk Value after Order is closing money, not a
+    # second closing_qty (Vision often drops the word Value).
+    for i, col in enumerate(prelim):
+        if col.get("canonical") != "order_qty":
+            continue
+        if i + 1 >= len(prelim):
+            break
+        nxt = prelim[i + 1]
+        n = normalize_header(nxt.get("header_text"))
+        compact = re.sub(r"\s+", "", n)
+        if not (
+            compact.startswith("clstk")
+            or compact.startswith("cistk")
+            or n.startswith("cl stk")
+            or "stkval" in compact
+            or "stkvalue" in compact
+            or n.endswith("value")
+        ):
+            continue
+        nxt["canonical"] = "closing_value"
+        nxt["group"] = "closing"
+        nxt["is_value"] = True
+        nxt["confidence"] = 0.85
+        nxt["reason"] = "lastmon_clstk_value"
+        logger.info(
+            "STOCK_HEADER_LASTMON_CLSTK_VALUE col=%s text=%r",
+            nxt.get("col_index"),
+            nxt.get("header_text"),
+        )
+    logger.info(
+        "STOCK_HEADER_LASTMON_OPEN_COMP open_col=%s receipts=%s issues=%s",
+        open_idx,
+        receipt_run,
+        issue_run,
+    )
+    errors.append(
+        {
+            "code": "LASTMON_OPEN_COMP_BAND",
+            "message": (
+                f"Mapped collapsed Receipts({len(receipt_run)})/"
+                f"Issues({len(issue_run)}) bands after OPEN"
+            ),
+            "open_col": open_idx,
+        }
+    )
+
+
 
 
 def _apply_lms_sales_return_sales_free_sequence(
@@ -3906,7 +4101,55 @@ def _finalize_qty_bucket(
         return
     # Pack column often gets "60'S" twice (name pack + pack col) or
     # "100"+"100G". Prefer the unit-bearing / rightmost token over None.
+    # "1"+"JAR" and "100"+"ML" are one printed pack split into two words.
     if canon == "pack":
+        _pack_unit_words = {
+            "jar",
+            "ml",
+            "gm",
+            "gms",
+            "g",
+            "mg",
+            "kg",
+            "gr",
+            "grm",
+            "tab",
+            "tabs",
+            "cap",
+            "caps",
+            "syp",
+            "syr",
+            "syrup",
+            "oint",
+            "btl",
+            "bottle",
+            "tin",
+            "tube",
+            "vial",
+            "strip",
+            "box",
+        }
+
+        def _bare_pack_num(token: str) -> bool:
+            return bool(re.fullmatch(r"\d+(?:\.\d+)?", str(token).strip()))
+
+        def _pack_unit_word(token: str) -> bool:
+            return str(token).strip().lower().rstrip(".") in _pack_unit_words
+
+        if (
+            any(_bare_pack_num(t) for t in texts)
+            and any(_pack_unit_word(t) for t in texts)
+            and all(_bare_pack_num(t) or _pack_unit_word(t) for t in texts)
+        ):
+            fields[canon] = " ".join(
+                str(t).strip() for t in texts if str(t).strip()
+            )
+            logger.info(
+                "STOCK_HEADER_PACK_JOIN_UNIT col=%s pack=%r",
+                col_index,
+                fields[canon],
+            )
+            return
         unitish = [
             t
             for t in texts
@@ -4869,6 +5112,121 @@ def _merge_sl_iss_header_cells(
     return out
 
 
+
+def _repair_closing_as_on_total_stock(prelim: List[Dict[str, Any]]) -> bool:
+    """Map Total Stock to closing_qty only when no movement columns exist."""
+    if not prelim:
+        return False
+    for col in prelim:
+        if not isinstance(col, dict):
+            continue
+        canon = str(col.get("canonical") or "")
+        group = str(col.get("group") or "")
+        if canon in {
+            "opening_qty",
+            "opening_value",
+            "receipts_qty",
+            "receipts_value",
+            "purchase_qty",
+            "purchase_value",
+            "sales_qty",
+            "sales_value",
+        } or group in {"opening", "receipts", "purchase", "sales"}:
+            return False
+    changed = False
+    for col in prelim:
+        if not isinstance(col, dict):
+            continue
+        norm = normalize_header(col.get("header_text"))
+        compact = re.sub(r"[^a-z0-9]", "", norm)
+        if compact in {"unit", "units", "uom"} or norm in {"unit", "units", "uom"}:
+            if col.get("canonical") == "pack":
+                col["canonical"] = "ignore"
+                col["group"] = "ignore"
+                col["reason"] = "closing_as_on_unit_not_pack"
+                changed = True
+            continue
+        if compact not in {"totalstock", "totstock", "totalstk", "totstk"} and norm not in {
+            "total stock",
+            "tot stock",
+            "total stk",
+            "tot stk",
+        }:
+            continue
+        if col.get("canonical") == "closing_qty":
+            continue
+        col["canonical"] = "closing_qty"
+        col["group"] = "closing"
+        col["reason"] = "closing_as_on_total_stock"
+        col["confidence"] = max(float(col.get("confidence") or 0), 0.92)
+        changed = True
+    return changed
+
+
+def _repair_ssa_ue_value_closing_dump(prelim: List[Dict[str, Any]]) -> bool:
+    """ITEM|UE|VALUE|CLOSING|DUMP only when OPENING and RECEIPT parents are absent."""
+    if not prelim or len(prelim) < 6:
+        return False
+    parent_blob = " ".join(
+        normalize_header(c.get("header_text")) for c in prelim if isinstance(c, dict)
+    )
+    if re.search(r"\bopening\b", parent_blob) or re.search(r"\breceipt\b", parent_blob):
+        return False
+    if not re.search(r"\bclosing\b", parent_blob) or not re.search(r"\bdump\b", parent_blob):
+        return False
+
+    def _compact(col: Dict[str, Any]) -> str:
+        return re.sub(r"[^a-z]", "", normalize_header(col.get("header_text")))
+
+    pack_i = None
+    for i, col in enumerate(prelim):
+        if not isinstance(col, dict):
+            continue
+        if col.get("canonical") == "pack" or _compact(col) in {"ue", "unit", "pack", "packing"}:
+            pack_i = i
+            break
+    if pack_i is None or pack_i + 4 >= len(prelim):
+        return False
+    slots = [i for i in range(pack_i + 1, len(prelim))][:4]
+    if len(slots) < 4:
+        return False
+    sv_i, cq_i, cv_i, dq_i = slots
+    changed = False
+
+    def _set(idx: int, canonical: str, group: Optional[str], is_value: bool) -> None:
+        nonlocal changed
+        col = prelim[idx]
+        if col.get("canonical") == canonical and col.get("group") == group:
+            return
+        col["canonical"] = canonical
+        col["group"] = group
+        col["is_value"] = is_value
+        col["confidence"] = max(float(col.get("confidence") or 0.0), 0.92)
+        col["reason"] = "ssa_ue_value_closing_dump"
+        changed = True
+
+    _set(sv_i, "sales_value", "sales", True)
+    _set(cq_i, "closing_qty", "closing", False)
+    _set(cv_i, "closing_value", "closing", True)
+    _set(dq_i, "dump_qty", None, False)
+    for i in range(dq_i + 1, len(prelim)):
+        col = prelim[i]
+        if not isinstance(col, dict):
+            continue
+        compact = _compact(col)
+        if compact.startswith("dump") or _is_bare_qty_header(
+            normalize_header(col.get("header_text"))
+        ):
+            if col.get("canonical") != "ignore":
+                col["canonical"] = "ignore"
+                col["group"] = None
+                col["is_value"] = False
+                col["confidence"] = 0.0
+                col["reason"] = "ssa_ue_value_closing_dump_trailing"
+                changed = True
+    return changed
+
+
 def resolve_columns(
     header_cells: List[Dict[str, Any]],
 ) -> Dict[str, Any]:
@@ -5415,6 +5773,8 @@ def resolve_columns(
 
     # SALE+FREE|CL STCK|ORDER VALUE: ORDER VALUE is closing stock money.
     _promote_order_value_after_closing(prelim)
+    # LASTMON|OPEN with collapsed Receipts/Issues parent bands (no COMP/SALE).
+    _apply_lastmon_open_comp_band_sequence(prelim, errors)
 
     # Op.Stk / SL/Iss / CL.Stk: glued "SL" + "/Iss" is one sales_qty band.
     _coalesce_sl_iss_qty_headers(prelim)
@@ -5436,6 +5796,8 @@ def resolve_columns(
     _promote_movement_value_followers(prelim)
     # Closing parent band sat on the sales value; the following Qty is closing.
     _repair_closing_band_on_sales_value(prelim)
+    _repair_ssa_ue_value_closing_dump(prelim)
+    _repair_closing_as_on_total_stock(prelim)
 
     # Deduplicate canonical fields: keep higher confidence.
     # lms may appear twice (Previous Last Sale | Previous Sale) — both history.
@@ -5562,6 +5924,42 @@ def _fill_trailing_sales_closing_money(
 
     if len(money) == 2:
         sales_t, closing_t = money[0][1], money[1][1]
+        # A qty printed just right of the closing header (57.00) matches the
+        # money pattern. Never write that qty over a real sales/closing value.
+        _qty_fields = (
+            "opening_qty",
+            "purchase_qty",
+            "receipts_qty",
+            "sales_qty",
+            "closing_qty",
+        )
+
+        def _same_qty(raw: str) -> bool:
+            try:
+                num = float(str(raw).replace(",", ""))
+            except (TypeError, ValueError):
+                return False
+            for key in _qty_fields:
+                other = fields.get(key)
+                if other in (None, ""):
+                    continue
+                try:
+                    if abs(num - float(str(other).replace(",", ""))) < 0.011:
+                        return True
+                except (TypeError, ValueError):
+                    continue
+            return False
+
+        if _same_qty(sales_t) or _same_qty(closing_t):
+            logger.info(
+                "STOCK_HEADER_TRAILING_SALES_CLOSING_MONEY skip_qty_token "
+                "sales=%s closing=%s was_sales=%s was_closing=%s",
+                sales_t,
+                closing_t,
+                fields.get("sales_value"),
+                fields.get("closing_value"),
+            )
+            return
         if (
             fields.get("sales_value") != sales_t
             or fields.get("closing_value") != closing_t
@@ -5619,7 +6017,35 @@ def _fill_trailing_sales_closing_money(
         str(fields.get("sales_value") or "").strip(),
         str(fields.get("closing_value") or "").strip(),
     }
-    unused = [text for _x, text in money if text not in claimed]
+    unused = []
+    for _x, text in money:
+        if text in claimed:
+            continue
+        try:
+            num = float(str(text).replace(",", ""))
+        except (TypeError, ValueError):
+            num = None
+        qty_hit = False
+        if num is not None:
+            for key in (
+                "opening_qty",
+                "purchase_qty",
+                "receipts_qty",
+                "sales_qty",
+                "closing_qty",
+            ):
+                other = fields.get(key)
+                if other in (None, ""):
+                    continue
+                try:
+                    if abs(num - float(str(other).replace(",", ""))) < 0.011:
+                        qty_hit = True
+                        break
+                except (TypeError, ValueError):
+                    continue
+        if qty_hit:
+            continue
+        unused.append(text)
     for canon, text in zip(slots, unused):
         fields[canon] = text
         logger.info(

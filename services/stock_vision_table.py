@@ -3032,7 +3032,7 @@ def build_table_prompt() -> str:
         "cell in unreadable_cells and set that cell to null (do not guess). "
         "Include rows that continue from a previous page — never copy another "
         "product's quantity cells onto a different product. Emit the last product "
-        "row above any Quantity/Total footer. "
+        "row above any Quantity/Total footer. Emit EVERY product row top-to-bottom including all-zero qty rows — never skip a product between two neighbors (e.g. do not drop a middle KOFLET / HIOWNA / RUMALAYA line just because all qty cells are 0). "
         "ALWAYS emit the bottom TOTAL / --Total-->> / GRAND TOTAL / Total Value "
         "row as is_total_row=true with every printed qty and value cell, even "
         "when you must omit middle product rows due to length — never drop the "
@@ -3125,20 +3125,29 @@ def build_table_prompt() -> str:
         "Never copy one product's qty/value cells onto the next product row. "
         "STOCK & SALES ANALYSIS purchase grids (ITEM DESCRIPTION | OPENING STOCK | "
         "PURCHASES | SALE RETURN | REPL./OTHERS | TOTAL STOCK | SALES | "
-        "PURCHASE RETURN | REPL./OTHERS | CLOSING STOCK | RE-ORDER | AVG N/EXP): "
+        "PURCHASE RETURN | REPL./OTHERS | CLOSING STOCK | RE-ORDER / RATE | AVG N/EXP): "
         "emit ONE header cell per printed column with the full band text "
-        "(e.g. 'OPENING STOCK', 'TOTAL STOCK', 'CLOSING STOCK'), never one cell "
-        "per word. TOTAL STOCK is total_qty, not sales_qty. RE-ORDER / AVG N/EXP "
-        "map to ignore/order. SALES is the column immediately after TOTAL STOCK and "
-        "before PURCHASE RETURN — never leave it null/0 when a digit is printed there "
-        "(even a single digit like 4), and never copy TOTAL STOCK into SALES. "
-        "CLOSING STOCK must be the printed closing quantity, never a RE-ORDER / "
-        "AVG N/EXP / signed LMS value. When the product name is printed on the line "
-        "ABOVE its packing+numbers, merge them into ONE logical row: cells = "
-        "[product_name (optionally with pack), then qty cells under each header]. "
-        "Do not invent a PACKING column when none is printed — keep pack text in "
-        "the ITEM DESCRIPTION cell. Never attach the next product's packing/"
-        "number line to the previous product name. "
+        "(e.g. 'OPENING STOCK', 'TOTAL STOCK', 'CLOSING STOCK', 'RATE'), never "
+        "one cell per word. TOTAL STOCK is total_qty, not sales_qty. RE-ORDER / "
+        "AVG N/EXP / RATE map to ignore/order/rate (never closing_qty). SALES is "
+        "the column immediately after TOTAL STOCK and before PURCHASE RETURN — never "
+        "leave it null/0 when a digit is printed there (even a single digit like 4), "
+        "and never copy TOTAL STOCK into SALES. CLOSING STOCK must be the printed "
+        "closing quantity, never RATE, RE-ORDER, AVG N/EXP, or signed LMS. "
+        "When the product name is printed above its indented pack line (like 1*60, "
+        "200ML, 100TAB, 1X6) and number line, align EVERY product name with "
+        "the pack+numbers printed BELOW it — NEVER pair a product with numbers "
+        "ABOVE it and NEVER emit the company/division banner under ITEM "
+        "DESCRIPTION (e.g. HIMALAYA WELLNESS (OTX), even if punch-hole clipped "
+        "to MALAYA WELLNESS (OTX), or HIMALAYA (ZENITH)) as row 0 in rows (put "
+        "it only in company_name, otherwise every product name shifts up 1 row "
+        "and drops the last SKU above the Quantity line). Keep the pack text ONLY "
+        "on that product's own row in column 0/pack — NEVER collect multiple "
+        "products' packs across row 0 and NEVER leave movement columns null/0 "
+        "when integers are printed. Also emit BOTH bottom summary lines ('Quantity' "
+        "and 'Value in Rs.') as is_total_row=true with every printed integer from "
+        "OPENING through CLOSING. Never attach a product's numbers to the banner "
+        "above or next product name. "
         "Never copy one product's quantity cells onto a different product name. "
         "stockist_name is the distributor letterhead ABOVE the STOCK & SALES "
         "ANALYSIS title (e.g. EVERGREEN DRUGS DISTRIBUTOR), never the title "
@@ -3305,9 +3314,11 @@ def build_table_prompt() -> str:
         "pack or quantity cells — put pack/qty on the product row itself "
         "(e.g. ARJUNA TAB keeps 60S/64/10/53). On Stock And Sales barcode "
         "grids (Barcode|Name|Pack|Opening|Purchase|Sale|Closing|Pur Value|"
-        "Sale Value|Closing Value), therapeutic/form section headers such as "
-        "ANTIOXIDANTS, BONES & JOINTS, BRAIN, CAPSULES, CREAM, EYE DROPS are "
-        "not products — omit them or set is_total_row=true. Rows labeled "
+        "Sale Value|Closing Value), never copy left-margin spreadsheet row "
+        "numbers (e.g. 16) into Barcode when that cell is blank; therapeutic/form "
+        "section headers such as ANTIOXIDANTS, BONES & JOINTS, BRAIN, CAPSULES, "
+        "CREAM, EYE DROPS are not products — omit them or set is_total_row=true. "
+        "Rows labeled "
         "'Total Value (...)' / 'Total Value (-)' are statement totals — set "
         "is_total_row=true and copy Sale Value / Closing Value into totals, "
         "never as product_name. Sale Value is sales_value (money); never leave "
@@ -3551,14 +3562,23 @@ def _crop_header_plus_footer_band(
                 work_im, header_frac, flagged_hint
             )
             ratio = min(0.92, max(0.55, float(bottom_top_ratio)))
+            y1 = h
             if row_ys:
                 last_y = max(row_ys)
                 if 0.0 < last_y < 1.0:
-                    ratio = min(ratio, max(0.55, last_y - 0.03))
+                    ratio = max(0.0, min(ratio, last_y - 0.04))
+                    if last_y < 0.65:
+                        y1 = min(
+                            h,
+                            max(
+                                int(h * min(1.0, last_y + 0.28)),
+                                int(h * ratio) + int(h * 0.25),
+                            ),
+                        )
             y0 = int(h * ratio)
-            if y0 >= h - 40:
+            if y0 >= y1 - 40:
                 return _crop_image_bottom_band(img, top_ratio=bottom_top_ratio)
-            footer_band = work_im.crop((0, y0, w, h))
+            footer_band = work_im.crop((0, y0, w, y1))
             stacked_h = header_band.height + footer_band.height
             stacked = Image.new(work_im.mode, (w, stacked_h))
             stacked.paste(header_band, (0, 0))
@@ -3571,6 +3591,192 @@ def _crop_header_plus_footer_band(
             return buf.getvalue() or _crop_image_bottom_band(img, top_ratio=bottom_top_ratio)
     except Exception:
         return _crop_image_bottom_band(img, top_ratio=bottom_top_ratio)
+
+
+def _extract_4pair_qty_from_footer_ocr_text(
+    ocr_text: str,
+    *,
+    ov: float,
+    rv: float,
+    sv: float,
+    cv: float,
+    cur_id_err: float,
+    cur_fr: float,
+    cur_fs: float,
+) -> Optional[Tuple[float, float, float, float]]:
+    """Match an OCR footer line carrying 4 printed money amounts and peel adjacent qtys."""
+    for raw_line in str(ocr_text or "").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        toks: List[float] = []
+        for m in re.finditer(r"-?\d[\d,]*(?:[.,]\d+)?", line):
+            s = m.group(0)
+            if "." not in s and re.search(r",\d{2}$", s):
+                s = s[:-3].replace(",", "") + "." + s[-2:]
+            else:
+                s = s.replace(",", "")
+            try:
+                toks.append(float(s))
+            except ValueError:
+                continue
+        if len(toks) < 7:
+            continue
+
+        def _matches_money(idx: int, target: float) -> bool:
+            if idx < 0 or idx >= len(toks):
+                return False
+            tol = max(0.05, 0.0005 * abs(target))
+            return abs(toks[idx] - target) <= tol
+
+        for i_o in range(1, len(toks) - 5):
+            if not _matches_money(i_o, ov):
+                continue
+            q_o = toks[i_o - 1]
+            if q_o < 0:
+                continue
+            # Standard 4-pair layout: (q_o, ov), (q_r, rv), (q_s, sv), (q_c, cv)
+            i_r = i_o + 2
+            if _matches_money(i_r, rv):
+                q_r = toks[i_r - 1]
+            elif rv <= 0.005 and _matches_money(i_o + 1, rv):
+                i_r = i_o + 1
+                q_r = 0.0
+            else:
+                continue
+            i_s = i_r + 2
+            if _matches_money(i_s, sv):
+                q_s = toks[i_s - 1]
+            elif sv <= 0.005 and _matches_money(i_r + 1, sv):
+                i_s = i_r + 1
+                q_s = 0.0
+            else:
+                continue
+            i_c = i_s + 2
+            if _matches_money(i_c, cv):
+                q_c = toks[i_c - 1]
+            elif cv <= 0.005 and _matches_money(i_s + 1, cv):
+                i_c = i_s + 1
+                q_c = 0.0
+            else:
+                continue
+            if q_r < 0 or q_s < 0 or q_c < 0:
+                continue
+            # Reject money-scale tokens masquerading as qtys when identity fails.
+            if abs((q_o + q_r - q_s) - q_c) > 0.51:
+                continue
+            improves = (
+                cur_id_err > 0.51
+                or (rv > 1.0 and cur_fr <= 0.001 < q_r)
+                or (sv > 1.0 and cur_fs <= 0.001 < q_s)
+            )
+            if improves:
+                return float(q_o), float(q_r), float(q_s), float(q_c)
+    return None
+
+
+def _repair_vision_footer_qty_from_ocr(
+    img: bytes,
+    items: Optional[Sequence[Dict[str, Any]]],
+    tot_row: Dict[str, Any],
+) -> Optional[Dict[str, Any]]:
+    """Use free 2x cropped footer OCR to recover a shifted/dropped qty on TOTAL rows."""
+    if not img or not isinstance(tot_row, dict):
+        return None
+
+    def _f(v: Any) -> float:
+        try:
+            return float(v) if v not in (None, "") else 0.0
+        except (TypeError, ValueError):
+            return 0.0
+
+    ex = tot_row.get("extra") if isinstance(tot_row.get("extra"), dict) else {}
+    ov = _f(tot_row.get("opening_value") if tot_row.get("opening_value") not in (None, "") else ex.get("opening_value"))
+    rv = _f(
+        tot_row.get("receipts_value")
+        if tot_row.get("receipts_value") not in (None, "")
+        else (ex.get("receipts_value") if ex.get("receipts_value") not in (None, "") else ex.get("purchase_value"))
+    )
+    sv = _f(tot_row.get("sales_value") if tot_row.get("sales_value") not in (None, "") else ex.get("sales_value"))
+    cv = _f(tot_row.get("closing_value") if tot_row.get("closing_value") not in (None, "") else ex.get("closing_value"))
+    if not (ov > 1.0 and sv > 1.0 and cv > 1.0 and rv >= 0.0):
+        return None
+
+    fo = _f(tot_row.get("opening_qty"))
+    fr = _f(tot_row.get("receipts_qty"))
+    fs = _f(tot_row.get("sales_qty"))
+    fc = _f(tot_row.get("closing_qty"))
+    cur_id_err = abs((fo + fr - fs) - fc)
+    needs_repair = (
+        cur_id_err > 0.51
+        or (rv > 1.0 and fr <= 0.001)
+        or (sv > 1.0 and fs <= 0.001)
+    )
+    if not needs_repair:
+        return None
+
+    try:
+        import io
+        from PIL import Image, ImageOps
+        import pytesseract
+        from services.sales_statement_extractor import safe_exif_transpose_image
+
+        with Image.open(io.BytesIO(img)) as im:
+            work_im, _ = safe_exif_transpose_image(im)
+            w, h = work_im.size
+            if w < 100 or h < 100:
+                return None
+            row_ys = [
+                float((it.get("extra") or {}).get("y_center"))
+                for it in (items or [])
+                if isinstance(it, dict)
+                and isinstance(it.get("extra"), dict)
+                and (it.get("extra") or {}).get("y_center") is not None
+            ]
+            if row_ys:
+                last_y = max(row_ys)
+                y0 = max(0, int(h * max(0.0, last_y - 0.04)))
+                y1 = min(h, int(h * min(1.0, last_y + 0.30))) if last_y < 0.72 else h
+            else:
+                y0, y1 = int(h * 0.55), h
+            if y1 - y0 < 30:
+                return None
+            crop = ImageOps.autocontrast(work_im.crop((0, y0, w, y1)).convert("L"))
+            proc_im = crop.resize(
+                (crop.width * 2, crop.height * 2),
+                Image.Resampling.LANCZOS,
+            )
+            ocr_text = pytesseract.image_to_string(proc_im, config="--psm 6") or ""
+    except Exception:
+        return None
+
+    matched = _extract_4pair_qty_from_footer_ocr_text(
+        ocr_text,
+        ov=ov,
+        rv=rv,
+        sv=sv,
+        cv=cv,
+        cur_id_err=cur_id_err,
+        cur_fr=fr,
+        cur_fs=fs,
+    )
+    if not matched:
+        return None
+    q_o, q_r, q_s, q_c = matched
+    repaired = dict(tot_row)
+    repaired["opening_qty"] = q_o
+    repaired["receipts_qty"] = q_r
+    repaired["sales_qty"] = q_s
+    repaired["closing_qty"] = q_c
+    rep_ex = dict(ex)
+    repaired["extra"] = rep_ex
+    if isinstance(rep_ex, dict):
+        rep_ex["opening_qty"] = q_o
+        rep_ex["receipts_qty"] = q_r
+        rep_ex["purchase_qty"] = q_r
+        rep_ex["sales_qty"] = q_s
+        rep_ex["closing_qty"] = q_c
+    return repaired
 
 
 def build_footer_total_prompt(header_hint: str = "") -> str:
@@ -3586,6 +3792,9 @@ def build_footer_total_prompt(header_hint: str = "") -> str:
         "header_rows when visible, rows with is_total_row=true and cells "
         "aligned left-to-right under PRODUCT / OPENING / RECEIVE / ISSUE / "
         "CLOSING (qty then value when both print). Omit product SKU rows. "
+        "If a bottom summary box lists vertical key-value rows (e.g. Op Stock "
+        "Value, Purchase Value, Sales Value, Cl Stock Value), emit each label "
+        "and amount as a row under rows with is_total_row=true. "
         "Empty cell = null.\n"
         + (f"Column headers from the full page: {hint}\n" if hint else "")
     )
@@ -4701,6 +4910,19 @@ def _exif_orient_image_bytes(img: bytes) -> bytes:
             oriented = ImageOps.exif_transpose(im)
             if oriented is None:
                 return img
+            from services.sales_statement_extractor import (
+                _exif_transpose_is_upright_conflict,
+            )
+
+            if ori in (5, 6, 7, 8) and _exif_transpose_is_upright_conflict(im, oriented):
+                logger.info(
+                    "VISION_TABLE_EXIF_TRANSPOSE skipped upright_projection "
+                    "orientation=%s size=%sx%s",
+                    ori,
+                    int(im.size[0]),
+                    int(im.size[1]),
+                )
+                return img
             ow, oh = int(im.size[0]), int(im.size[1])
             nw, nh = int(oriented.size[0]), int(oriented.size[1])
             if (
@@ -4788,11 +5010,13 @@ def _image_header_looks_like_ssa_qty_value_dump(img: bytes) -> bool:
 
         from PIL import Image, ImageEnhance, ImageOps
         import pytesseract
+        from services.sales_statement_extractor import safe_exif_transpose_image
     except Exception:
         return False
     try:
         with Image.open(io.BytesIO(img)) as im:
-            rgb = ImageOps.exif_transpose(im).convert("RGB")
+            oriented_im, _ = safe_exif_transpose_image(im)
+            rgb = oriented_im.convert("RGB")
             w, h = rgb.size
             if w <= 0 or h <= 0 or h <= w:
                 return False
@@ -6269,6 +6493,239 @@ def _repair_closing_qty_parked_in_value(item: Dict[str, Any]) -> bool:
     return True
 
 
+def _compact_printed_header(text: Any) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(text or "").lower())
+
+
+def _printed_clqty_clval_role(header_text: Any) -> Optional[str]:
+    """Role of a printed closing header. Bare Closing / Sale / Value stay unmatched."""
+    compact = _compact_printed_header(header_text)
+    if compact in {
+        "clqty",
+        "clqnty",
+        "clquantity",
+        "closingqty",
+        "clstock",
+        "clstk",
+        "closingstock",
+    }:
+        return "closing_qty"
+    if compact in {
+        "clval",
+        "clvalue",
+        "closingval",
+        "closingvalue",
+    }:
+        return "closing_value"
+    return None
+
+
+def _physical_header_fingerprint(column_map: Sequence[Dict[str, Any]]) -> str:
+    parts: List[str] = []
+    for col in column_map or []:
+        if not isinstance(col, dict):
+            continue
+        try:
+            idx = str(int(col.get("col_index")))
+        except (TypeError, ValueError):
+            idx = ""
+        parts.append(f"{idx}:{_compact_printed_header(col.get('header_text'))}")
+    return "|".join(parts)
+
+
+def _same_printed_cell(left: Any, right: Any) -> bool:
+    if left in (None, "") and right in (None, ""):
+        return True
+    try:
+        if left in (None, "") or right in (None, ""):
+            return False
+        return abs(float(left) - float(right)) <= 0.01
+    except (TypeError, ValueError):
+        return False
+
+
+def _stamp_physical_header_provenance(
+    item: Dict[str, Any],
+    column_map: Sequence[Dict[str, Any]],
+) -> None:
+    """Record the header map that indexed this row's physical cells.
+
+    The closing snapshot is the field values at that moment. A later pass that
+    changes closing_qty or closing_value makes the snapshot stale.
+    """
+    if not isinstance(item, dict):
+        return
+    extra = item.setdefault("extra", {})
+    if not isinstance(extra, dict):
+        return
+    row_map: List[Dict[str, Any]] = []
+    for col in column_map or []:
+        if not isinstance(col, dict):
+            continue
+        row_map.append(
+            {
+                "col_index": col.get("col_index"),
+                "header_text": col.get("header_text"),
+            }
+        )
+    extra["physical_header_map"] = row_map
+    extra["physical_header_provenance"] = {
+        "valid": True,
+        "map_fingerprint": _physical_header_fingerprint(column_map),
+        "closing_qty": item.get("closing_qty"),
+        "closing_value": item.get("closing_value"),
+    }
+
+
+def _invalidate_physical_header_provenance(item: Dict[str, Any], reason: str) -> None:
+    """Physical cells no longer share indexes with the stamped header map."""
+    if not isinstance(item, dict):
+        return
+    extra = item.get("extra") if isinstance(item.get("extra"), dict) else None
+    if not isinstance(extra, dict):
+        extra = {}
+        item["extra"] = extra
+    prov = extra.get("physical_header_provenance")
+    if not isinstance(prov, dict):
+        prov = {}
+    prov["valid"] = False
+    prov["invalid_reason"] = reason
+    extra["physical_header_provenance"] = prov
+
+
+def _row_header_map_for_reslot(
+    item: Dict[str, Any],
+    column_map: Optional[Sequence[Dict[str, Any]]] = None,
+) -> Optional[List[Dict[str, Any]]]:
+    """Row map that indexed physical_cells, or None when that link is stale."""
+    if not isinstance(item, dict):
+        return None
+    extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+    prov = extra.get("physical_header_provenance")
+    row_map = extra.get("physical_header_map")
+    if not isinstance(prov, dict) or prov.get("valid") is not True:
+        return None
+    if not isinstance(row_map, list) or not row_map:
+        return None
+    if not _same_printed_cell(item.get("closing_qty"), prov.get("closing_qty")):
+        return None
+    if not _same_printed_cell(item.get("closing_value"), prov.get("closing_value")):
+        return None
+    if column_map is not None and _physical_header_fingerprint(
+        column_map
+    ) != prov.get("map_fingerprint"):
+        return None
+    return row_map
+
+
+def _reslot_printed_clqty_clval_from_headers(
+    item: Dict[str, Any],
+    column_map: Optional[Sequence[Dict[str, Any]]] = None,
+) -> bool:
+    """Copy printed Cl Qty / Cl Val cells into closing fields.
+
+    Uses the row's own header map and col_index. Does not read magnitudes,
+    does not change sales_qty or sales_value, and does not invent a sales
+    quantity. A statement-level map is not applied to a row indexed by a
+    different map.
+    """
+    active_map = _row_header_map_for_reslot(item, column_map)
+    if not active_map:
+        return False
+    roles: Dict[str, int] = {}
+    for col in active_map:
+        if not isinstance(col, dict):
+            continue
+        role = _printed_clqty_clval_role(col.get("header_text"))
+        if role is None:
+            continue
+        if role in roles:
+            return False
+        try:
+            roles[role] = int(col.get("col_index"))
+        except (TypeError, ValueError):
+            return False
+    if "closing_qty" not in roles or "closing_value" not in roles:
+        return False
+    printed_cq = parse_number(
+        _physical_cell_at(item, roles["closing_qty"]),
+        allow_internal_spaces=True,
+    )
+    printed_cv = parse_number(
+        _physical_cell_at(item, roles["closing_value"]),
+        allow_internal_spaces=True,
+    )
+    if printed_cq is None or printed_cv is None:
+        return False
+    try:
+        current_cq = item.get("closing_qty")
+        current_cv = item.get("closing_value")
+        cq_f = float(current_cq) if current_cq not in (None, "") else None
+        cv_f = float(current_cv) if current_cv not in (None, "") else None
+    except (TypeError, ValueError):
+        cq_f = cv_f = None
+    if (
+        cq_f is not None
+        and cv_f is not None
+        and abs(cq_f - float(printed_cq)) <= 0.01
+        and abs(cv_f - float(printed_cv)) <= 0.01
+    ):
+        return False
+    extra = item.setdefault("extra", {})
+    if not isinstance(extra, dict):
+        extra = {}
+        item["extra"] = extra
+    extra["clqty_header_reslot_raw"] = {
+        "closing_qty": item.get("closing_qty"),
+        "closing_value": item.get("closing_value"),
+        "sales_qty": item.get("sales_qty"),
+        "sales_value": item.get("sales_value"),
+    }
+    item["closing_qty"] = float(printed_cq)
+    item["closing_value"] = float(printed_cv)
+    fs = extra.setdefault("field_source", {})
+    if isinstance(fs, dict):
+        fs["closing_qty"] = "printed"
+        fs["closing_value"] = "printed"
+    try:
+        opening = float(item.get("opening_qty") or 0)
+        receipts_raw = item.get("receipts_qty")
+        if receipts_raw in (None, ""):
+            receipts_raw = item.get("purchase_qty") or 0
+        receipts = float(receipts_raw or 0)
+        from services.stock_row_classifier import record_candidate
+
+        record_candidate(
+            item,
+            {"sales_qty": opening + receipts - float(printed_cq)},
+            "clqty_header_reslot",
+            "opening_plus_receipt_minus_printed_closing",
+        )
+    except Exception:
+        logger.exception("CLQTY_HEADER_RESLOT candidate_skipped")
+    return True
+
+
+def _apply_printed_clqty_clval_header_reslot(result: Dict[str, Any]) -> int:
+    """Reslot closing cells from each row's own Cl Qty / Cl Val header map.
+
+    The statement-level column map is not applied to rows that were indexed
+    by a different table or reread.
+    """
+    if not isinstance(result, dict):
+        return 0
+    fixed = 0
+    for item in result.get("line_items") or []:
+        if isinstance(item, dict) and _reslot_printed_clqty_clval_from_headers(item):
+            fixed += 1
+    if fixed:
+        extra = result.setdefault("totals", {}).setdefault("extra", {})
+        if isinstance(extra, dict):
+            extra["clqty_header_reslot_count"] = fixed
+        logger.info("CLQTY_HEADER_RESLOT repaired=%s", fixed)
+    return fixed
+
+
 def _apply_closing_qty_parked_in_value_pass(
     line_items: Optional[Sequence[Dict[str, Any]]],
 ) -> int:
@@ -7377,6 +7834,84 @@ def _rate_pack_peel_enabled() -> bool:
     }
 
 
+def _columns_look_like_opening_primary_closing(
+    columns: Sequence[Dict[str, Any]],
+) -> bool:
+    """Mrp|Secondaryrate|Opening|Primary|Closing with no sales column."""
+    canons = {
+        str(c.get("canonical") or "")
+        for c in columns
+        if isinstance(c, dict)
+    }
+    if "opening_qty" not in canons or "closing_qty" not in canons:
+        return False
+    if "purchase_qty" not in canons and "receipts_qty" not in canons:
+        return False
+    if "sales_qty" in canons or "sales_value" in canons or "closing_value" in canons:
+        return False
+    has_rate = "rate" in canons
+    has_band = any(
+        "secondary" in normalize_header(c.get("header_text") or "")
+        or "primary" in normalize_header(c.get("header_text") or "")
+        for c in columns
+        if isinstance(c, dict)
+    )
+    return has_rate or has_band
+
+
+def _canon_index(columns: Sequence[Dict[str, Any]], name: str) -> Optional[int]:
+    for col in columns:
+        if isinstance(col, dict) and col.get("canonical") == name:
+            try:
+                return int(col.get("col_index"))
+            except (TypeError, ValueError):
+                return None
+    return None
+
+
+def _whole_qty_token(raw: Any) -> bool:
+    return bool(re.fullmatch(r"-?\d+", str(raw or "").strip()))
+
+
+def _primary_decimal_token(raw: Any) -> bool:
+    s = str(raw or "").strip()
+    return bool(re.fullmatch(r"-?\d+\.\d+", s) or re.fullmatch(r"-?\d+\s+\d{2}", s))
+
+
+def _repair_cells_primary_closing_decimal_swap(
+    cells: List[Any],
+    columns: Sequence[Dict[str, Any]],
+    column_count: int,
+) -> Tuple[List[Any], int]:
+    """Exchange printed Primary and Closing cells when Vision swapped them.
+
+    Only exchanges two printed tokens. A blank closing cell is left blank.
+    """
+    if not _columns_look_like_opening_primary_closing(columns):
+        return cells, column_count
+    pq_idx = _canon_index(columns, "purchase_qty")
+    if pq_idx is None:
+        pq_idx = _canon_index(columns, "receipts_qty")
+    cq_idx = _canon_index(columns, "closing_qty")
+    if pq_idx is None or cq_idx is None:
+        return cells, column_count
+    out = list(cells)
+    if len(out) < column_count:
+        out = out + [None] * (column_count - len(out))
+    if pq_idx >= len(out) or cq_idx >= len(out):
+        return cells, column_count
+    primary_cell = out[pq_idx]
+    closing_cell = out[cq_idx]
+    if _whole_qty_token(primary_cell) and _primary_decimal_token(closing_cell):
+        out[pq_idx], out[cq_idx] = closing_cell, primary_cell
+        logger.info(
+            "VISION_TABLE PRIMARY_CLOSING_DECIMAL_SWAP primary_was=%r closing_was=%r",
+            primary_cell,
+            closing_cell,
+        )
+    return out, column_count
+
+
 def _rate_opening_glue_enabled() -> bool:
     """STOCK_VISION_RATE_OPENING_GLUE — peel Opening glued onto Secondaryrate/rate.
 
@@ -7715,9 +8250,7 @@ def _zl_opening_primary_closing_rate_value_enabled() -> bool:
     sales_qty = opening + Primary − closing (printed movement only);
     sales_value / closing_value = qty × Secondaryrate when rate is printed.
     """
-    return os.getenv(
-        "STOCK_VISION_ZL_OPENING_PRIMARY_CLOSING_RATE_VALUE", "true"
-    ).strip().lower() in {"1", "true", "yes", "on"}
+    return False
 
 
 def _repair_zl_item_primary_holds_closing(item: Dict[str, Any]) -> bool:
@@ -9195,6 +9728,17 @@ def _headers_look_like_opening_stk_pur_free_grid(item: Dict[str, Any]) -> bool:
         return False
     if has_open and has_free and has_close:
         return True
+    # Exclude explicit 4-pair Qty|Value sheets (Purchase/Receipt Value + Sales
+    # Value without Rate or Free columns) so all-zero rows are not remapped
+    # into compact PUR FREE / SALE FREE slots.
+    has_4pair_values = bool(
+        not has_free
+        and not has_pur_rate
+        and re.search(r"sales\s*value|sale\s*value", blob)
+        and re.search(r"(?:purchase|receipt|receipts)\s*value", blob)
+    )
+    if has_4pair_values:
+        return False
     # Compact / word-split crops: Opening Value + Closing Value without FREE text.
     return bool(has_open and has_close and (has_pur_rate or "opening value" in blob))
 
@@ -10129,6 +10673,63 @@ def _repair_pack_rate_spurious_sale_return(item: Dict[str, Any]) -> bool:
     return True
 
 
+_DECIMAL_ZERO_RE = re.compile(r"^0\.0+$")
+
+
+def _normalize_all_zero_decimal_qty_value_pairs(
+    cells: List[Optional[str]],
+    columns: Sequence[Dict[str, Any]],
+) -> bool:
+    """Shift decimal '0.00' from qty to blank value column on all-zero rows.
+
+    When Vision collapses leading '-' qty dashes on idle rows (`- 0.00` per pair),
+    '0.00' lands in qty while value stays None. Restoring ('-', '0.00') keeps
+    all-zero rows balanced with closing_value=0.0 instead of missing.
+    """
+    canon_to_idx: Dict[str, int] = {}
+    for col in columns:
+        if not isinstance(col, dict):
+            continue
+        canon = str(col.get("canonical") or "")
+        if canon and canon != "ignore" and canon not in canon_to_idx:
+            try:
+                canon_to_idx[canon] = int(col["col_index"])
+            except (KeyError, TypeError, ValueError):
+                continue
+    pair_names = (
+        ("opening_qty", "opening_value"),
+        ("purchase_qty", "purchase_value"),
+        ("sales_qty", "sales_value"),
+        ("closing_qty", "closing_value"),
+    )
+    pairs = [
+        (canon_to_idx[q_name], canon_to_idx[v_name])
+        for q_name, v_name in pair_names
+        if q_name in canon_to_idx and v_name in canon_to_idx
+    ]
+    if len(pairs) < 3:
+        return False
+    shifted_pairs: List[Tuple[int, int, str]] = []
+    for q_idx, v_idx in pairs:
+        if max(q_idx, v_idx) >= len(cells):
+            return False
+        q_raw = "" if cells[q_idx] is None else str(cells[q_idx]).strip()
+        v_raw = "" if cells[v_idx] is None else str(cells[v_idx]).strip()
+        for tok in (q_raw, v_raw):
+            if tok and tok not in {"-", "—", "–"}:
+                num = parse_number(tok)
+                if num is None or abs(float(num)) > 0.001:
+                    return False
+        if _DECIMAL_ZERO_RE.fullmatch(q_raw) and v_raw in {"", "-", "—", "–"}:
+            shifted_pairs.append((q_idx, v_idx, q_raw))
+    if len(shifted_pairs) < 3:
+        return False
+    for q_idx, v_idx, orig_zero in shifted_pairs:
+        cells[q_idx] = "-"
+        cells[v_idx] = orig_zero
+    return True
+
+
 def _repair_opening_stk_item_from_physical_cells(item: Dict[str, Any]) -> bool:
     """Re-slot MR Report fields from physical_cells by col_index (blanks kept).
 
@@ -10174,11 +10775,23 @@ def _repair_opening_stk_item_from_physical_cells(item: Dict[str, Any]) -> bool:
         and abs(rq_n) <= 0.001
         and (cq_n is None or abs(cq_n) <= 0.001 or fs0.get("closing_qty") == "derived")
     )
-    balanced = (
+    zero_balanced = (
         cq_n is not None
-        and abs(cq_n) > 0.001
-        and abs((oq_n + rq_n + fi_now - sq_n - fo_now) - cq_n) <= 0.51
-        and not false_idle
+        and abs(cq_n) <= 0.001
+        and abs(oq_n) <= 0.001
+        and abs(rq_n) <= 0.001
+        and abs(fi_now) <= 0.001
+        and abs(sq_n) <= 0.001
+        and abs(fo_now) <= 0.001
+    )
+    balanced = (
+        zero_balanced
+        or (
+            cq_n is not None
+            and abs(cq_n) > 0.001
+            and abs((oq_n + rq_n + fi_now - sq_n - fo_now) - cq_n) <= 0.51
+            and not false_idle
+        )
     )
     if balanced and not money_in_free:
         return False
@@ -14732,6 +15345,10 @@ def _remap_items_or_total_value_rate_slot_money(printed: Dict[str, Any]) -> bool
     if not isinstance(printed, dict):
         return False
     name = str(printed.get("product_name") or "")
+    # Multi-column Value in Rs. / Total Values span OPENING..CLOSING — opening
+    # must never be re-slotted as a lone TOTAL VALUE under RATE.
+    if re.search(r"(?i)\bvalues?\s+in\s+rs\b|\btotal\s+values\b", name):
+        return False
     if not (
         _is_items_count_footer_name(name)
         or _is_printed_value_total_row_name(name)
@@ -14819,6 +15436,160 @@ def _remap_items_or_total_value_rate_slot_money(printed: Dict[str, Any]) -> bool
             printed.get("closing_value"),
         )
     return changed
+
+
+def _extract_dump_and_near_expiry_cells(
+    item: Dict[str, Any],
+    cells: Sequence[Any],
+    columns: Sequence[Any],
+) -> None:
+    """Copy printed Dump Stock and Near Expiry cells into item['extra']."""
+    if not isinstance(item, dict) or not columns:
+        return
+    extra = item.setdefault("extra", {})
+    if not isinstance(extra, dict):
+        return
+    fs = extra.setdefault("field_source", {})
+    for pos, col in enumerate(columns):
+        if not isinstance(col, dict):
+            continue
+        ci = col.get("col_index")
+        try:
+            idx = int(ci) if ci is not None else pos
+        except (TypeError, ValueError):
+            idx = pos
+        hn = normalize_header(col.get("header_text") or "")
+        canon = str(col.get("canonical") or "")
+        if hn in {"dump", "dump qty", "dump stock", "dump stk", "dumpstk"}:
+            val = _footer_cell_number(cells, idx)
+            if val is not None and extra.get("dump_qty") in (None, ""):
+                extra["dump_qty"] = val
+                if isinstance(fs, dict):
+                    fs["dump_qty"] = fs.get("dump_qty") or "printed"
+        elif canon == "expiry_damage_qty" and "near" in hn and "exp" in hn:
+            val = _footer_cell_number(cells, idx)
+            if val is not None and extra.get("near_expiry_qty") in (None, ""):
+                extra["near_expiry_qty"] = val
+                if isinstance(fs, dict):
+                    fs["near_expiry_qty"] = fs.get("near_expiry_qty") or "printed"
+
+
+def _reconcile_near_expiry_non_deduction(
+    items: Sequence[Dict[str, Any]],
+    totals_rows: Sequence[Dict[str, Any]],
+    columns: Sequence[Any],
+) -> bool:
+    """Clear expiry_damage_qty when Near Expiry is aging metadata, not deducted.
+
+    On SwilERP Sales & Stock Statements, ``Op.Bal + Receipt - Issue == Closing``
+    holds WITHOUT subtracting ``Near Expiry``. Keep ``extra['near_expiry_qty']``
+    and clear ``expiry_damage_qty`` whenever plain identity outscores deduction.
+    """
+    has_near_col = any(
+        isinstance(c, dict)
+        and str(c.get("canonical") or "") == "expiry_damage_qty"
+        and "near" in normalize_header(c.get("header_text") or "")
+        and "exp" in normalize_header(c.get("header_text") or "")
+        for c in (columns or [])
+    )
+    if not has_near_col or not items:
+        return False
+    plain_ok = 0
+    deduct_ok = 0
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        ex = it.get("extra") if isinstance(it.get("extra"), dict) else {}
+        near = ex.get("near_expiry_qty")
+        if near in (None, ""):
+            near = it.get("expiry_damage_qty")
+        if near in (None, ""):
+            near = ex.get("expiry_damage_qty")
+        if near in (None, ""):
+            near = ex.get("exp_damage")
+        try:
+            near_f = float(near) if near not in (None, "") else 0.0
+        except (TypeError, ValueError):
+            near_f = 0.0
+        if near_f <= 0.0:
+            continue
+        try:
+            op = (
+                float(it["opening_qty"])
+                if it.get("opening_qty") not in (None, "")
+                else None
+            )
+            rec = float(
+                it.get("receipts_qty")
+                if it.get("receipts_qty") not in (None, "")
+                else (it.get("purchase_qty") or 0.0)
+            )
+            sl = (
+                float(it["sales_qty"])
+                if it.get("sales_qty") not in (None, "")
+                else None
+            )
+            cl = (
+                float(it["closing_qty"])
+                if it.get("closing_qty") not in (None, "")
+                else None
+            )
+        except (TypeError, ValueError):
+            continue
+        if op is None or sl is None or cl is None:
+            continue
+        if abs((op + rec - sl) - cl) <= 0.51:
+            plain_ok += 1
+        elif abs((op + rec - sl - near_f) - cl) <= 0.51:
+            deduct_ok += 1
+    if plain_ok <= deduct_ok:
+        return False
+
+    for seq in (items, totals_rows):
+        for row in seq or []:
+            if not isinstance(row, dict):
+                continue
+            ex = row.setdefault("extra", {})
+            raw_exp = row.pop("expiry_damage_qty", None)
+            if raw_exp in (None, "") and isinstance(ex, dict):
+                raw_exp = ex.get("expiry_damage_qty")
+            if raw_exp in (None, "") and isinstance(ex, dict):
+                raw_exp = ex.get("exp_damage")
+            if isinstance(ex, dict):
+                ex.pop("expiry_damage_qty", None)
+                ex.pop("exp_damage", None)
+                if raw_exp not in (None, "") and ex.get("near_expiry_qty") in (None, ""):
+                    ex["near_expiry_qty"] = raw_exp
+                fs = ex.get("field_source")
+                if isinstance(fs, dict):
+                    src = fs.pop("expiry_damage_qty", None) or fs.pop("exp_damage", None)
+                    if ex.get("near_expiry_qty") not in (None, ""):
+                        fs["near_expiry_qty"] = fs.get("near_expiry_qty") or src or "printed"
+                ex["near_expiry_non_deduct"] = True
+    return True
+
+
+def _sum_vision_product_fields(
+    products: Sequence[Dict[str, Any]], keys: Tuple[str, ...]
+) -> Optional[float]:
+    total = 0.0
+    hit = False
+    for it in products:
+        if not isinstance(it, dict):
+            continue
+        ex = it.get("extra") if isinstance(it.get("extra"), dict) else {}
+        for k in keys:
+            raw = it.get(k) if k != "purchase_value" else ex.get(k)
+            if raw in (None, ""):
+                raw = ex.get(k)
+            if raw not in (None, ""):
+                try:
+                    total += float(raw)
+                    hit = True
+                    break
+                except (TypeError, ValueError):
+                    pass
+    return round(total, 2) if hit else None
 
 
 def _remap_total_values_money_parked_in_qty(printed: Dict[str, Any]) -> None:
@@ -14939,6 +15710,7 @@ def _remap_total_values_money_parked_in_qty(printed: Dict[str, Any]) -> None:
             if isinstance(ex, dict) and ex.get("opening_value") in (None, ""):
                 ex["opening_value"] = float(q)
     if moved:
+        printed.setdefault("extra", {})["remapped_qty_to_value_footer"] = True
         logger.info(
             "VISION_TABLE TOTAL_VALUES_QTY_TO_VALUE name=%s sales_value=%s closing_value=%s",
             name[:60],
@@ -15906,17 +16678,41 @@ def _compare_line_sums_to_printed_total(
 
     # Monetary discrepancies always make ok=false. Annotate when line money is
     # missing on a qty-only grid vs actually mismatched product values.
+    def _has_printed_value_col(val_key: str) -> bool:
+        fs_keys = (
+            ("receipts_value", "purchase_value")
+            if val_key == "receipts_value"
+            else (val_key,)
+        )
+        for li in line_items:
+            if not isinstance(li, dict):
+                continue
+            lex = li.get("extra") if isinstance(li.get("extra"), dict) else {}
+            lfs = lex.get("field_source") if isinstance(lex.get("field_source"), dict) else {}
+            if any(lfs.get(fk) == "printed" for fk in fs_keys):
+                return True
+        return False
+
+    printed_ex = printed.get("extra") if isinstance(printed.get("extra"), dict) else {}
     value_only_diffs = {
         k: v for k, v in diffs.items() if k.endswith("_value")
     }
     qty_diffs = {k: v for k, v in diffs.items() if k.endswith("_qty")}
     qty_only_value_footer = bool(
         remapped_value_fields
+        or printed_ex.get("remapped_qty_to_value_footer")
+        or printed_ex.get("labeled_kv_footer")
+        or printed_ex.get("ssa_purchase_value_footer_physical")
         or re.search(
-            r"(?i)total\s+values?\b|based\s+on\s+prate",
+            r"(?i)total\s+values?\b|based\s+on\s+prate|\bvalues?\s+in\s+rs\b",
             str(printed.get("product_name") or ""),
         )
     )
+    if value_only_diffs and qty_only_value_footer:
+        for vk in list(value_only_diffs):
+            if abs(float(line_sums.get(vk) or 0.0)) < 0.005 and not _has_printed_value_col(vk):
+                diffs.pop(vk, None)
+        value_only_diffs = {k: v for k, v in diffs.items() if k.endswith("_value")}
     ok = not diffs
     line_value_status = "matched"
     if value_only_diffs:
@@ -15929,6 +16725,34 @@ def _compare_line_sums_to_printed_total(
         else:
             line_value_status = "mismatch"
             source_footer_notes.append("line_value_sum_mismatch")
+    elif qty_only_value_footer and any(
+        abs(float(printed_vals.get(vk) or 0.0)) >= 0.005
+        and abs(float(line_sums.get(vk) or 0.0)) < 0.005
+        and not _has_printed_value_col(vk)
+        for vk in ("opening_value", "receipts_value", "sales_value", "closing_value")
+    ):
+        line_value_status = "missing_on_qty_only_lines"
+        source_footer_notes.append("line_values_missing_qty_only_grid")
+    # Unread value columns are not numeric discrepancies. A qty-only grid
+    # whose rows carry no printed value column still fails against a money
+    # footer. A printed value column that matches is left as a pass.
+    physical_value_footer = bool(
+        printed_ex.get("ssa_purchase_value_footer_physical")
+    )
+    if (
+        line_value_status == "missing_on_qty_only_lines"
+        and not physical_value_footer
+        and not any(
+            _has_printed_value_col(vk)
+            for vk in (
+                "opening_value",
+                "receipts_value",
+                "sales_value",
+                "closing_value",
+            )
+        )
+    ):
+        ok = False
     if qty_diffs:
         source_footer_notes.append("qty_sum_discrepancy")
 
@@ -15942,7 +16766,11 @@ def _compare_line_sums_to_printed_total(
     }
     if source_footer_notes:
         out["source_footer_notes"] = source_footer_notes
-        out["source_footer_inconsistent"] = True
+        if not ok or any(
+            note != "line_values_missing_qty_only_grid"
+            for note in source_footer_notes
+        ):
+            out["source_footer_inconsistent"] = True
     return out
 
 
@@ -16684,6 +17512,98 @@ def _is_items_count_footer_name(name: Any) -> bool:
     return bool(_ITEMS_COUNT_FOOTER_NAME.match(str(name or "").strip()))
 
 
+def _value_total_one_digit_deletion(short_text: str, long_text: str) -> bool:
+    """True when short_text is long_text with one integer digit removed."""
+
+    def _parts(raw: str):
+        text = str(raw or "").strip().replace(",", "")
+        if not re.fullmatch(r"\d+\.\d{2}", text):
+            return None
+        whole, frac = text.split(".", 1)
+        return whole, frac
+
+    short = _parts(short_text)
+    long = _parts(long_text)
+    if not short or not long or short[1] != long[1]:
+        return False
+    if len(long[0]) != len(short[0]) + 1:
+        return False
+    return any(
+        long[0][:idx] + long[0][idx + 1 :] == short[0] for idx in range(len(long[0]))
+    )
+
+
+def _adopt_longer_printed_value_total(items: Sequence[Dict[str, Any]], raw: Any) -> bool:
+    """Keep a fuller TOTAL (Value IN Rs.) opening when a split read dropped one digit.
+
+    Receipt and sales amounts must already match, so this only replaces a
+    shorter read of the same printed footer. It does not calculate a total.
+    """
+    if not isinstance(raw, dict):
+        return False
+    longer: Optional[List[str]] = None
+    for table in raw.get("tables") or []:
+        if not isinstance(table, dict):
+            continue
+        for row in table.get("rows") or []:
+            if not isinstance(row, dict):
+                continue
+            cells = row.get("cells") or []
+            texts = ["" if cell is None else str(cell) for cell in cells]
+            if not any(re.search(r"TOTAL\s*\(\s*Value", text, re.I) for text in texts):
+                continue
+            money = [
+                text.replace(",", "")
+                for text in texts
+                if re.fullmatch(r"\d+\.\d{2}", text.replace(",", "").strip())
+            ]
+            if len(money) >= 3:
+                longer = money
+    if not longer:
+        return False
+    long_open, long_rec, long_sale = longer[0], longer[1], longer[2]
+
+    def _money(value: Any) -> str:
+        try:
+            return f"{float(value):.2f}"
+        except (TypeError, ValueError):
+            return ""
+
+    changed = False
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        if not re.search(r"TOTAL\s*\(\s*Value", str(item.get("product_name") or ""), re.I):
+            continue
+        extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+        cur_open = item.get("opening_value")
+        cur_rec = item.get("receipts_value", item.get("purchase_value"))
+        cur_sale = item.get("sales_value")
+        if isinstance(extra, dict):
+            if cur_open in (None, ""):
+                cur_open = extra.get("opening_value")
+            if cur_rec in (None, ""):
+                cur_rec = extra.get("receipts_value", extra.get("purchase_value"))
+            if cur_sale in (None, ""):
+                cur_sale = extra.get("sales_value")
+        if _money(cur_rec) != long_rec or _money(cur_sale) != long_sale:
+            continue
+        if not _value_total_one_digit_deletion(_money(cur_open), long_open):
+            continue
+        restored = float(long_open)
+        item["opening_value"] = restored
+        if isinstance(extra, dict):
+            extra["opening_value"] = restored
+            extra["value_total_digit_restored"] = long_open
+        logger.info(
+            "VISION_TABLE VALUE_TOTAL_DIGIT_RESTORED opening %s -> %s",
+            _money(cur_open),
+            long_open,
+        )
+        changed = True
+    return changed
+
+
 def _is_vision_total_row_name(name: Any) -> bool:
     """True for TOTAL / GRAND TOTAL / Amount: / Items: N footer labels, not SKUs."""
     text = str(name or "").strip()
@@ -16812,6 +17732,135 @@ def _recover_product_name_from_serial_cell(
     return False
 
 
+def _strip_unprinted_total_row_zero_defaults(row: Dict[str, Any]) -> None:
+    """Clear _empty_item() 0.0 defaults on unprinted/absent cells of TOTAL rows.
+
+    Explicitly printed zeros (field_source == 'printed') are preserved.
+    """
+    if not isinstance(row, dict):
+        return
+    extra = row.get("extra")
+    fs = extra.get("field_source") if isinstance(extra, dict) else None
+    if not isinstance(fs, dict) or not fs:
+        return
+    for top_key, fs_keys in (
+        ("opening_qty", ("opening_qty",)),
+        ("receipts_qty", ("purchase_qty", "receipts_qty")),
+        ("sales_qty", ("sales_qty",)),
+        ("closing_qty", ("closing_qty",)),
+        ("sales_value", ("sales_value",)),
+        ("closing_value", ("closing_value",)),
+    ):
+        if any(fs.get(fk) == "printed" for fk in fs_keys):
+            continue
+        val = row.get(top_key)
+        if val in (None, ""):
+            continue
+        try:
+            val_f = float(val)
+        except (TypeError, ValueError):
+            continue
+        if abs(val_f) < 0.0005:
+            row[top_key] = None
+            if top_key == "receipts_qty" and "purchase_qty" in row:
+                row["purchase_qty"] = None
+
+
+def _extract_kv_summary_footer_from_vision_table(
+    table: Dict[str, Any],
+) -> Optional[Dict[str, Any]]:
+    """Extract a detached 2-col labeled stock-value summary box into a TOTAL row.
+
+    Vision often places boxes like Op Stock Value / Purchase Value / Sales Value /
+    Cl Stock Value into header_rows (with rows=[]) or small key-value tables.
+    """
+    if not isinstance(table, dict):
+        return None
+    header_rows = list(table.get("header_rows") or [])
+    body_rows = list(table.get("rows") or [])
+    if len(header_rows) + len(body_rows) > 12:
+        return None
+    try:
+        col_count = int(table.get("column_count") or 0)
+    except (TypeError, ValueError):
+        col_count = 0
+    lines: List[str] = []
+    max_non_empty = 0
+
+    def _collect(seq: Sequence[Any]) -> None:
+        nonlocal max_non_empty
+        for r in seq:
+            cells = r.get("cells") if isinstance(r, dict) else r
+            if not isinstance(cells, (list, tuple)):
+                continue
+            parts: List[str] = []
+            for c in cells:
+                txt = c.get("text") if isinstance(c, dict) else c
+                s = str(txt or "").strip()
+                if s:
+                    parts.append(s)
+            if parts:
+                max_non_empty = max(max_non_empty, len(parts))
+                lines.append(" ".join(parts))
+
+    _collect(header_rows)
+    _collect(body_rows)
+    if not lines:
+        return None
+    if col_count > 3 and body_rows and max_non_empty > 3:
+        return None
+    footer_text = "\n".join(lines)
+    try:
+        from services.sales_statement_extractor import _parse_labeled_stock_value_footer
+
+        found = _parse_labeled_stock_value_footer(footer_text) or {}
+    except Exception:
+        return None
+    if not found or (
+        len(found) < 2
+        and not (found.get("sales_value") is not None and found.get("closing_value") is not None)
+    ):
+        return None
+    ex_row: Dict[str, Any] = {
+        "labeled_kv_footer": True,
+        "footer_text": footer_text,
+        "field_source": {k: "printed" for k in found},
+    }
+    if found.get("opening_value") is not None:
+        ex_row["opening_value"] = float(found["opening_value"])
+    if found.get("purchase_value") is not None:
+        pv = float(found["purchase_value"])
+        ex_row["purchase_value"] = pv
+        ex_row["receipts_value"] = pv
+    if found.get("sales_value") is not None:
+        ex_row["sales_value"] = float(found["sales_value"])
+    if found.get("closing_value") is not None:
+        ex_row["closing_value"] = float(found["closing_value"])
+    logger.info(
+        "VISION_TABLE KV_SUMMARY_FOOTER opening=%s purchase=%s sales=%s closing=%s",
+        ex_row.get("opening_value"),
+        ex_row.get("purchase_value"),
+        ex_row.get("sales_value"),
+        ex_row.get("closing_value"),
+    )
+    return {
+        "product_code": None,
+        "product_name": "Total Value",
+        "packing": None,
+        "opening_qty": None,
+        "receipts_qty": None,
+        "purchase_qty": None,
+        "sales_qty": None,
+        "closing_qty": None,
+        "opening_value": ex_row.get("opening_value"),
+        "receipts_value": ex_row.get("receipts_value"),
+        "sales_value": ex_row.get("sales_value"),
+        "closing_value": ex_row.get("closing_value"),
+        "is_total_row": True,
+        "extra": ex_row,
+    }
+
+
 def _peel_vision_total_named_items(
     items: Optional[Sequence[Dict[str, Any]]],
 ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
@@ -16822,6 +17871,7 @@ def _peel_vision_total_named_items(
         if not isinstance(item, dict):
             continue
         if _is_vision_total_row_name(item.get("product_name")):
+            _strip_unprinted_total_row_zero_defaults(item)
             totals.append(item)
         else:
             products.append(item)
@@ -16904,18 +17954,26 @@ def _merge_pack_rate_absorbed_total_into(
             new_f = None
         if new_f is None:
             continue
-        if cur_f is None or abs(cur_f) < 0.005:
+        if cur_f is None or (abs(cur_f) < 0.005 and abs(new_f) >= 0.005):
             existing[key] = new_f
     ex_extra = existing.setdefault("extra", {})
     ab_extra = absorbed.get("extra") if isinstance(absorbed.get("extra"), dict) else {}
     if isinstance(ex_extra, dict) and isinstance(ab_extra, dict):
+        for ek in ("opening_value", "purchase_value", "receipts_value", "sales_value", "closing_value"):
+            if ex_extra.get(ek) in (None, "") and ab_extra.get(ek) not in (None, ""):
+                ex_extra[ek] = ab_extra[ek]
+        if ab_extra.get("labeled_kv_footer") and not ex_extra.get("labeled_kv_footer"):
+            ex_extra["labeled_kv_footer"] = True
+        if ab_extra.get("footer_text") and not ex_extra.get("footer_text"):
+            ex_extra["footer_text"] = ab_extra["footer_text"]
         raw = ab_extra.get("vision_raw_cells")
         if raw and not ex_extra.get("vision_raw_cells"):
             ex_extra["vision_raw_cells"] = list(raw)
-        flags = list(ex_extra.get("flags") or [])
-        if "PACK_RATE_TOTAL_ABSORBED_MERGE" not in flags:
-            flags.append("PACK_RATE_TOTAL_ABSORBED_MERGE")
-        ex_extra["flags"] = flags
+        if "PACK_RATE_TOTAL_ABSORBED_PEEL" in list(ab_extra.get("flags") or []):
+            flags = list(ex_extra.get("flags") or [])
+            if "PACK_RATE_TOTAL_ABSORBED_MERGE" not in flags:
+                flags.append("PACK_RATE_TOTAL_ABSORBED_MERGE")
+            ex_extra["flags"] = flags
         if (
             ab_extra.get("total_value") not in (None, "")
             and ex_extra.get("total_value") in (None, "")
@@ -17166,6 +18224,7 @@ def _peel_pack_rate_total_absorbed_into_last_sku(
             else:
                 scrubbed[k] = v
         extra["physical_cells"] = scrubbed
+    _invalidate_physical_header_provenance(cleared, "pack_rate_total_peel")
     fs = extra.setdefault("field_source", {})
     if isinstance(fs, dict):
         for key in (
@@ -17621,6 +18680,7 @@ def _apply_qty_payload_to_item(item: Dict[str, Any], payload: Dict[str, Any]) ->
             if isinstance(fs, dict):
                 fs.update(src_fs)
 
+    _invalidate_physical_header_provenance(item, "banner_qty_reattach")
     extra["banner_qty_reattach"] = True
     if repl_inserted:
         extra["banner_qty_reattach_repl_inserted"] = True
@@ -18191,14 +19251,62 @@ def _map_single_table(
             columns = carry_cols
             header_used = carry_header
     else:
-        errors.append("STRUCTURAL_ERROR")
-        return {
-            "line_items": [],
-            "column_map": [],
-            "errors": errors,
-            "header_used": None,
-            "totals_rows": [],
-        }
+        table_rows = list(table.get("rows") or [])
+        repaired_columns: Optional[List[Dict[str, Any]]] = None
+        if column_count >= 4 and len(table_rows) >= 2:
+            stub_columns = [
+                {
+                    "col_index": i,
+                    "header_text": "",
+                    "canonical": "ignore",
+                    "source": "empty_header",
+                }
+                for i in range(column_count)
+            ]
+            cand_cols = _apply_cell_layout_qty_value_repair(
+                stub_columns,
+                table_rows,
+                column_count,
+                errors,
+                force=True,
+            )
+            mapped_canons = {
+                str(c.get("canonical") or "ignore")
+                for c in cand_cols
+                if isinstance(c, dict)
+            } - {"ignore"}
+            if (
+                any(
+                    isinstance(c, dict) and c.get("source") == "cell_layout"
+                    for c in cand_cols
+                )
+                and len(mapped_canons) >= 6
+                and (
+                    "closing_qty" in mapped_canons
+                    or "sales_qty" in mapped_canons
+                    or "opening_qty" in mapped_canons
+                )
+            ):
+                repaired_columns = cand_cols
+        if repaired_columns is not None:
+            columns = repaired_columns
+            errors.append("DATA_HEADER_LAYOUT_REPAIR")
+            header_used = {
+                "column_count": column_count,
+                "columns": columns,
+                "header_cells": [],
+                "data_as_headers": True,
+                "untrusted_carry": True,
+            }
+        else:
+            errors.append("STRUCTURAL_ERROR")
+            return {
+                "line_items": [],
+                "column_map": [],
+                "errors": errors,
+                "header_used": None,
+                "totals_rows": [],
+            }
 
     col_to_canon = {
         int(c["col_index"]): str(c.get("canonical") or "ignore")
@@ -18322,6 +19430,10 @@ def _map_single_table(
                 errors.append("GROUP_WISE_CELL_COUNT_SHORT")
         elif len(cells) > column_count:
             cells = cells[:column_count]
+        if not row.get("is_total_row") and not (
+            cells and _is_vision_total_row_name(cells[0])
+        ):
+            _normalize_all_zero_decimal_qty_value_pairs(cells, columns)
         cells, _dropped_pair = _repair_cells_dropped_pair_value_shift(
             cells, columns, column_count
         )
@@ -18440,6 +19552,8 @@ def _map_single_table(
             str(c.get("header_text") or "") for c in columns
         ]
         item["extra"]["physical_cells"] = physical_pairs
+        _stamp_physical_header_provenance(item, columns)
+        _extract_dump_and_near_expiry_cells(item, cells[:column_count], columns)
         if any(
             isinstance(c, dict)
             and c.get("source") == "zl_opening_bal_year_month_repair"
@@ -18487,6 +19601,7 @@ def _map_single_table(
                     item.get("sales_qty"),
                     item.get("closing_qty"),
                 )
+            _strip_unprinted_total_row_zero_defaults(item)
             totals_rows.append(item)
         else:
             if _is_non_product_vision_row(item):
@@ -18665,6 +19780,7 @@ def _map_single_table(
             # Items: N / TOTAL VALUE under RATE → sales_value before promote.
             _remap_total_values_money_parked_in_qty(tot)
 
+    _reconcile_near_expiry_non_deduction(line_items, totals_rows, columns)
     for item in line_items:
         _maybe_stamp_vision_first_snapshot(item)
 
@@ -18719,6 +19835,7 @@ def map_vision_table(
 
     all_items: List[Dict[str, Any]] = []
     all_totals: List[Dict[str, Any]] = []
+    kv_totals: List[Dict[str, Any]] = []
     all_errors: List[str] = []
     column_map: List[Dict[str, Any]] = []
     header_used = None
@@ -18727,6 +19844,11 @@ def map_vision_table(
 
     effective_carry = carry_header
     for t_idx, t in enumerate(expanded):
+        kv_tot = _extract_kv_summary_footer_from_vision_table(t)
+        if kv_tot is not None:
+            rows_per_table.append(0)
+            kv_totals.append(kv_tot)
+            continue
         # Carry when this table lacks headers OR headers look like a data row
         # (continuation crop or detached bottom TOTAL row) — _map_single_table
         # decides whether to prefer carry.
@@ -18825,6 +19947,13 @@ def map_vision_table(
                     seen_keys[key] = len(all_items)
             all_items.append(item)
         all_totals.extend(mapped.get("totals_rows") or [])
+
+    if kv_totals:
+        if all_totals:
+            for _kv in kv_totals:
+                _merge_pack_rate_absorbed_total_into(all_totals[-1], _kv)
+        else:
+            all_totals.extend(kv_totals)
 
     total_in_layout = False
     for col in column_map or []:
@@ -19226,7 +20355,72 @@ def dedupe_crop_overlap_rows(
         if name_key and key != name_key:
             by_key.setdefault(name_key, []).append(len(out))
         out.append(item)
+    out = _drop_swil_truncated_crop_twins(out)
     return out, errors
+
+
+def _item_has_swil_receipt_issue_headers(item: Dict[str, Any]) -> bool:
+    extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+    hdrs = extra.get("vision_column_headers") if isinstance(extra, dict) else None
+    if not isinstance(hdrs, (list, tuple)):
+        return False
+    blob = " ".join(str(h or "") for h in hdrs)
+    return bool(
+        re.search(r"Receipt\s*/\s*Pur", blob, re.I)
+        and re.search(r"Issue\s*/\s*Sales", blob, re.I)
+    )
+
+
+def _drop_swil_truncated_crop_twins(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Drop a vertical-split twin whose name glued a pack digit and lost closing.
+
+    Only when one side already has Receipt/Pur + Issue/Sales headers, the names
+    share a long prefix, and opening and sales qty match. The row that still
+    has a closing qty is kept.
+    """
+    kept: List[Dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            kept.append(item)
+            continue
+        name = _normalize_product_key(item.get("product_name"))
+        drop = False
+        for prev in kept:
+            if not (
+                _item_has_swil_receipt_issue_headers(item)
+                or _item_has_swil_receipt_issue_headers(prev)
+            ):
+                continue
+            prev_name = _normalize_product_key(prev.get("product_name"))
+            if not name or not prev_name or name == prev_name:
+                continue
+            short, long = (
+                (name, prev_name) if len(name) <= len(prev_name) else (prev_name, name)
+            )
+            if len(short) < 12 or not long.startswith(short):
+                continue
+            try:
+                same_move = (
+                    abs(float(item.get("opening_qty") or 0) - float(prev.get("opening_qty") or 0))
+                    <= 0.01
+                    and abs(float(item.get("sales_qty") or 0) - float(prev.get("sales_qty") or 0))
+                    <= 0.01
+                )
+            except (TypeError, ValueError):
+                continue
+            if not same_move:
+                continue
+            if item.get("closing_qty") is None and prev.get("closing_qty") is not None:
+                logger.info(
+                    "VISION_TABLE CROP_OVERLAP_SWIL_TRUNCATED_NAME drop=%s keep=%s",
+                    str(item.get("product_name") or "")[:60],
+                    str(prev.get("product_name") or "")[:60],
+                )
+                drop = True
+                break
+        if not drop:
+            kept.append(item)
+    return kept
 
 
 def _ssa_simple_identity_error(item: Dict[str, Any]) -> Optional[float]:
@@ -20525,8 +21719,18 @@ def merge_reread(
     """
     from services.stock_reconciliation import reconcile_row
 
+    def _reread_norm_code(row: Dict[str, Any]) -> str:
+        code = re.sub(r"\s+", "", str(row.get("product_code") or "")).strip().upper()
+        return code if len(code) >= 3 and re.search(r"\d", code) else ""
+
+    def _reread_norm_pack(row: Dict[str, Any]) -> str:
+        return _normalize_product_key(row.get("packing") or "")
+
     reread_by_index: Dict[int, Dict[str, Any]] = {}
     reread_by_name: Dict[str, Dict[str, Any]] = {}
+    reread_by_code_name: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    reread_by_name_pack: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    reread_by_name_list: Dict[str, List[Dict[str, Any]]] = {}
     for item in reread_items or []:
         if not isinstance(item, dict):
             continue
@@ -20540,6 +21744,13 @@ def merge_reread(
         key = _normalize_product_key(item.get("product_name"))
         if key:
             reread_by_name[key] = item
+            reread_by_name_list.setdefault(key, []).append(item)
+            rcode = _reread_norm_code(item)
+            if rcode:
+                reread_by_code_name[(rcode, key)] = item
+            rpack = _reread_norm_pack(item)
+            if rpack:
+                reread_by_name_pack[(key, rpack)] = item
 
     out: List[Dict[str, Any]] = []
     for item in first_items or []:
@@ -20548,7 +21759,10 @@ def merge_reread(
         extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
         vidx = extra.get("vision_row_index")
         first_key = _normalize_product_key(item.get("product_name"))
+        first_code = _reread_norm_code(item)
+        first_pack = _reread_norm_pack(item)
         candidate = None
+        matched_by_specific_key = False
         if vidx is not None:
             try:
                 candidate = reread_by_index.get(int(vidx))
@@ -20558,7 +21772,10 @@ def merge_reread(
         # product B just because vision_row_index collided.
         if candidate is not None and first_key:
             cand_key = _normalize_product_key(candidate.get("product_name"))
-            if cand_key and cand_key != first_key:
+            cand_code = _reread_norm_code(candidate)
+            if (cand_key and cand_key != first_key) or (
+                first_code and cand_code and first_code != cand_code
+            ):
                 logger.info(
                     "VISION_REREAD_INDEX_NAME_MISMATCH kept=%r candidate=%r "
                     "vision_row_index=%s",
@@ -20569,7 +21786,11 @@ def merge_reread(
                 # Same row index, OCR-mangled name: never full-replace, but
                 # still harvest printed non-zero digits onto unread blanks
                 # (phone ORIC recovery often flips one letter in the SKU).
-                if prefer_reconciled and _pcs_unit_oric_null_pad_enabled():
+                if (
+                    prefer_reconciled
+                    and _pcs_unit_oric_null_pad_enabled()
+                    and not (first_code and cand_code and first_code != cand_code)
+                ):
                     cand_flags = (
                         (candidate.get("extra") or {}).get("flags")
                         if isinstance(candidate.get("extra"), dict)
@@ -20607,10 +21828,49 @@ def merge_reread(
                             continue
                 candidate = None
         if candidate is None and first_key:
-            candidate = reread_by_name.get(first_key)
+            # Prefer exact (product_code, name) and (name, packing) before bare
+            # name so siblings like 03080 CLARINA ANT 1X30G vs 03046 1X60M match
+            # their own crop reread row rather than colliding.
+            if first_code:
+                cand_cn = reread_by_code_name.get((first_code, first_key))
+                if cand_cn is not None:
+                    cand_pk = _reread_norm_pack(cand_cn)
+                    if not (first_pack and cand_pk and first_pack != cand_pk):
+                        candidate = cand_cn
+                        matched_by_specific_key = True
+            if candidate is None and first_pack:
+                cand_np = reread_by_name_pack.get((first_key, first_pack))
+                if cand_np is not None:
+                    cand_cd = _reread_norm_code(cand_np)
+                    if not (first_code and cand_cd and first_code != cand_cd):
+                        candidate = cand_np
+                        matched_by_specific_key = True
+            if candidate is None:
+                cand_list = reread_by_name_list.get(first_key) or []
+                compat = [
+                    c
+                    for c in cand_list
+                    if not (
+                        first_code
+                        and _reread_norm_code(c)
+                        and first_code != _reread_norm_code(c)
+                    )
+                    and not (
+                        first_pack
+                        and _reread_norm_pack(c)
+                        and first_pack != _reread_norm_pack(c)
+                    )
+                ]
+                if len(compat) == 1 and (first_code or first_pack):
+                    candidate = compat[0]
+                    matched_by_specific_key = True
+                elif compat:
+                    candidate = compat[-1]
+                elif not cand_list:
+                    candidate = reread_by_name.get(first_key)
             # "TOOTH PASTE" and "TOOTHPASTE" share one key. A single re-read
             # row must not replace every sibling that collapsed to that key.
-            if candidate is not None:
+            if candidate is not None and not matched_by_specific_key:
                 siblings = [
                     other
                     for other in (first_items or [])
@@ -20655,16 +21915,43 @@ def merge_reread(
             accept = cand_ok and not first_ok
         # Reject recon recovery that copies another product's digit fingerprint
         # (continuation-page hallucination that balances identity wrongly).
+        # If the crop reread also re-read ``other`` with a valid different
+        # tuple (Pass-1 vertical row-shift onto neighbor), use its updated tuple.
+        # An all-zero row (e.g. non-moving SKU) naturally shares ('0',...) with
+        # other non-moving SKUs and must not be rejected as a clone.
         if accept and prefer_reconciled:
             cand_fp = _vision_physical_qty_fingerprint(candidate)
-            if cand_fp:
+            if cand_fp and any(re.search(r"[1-9]", str(x or "")) for x in cand_fp):
                 for other in first_items or []:
                     if not isinstance(other, dict) or other is item:
                         continue
                     other_key = _normalize_product_key(other.get("product_name"))
                     if not other_key or other_key == first_key:
                         continue
-                    if _vision_physical_qty_fingerprint(other) == cand_fp:
+                    other_fp = _vision_physical_qty_fingerprint(other)
+                    other_pack = _reread_norm_pack(other)
+                    other_cand = (
+                        reread_by_name_pack.get((other_key, other_pack))
+                        if other_pack
+                        else None
+                    ) or reread_by_name.get(other_key)
+                    if other_cand is not None and other_cand is not candidate:
+                        oc_status, _ = classify_row(read_row_fields(other_cand))
+                        oc_ok = oc_status in {
+                            RowStatus.VALID,
+                            RowStatus.MINOR_DISCREPANCY,
+                            RowStatus.CLOSING_DERIVED,
+                        }
+                        if not oc_ok:
+                            try:
+                                oc_ok = bool(reconcile_row(other_cand).get("valid"))
+                            except Exception:
+                                oc_ok = False
+                        if oc_ok:
+                            oc_fp = _vision_physical_qty_fingerprint(other_cand)
+                            if oc_fp:
+                                other_fp = oc_fp
+                    if other_fp == cand_fp:
                         logger.info(
                             "VISION_REREAD_CLONE_FP_REJECTED kept=%r "
                             "candidate_matches=%r fingerprint=%s",
@@ -20955,6 +22242,163 @@ def _apply_recovery_model_override(vision_ctx: Dict[str, Any]) -> None:
         pass
 
 
+def _clear_stray_margin_row_codes(
+    items: Optional[Sequence[Dict[str, Any]]],
+    column_map: Optional[Sequence[Dict[str, Any]]],
+) -> int:
+    """Clear 1-2 digit Excel/WPS row-margin numbers misread into Barcode."""
+    has_code_col = any(
+        isinstance(c, dict) and str(c.get("canonical") or "") == "product_code"
+        for c in (column_map or [])
+    )
+    if not has_code_col or not items:
+        return 0
+    long_codes = 0
+    short_hits: List[Tuple[Dict[str, Any], str]] = []
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        code = str(it.get("product_code") or "").strip()
+        if not code:
+            continue
+        if len(code) >= 4:
+            long_codes += 1
+        elif re.fullmatch(r"\d{1,2}", code):
+            short_hits.append((it, code))
+    if long_codes < 8 or not (1 <= len(short_hits) <= 3):
+        return 0
+    cleared = 0
+    for it, bad in short_hits:
+        it["product_code"] = None
+        ex = it.setdefault("extra", {})
+        if isinstance(ex, dict):
+            fs = ex.setdefault("field_source", {})
+            if isinstance(fs, dict):
+                fs["product_code"] = "missing"
+        cleared += 1
+        logger.info(
+            "VISION_TABLE CLEAR_MARGIN_ROW_CODE product=%r stray_code=%r",
+            it.get("product_name"),
+            bad,
+        )
+    return cleared
+
+
+def _is_degraded_bottom_clipped_total_row(
+    kept_totals: Sequence[Dict[str, Any]],
+    products: Sequence[Dict[str, Any]],
+    column_map: Optional[Sequence[Dict[str, Any]]],
+) -> bool:
+    """True when one bottom-edge Total Value row under-reads complete reconciled lines.
+
+    Mobile WPS/Excel screenshots frequently slice the last row horizontally
+    through the waist of every digit (``y_center >= 0.88``), producing misread
+    amounts strictly below the exact sum of the unclipped visible rows while
+    all >=10 product rows carry printed money and balance cleanly.
+    """
+    if len(kept_totals or []) != 1 or len(products or []) < 10:
+        return False
+    ftr = kept_totals[0]
+    if not isinstance(ftr, dict):
+        return False
+    fname = str(ftr.get("product_name") or "").strip()
+    if not fname or re.search(r"(?i)grand\s+total", fname):
+        return False
+    if not re.search(r"(?i)total\s+values?\b", fname):
+        return False
+    ftr_ex = ftr.get("extra") if isinstance(ftr.get("extra"), dict) else {}
+    try:
+        y_center = float(ftr_ex.get("y_center")) if ftr_ex.get("y_center") is not None else None
+    except (TypeError, ValueError):
+        y_center = None
+    if y_center is None or y_center < 0.88:
+        return False
+    canons = {
+        str(c.get("canonical") or "")
+        for c in (column_map or [])
+        if isinstance(c, dict)
+    }
+    if not {"sales_value", "closing_value"}.issubset(canons):
+        return False
+    from services.stock_reconciliation import reconcile_row
+
+    nz_money = 0
+    recon_pass = 0
+    recon_fail = 0
+    for it in products:
+        if not isinstance(it, dict):
+            continue
+        it_ex = it.get("extra") if isinstance(it.get("extra"), dict) else {}
+        fs = it_ex.get("field_source") if isinstance(it_ex.get("field_source"), dict) else {}
+        try:
+            sv_f = float(it.get("sales_value") or 0.0)
+        except (TypeError, ValueError):
+            sv_f = 0.0
+        try:
+            cv_f = float(it.get("closing_value") or 0.0)
+        except (TypeError, ValueError):
+            cv_f = 0.0
+        if (abs(sv_f) >= 0.01 and fs.get("sales_value") == "printed") or (
+            abs(cv_f) >= 0.01 and fs.get("closing_value") == "printed"
+        ):
+            nz_money += 1
+        rec = reconcile_row(it)
+        if rec.get("status") == "SKIPPED":
+            continue
+        if rec.get("valid"):
+            recon_pass += 1
+        else:
+            recon_fail += 1
+    if nz_money < 3 or recon_fail > 1 or recon_pass < max(10, int(len(products) * 0.9)):
+        return False
+
+    def _item_val(it: Dict[str, Any], keys: Tuple[str, ...]) -> float:
+        ex = it.get("extra") if isinstance(it.get("extra"), dict) else {}
+        for k in keys:
+            raw = it.get(k) if k != "purchase_value" else ex.get(k)
+            if raw in (None, ""):
+                raw = ex.get(k)
+            if raw not in (None, ""):
+                try:
+                    return float(raw)
+                except (TypeError, ValueError):
+                    pass
+        return 0.0
+
+    compared = 0
+    under_big = 0
+    under_mid = 0
+    for keys in (
+        ("purchase_value", "receipts_value"),
+        ("sales_value",),
+        ("closing_value",),
+    ):
+        ftr_v = None
+        for k in keys:
+            raw = ftr.get(k) if k != "purchase_value" else ftr_ex.get(k)
+            if raw in (None, ""):
+                raw = ftr_ex.get(k)
+            if raw not in (None, ""):
+                try:
+                    ftr_v = float(raw)
+                    break
+                except (TypeError, ValueError):
+                    pass
+        line_sum = round(sum(_item_val(it, keys) for it in products if isinstance(it, dict)), 2)
+        if ftr_v is None or line_sum <= 100.0:
+            continue
+        compared += 1
+        # A genuine cumulative total across missing pages would exceed line_sum.
+        if ftr_v > line_sum + 0.05:
+            return False
+        deficit = round(line_sum - ftr_v, 2)
+        if deficit >= 0.51:
+            under_big += 1
+        elif deficit >= 0.25:
+            under_mid += 1
+    return compared >= 2 and (under_big >= 1 or under_mid >= 2)
+
+
 def _stamp_vision_result(
     *,
     filename: str,
@@ -20973,11 +22417,13 @@ def _stamp_vision_result(
 ) -> Dict[str, Any]:
     result = _empty_result(filename, ext)
     products, peeled_totals = _peel_vision_total_named_items(line_items)
+    _clear_stray_margin_row_codes(products, column_map)
     # Pack|Sales|Closing|Cl Value screenshots often glue Pack into Product Name
     # (…OR6S / …CHO(10S / …SPRAY100 ML). Peel into packing — never invent.
     _peel_pack_from_line_items(products)
     extra_totals: List[Dict[str, Any]] = list(totals_rows or [])
     _extend_or_merge_vision_totals(extra_totals, peeled_totals)
+    _reconcile_near_expiry_non_deduction(products, extra_totals, column_map)
     result["line_items"] = products
     totals_rows = extra_totals
     if stockist_name:
@@ -20993,8 +22439,9 @@ def _stamp_vision_result(
     if period:
         # Accept only a clear printed report range — never a guessed single date.
         m = re.search(
-            r"(\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{4}-\d{2}-\d{2})\s*(?:to\s*:?|-|–|—)\s*"
-            r"(\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{4}-\d{2}-\d{2})",
+            r"(\d{1,2}[./-](?:\d{1,2}|[A-Za-z]{3,9})[./-]\d{2,4}|\d{4}-\d{2}-\d{2})"
+            r"\s*(?:up\s*to\s*:?|to\s*:?|-|–|—)\s*"
+            r"(\d{1,2}[./-](?:\d{1,2}|[A-Za-z]{3,9})[./-]\d{2,4}|\d{4}-\d{2}-\d{2})",
             period,
             re.I,
         )
@@ -21015,24 +22462,34 @@ def _stamp_vision_result(
             else:
                 result["report_title"] = result.get("report_title") or period
         else:
-            # "Oct26" / "Month Of Oct26" is a period label, not the report title.
+            # "Oct26" / "Month Of Oct26" / "10/2026" is a period label, not the report title.
             m_mon = re.search(
                 r"(?:For\s+The\s+Month\s+Of\s*:?\s*)?([A-Za-z]{3,9})\s*'?(\d{2,4})\s*$",
                 period,
                 re.I,
             )
+            m_num_mon = re.fullmatch(
+                r"\s*(?:Month\s*:?\s*)?(0?[1-9]|1[0-2])\s*[/\-]\s*(20\d{2})\s*",
+                period,
+                re.I,
+            )
             month_applied = False
-            if m_mon:
+            if m_mon or m_num_mon:
                 try:
-                    from services.sales_statement_extractor import _MONTH_MAP
                     import calendar as _cal
 
-                    mo = _MONTH_MAP.get(m_mon.group(1).lower()[:3]) or _MONTH_MAP.get(
-                        m_mon.group(1).lower()
-                    )
-                    y = int(m_mon.group(2))
-                    if y < 100:
-                        y += 2000
+                    if m_mon:
+                        from services.sales_statement_extractor import _MONTH_MAP
+
+                        mo = _MONTH_MAP.get(m_mon.group(1).lower()[:3]) or _MONTH_MAP.get(
+                            m_mon.group(1).lower()
+                        )
+                        y = int(m_mon.group(2))
+                        if y < 100:
+                            y += 2000
+                    else:
+                        mo = int(m_num_mon.group(1))
+                        y = int(m_num_mon.group(2))
                     if mo and 2000 <= y <= 2099:
                         last = _cal.monthrange(y, mo)[1]
                         result["period_from"] = f"{y:04d}-{mo:02d}-01"
@@ -21056,8 +22513,44 @@ def _stamp_vision_result(
             for c in (column_map or [])
             if isinstance(c, dict)
         }
-        if {"opening_qty", "purchase_qty", "sales_qty", "closing_qty"}.issubset(canons):
-            result["report_title"] = "STOCK & SALES STATEMENT"
+        has_barcode_hdr = any(
+            isinstance(c, dict)
+            and re.search(r"\bbar\s*code\b", str(c.get("header_text") or ""), re.I)
+            for c in (column_map or [])
+        )
+        if (
+            has_barcode_hdr
+            and {
+                "opening_qty",
+                "sales_qty",
+                "closing_qty",
+                "sales_value",
+                "closing_value",
+            }.issubset(canons)
+            and "opening_value" not in canons
+        ):
+            result["report_title"] = "Stock And Sales"
+        elif {"opening_qty", "sales_qty", "closing_qty"}.issubset(canons) and bool(
+            canons & {"purchase_qty", "receipts_qty"}
+        ):
+            _has_swilerp_hdrs = any(
+                isinstance(c, dict)
+                and re.search(
+                    r"\bdump\b|near\s*exp|op\.?\s*bal",
+                    str(c.get("header_text") or ""),
+                    re.I,
+                )
+                for c in (column_map or [])
+            ) and any(
+                isinstance(c, dict)
+                and re.search(r"\bissue\b", str(c.get("header_text") or ""), re.I)
+                for c in (column_map or [])
+            )
+            result["report_title"] = (
+                "Sales & Stock Statement"
+                if _has_swilerp_hdrs
+                else "STOCK & SALES STATEMENT"
+            )
     extra = result["totals"]["extra"]
     extra["extraction_method"] = "vision_table"
     extra["vision_table_final"] = True
@@ -21117,8 +22610,22 @@ def _stamp_vision_result(
         has_buy = bool(canons & {"purchase_qty", "receipts_qty"})
         has_sale = "sales_qty" in canons
         has_close = "closing_qty" in canons
-        has_saleret = bool(
-            canons & {"sales_return_qty", "sale_return", "expiry_damage_qty", "exp_damage"}
+        _has_active_expiry = any(
+            isinstance(it, dict)
+            and (
+                it.get("expiry_damage_qty") not in (None, "")
+                or (
+                    isinstance(it.get("extra"), dict)
+                    and (
+                        it["extra"].get("expiry_damage_qty") not in (None, "")
+                        or it["extra"].get("exp_damage") not in (None, "")
+                    )
+                )
+            )
+            for it in products
+        )
+        has_saleret = bool(canons & {"sales_return_qty", "sale_return"}) or (
+            bool(canons & {"expiry_damage_qty", "exp_damage"}) and _has_active_expiry
         )
         if has_open and has_buy and has_sale and has_close and not has_saleret:
             extra["stock_identity_kind"] = "opening_receipts_sales_closing"
@@ -21131,6 +22638,47 @@ def _stamp_vision_result(
                 "rows=%s reason=open_purchase_sale_closing_headers",
                 len(line_items or []),
             )
+            _no_line_sales_cols = (
+                "closing_value" in canons
+                and not (
+                    canons
+                    & {
+                        "sales_value",
+                        "opening_value",
+                        "purchase_value",
+                        "receipts_value",
+                        "rate",
+                        "free_in_qty",
+                    }
+                )
+            )
+            if _no_line_sales_cols and products:
+                _any_nz_sv = any(
+                    abs(float(it.get("sales_value") or 0.0)) >= 0.01
+                    for it in products
+                    if isinstance(it, dict)
+                )
+                if not _any_nz_sv:
+                    for it in products:
+                        if not isinstance(it, dict):
+                            continue
+                        it["sales_value"] = None
+                        _it_ex = it.setdefault("extra", {})
+                        if isinstance(_it_ex, dict):
+                            _it_fs = _it_ex.setdefault("field_source", {})
+                            if isinstance(_it_fs, dict):
+                                _it_fs["sales_value"] = "missing"
+                    extra["no_line_sales_value"] = True
+                    if any(
+                        isinstance(c, dict)
+                        and re.search(
+                            r"(?i)\bop[_\s.]*stk\b|\brcpts?\b|\bcl[_\s.]*stk\b",
+                            str(c.get("header_text") or ""),
+                        )
+                        for c in (column_map or [])
+                    ):
+                        extra.setdefault("layout", "op_stk_rcpts_sales_closing")
+    clipped_demoted = False
     if totals_rows:
         kept_totals, footer_money = _filter_lstsl_footer_total_rows(list(totals_rows))
         if footer_money:
@@ -21184,7 +22732,25 @@ def _stamp_vision_result(
                     _subtotal_fixes = list(_last_ex["grand_total_subtotal_repaired"])
             if _subtotal_fixes:
                 extra["grand_total_subtotal_repaired"] = _subtotal_fixes
+            if _is_degraded_bottom_clipped_total_row(
+                kept_totals, products, column_map
+            ):
+                extra["clipped_vision_total_row_ignored"] = list(kept_totals)
+                kept_totals = []
+                clipped_demoted = True
+                logger.info(
+                    "VISION_TABLE CLIPPED_FOOTER_IGNORED rows=%s "
+                    "reason=bottom_clipped_underreads_reconciled_lines",
+                    len(products),
+                )
+        if kept_totals:
             extra["vision_table_total_rows"] = kept_totals
+            for _tr in kept_totals:
+                if isinstance(_tr, dict) and isinstance(_tr.get("extra"), dict):
+                    if _tr["extra"].get("footer_text") and not extra.get("footer_text"):
+                        extra["footer_text"] = _tr["extra"]["footer_text"]
+                    if _tr["extra"].get("labeled_kv_footer") and not extra.get("labeled_kv_footer"):
+                        extra["labeled_kv_footer"] = True
             # Promote printed TOTAL-row money when top-level totals are still null.
             # Never invent — only copy values already mapped from the TOTAL row.
             promoted = _promote_printed_total_row_money(
@@ -21196,6 +22762,56 @@ def _stamp_vision_result(
                     "VISION_TABLE PRINTED_TOTAL_ROW_MONEY keys=%s",
                     sorted(promoted),
                 )
+            _has_remapped_money_footer = any(
+                isinstance(_tr, dict)
+                and isinstance(_tr.get("extra"), dict)
+                and _tr["extra"].get("remapped_qty_to_value_footer")
+                for _tr in kept_totals
+            )
+            _any_line_money_printed = any(
+                isinstance(it, dict)
+                and isinstance(it.get("extra"), dict)
+                and isinstance(it["extra"].get("field_source"), dict)
+                and any(
+                    it["extra"]["field_source"].get(mk) == "printed"
+                    and abs(float(it.get(mk) or it["extra"].get(mk) or 0.0)) >= 0.005
+                    for mk in (
+                        "opening_value",
+                        "receipts_value",
+                        "purchase_value",
+                        "sales_value",
+                        "closing_value",
+                    )
+                )
+                for it in products
+            )
+            if _has_remapped_money_footer and not _any_line_money_printed:
+                op_q = _sum_vision_product_fields(products, ("opening_qty",))
+                pu_q = _sum_vision_product_fields(
+                    products, ("receipts_qty", "purchase_qty")
+                )
+                sl_q = _sum_vision_product_fields(products, ("sales_qty",))
+                cl_q = _sum_vision_product_fields(products, ("closing_qty",))
+                if op_q is not None and result["totals"].get("opening_qty") in (None, ""):
+                    result["totals"]["opening_qty"] = op_q
+                    extra["opening_qty"] = op_q
+                if pu_q is not None and result["totals"].get("receipts_qty") in (None, ""):
+                    result["totals"]["receipts_qty"] = pu_q
+                    result["totals"]["purchase_qty"] = pu_q
+                    extra["receipts_qty"] = pu_q
+                    extra["purchase_qty"] = pu_q
+                if sl_q is not None and result["totals"].get("sales_qty") in (None, ""):
+                    result["totals"]["sales_qty"] = sl_q
+                    extra["sales_qty"] = sl_q
+                if cl_q is not None and result["totals"].get("closing_qty") in (None, ""):
+                    result["totals"]["closing_qty"] = cl_q
+                    extra["closing_qty"] = cl_q
+                extra["total_row_source"] = "line_item_sum"
+                extra["total_value_row_source"] = "footer_total_as_value"
+                extra["product_rows_qty_only"] = True
+                extra["qty_only"] = False
+                extra["has_printed_sales_value"] = True
+                extra["no_sales_value"] = False
             # Qty-only lines stamp sales_value=0.0 — mirror printed totals for UI.
             try:
                 from services.stock_native_resolver import (
@@ -21311,6 +22927,81 @@ def _stamp_vision_result(
                 "compared": False,
                 "reason": "lstsl_footer_only",
             }
+    if clipped_demoted:
+        op_q = _sum_vision_product_fields(products, ("opening_qty",))
+        pu_q = _sum_vision_product_fields(products, ("receipts_qty", "purchase_qty"))
+        sl_q = _sum_vision_product_fields(products, ("sales_qty",))
+        cl_q = _sum_vision_product_fields(products, ("closing_qty",))
+        pv = _sum_vision_product_fields(products, ("purchase_value", "receipts_value"))
+        sv = _sum_vision_product_fields(products, ("sales_value",))
+        cv = _sum_vision_product_fields(products, ("closing_value",))
+        if op_q is not None:
+            result["totals"]["opening_qty"] = op_q
+            extra["opening_qty"] = op_q
+        if pu_q is not None:
+            result["totals"]["receipts_qty"] = pu_q
+            result["totals"]["purchase_qty"] = pu_q
+            extra["receipts_qty"] = pu_q
+        if sl_q is not None:
+            result["totals"]["sales_qty"] = sl_q
+            extra["sales_qty"] = sl_q
+        if cl_q is not None:
+            result["totals"]["closing_qty"] = cl_q
+            extra["closing_qty"] = cl_q
+        if pv is not None:
+            result["totals"]["purchase_value"] = pv
+            result["totals"]["receipts_value"] = pv
+            extra["purchase_value"] = pv
+            extra["receipts_value"] = pv
+            extra["inward_value"] = pv
+        if sv is not None:
+            result["totals"]["sales_value"] = sv
+            extra["sales_value"] = sv
+            extra["has_printed_sales_value"] = True
+            extra["sales_value_source"] = "line_item_sum"
+        if cv is not None:
+            result["totals"]["closing_value"] = cv
+            extra["closing_value"] = cv
+            extra["closing_value_source"] = "line_item_sum"
+        extra["total_row_source"] = "line_item_sum_clipped_footer_ignored"
+        extra["total_value_row_source"] = "line_item_sum"
+    _dump_q = _sum_vision_product_fields(products, ("dump_qty",))
+    if _dump_q is not None and result["totals"].get("dump_qty") in (None, ""):
+        result["totals"]["dump_qty"] = _dump_q
+        extra["dump_qty"] = _dump_q
+    _near_q = _sum_vision_product_fields(products, ("near_expiry_qty",))
+    if _near_q is not None and result["totals"].get("near_expiry_qty") in (None, ""):
+        result["totals"]["near_expiry_qty"] = _near_q
+        extra["near_expiry_qty"] = _near_q
+    # Barcode|Name|Pack|Opening|Purchase|Sale|Closing|Pur/Sale/Closing Value has no
+    # Opening Value column on product rows — do not fail validation on missing opening_value.
+    _stamp_canons = {
+        str(c.get("canonical") or "")
+        for c in (column_map or [])
+        if isinstance(c, dict)
+    }
+    _any_line_opv = any(
+        isinstance(it, dict)
+        and (
+            it.get("opening_value") not in (None, "")
+            or (
+                isinstance(it.get("extra"), dict)
+                and it["extra"].get("opening_value") not in (None, "")
+            )
+        )
+        and isinstance(it.get("extra"), dict)
+        and (it["extra"].get("field_source") or {}).get("opening_value") == "printed"
+        for it in products
+    )
+    if (
+        "opening_value" not in _stamp_canons
+        and "closing_value" in _stamp_canons
+        and bool(_stamp_canons & {"sales_value", "purchase_value", "receipts_value"})
+        and not _any_line_opv
+        and extra.get("opening_value") in (None, "")
+        and not extra.get("qty_only")
+    ):
+        extra["no_opening_value"] = True
     # TOTAL VALUE present → never claim qty_only (blocks sales-value recovery).
     has_total_value = False
     for row in (totals_rows or []):
@@ -21849,6 +23540,324 @@ def _vision_table_quality_fallback_reason(result: Dict[str, Any]) -> Optional[st
     return None
 
 
+def build_headerless_qty_value_table_prompt() -> str:
+    """Prompt specialization for cropped headerless Qty+Value screen pages."""
+    return build_table_prompt() + (
+        "\nHEADERLESS QTY+VALUE SCREEN CONTINUATION RULE: This image shows the continuation "
+        "and TOTAL rows of a stock statement whose column headers scrolled off-screen. "
+        "There are NO extra spacer columns between data columns! Align columns strictly "
+        "left-to-right as exact physical columns with column_count equal to printed columns "
+        "(e.g. 11 for [Product Name, Pack, Opening Qty, Opening Value, Receipt Qty, "
+        "Receipt Value, Sales Qty, Sales Value, Closing Qty, Closing Value, Extra] — NEVER "
+        "append phantom blank columns like column_count = 13 or 15!). "
+        "Emit synthetic header_rows matching those physical column names left-to-right: "
+        "[[{text:'Product Name',col_index:0},{text:'Pack',col_index:1},"
+        "{text:'Opening Qty',col_index:2},{text:'Opening Value',col_index:3},"
+        "{text:'Receipt Qty',col_index:4},{text:'Receipt Value',col_index:5},"
+        "{text:'Sales Qty',col_index:6},{text:'Sales Value',col_index:7},"
+        "{text:'Closing Qty',col_index:8},{text:'Closing Value',col_index:9},"
+        "{text:'Extra',col_index:10}]] (omitting Extra if only 10 columns are printed, "
+        "or adjusting if a Rate column is printed). CRITICAL: Every printed hyphen '-' is a "
+        "real cell value \"-\" inside its quantity column — on zero rows keep ['-', '0.00'] "
+        "per pair rather than dropping '-' or shifting '0.00' left! Look strictly horizontally "
+        "across each printed text line so you NEVER copy a number from the row above or below "
+        "into a different product's row."
+    )
+
+
+def _crop_bright_screen_bezel_region(image_bytes: bytes) -> Optional[bytes]:
+    """Crop a bright monitor/phone screen out of a darker bedsheet/bezel photo.
+
+    Returns enhanced JPEG bytes only when a clear bright rectangular frame sits
+    inside a darker border; returns None on normal scans and borderless sheets.
+    Orientation uses the local EXIF helper (6.0 / 6× upright guard).
+    """
+    if not image_bytes:
+        return None
+    try:
+        import io
+        import numpy as np
+        from PIL import Image, ImageEnhance, ImageFilter, ImageOps
+    except Exception:
+        return None
+    try:
+        oriented = _exif_orient_image_bytes(image_bytes)
+        im = Image.open(io.BytesIO(oriented)).convert("RGB")
+        arr = np.array(im)
+        h, w = arr.shape[:2]
+        if w < 600 or h < 400:
+            return None
+        gray = (0.299 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.114 * arr[:, :, 2]).astype(
+            np.uint8
+        )
+        mask = (gray > 135).astype(np.uint8) * 255
+        bbox: Optional[Tuple[int, int, int, int, float]] = None
+        best_contour = None
+        try:
+            import cv2
+
+            kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (15, 15))
+            opened = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
+            cnts, _ = cv2.findContours(opened, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            if cnts:
+                c = max(cnts, key=cv2.contourArea)
+                bx, by, bw, bh = cv2.boundingRect(c)
+                bbox = (bx, by, bw, bh, float(cv2.contourArea(c)))
+                best_contour = c
+        except Exception:
+            small = Image.fromarray(mask, mode="L").resize(
+                (max(32, w // 8), max(32, h // 8)), Image.Resampling.NEAREST
+            )
+            opened_im = small.filter(ImageFilter.MinFilter(3)).filter(
+                ImageFilter.MaxFilter(3)
+            )
+            sm = np.array(opened_im) > 127
+            ys, xs = np.where(sm)
+            if len(xs) > 0:
+                sx = w / float(sm.shape[1])
+                sy = h / float(sm.shape[0])
+                bx = int(xs.min() * sx)
+                by = int(ys.min() * sy)
+                bw = max(1, int((xs.max() + 1) * sx) - bx)
+                bh = max(1, int((ys.max() + 1) * sy) - by)
+                c_area = float(np.count_nonzero(sm)) * sx * sy
+                bbox = (bx, by, bw, bh, c_area)
+        if bbox is None:
+            return None
+        x, y, bw, bh, contour_area = bbox
+        frame_area = float(w * h)
+        area_frac = (bw * bh) / frame_area if frame_area > 0 else 1.0
+        rect_fill = contour_area / float(bw * bh) if bw > 0 and bh > 0 else 0.0
+        if not (0.20 <= area_frac <= 0.78 and rect_fill >= 0.78):
+            return None
+        if bw < 0.45 * w or bh < 0.25 * h:
+            return None
+        in_med = float(np.median(gray[y : y + bh : 4, x : x + bw : 4]))
+        outside_mask = np.ones((h, w), dtype=bool)
+        outside_mask[y : y + bh, x : x + bw] = False
+        out_samples = gray[::4, ::4][outside_mask[::4, ::4]]
+        if len(out_samples) < 50:
+            return None
+        out_med = float(np.median(out_samples))
+        if in_med < 180.0 or out_med > 125.0 or (in_med - out_med) < 75.0:
+            return None
+        pad = 12
+        x0, y0 = max(0, x - pad), max(0, y - pad)
+        x1, y1 = min(w, x + bw + pad), min(h, y + bh + pad)
+        crop_arr = arr[y0:y1, x0:x1]
+        unwarped = False
+        if best_contour is not None:
+            try:
+                import cv2
+
+                hull = cv2.convexHull(best_contour)
+                cmask = np.zeros((h, w), dtype=np.uint8)
+                cv2.drawContours(cmask, [hull], -1, 255, -1)
+                xs_scan = np.arange(x + int(0.08 * bw), x + int(0.92 * bw), 8)
+                top_pts, bot_pts = [], []
+                for xs_col in xs_scan:
+                    ys_col = np.where(cmask[:, xs_col] > 0)[0]
+                    if len(ys_col) > bh * 0.5:
+                        top_pts.append((float(xs_col), float(ys_col[0])))
+                        bot_pts.append((float(xs_col), float(ys_col[-1])))
+                if len(top_pts) >= 8 and len(bot_pts) >= 8:
+                    vx_t, vy_t, x0_t, y0_t = cv2.fitLine(
+                        np.array(top_pts, dtype=np.float32), cv2.DIST_HUBER, 0, 0.01, 0.01
+                    ).ravel()
+                    vx_b, vy_b, x0_b, y0_b = cv2.fitLine(
+                        np.array(bot_pts, dtype=np.float32), cv2.DIST_HUBER, 0, 0.01, 0.01
+                    ).ravel()
+                    if abs(vx_t) > 1e-4 and abs(vx_b) > 1e-4:
+                        top_deg = abs(float(np.degrees(np.arctan2(vy_t, vx_t))))
+                        bot_deg = abs(float(np.degrees(np.arctan2(vy_b, vx_b))))
+                        if (
+                            top_deg <= 10.0
+                            and bot_deg <= 10.0
+                            and max(top_deg, bot_deg) >= 0.25
+                        ):
+                            xL = max(0.0, float(x - pad))
+                            xR = min(float(w - 1), float(x + bw + pad))
+                            ytL = float(y0_t + (xL - x0_t) * (vy_t / vx_t) - pad)
+                            ytR = float(y0_t + (xR - x0_t) * (vy_t / vx_t) - pad)
+                            ybL = float(y0_b + (xL - x0_b) * (vy_b / vx_b) + pad)
+                            ybR = float(y0_b + (xR - x0_b) * (vy_b / vx_b) + pad)
+                            hL, hR = ybL - ytL, ybR - ytR
+                            dw = int(round(xR - xL))
+                            dh = int(round(max(hL, hR)))
+                            if (
+                                dw >= 200
+                                and dh >= 100
+                                and 0.5 * bh <= min(hL, hR)
+                                and max(hL, hR) <= 1.5 * bh
+                            ):
+                                src_q = np.array(
+                                    [[xL, ytL], [xR, ytR], [xR, ybR], [xL, ybL]],
+                                    dtype=np.float32,
+                                )
+                                dst_q = np.array(
+                                    [[0, 0], [dw, 0], [dw, dh], [0, dh]],
+                                    dtype=np.float32,
+                                )
+                                mat = cv2.getPerspectiveTransform(src_q, dst_q)
+                                crop_arr = cv2.warpPerspective(
+                                    arr,
+                                    mat,
+                                    (dw, dh),
+                                    flags=cv2.INTER_CUBIC,
+                                    borderMode=cv2.BORDER_REPLICATE,
+                                )
+                                unwarped = True
+            except Exception:
+                unwarped = False
+        crop = Image.fromarray(crop_arr)
+        crop = ImageOps.autocontrast(crop, cutoff=1)
+        crop = ImageEnhance.Sharpness(crop).enhance(1.5)
+        buf = io.BytesIO()
+        crop.save(buf, format="JPEG", quality=95)
+        logger.info(
+            "VISION_TABLE BRIGHT_SCREEN_BEZEL_CROP orig=%sx%s box=(%s,%s,%s,%s) unwarped=%s in_med=%.0f out_med=%.0f fill=%.2f",
+            w,
+            h,
+            x0,
+            y0,
+            x1,
+            y1,
+            unwarped,
+            in_med,
+            out_med,
+            rect_fill,
+        )
+        return buf.getvalue()
+    except Exception:
+        logger.info("VISION_TABLE BRIGHT_SCREEN_BEZEL_CROP status=failed")
+        return None
+
+
+def _apply_vision_table_post_map_passes(
+    all_items: List[Dict[str, Any]],
+    all_totals: List[Dict[str, Any]],
+    column_map: Sequence[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Apply deterministic post-map column/shift/total passes to mapped rows."""
+    cols = list(column_map or [])
+    _apply_purchase_sale_stock_left_shift_pass(all_items, cols)
+    _apply_closing_money_parked_in_qty_pass(all_items)
+    _apply_closing_qty_parked_in_value_pass(all_items)
+    _apply_sval_money_from_physical_cells_pass(all_items, columns=cols)
+    _apply_issue_value_left_shift_pass(all_items)
+    _apply_closing_pair_unswap_pass(all_items)
+    _apply_tot_qty_value_header_shift_pass(all_items)
+    _apply_negative_qty_unread_pass(all_items)
+    _apply_unread_zero_opening_pass(all_items)
+    _apply_item_pack_free_opening_in_purchase_pass(all_items, cols)
+    _apply_item_pack_free_sale_in_free_pass(all_items, cols)
+    _apply_unread_zero_closing_pass(all_items)
+    _apply_closing_qty_from_header_pass(all_items, cols)
+    _apply_issue_from_header_pass(all_items, cols, allow_value_gap_synth=False)
+    for i, item in enumerate(all_items):
+        if not isinstance(item, dict):
+            continue
+        nxt = all_items[i + 1] if i + 1 < len(all_items) else None
+        _repair_closing_value_parked_in_sales_value(
+            item, nxt if isinstance(nxt, dict) else None
+        )
+        _repair_pack_rate_opening_receipt_sales_in_free(item)
+        _repair_clear_money_duplicate_free_out(item)
+    _repair_pack_rate_closing_shifted_to_prev(all_items)
+    for item in all_items:
+        if isinstance(item, dict):
+            _repair_pack_rate_sales_parked_in_receipt(item)
+            _repair_pack_rate_spurious_sale_return(item)
+    _clear_neighbor_stolen_closing_fields(all_items)
+    peeled_items, peeled_totals = _peel_vision_total_named_items(all_items)
+    _extend_or_merge_vision_totals(all_totals, peeled_totals)
+    return peeled_items
+
+
+def _should_try_headerless_full_table_recovery(
+    *,
+    errors: Sequence[str],
+    column_map: Sequence[Dict[str, Any]],
+    all_totals: Sequence[Dict[str, Any]],
+    flagged: Sequence[int],
+    money_shift_idxs: Sequence[int],
+) -> bool:
+    """True when headerless Call 1 collapsed Qty|Value columns and broke rows/totals."""
+    err_set = {str(e) for e in (errors or [])}
+    if "DATA_HEADER_LAYOUT_REPAIR" not in err_set or "CELL_LAYOUT_QTY_VALUE_REPAIR" not in err_set:
+        return False
+    col_canons = {
+        str(c.get("canonical") or "")
+        for c in (column_map or [])
+        if isinstance(c, dict)
+    } - {"", "ignore"}
+    missing_closing = "closing_qty" not in col_canons and len(col_canons) >= 5
+    money_in_total_qty = False
+    for tot in all_totals or []:
+        if not isinstance(tot, dict):
+            continue
+        for key in ("receipts_qty", "sales_qty", "closing_qty"):
+            raw = tot.get(key)
+            num = parse_number(raw) if raw not in (None, "") else None
+            if (
+                num is not None
+                and abs(float(num)) >= 100.0
+                and abs(float(num) - int(float(num))) > 0.001
+            ):
+                money_in_total_qty = True
+                break
+        if money_in_total_qty:
+            break
+    if not (missing_closing or money_in_total_qty):
+        return False
+    return bool(flagged or money_shift_idxs or money_in_total_qty)
+
+
+def _result_has_closing_qty_column(
+    column_map: Sequence[Dict[str, Any]],
+    items: Sequence[Dict[str, Any]],
+) -> bool:
+    """True when this read already mapped a closing-qty column.
+
+    The vision-table loop keeps an untrusted cell-layout map off the shared
+    column_map variable. A printed closing_qty on a row is the same evidence.
+    """
+    if any(
+        isinstance(col, dict) and col.get("canonical") == "closing_qty"
+        for col in (column_map or [])
+    ):
+        return True
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        source = (item.get("extra") or {}).get("field_source")
+        if isinstance(source, dict) and source.get("closing_qty") == "printed":
+            return True
+    return False
+
+
+def _headerless_second_read_replaces_first(
+    *,
+    prior_flagged: int,
+    prior_valid_ratio: float,
+    prior_has_closing_qty: bool,
+    new_flagged: int,
+    new_valid_ratio: float,
+    new_has_closing_qty: bool,
+) -> bool:
+    """True when the headerless re-read is strictly better, or it restores closing qty.
+
+    A tie on flagged-row count and valid ratio keeps the first read. The re-read
+    still replaces that tie when the first map had no closing_qty column and the
+    re-read mapped one. A higher flagged count or a lower valid ratio never replaces.
+    """
+    if new_flagged > prior_flagged or new_valid_ratio < prior_valid_ratio:
+        return False
+    if new_flagged < prior_flagged or new_valid_ratio > prior_valid_ratio:
+        return True
+    return (not prior_has_closing_qty) and bool(new_has_closing_qty)
+
+
 def run_vision_table_path(
     file_bytes: bytes,
     input_type: str,
@@ -22007,6 +24016,9 @@ def run_vision_table_path(
             _grid_prompt = str(ctx.get("prompt") or "")
             if _grid_prompt:
                 _vision_ctx["prompt"] = _grid_prompt
+            _ctx_model = str(ctx.get("model") or "").strip()
+            if _ctx_model:
+                _vision_ctx["model"] = _ctx_model
             raw = extract_stock_table_vision(batch, _vision_ctx)
             calls += 1
             _log_vision_boundary(
@@ -22073,6 +24085,7 @@ def run_vision_table_path(
                             calls,
                             request_id,
                         )
+                        _adopt_longer_printed_value_total(all_items, raw)
                         errors.append("STRUCTURAL_ERROR")
                         continue
                     _log("status=fallback", reason="STRUCTURAL_ERROR", gemini_calls=calls)
@@ -22128,21 +24141,10 @@ def run_vision_table_path(
                     item.setdefault("extra", {})["vision_row_index"] = i
             _log("vertical_split_deduped", rows=len(all_items))
 
-        # Final pass before stamp/classify — catches money still parked in qty.
-        _apply_purchase_sale_stock_left_shift_pass(all_items, column_map or [])
-        _apply_closing_money_parked_in_qty_pass(all_items)
-        _apply_closing_qty_parked_in_value_pass(all_items)
-        _apply_sval_money_from_physical_cells_pass(
-            all_items, columns=column_map or []
+        # Apply shared deterministic post-map normalization passes before stamping.
+        all_items = _apply_vision_table_post_map_passes(
+            all_items, all_totals, column_map or []
         )
-        _apply_issue_value_left_shift_pass(all_items)
-        _apply_closing_pair_unswap_pass(all_items)
-        _apply_tot_qty_value_header_shift_pass(all_items)
-        _apply_negative_qty_unread_pass(all_items)
-        _apply_unread_zero_opening_pass(all_items)
-        _apply_item_pack_free_opening_in_purchase_pass(all_items, column_map or [])
-        _apply_item_pack_free_sale_in_free_pass(all_items, column_map or [])
-        _apply_unread_zero_closing_pass(all_items)
         def _restamp_totals_after_reread() -> None:
             nonlocal result
             if not all_totals:
@@ -22454,6 +24456,123 @@ def run_vision_table_path(
         money_shift_idxs = _detect_qty_value_column_shift_indices(
             result.get("line_items") or [], column_map
         )
+        # Headerless Qty|Value screen photos only. One Gemini call, and only
+        # while this file is still under the shared budget (image default 2).
+        if (
+            calls < gemini_budget
+            and calls < 2
+            and kind == "image"
+            and original_image_for_reread
+            and not zl_ym
+            and _should_try_headerless_full_table_recovery(
+                errors=errors,
+                column_map=column_map,
+                all_totals=all_totals,
+                flagged=flagged,
+                money_shift_idxs=money_shift_idxs,
+            )
+        ):
+            _screen_crop = _crop_bright_screen_bezel_region(original_image_for_reread)
+            _hdr_rec_img = _screen_crop or original_image_for_reread
+            _hdr_ctx: Dict[str, Any] = {
+                "label": "stock_vision_headerless_full_table_recovery",
+                "prompt": build_headerless_qty_value_table_prompt(),
+                "request_id": request_id,
+            }
+            _apply_recovery_model_override(_hdr_ctx)
+            raw_hdr = extract_stock_table_vision([_hdr_rec_img], _hdr_ctx)
+            calls += 1
+            result["totals"]["extra"]["gemini_calls"] = calls
+            if not raw_hdr.get("error"):
+                mapped_hdr = map_vision_table(
+                    raw_hdr, carry_header=None, request_id=request_id
+                )
+                _hdr_errs = [str(e) for e in (mapped_hdr.get("errors") or [])]
+                _hdr_items = list(mapped_hdr.get("line_items") or [])
+                _hdr_totals = list(mapped_hdr.get("totals_rows") or [])
+                _hdr_cols = list(mapped_hdr.get("column_map") or [])
+                _hdr_canons = {
+                    str(c.get("canonical") or "")
+                    for c in _hdr_cols
+                    if isinstance(c, dict)
+                }
+                if (
+                    "STRUCTURAL_ERROR" not in _hdr_errs
+                    and len(_hdr_items) >= max(1, int(0.7 * len(all_items)))
+                    and "closing_qty" in _hdr_canons
+                ):
+                    for idx_r, it_r in enumerate(_hdr_items):
+                        if isinstance(it_r, dict):
+                            it_r.setdefault("extra", {})["vision_row_index"] = idx_r
+                    _hdr_items = _apply_vision_table_post_map_passes(
+                        _hdr_items, _hdr_totals, _hdr_cols
+                    )
+                    _hdr_cls = classify_result({"line_items": _hdr_items})
+                    _hdr_stamped = _stamp_vision_result(
+                        filename=filename,
+                        ext=ext,
+                        line_items=_hdr_items,
+                        column_map=_hdr_cols,
+                        classified=_hdr_cls,
+                        errors=_hdr_errs,
+                        gemini_calls=calls,
+                        gemini_budget=gemini_budget,
+                        stockist_name=mapped_hdr.get("stockist_name") or stockist_name,
+                        stockist_address=mapped_hdr.get("stockist_address") or stockist_address,
+                        company_name=mapped_hdr.get("company_name") or company_name,
+                        statement_period=mapped_hdr.get("statement_period") or statement_period,
+                        totals_rows=_hdr_totals,
+                    )
+                    _hdr_reconciled = apply_stock_reconciliation(
+                        _hdr_stamped, request_id=request_id, page=1, recovery_attempt=1
+                    )
+                    _hdr_flagged = flagged_row_indices(_hdr_reconciled)
+                    _old_vr = float(
+                        ((result.get("totals") or {}).get("extra") or {}).get("valid_ratio")
+                        or 0.0
+                    )
+                    _new_cls = classify_result(_hdr_reconciled)
+                    _new_vr = float(_new_cls.get("valid_ratio") or 0.0)
+                    _prior_has_closing = _result_has_closing_qty_column(
+                        column_map, all_items
+                    )
+                    if _headerless_second_read_replaces_first(
+                        prior_flagged=len(flagged),
+                        prior_valid_ratio=_old_vr,
+                        prior_has_closing_qty=_prior_has_closing,
+                        new_flagged=len(_hdr_flagged),
+                        new_valid_ratio=_new_vr,
+                        new_has_closing_qty="closing_qty" in _hdr_canons,
+                    ):
+                        all_items = _hdr_reconciled.get("line_items") or _hdr_items
+                        all_totals = _hdr_totals
+                        column_map = _hdr_cols
+                        errors = _hdr_errs
+                        _hdr_reconciled["totals"]["extra"]["row_status_counts"] = (
+                            _new_cls.get("row_status_counts") or {}
+                        )
+                        _hdr_reconciled["totals"]["extra"]["valid_ratio"] = _new_vr
+                        _hdr_reconciled["totals"]["extra"][
+                            "headerless_full_table_recovery"
+                        ] = True
+                        if _screen_crop:
+                            _hdr_reconciled["totals"]["extra"][
+                                "bright_screen_bezel_cropped"
+                            ] = True
+                        result = _hdr_reconciled
+                        flagged = _hdr_flagged
+                        money_shift_idxs = _detect_qty_value_column_shift_indices(
+                            all_items, column_map
+                        )
+                        logger.info(
+                            "STOCK_VISION_HEADERLESS_FULL_TABLE_RECOVERY accepted=true "
+                            "cropped=%s rows=%s flagged=%s valid_ratio=%s calls=%s",
+                            bool(_screen_crop),
+                            len(all_items),
+                            len(flagged),
+                            _new_vr,
+                            calls,
+                        )
         if (
             (flagged or money_shift_idxs)
             and calls < gemini_budget
@@ -22513,6 +24632,28 @@ def run_vision_table_path(
                 _append_recovery_indices_to_meta(
                     recovery_meta, line_items_now, money_shift_idxs
                 )
+            if (
+                use_focused
+                and len(line_items_now) >= 8
+                and len(flagged_meta) <= 4
+                and len(recovery_meta) < 8
+            ):
+                # Dense-table vertical row-shift: a failing row's valid tuple
+                # often landed on its preceding neighbor (making that neighbor
+                # look balanced). Include idx-1 in the same composite crop so
+                # merge_reread verifies both rows together without extra calls.
+                _adj: List[int] = []
+                for _fm in flagged_meta:
+                    if not isinstance(_fm, dict):
+                        continue
+                    _li = _fm.get("list_index")
+                    if isinstance(_li, int) and _li > 0:
+                        _adj.append(_li - 1)
+                if _adj:
+                    _max_add = max(0, 8 - len(recovery_meta))
+                    _append_recovery_indices_to_meta(
+                        recovery_meta, line_items_now, _adj[:_max_add]
+                    )
             if recovery_meta:
                 _row_ys = [
                     float((it.get("extra") or {}).get("y_center"))
@@ -22754,10 +24895,10 @@ def run_vision_table_path(
                     )
                     result["totals"] = _restamped["totals"]
 
-        # Focused header+footer reread when a printed TOTAL row already carries
-        # values (so footer_total_pass above skipped) yet its qty cells (0 vs 425
-        # or free_out-shifted sales) break closing identity or disagree with
-        # balanced line sums.
+        # Focused local OCR repair on 4-pair qty|value TOTAL rows before burning a
+        # second Gemini call: fixes single dropped/shifted qty cells (e.g.
+        # receipts_qty=0/sales_qty=595 when printed is 595 / 92523.15 | 940 / 169607.55)
+        # directly against the 4 printed rupee amounts on the same TOTAL line.
         _post_ftr_ex = (
             ((result.get("totals") or {}).get("extra") or {})
             if isinstance(result.get("totals"), dict)
@@ -22773,6 +24914,71 @@ def run_vision_table_path(
             or _post_sv.get("footer_vs_line_mismatch")
         ) and not bool(_post_ftr_ex.get("footer_cumulative_partial_page"))
         _post_totals_list = list(_post_ftr_ex.get("vision_table_total_rows") or all_totals or [])
+        if (
+            _ftr_qty_mismatch
+            and _post_totals_list
+            and kind == "image"
+            and original_image_for_reread
+            and all_items
+            and int(_post_ftr_ex.get("stock_reconciliation_fail_count") or 0) == 0
+        ):
+            repaired_tot = _repair_vision_footer_qty_from_ocr(
+                original_image_for_reread,
+                all_items,
+                _post_totals_list[-1],
+            )
+            if isinstance(repaired_tot, dict):
+                new_totals = list(_post_totals_list[:-1]) + [repaired_tot]
+                all_totals = new_totals
+                _restamped = _stamp_vision_result(
+                    filename=filename,
+                    ext=ext,
+                    line_items=result.get("line_items") or [],
+                    column_map=column_map,
+                    classified=classify_result(result),
+                    errors=errors,
+                    gemini_calls=calls,
+                    gemini_budget=gemini_budget,
+                    stockist_name=result.get("stockist_name"),
+                    stockist_address=result.get("stockist_address"),
+                    company_name=result.get("company_name"),
+                    statement_period=statement_period,
+                    totals_rows=new_totals,
+                )
+                result["totals"] = _restamped["totals"]
+                result["totals"]["extra"]["vision_footer_ocr_repair"] = True
+                result = apply_stock_reconciliation(
+                    result,
+                    request_id=request_id,
+                    page=1,
+                    recovery_attempt=1,
+                )
+                _post_ftr_ex = (result.get("totals") or {}).get("extra") or {}
+                _post_sv = (
+                    _post_ftr_ex.get("stock_validation")
+                    if isinstance(_post_ftr_ex.get("stock_validation"), dict)
+                    else {}
+                )
+                _ftr_qty_mismatch = bool(
+                    _post_ftr_ex.get("vision_footer_mismatch")
+                    or _post_sv.get("footer_vs_line_mismatch")
+                ) and not bool(_post_ftr_ex.get("footer_cumulative_partial_page"))
+                _post_totals_list = list(
+                    _post_ftr_ex.get("vision_table_total_rows") or all_totals or []
+                )
+                logger.info(
+                    "VISION_TABLE FOOTER_OCR_REPAIR opening=%s receipts=%s sales=%s closing=%s cumulative=%s",
+                    repaired_tot.get("opening_qty"),
+                    repaired_tot.get("receipts_qty"),
+                    repaired_tot.get("sales_qty"),
+                    repaired_tot.get("closing_qty"),
+                    bool(_post_ftr_ex.get("footer_cumulative_partial_page")),
+                )
+
+        # Focused header+footer reread when a printed TOTAL row already carries
+        # values (so footer_total_pass above skipped) yet its qty cells (0 vs 425
+        # or free_out-shifted sales) break closing identity or disagree with
+        # balanced line sums.
         if (
             _vision_footer_total_pass_enabled()
             and _ftr_qty_mismatch
@@ -23147,3 +25353,275 @@ def run_vision_table_path(
             "gemini_calls": int(ctx.get("gemini_calls") or 0),
             "gemini_budget": 2,
         }
+
+
+# ab78706 printed-cell repairs. Derived sales stay off.
+def _zl_opening_primary_closing_rate_value_enabled() -> bool:
+    """STOCK_VISION_ZL_OPENING_PRIMARY_CLOSING_RATE_VALUE — default ON.
+
+    No sales column on Opening_bal|Primary|Closing grids. Derive:
+    sales_qty = opening + Primary − closing (printed movement only);
+    sales_value / closing_value = qty × Secondaryrate when rate is printed.
+    """
+    return False
+
+def _repair_zl_item_primary_holds_closing(item: Dict[str, Any]) -> bool:
+    """When Closing is 0 and Primary holds a whole qty ≤ Opening, restore Closing.
+
+    Vision often parks Closing under Primary and leaves Closing as 0 (integer),
+    which then inflates derived sales to opening+Primary. Re-slot printed digits
+    only — Primary becomes 0.
+    """
+    if not isinstance(item, dict):
+        return False
+    extra = item.setdefault("extra", {})
+    if str(extra.get("layout") or "") not in {"", "zl_opening_primary_closing"}:
+        # Still allow when layout not stamped yet.
+        headers = extra.get("vision_column_headers") or []
+        blob = " ".join(str(h or "") for h in headers).lower()
+        if not (
+            "primary" in blob
+            and ("opening" in blob or "opening_bal" in blob.replace(" ", ""))
+            and ("closing" in blob or "closing_bal" in blob.replace(" ", ""))
+        ):
+            return False
+    fs = extra.setdefault("field_source", {})
+    if not isinstance(fs, dict):
+        return False
+    try:
+        oq = float(item.get("opening_qty")) if item.get("opening_qty") not in (None, "") else None
+        pq = float(item.get("receipts_qty")) if item.get("receipts_qty") not in (None, "") else None
+        if pq is None and item.get("purchase_qty") not in (None, ""):
+            pq = float(item.get("purchase_qty"))
+        cq = float(item.get("closing_qty")) if item.get("closing_qty") not in (None, "") else None
+    except (TypeError, ValueError):
+        return False
+    if oq is None or pq is None:
+        return False
+    if pq <= 0.001:
+        return False
+    if cq is not None and abs(cq) > 0.001:
+        return False
+    if oq + 0.001 < pq:
+        return False
+    # Primary should look like a whole closing qty, not money.
+    if abs(pq - round(pq)) > 0.001:
+        return False
+    item["receipts_qty"] = 0.0
+    if "purchase_qty" in item:
+        item["purchase_qty"] = 0.0
+    item["closing_qty"] = float(pq)
+    fs["purchase_qty"] = "printed"
+    fs["closing_qty"] = "printed"
+    logger.info(
+        "VISION_TABLE ZL_PRIMARY_HOLDS_CLOSING product=%s opening=%s "
+        "primary_was=%s closing_now=%s",
+        str(item.get("product_name") or "")[:60],
+        oq,
+        pq,
+        item["closing_qty"],
+    )
+    return True
+
+def _apply_zl_opening_primary_closing_rate_value_pass(
+    items: Sequence[Dict[str, Any]],
+    column_map: Sequence[Dict[str, Any]],
+) -> None:
+    """Derive sales + money from printed Opening/Primary/Closing/rate."""
+    if not _zl_opening_primary_closing_rate_value_enabled():
+        return
+    if not _columns_look_like_zl_opening_primary_closing(column_map):
+        return
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        extra = item.setdefault("extra", {})
+        fs = extra.setdefault("field_source", {})
+        if not isinstance(fs, dict):
+            continue
+        extra["layout"] = "zl_opening_primary_closing"
+        if _repair_zl_item_primary_holds_closing(item):
+            # Closing was restored — drop stale 0 closing_value so rate×qty runs.
+            item["closing_value"] = None
+            fs["closing_value"] = "missing"
+        rate = extra.get("unit_rate")
+        if rate is None:
+            rate = extra.get("secondary_rate")
+        try:
+            rate_f = float(rate) if rate not in (None, "") else None
+        except (TypeError, ValueError):
+            rate_f = None
+        if rate_f is not None and rate_f > 0:
+            extra["unit_rate"] = rate_f
+            extra["secondary_rate"] = rate_f
+
+        def _f(key: str) -> Optional[float]:
+            raw = item.get(key)
+            if raw is None and key == "receipts_qty":
+                raw = item.get("purchase_qty")
+            try:
+                return float(raw) if raw not in (None, "") else None
+            except (TypeError, ValueError):
+                return None
+
+        oq_f = _f("opening_qty")
+        pq_f = _f("receipts_qty")
+        if pq_f is None:
+            pq_f = _f("purchase_qty")
+        cq_f = _f("closing_qty")
+
+        # sales = opening + Primary − closing (Primary=0 when absent).
+        # Never invent when opening or closing were not read.
+        if oq_f is not None and cq_f is not None:
+            primary = 0.0 if pq_f is None else pq_f
+            sales_q = round(oq_f + primary - cq_f, 6)
+            if sales_q < -0.001:
+                item["sales_qty"] = None
+                item["sales_value"] = None
+                fs["sales_qty"] = "missing"
+                fs["sales_value"] = "missing"
+            else:
+                if sales_q < 0:
+                    sales_q = 0.0
+                item["sales_qty"] = float(sales_q)
+                fs["sales_qty"] = "derived"
+                if rate_f is not None and rate_f > 0:
+                    item["sales_value"] = round(float(sales_q) * rate_f, 2)
+                    fs["sales_value"] = "derived"
+                else:
+                    item["sales_value"] = None
+                    fs["sales_value"] = "missing"
+                logger.info(
+                    "VISION_TABLE ZL_OPENING_PRIMARY_CLOSING_DERIVED_SALES "
+                    "product=%s opening=%s primary=%s closing=%s "
+                    "sales_qty=%s sales_value=%s",
+                    str(item.get("product_name") or "")[:60],
+                    oq_f,
+                    primary,
+                    cq_f,
+                    item.get("sales_qty"),
+                    item.get("sales_value"),
+                )
+        else:
+            item["sales_qty"] = None
+            item["sales_value"] = None
+            fs["sales_qty"] = "missing"
+            fs["sales_value"] = "missing"
+
+        if (
+            rate_f is not None
+            and rate_f > 0
+            and cq_f is not None
+            and abs(cq_f) > 0.001
+            and _closing_value_missing(item)
+        ):
+            item["closing_value"] = round(cq_f * rate_f, 2)
+            fs["closing_value"] = "derived"
+            logger.info(
+                "VISION_TABLE ZL_OPENING_PRIMARY_CLOSING_RATE_VALUE "
+                "product=%s closing_qty=%s rate=%s closing_value=%s",
+                str(item.get("product_name") or "")[:60],
+                cq_f,
+                rate_f,
+                item["closing_value"],
+            )
+
+def _prefer_customer_name_stockist(
+    result: Dict[str, Any],
+    column_map: Sequence[Dict[str, Any]],
+    products: Sequence[Dict[str, Any]],
+) -> bool:
+    """Prefer Customer_name cell when Vision stockist_name is OCR garbage.
+
+    Opening_bal|Primary|Closing grids print the agency in Customer_name on
+    every row. Use that when the header stockist looks contaminated (SKU codes,
+    long digit runs, glued product text).
+    """
+    if not isinstance(result, dict):
+        return False
+    if not _columns_look_like_zl_opening_primary_closing(column_map):
+        return False
+    cust_idx = None
+    for col in column_map or []:
+        if not isinstance(col, dict):
+            continue
+        ht = normalize_header(col.get("header_text") or "")
+        if "customer" in ht and "code" not in ht and "name" in ht.replace(" ", ""):
+            try:
+                cust_idx = int(col.get("col_index"))
+            except (TypeError, ValueError):
+                cust_idx = None
+            break
+        if ht in {"customer name", "customer_name", "customername"}:
+            try:
+                cust_idx = int(col.get("col_index"))
+            except (TypeError, ValueError):
+                cust_idx = None
+            break
+    if cust_idx is None:
+        # Fall back: first ignore column labeled customer, or physical cell 0.
+        for col in column_map or []:
+            if not isinstance(col, dict):
+                continue
+            ht = normalize_header(col.get("header_text") or "")
+            if "customer" in ht and "code" not in ht:
+                try:
+                    cust_idx = int(col.get("col_index"))
+                except (TypeError, ValueError):
+                    cust_idx = None
+                break
+    if cust_idx is None:
+        cust_idx = 0
+
+    candidate = None
+    for item in products or []:
+        if not isinstance(item, dict):
+            continue
+        extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+        cells = extra.get("vision_raw_cells") or extra.get("physical_cells")
+        text = None
+        if isinstance(cells, (list, tuple)) and cust_idx < len(cells):
+            text = cells[cust_idx]
+        elif isinstance(cells, dict):
+            text = cells.get(str(cust_idx), cells.get(cust_idx))
+        if text is None:
+            continue
+        name = str(text).strip()
+        if not name or len(name) < 4:
+            continue
+        # Reject material codes / pure digits.
+        if re.fullmatch(r"\d{5,}", name):
+            continue
+        if re.search(r"(?i)\b(?:tablets?|syrup|capsules?|gel|lozenges?)\b", name):
+            continue
+        candidate = name
+        break
+    if not candidate:
+        return False
+
+    current = str(result.get("stockist_name") or "").strip()
+    contaminated = False
+    if not current:
+        contaminated = True
+    elif len(current) > 60:
+        contaminated = True
+    elif re.search(r"\d{6,}", current):
+        contaminated = True
+    elif re.search(
+        r"(?i)\b(?:tablets?|syrup|capsules?|gel|lozenges?|gasex|ashwagandha)\b",
+        current,
+    ):
+        contaminated = True
+    elif candidate.lower() not in current.lower() and current.lower() not in candidate.lower():
+        # Header OCR drifted entirely away from the Customer_name cell.
+        if re.search(r"\d", current) and not re.search(r"\d", candidate):
+            contaminated = True
+    if not contaminated:
+        return False
+    result["stockist_name"] = candidate
+    logger.info(
+        "VISION_TABLE CUSTOMER_NAME_STOCKIST was=%r now=%r",
+        current[:80] if current else None,
+        candidate[:80],
+    )
+    return True

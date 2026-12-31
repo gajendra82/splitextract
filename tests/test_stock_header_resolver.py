@@ -773,6 +773,14 @@ class ResolveColumnsUnitTests(unittest.TestCase):
             self.assertEqual(hair["closing_qty"], "50")
             self.assertEqual(hair["pack"], "60'S")
 
+    def test_exactly_three_sales_headers_map_qty_free_value(self):
+        """RioSaathi Sales|Sales|Sales is qty, free, value. A fourth Sales is not."""
+        out = resolve_columns(_cells("Product", "Sales", "Sales", "Sales", "Closing"))
+        by = {c["col_index"]: c["canonical"] for c in out["columns"]}
+        self.assertEqual(by[1], "sales_qty")
+        self.assertEqual(by[2], "free_out_qty")
+        self.assertEqual(by[3], "sales_value")
+
 
 class AssignCellsTests(unittest.TestCase):
     def _qty_columns(self, centers):
@@ -1131,6 +1139,56 @@ class TrailingSalesClosingMoneyTests(unittest.TestCase):
         out = assign_cells(tokens, columns)
         self.assertEqual(out["fields"]["pack"], "60`S")
         self.assertFalse(any(e["code"] == "CELL_COLLISION" for e in out["errors"]))
+
+    def test_pack_band_joins_split_count_and_unit(self):
+        """'1' + 'JAR' in the packing band is one pack, not a qty fragment."""
+        columns = [
+            {
+                "col_index": 0,
+                "header_text": "Particular",
+                "canonical": "product_name",
+                "confidence": 0.9,
+                "is_value": False,
+                "reason": "test",
+                "x_center": 0.07,
+            },
+            {
+                "col_index": 1,
+                "header_text": "Packing",
+                "canonical": "pack",
+                "confidence": 0.9,
+                "is_value": False,
+                "reason": "test",
+                "x_center": 0.28,
+            },
+            {
+                "col_index": 2,
+                "header_text": "Op.Qnt.",
+                "canonical": "opening_qty",
+                "confidence": 0.9,
+                "is_value": False,
+                "reason": "test",
+                "x_center": 0.40,
+            },
+        ]
+        tokens = [
+            {"x": 0.05, "text": "KOFLET LOZENGE"},
+            {"x": 0.255, "text": "1"},
+            {"x": 0.276, "text": "JAR"},
+        ]
+        out = assign_cells(tokens, columns)
+        self.assertEqual(out["fields"]["pack"], "1 JAR")
+        self.assertIsNone(out["fields"].get("opening_qty"))
+        ml = assign_cells(
+            [
+                {"x": 0.05, "text": "TALEKT SYRUP"},
+                {"x": 0.25, "text": "120"},
+                {"x": 0.276, "text": "ML"},
+            ],
+            columns,
+        )
+        self.assertEqual(ml["fields"]["pack"], "120 ML")
+        self.assertIsNone(ml["fields"].get("opening_qty"))
 
 
 class OpeingStockLmsSalesQtyLayoutTests(unittest.TestCase):
