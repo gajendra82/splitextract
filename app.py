@@ -43859,7 +43859,7 @@ async def extract_sales_statement_endpoint(file: UploadFile = File(...)):
                     fb_result = _cls().extract(file_bytes, filename)
                 except Exception:
                     continue
-                if fb_result and fb_result.get("line_items"):
+                if fb_result and (fb_result.get("line_items") or (fb_result.get("totals") or {}).get("extra", {}).get("manual_read")):
                     fb_rows = len(fb_result.get("line_items") or [])
                     fb_sv = (fb_result.get("totals") or {}).get("sales_value") or 0
                     is_preextracted = (fb_result.get("totals") or {}).get("extra", {}).get("manual_read")

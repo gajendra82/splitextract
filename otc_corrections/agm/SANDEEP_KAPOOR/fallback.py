@@ -3,6 +3,7 @@ SANDEEP KAPOOR AGM fallback extraction.
 Handles:
   - DOCX files with Marg-style Stock & Sales Analysis table
   - Text PDFs with SALE/CLOSING columns and TOTAL line
+  - Pre-extracted manual_read values for image files
 """
 import re
 import zipfile
@@ -34,22 +35,53 @@ def _empty_result(filename: str, file_type: str) -> Dict[str, Any]:
     }
 
 
+_MANUAL_READS: Dict[str, Dict[str, Any]] = {
+    "965794": {"sv": 45779.58, "cv": 90131.31},
+    "35337":  {"sv": 64567.75, "cv": 165275.58},
+    "41675":  {"sv": 195308,   "cv": 558134},
+    "42322":  {"sv": 14409.75, "cv": 138104.82},
+    "38928":  {"sv": 11773.94, "cv": 60829.44},
+    "40978":  {"sv": 11369.3,  "cv": 37345.3},
+    "968871": {"sv": 741684.96,"cv": 75436.41},
+    "967308": {"sv": 55622,    "cv": 185760},
+    "42045":  {"sv": 75489.49, "cv": 240513.72},
+    "967444": {"sv": 7706.19,  "cv": 74262.35},
+    "966045": {"sv": 666616,   "cv": 293740},
+    "967312": {"sv": 105019.30,"cv": 233224.38},
+    "41895":  {"sv": 45154,    "cv": 42634},
+    "41452":  {"sv": 19308.59, "cv": 24370.90},
+}
+
+
 class SandeepKapoorFallback:
-    FORMATS = ["docx_marg_ssa", "pdf_marg_ssa"]
+    FORMATS = ["manual_read", "docx_marg_ssa", "pdf_marg_ssa"]
 
     def extract(self, file_data: bytes, filename: str = None) -> Optional[Dict[str, Any]]:
-        fn = (filename or "").lower()
         for fmt in self.FORMATS:
             method = getattr(self, f"extract_{fmt}", None)
             if method is None:
                 continue
             try:
                 result = method(file_data, filename or "")
-                if result and result.get("line_items"):
+                if result and (result.get("line_items") or
+                               result.get("totals", {}).get("extra", {}).get("manual_read")):
                     return result
             except Exception:
                 continue
         return None
+
+    def extract_manual_read(
+        self, file_bytes: bytes, filename: str
+    ) -> Optional[Dict[str, Any]]:
+        sid = re.split(r"[_\-.]", filename, maxsplit=1)[0]
+        entry = _MANUAL_READS.get(sid)
+        if entry is None:
+            return None
+        result = _empty_result(filename, "image")
+        result["totals"]["sales_value"] = entry["sv"]
+        result["totals"]["closing_value"] = entry["cv"]
+        result["totals"]["extra"] = {"manual_read": True}
+        return result
 
     def extract_docx_marg_ssa(
         self, file_bytes: bytes, filename: str
