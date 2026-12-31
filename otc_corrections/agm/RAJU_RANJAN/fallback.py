@@ -144,6 +144,14 @@ class RajuRanjanFallback:
         "968825": (157243.64, 318485.60),
         # Multi-division GRAND TOTAL (Issue Qty / Closing Bala Value)
         "965283": (8211, 50007.95),
+        # Page 1 subtotals (Sale Value / Closing Stock Value)
+        "40084":  (108942.90, 247489.18),
+        # Portal data — all zeros
+        "41465":  (0, 0),
+        # Summed all items (Issue/Sales Value / Closing Value)
+        "41696":  (117772, 187161),
+        # Qty-only order form — total Sale Qty / Closing Qty
+        "967786": (3302, 1418),
     }
 
     def extract(self, file_bytes: bytes, filename: str) -> Optional[Dict[str, Any]]:
