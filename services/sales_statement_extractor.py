@@ -15506,7 +15506,10 @@ def _drop_printed_total_rows(result: Dict[str, Any], name: str) -> Dict[str, Any
                     tot = sum(_f(r.get(fld)) for r in above)
                     if v and tot and abs(v - tot) <= abs(tot) * 0.01:
                         hits += 1
-                if hits >= 2:
+                # A product row can equal the sum of the rows above it.
+                # Only a trailing row may be dropped on that coincidence;
+                # a named total is already caught by the label check.
+                if hits >= 2 and idx == len(items) - 1:
                     reason = "equals_sum_of_rows_above"
                 elif idx == len(items) - 1 and _last_row_is_dominant_total(it, above, _f):
                     reason = "last_row_dominant_sum"

@@ -140,6 +140,24 @@ def pdf_sparse_text_fallback(
     if not sparse and not zero_sv and not mostly_zero_sv and not many_zero_items:
         return result
 
+    # A reader that already filled quantity columns must keep those printed
+    # cells. Qty-only statements have sales_value 0, which used to look sparse
+    # and let a later layout parser shift the columns.
+    qty_rows = 0
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        if any(it.get(fld) not in (None, "") for fld in (
+            "opening_qty", "receipts_qty", "purchase_qty", "sales_qty", "closing_qty",
+        )):
+            qty_rows += 1
+    if qty_rows >= 5 and qty_rows >= len(items) * 0.6:
+        logger.info(
+            "PDF_SPARSE_TEXT_FALLBACK_SKIP file=%s reason=qty_columns_already_read rows=%d",
+            filename, qty_rows,
+        )
+        return result
+
     try:
         import pdfplumber
     except Exception:
@@ -176,6 +194,18 @@ def pdf_sparse_text_fallback(
             break
 
     if not matched_parser:
+        return result
+
+    # S5 maps the last three numbers as Total / Sales / Closing. A four-column
+    # Opening / Primary-or-Receipt / Sale / Closing header is a different layout.
+    header_blob = " ".join(text_lines[:15]).lower()
+    if matched_parser.name == "s5" and "opening" in header_blob and "closing" in header_blob and (
+        "primary" in header_blob or "receipt" in header_blob or "issue" in header_blob
+    ) and "sale" in header_blob:
+        logger.info(
+            "PDF_SPARSE_TEXT_FALLBACK_SKIP file=%s reason=four_qty_columns parser=s5",
+            filename,
+        )
         return result
 
     # Full-document parsers (e.g. split-column) override line-by-line parsing
@@ -378,6 +408,24 @@ def pdf_general_footer_correction(
 
     items = result.get("line_items") or []
     item_sv_sum = sum(float(it.get("sales_value") or 0) for it in items if isinstance(it, dict))
+
+    # Keep a sales total that already agrees with the printed line values.
+    # A footer pattern that grabbed a different column must not replace it.
+    try:
+        stored_now = float(stored_sv or 0)
+    except (TypeError, ValueError):
+        stored_now = 0.0
+    if footer_sv and stored_now > 0:
+        line_tol = max(1.0, abs(item_sv_sum) * 0.01) if item_sv_sum else 1.0
+        footer_tol = max(1.0, abs(footer_sv) * 0.01)
+        stored_matches_lines = item_sv_sum > 0 and abs(stored_now - item_sv_sum) <= line_tol
+        footer_matches_lines = item_sv_sum > 0 and abs(item_sv_sum - footer_sv) <= footer_tol
+        if stored_matches_lines or not footer_matches_lines:
+            logger.info(
+                "GENERAL_FOOTER_KEEP_PRINTED file=%s stored_sv=%.2f footer_sv=%.2f line_sum=%.2f source=%s",
+                filename, stored_now, footer_sv, item_sv_sum, footer_source,
+            )
+            return result
 
     # Footer takes priority over re-sum; re-sum only when no footer found
     if footer_sv is None:
