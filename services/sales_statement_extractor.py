@@ -30,7 +30,8 @@ SUPPORTED_EXTENSIONS = {
     ".docx",
     ".xls",
     ".xlsx",
-    ".xlsm",                            
+    ".xlsm",
+    ".csv",
     ".pdf",
     ".jpg",
     ".jpeg",
@@ -15190,6 +15191,10 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
         if recovered:
             file_bytes = recovered
         result = _pdf_maybe_native_resolver(result, file_bytes, name)
+    elif ext == ".csv":
+        from services.mobile_statement_precheck import csv_bytes_to_xlsx
+
+        result = _parse_xls(csv_bytes_to_xlsx(file_bytes), name, ".xlsx")
     elif ext in {".xls", ".xlsx", ".xlsm"}:
         # Universal Opening | Primary | Closing fallback: only when the normal
         # Excel readers find no layout or return no sales at all.

@@ -45094,6 +45094,10 @@ def split_and_extract_invoices(
         # Document quality gate — reject before wasting OCR / Gemini credits
         # ------------------------------------------------------------------
         if not is_excel_file:
+            # Local import: module import of EXTRACTION_CONFIG was missing and
+            # crashed image/PDF uploads to /split-and-extract.
+            from services.config import EXTRACTION_CONFIG
+
             _qg_cfg = QualityGateConfig(
                 enabled=EXTRACTION_CONFIG.quality_gate_enabled,
                 min_dpi=EXTRACTION_CONFIG.quality_gate_min_dpi,
@@ -48177,6 +48181,7 @@ async def root():
 def validate_document_quality(
     file: UploadFile = File(...),
     policy: str = Form("standard"),
+    statement_month: str = Form(""),
 ):
     """
     Standalone quality check — call before uploading to /split-and-extract.
@@ -48193,7 +48198,7 @@ def validate_document_quality(
     filename_lower = source_filename.lower()
 
     supported = ['.pdf', '.png', '.jpg', '.jpeg', '.tiff', '.tif', '.bmp',
-                 '.xlsx', '.xls']
+                 '.xlsx', '.xls', '.csv']
     file_extension = None
     for ext in supported:
         if filename_lower.endswith(ext):
@@ -48215,12 +48220,29 @@ def validate_document_quality(
                 buf.write(chunk)
 
         report = validate_document(temp_path, file_extension, _qg_cfg)
-        status_code = 200 if report.valid else 422
+        report_dict = report.to_dict()
+        # Mobile pre-check reads only embedded text. Photos without a text layer
+        # stay accepted here and are classified after extraction.
+        if report.valid and policy == "mobile" and statement_month:
+            from services.mobile_statement_precheck import inspect_mobile_statement
+
+            rejection = inspect_mobile_statement(temp_path, file_extension, statement_month.strip())
+            if rejection:
+                report_dict["valid"] = False
+                report_dict["overall_score"] = 0
+                report_dict["message"] = rejection["message"]
+                report_dict["error_code"] = rejection["error_code"]
+                report_dict["document_type"] = rejection.get("document_type")
+                if rejection.get("printed_period"):
+                    report_dict["printed_period"] = rejection["printed_period"]
+                    report_dict["printed_month"] = rejection.get("printed_month")
+                report_dict["suggestions"] = [rejection["message"]]
+        status_code = 200 if report_dict.get("valid") else 422
         return JSONResponse(
             status_code=status_code,
             content={
                 "filename": source_filename,
-                "quality_report": report.to_dict(),
+                "quality_report": report_dict,
             },
         )
     finally:
@@ -48463,7 +48485,7 @@ async def extract_sales_statement_submit(
             content_type.startswith("text/")
             or content_type.startswith("image/")
             or content_type == "application/pdf"
-            or word_mimegg
+            or word_mime
             or content_type in {
                 "application/vnd.ms-excel",
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

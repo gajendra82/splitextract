@@ -72,3 +72,54 @@ def test_unknown_policy_and_unsupported_type_give_no_verdict():
     assert unknown.status_code == 422
     assert "quality_report" not in unknown.json()
     assert _post(b"x", name="notes.txt", policy="mobile").status_code == 400
+
+
+def test_csv_skips_image_checks():
+    body = b"product,opening,receipt,sales,closing\n" + (b"LIV,10,2,3,9\n" * 40)
+    response = _post(body, name="statement.csv", policy="mobile")
+    assert response.status_code == 200
+    assert response.json()["quality_report"]["valid"] is True
+
+
+def test_mobile_pdf_with_unchecked_pages_is_not_silently_accepted():
+    import fitz
+
+    doc = fitz.open()
+    for _ in range(21):
+        page = doc.new_page()
+        page.insert_text((72, 72), "Opening Receipt Sales Closing stock statement")
+    pdf = doc.tobytes()
+    doc.close()
+    mobile = _post(pdf, name="long.pdf", policy="mobile")
+    assert mobile.status_code == 422
+    assert mobile.json()["quality_report"]["checks"]["page_coverage"]["pass"] is False
+
+
+def test_embedded_period_outside_selected_month_is_rejected():
+    import fitz
+
+    doc = fitz.open()
+    page = doc.new_page()
+    page.insert_text((72, 72), "Stock and sales statement Opening Receipt Sales Closing")
+    page.insert_text((72, 96), "Period 01/10/26  To :31/10/26")
+    pdf = doc.tobytes()
+    doc.close()
+    response = _post(pdf, name="oct.pdf", policy="mobile", statement_month="2026-11")
+    assert response.status_code == 422
+    report = response.json()["quality_report"]
+    assert report["error_code"] == "period_mismatch"
+    assert "October" in report["message"]
+
+
+def test_order_form_text_is_rejected_when_stock_columns_are_absent():
+    import fitz
+
+    doc = fitz.open()
+    page = doc.new_page()
+    page.insert_text((72, 72), "Purchase Order Form Order No 4412")
+    page.insert_text((72, 96), "Please supply the following products")
+    pdf = doc.tobytes()
+    doc.close()
+    response = _post(pdf, name="order.pdf", policy="mobile", statement_month="2026-11")
+    assert response.status_code == 422
+    assert response.json()["quality_report"]["error_code"] == "not_statement"

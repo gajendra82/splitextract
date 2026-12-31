@@ -130,6 +130,53 @@ def test_blurry_photo_is_rejected_by_mobile_only(tmp_path):
     assert original.valid and original.overall_score < 100
 
 
+def _small_text_page(width=2400, height=3200):
+    img = np.full((height, width, 3), 205, np.uint8)
+    for y in range(50, height - 30, 36):
+        cv2.putText(
+            img,
+            "DEV DRUG AGENCY BONNISAN DROPS 30ML 325 172 153 " * 2,
+            (16, y),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.7,
+            (20, 20, 20),
+            1,
+        )
+    return img
+
+
+def test_soft_text_is_rejected_even_when_the_raw_blur_score_is_high(tmp_path):
+    page = _small_text_page()
+    # A light blur leaves enough pixel noise for the old full-image score,
+    # but the letters themselves are no longer sharp.
+    soft = cv2.GaussianBlur(page, (0, 0), 2.4)
+    path = _save(tmp_path, soft, name="soft.jpg")
+    report = validate_document(path, ".jpg", MOBILE)
+    sharpness = _check(report, "sharpness")
+    assert not sharpness.passed
+    assert not report.valid and report.overall_score == 0
+    assert "blurry" in (sharpness.message or "").lower()
+
+
+def test_sharp_small_text_still_passes(tmp_path):
+    path = _save(tmp_path, _small_text_page(), name="sharp.jpg")
+    report = validate_document(path, ".jpg", MOBILE)
+    assert report.valid, report.message
+    assert _check(report, "sharpness").passed
+
+
+def test_screen_grid_does_not_rescue_blurred_text(tmp_path):
+    page = cv2.GaussianBlur(_small_text_page(), (0, 0), 1.8)
+    grid = page.astype(np.int16)
+    grid[::3, :, :] -= 22
+    grid[:, ::3, :] -= 22
+    page = np.clip(grid, 0, 255).astype(np.uint8)
+    path = _save(tmp_path, page, name="screen.jpg")
+    report = validate_document(path, ".jpg", MOBILE)
+    assert not _check(report, "sharpness").passed
+    assert not report.valid
+
+
 def test_blank_page_is_rejected(tmp_path):
     page = np.full((1700, 1300, 3), 255, np.uint8)
     cv2.putText(page, "page 1", (500, 800), cv2.FONT_HERSHEY_SIMPLEX, 3, (0, 0, 0), 8)
@@ -152,9 +199,19 @@ def test_standard_policy_is_the_original_gate(tmp_path):
     assert not validate_document(_save(tmp_path, _page(1200, 1600)), ".jpg", STANDARD).valid
 
 
-@pytest.mark.parametrize("ext", [".pdf", ".PDF", ".xlsx", ".xls"])
-def test_mobile_rules_never_apply_to_pdf_or_excel(ext):
+@pytest.mark.parametrize("ext", [".xlsx", ".xls", ".csv"])
+def test_mobile_rules_never_apply_to_excel(ext):
     assert gate_config_for_policy("mobile", SETTINGS, ext) == STANDARD
+
+
+def test_mobile_pdf_keeps_standard_image_rules_but_checks_more_pages():
+    mobile_pdf = gate_config_for_policy("mobile", SETTINGS, ".pdf")
+    assert mobile_pdf.photo_rules is False
+    assert mobile_pdf.min_dpi == STANDARD.min_dpi
+    assert mobile_pdf.max_pdf_pages == 20
+    assert mobile_pdf.reject_unchecked_pdf_pages is True
+    assert STANDARD.max_pdf_pages == 5
+    assert STANDARD.reject_unchecked_pdf_pages is False
 
 
 def test_pdf_verdicts_are_the_same_in_both_policies(tmp_path):
