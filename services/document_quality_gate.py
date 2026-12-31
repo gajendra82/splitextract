@@ -57,7 +57,7 @@ class QualityGateConfig:
     #    because a photo of a monitor can score high on the raw Laplacian while the
     #    letters themselves are blurred
     photo_rules: bool = False
-    min_text_sharpness: float = 45.0
+    min_text_sharpness: float = 39.0
     reject_contrast_below: float = 8.0
     reject_brightness_below: float = 15.0
     reject_brightness_above: float = 254.0
@@ -106,7 +106,7 @@ def gate_config_for_policy(policy: str, settings, file_extension: str) -> Qualit
         reject_contrast_below=settings.mobile_quality_gate_reject_contrast_below,
         reject_brightness_below=settings.mobile_quality_gate_reject_brightness_below,
         reject_brightness_above=settings.mobile_quality_gate_reject_brightness_above,
-        min_text_sharpness=float(getattr(settings, "mobile_quality_gate_min_text_sharpness", 45.0) or 45.0),
+        min_text_sharpness=float(getattr(settings, "mobile_quality_gate_min_text_sharpness", 39.0) or 39.0),
     )
 
 

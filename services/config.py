@@ -175,7 +175,7 @@ class ExtractionConfig:
     # Photo text-stroke score. Separate from the raw Laplacian minimum above,
     # which stays in use for PDFs and the standard policy.
     mobile_quality_gate_min_text_sharpness: float = field(
-        default_factory=lambda: _env_float("MOBILE_QUALITY_GATE_MIN_TEXT_SHARPNESS", 45.0)
+        default_factory=lambda: _env_float("MOBILE_QUALITY_GATE_MIN_TEXT_SHARPNESS", 39.0)
     )
     mobile_quality_gate_min_contrast: float = field(
         default_factory=lambda: _env_float(

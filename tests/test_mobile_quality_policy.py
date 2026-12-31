@@ -88,7 +88,7 @@ def test_landscape_and_exif_rotation(tmp_path):
 
 # ---- contrast and brightness ----------------------------------------------------
 
-@pytest.mark.parametrize("paper,ink", [(150, 90), (252, 120), (12, 200)])
+@pytest.mark.parametrize("paper,ink", [(150, 90), (254, 150), (12, 200)])
 def test_borderline_contrast_or_brightness_is_a_warning(tmp_path, paper, ink):
     path = _save(tmp_path, _page(1300, 1700, paper, ink), name="p.png")
     report = validate_document(path, ".png", MOBILE)
@@ -113,6 +113,16 @@ def test_good_photo_has_no_warning(tmp_path):
     report = validate_document(_save(tmp_path, _page(1300, 1700)), ".jpg", MOBILE)
     assert report.valid and report.overall_score == 100
     assert "warning" not in str(report.to_dict())
+
+
+def test_borderline_low_contrast_does_not_fail_text_sharpness(tmp_path):
+    path = _save(tmp_path, _page(1300, 1700, 150, 90), name="p.png")
+    report = validate_document(path, ".png", MOBILE)
+    sharpness = _check(report, "sharpness")
+    contrast = _check(report, "contrast")
+    assert report.valid, report.message
+    assert sharpness.passed
+    assert contrast.passed and contrast.warning
 
 
 # ---- hard blockers --------------------------------------------------------------

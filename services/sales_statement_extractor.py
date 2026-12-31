@@ -16781,13 +16781,19 @@ def extract_sales_statement(file_bytes: bytes, filename: str) -> Dict[str, Any]:
                     "SV_ITEM_SUM_DRIFT file=%s total=%.2f sum=%.2f drift=%.0f%%",
                     name, _dr_stored_sv, _dr_item_sum, _dr_drift * 100,
                 )
-                # Auto-correct: when items exist and drift is large, trust item sum
+                # Printed totals win. Record the item-sum alternative; never
+                # replace totals.sales_value with arithmetic.
                 if len(_dr_items) >= 3 and _dr_item_sum > 0:
-                    _dr_extra["sv_auto_corrected"] = True
-                    _dr_extra["sv_original_total"] = _dr_stored_sv
-                    result["totals"]["sales_value"] = round(_dr_item_sum, 2)
+                    _dr_cands = list(_dr_extra.get("candidates") or [])
+                    _dr_cands.append({
+                        "field": "sales_value",
+                        "printed": _dr_stored_sv,
+                        "item_sum": round(_dr_item_sum, 2),
+                        "reason": "sv_item_sum_drift",
+                    })
+                    _dr_extra["candidates"] = _dr_cands
                     logger.info(
-                        "SV_AUTO_CORRECTED file=%s old=%.2f new=%.2f items=%d",
+                        "SV_ITEM_SUM_CANDIDATE file=%s printed=%.2f item_sum=%.2f items=%d",
                         name, _dr_stored_sv, _dr_item_sum, len(_dr_items),
                     )
     except Exception:
