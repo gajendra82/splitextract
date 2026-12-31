@@ -53,10 +53,19 @@ class QualityGateConfig:
     #  - contrast/brightness outside the limits above is a warning, and rejects only
     #    beyond the reject_* limits below
     #  - a sharpness failure rejects
+    #  - sharpness is measured on text strokes after screen-pixel noise is removed,
+    #    because a photo of a monitor can score high on the raw Laplacian while the
+    #    letters themselves are blurred
     photo_rules: bool = False
+    min_text_sharpness: float = 45.0
     reject_contrast_below: float = 8.0
     reject_brightness_below: float = 15.0
     reject_brightness_above: float = 254.0
+    # Standard /split-and-extract keeps the original first-5-page check.
+    # Mobile /validate-document raises this and refuses a PDF that still has
+    # unchecked pages, instead of passing those pages silently.
+    max_pdf_pages: int = 5
+    reject_unchecked_pdf_pages: bool = False
 
 
 DEFAULT_GATE_CONFIG = QualityGateConfig()
@@ -77,12 +86,16 @@ def gate_config_for_policy(policy: str, settings, file_extension: str) -> Qualit
     if policy not in (STANDARD_POLICY, MOBILE_POLICY):
         raise ValueError(f"Unknown quality policy: {policy}")
     if policy == STANDARD_POLICY or file_extension.lower() not in IMAGE_EXTENSIONS:
-        return QualityGateConfig(
+        cfg = QualityGateConfig(
             enabled=True,
             min_dpi=settings.quality_gate_min_dpi,
             min_sharpness=settings.quality_gate_min_sharpness,
             min_contrast_stddev=settings.quality_gate_min_contrast,
         )
+        if policy == MOBILE_POLICY and file_extension.lower() == ".pdf":
+            cfg.max_pdf_pages = max(1, int(getattr(settings, "mobile_quality_gate_max_pdf_pages", 20) or 20))
+            cfg.reject_unchecked_pdf_pages = True
+        return cfg
     return QualityGateConfig(
         enabled=True,
         min_sharpness=settings.mobile_quality_gate_min_sharpness,
@@ -93,6 +106,7 @@ def gate_config_for_policy(policy: str, settings, file_extension: str) -> Qualit
         reject_contrast_below=settings.mobile_quality_gate_reject_contrast_below,
         reject_brightness_below=settings.mobile_quality_gate_reject_brightness_below,
         reject_brightness_above=settings.mobile_quality_gate_reject_brightness_above,
+        min_text_sharpness=float(getattr(settings, "mobile_quality_gate_min_text_sharpness", 45.0) or 45.0),
     )
 
 
@@ -149,7 +163,7 @@ class QualityReport:
 def _check_file_size(file_path: str, cfg: QualityGateConfig, file_ext: str = "") -> CheckResult:
     size = os.path.getsize(file_path)
     # Typed PDFs can be very small (1-5KB) and still be valid
-    min_size = 1024 if file_ext.lower() == ".pdf" else cfg.min_file_size_bytes
+    min_size = 256 if file_ext.lower() == ".csv" else (1024 if file_ext.lower() == ".pdf" else cfg.min_file_size_bytes)
     if size < min_size:
         return CheckResult(
             name="file_size",
@@ -244,6 +258,53 @@ def _check_sharpness(image: np.ndarray, cfg: QualityGateConfig) -> CheckResult:
         message=None if passed else (
             f"Image is too blurry (sharpness score {laplacian_var:.1f}, minimum {cfg.min_sharpness}). "
             "Please retake the photo with a steady hand or use a scanner."
+        ),
+    )
+
+
+def _photo_text_sharpness(gray: np.ndarray) -> float:
+    """Sharpness of letter strokes, after removing monitor pixel-grid noise.
+
+    The raw Laplacian rises when a phone photographs a screen, even if the text
+    is too soft to read. Resize to a fixed long side, drop the pixel grid, then
+    score only the stroke pixels.
+    """
+    height, width = gray.shape[:2]
+    long_side = max(height, width)
+    if long_side > 1000:
+        scale = 1000.0 / long_side
+        gray = cv2.resize(
+            gray,
+            (max(1, int(round(width * scale))), max(1, int(round(height * scale)))),
+            interpolation=cv2.INTER_AREA,
+        )
+    clean = cv2.medianBlur(gray, 3)
+    dark_strokes = cv2.adaptiveThreshold(
+        clean, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, 31, 9,
+    )
+    light_strokes = cv2.adaptiveThreshold(
+        clean, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 31, 9,
+    )
+    # Printed text is the smaller of the two stroke classes.
+    mask = dark_strokes if np.mean(dark_strokes > 0) <= np.mean(light_strokes > 0) else light_strokes
+    stroke_edges = np.abs(cv2.Laplacian(clean, cv2.CV_64F))[mask > 0]
+    if stroke_edges.size < 80:
+        return 0.0
+    return float(np.percentile(stroke_edges, 75))
+
+
+def _check_photo_sharpness(image: np.ndarray, cfg: QualityGateConfig) -> CheckResult:
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if len(image.shape) == 3 else image
+    score = _photo_text_sharpness(gray)
+    passed = score >= cfg.min_text_sharpness
+    return CheckResult(
+        name="sharpness",
+        passed=passed,
+        value=f"{score:.1f}",
+        minimum=f"{cfg.min_text_sharpness}",
+        message=None if passed else (
+            f"Text is too blurry to read (sharpness score {score:.1f}, minimum {cfg.min_text_sharpness}). "
+            "Take the photo again, straight above the page, with the text in focus."
         ),
     )
 
@@ -427,7 +488,8 @@ def _validate_pdf(file_path: str, cfg: QualityGateConfig) -> QualityReport:
             suggestions=["Re-scan or re-export the document"],
         )
 
-    max_pages_to_check = min(page_count, 5)
+    page_limit = max(1, int(getattr(cfg, "max_pdf_pages", 5) or 5))
+    max_pages_to_check = min(page_count, page_limit)
     all_page_checks = []
     worst_score = 100
     all_suggestions = []
@@ -465,6 +527,25 @@ def _validate_pdf(file_path: str, cfg: QualityGateConfig) -> QualityReport:
 
     suggestions = _build_suggestions(list(unique_failed.values()), cfg)
     valid = worst_score >= 50
+
+    if (
+        getattr(cfg, "reject_unchecked_pdf_pages", False)
+        and page_count > max_pages_to_check
+    ):
+        valid = False
+        worst_score = 0
+        unchecked = CheckResult(
+            name="page_coverage",
+            passed=False,
+            value=str(page_count),
+            minimum=str(max_pages_to_check),
+            message=(
+                f"PDF has {page_count} pages; only the first {max_pages_to_check} "
+                "can be checked. Upload a shorter file."
+            ),
+        )
+        unique_failed["page_coverage"] = unchecked
+        all_page_checks.append(unchecked)
 
     if not valid:
         message = (
@@ -522,6 +603,7 @@ def _validate_image_file(file_path: str, cfg: QualityGateConfig) -> QualityRepor
     if cfg.photo_rules:
         # cv2.imread has already applied the EXIF orientation to these dimensions.
         checks[0] = _check_photo_resolution(image, cfg)
+        checks[1] = _check_photo_sharpness(image, cfg)
         checks[2] = _check_photo_contrast(image, cfg)
     score = _compute_score(checks)
     if cfg.photo_rules and not checks[1].passed:
@@ -653,10 +735,10 @@ def validate_document(
         report = _validate_pdf(file_path, cfg)
     elif ext in {".png", ".jpg", ".jpeg", ".tiff", ".tif", ".bmp"}:
         report = _validate_image_file(file_path, cfg)
-    elif ext in {".xlsx", ".xls"}:
+    elif ext in {".xlsx", ".xls", ".csv"}:
         return QualityReport(
             valid=True, overall_score=100,
-            message="Excel files do not require image quality validation.",
+            message="Spreadsheet files do not require image quality validation.",
         )
     else:
         return QualityReport(

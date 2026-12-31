@@ -172,6 +172,11 @@ class ExtractionConfig:
             "MOBILE_QUALITY_GATE_MIN_SHARPNESS", _env_float("QUALITY_GATE_MIN_SHARPNESS", 50.0)
         )
     )
+    # Photo text-stroke score. Separate from the raw Laplacian minimum above,
+    # which stays in use for PDFs and the standard policy.
+    mobile_quality_gate_min_text_sharpness: float = field(
+        default_factory=lambda: _env_float("MOBILE_QUALITY_GATE_MIN_TEXT_SHARPNESS", 45.0)
+    )
     mobile_quality_gate_min_contrast: float = field(
         default_factory=lambda: _env_float(
             "MOBILE_QUALITY_GATE_MIN_CONTRAST", _env_float("QUALITY_GATE_MIN_CONTRAST", 30.0)
@@ -186,6 +191,11 @@ class ExtractionConfig:
     )
     mobile_quality_gate_reject_brightness_above: float = field(
         default_factory=lambda: _env_float("MOBILE_QUALITY_GATE_REJECT_BRIGHTNESS_ABOVE", 254.0)
+    )
+    # Mobile /validate-document only. Pages beyond this are not skipped silently:
+    # the check fails and asks for a shorter file or a split upload.
+    mobile_quality_gate_max_pdf_pages: int = field(
+        default_factory=lambda: _env_int("MOBILE_QUALITY_GATE_MAX_PDF_PAGES", 20)
     )
 
 
