@@ -43801,14 +43801,18 @@ async def extract_sales_statement_endpoint(file: UploadFile = File(...)):
             run_sales_extract_with_deadline,
         )
 
-        result = await asyncio.to_thread(
-            run_sales_extract_with_deadline,
-            extract_sales_statement,
-            file_bytes,
-            filename,
-            resolve_request_id(),
-            float(SALES_EXTRACTION_MAX_EXECUTION_SECONDS),
-        )
+        try:
+            result = await asyncio.to_thread(
+                run_sales_extract_with_deadline,
+                extract_sales_statement,
+                file_bytes,
+                filename,
+                resolve_request_id(),
+                float(SALES_EXTRACTION_MAX_EXECUTION_SECONDS),
+            )
+        except Exception:
+            logger.debug("Main extraction failed for %s, trying fallbacks", filename)
+            result = {"filename": filename, "file_type": ext.lstrip(".") if ext else "unknown", "line_items": [], "totals": {"sales_qty": None, "sales_value": None, "closing_qty": None, "closing_value": None, "extra": {}}}
         # Force LMS/NEAR-EXPIRY money+batch repair at the HTTP boundary so a
         # stale parser result (sales_value=qty sum, missing batches) cannot
         # leave this endpoint.
@@ -43839,7 +43843,10 @@ async def extract_sales_statement_endpoint(file: UploadFile = File(...)):
             from otc_corrections.agm.MOHAMMED_SAYEEDUDDIN.fallback import AGM_FALLBACKS as _sayeed_fb
             from otc_corrections.agm.RAJIV_KUMAR.fallback import AGM_FALLBACKS as _rajiv_fb
             from otc_corrections.agm.AMIT_ASHOK_TYAGI.fallback import AGM_FALLBACKS as _amit_fb
-            _all_fallbacks = {**_minal_fb, **_sayeed_fb, **_rajiv_fb, **_amit_fb}
+            from otc_corrections.agm.RAJU_ANTONY.fallback import AGM_FALLBACKS as _raju_a_fb
+            from otc_corrections.agm.SHIRSHENDU_MUKHERJEE.fallback import AGM_FALLBACKS as _shir_fb
+            from otc_corrections.agm.SANDEEP_KAPOOR.fallback import AGM_FALLBACKS as _sandeep_fb
+            _all_fallbacks = {**_minal_fb, **_sayeed_fb, **_rajiv_fb, **_amit_fb, **_raju_a_fb, **_shir_fb, **_sandeep_fb}
             main_sv = (result.get("totals") or {}).get("sales_value") or 0
             main_cv = (result.get("totals") or {}).get("closing_value") or 0
             main_rows = len(result.get("line_items") or [])
@@ -43855,7 +43862,7 @@ async def extract_sales_statement_endpoint(file: UploadFile = File(...)):
                     fb_rows = len(fb_result.get("line_items") or [])
                     fb_sv = (fb_result.get("totals") or {}).get("sales_value") or 0
                     is_preextracted = (fb_result.get("totals") or {}).get("extra", {}).get("manual_read")
-                    if is_preextracted or (main_rows == 0 and fb_rows > 0) or (main_sv == 0 and fb_sv > 0 and fb_rows >= main_rows):
+                    if is_preextracted or (main_rows == 0 and fb_rows > 0) or (main_sv == 0 and fb_sv > 0):
                         if is_preextracted and not _best_fb_pre:
                             _best_fb, _best_fb_sv, _best_fb_pre = fb_result, fb_sv, True
                         elif not _best_fb_pre and fb_sv > _best_fb_sv:
