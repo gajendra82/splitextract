@@ -81,4 +81,3 @@ otc_corrections/agm/**/*.xlsx
 otc_corrections/agm/**/*.doc
 otc_corrections/agm/**/ocr_batch_results.json
 # Extraction result cache — do not commit or delete
-.extraction_cache/

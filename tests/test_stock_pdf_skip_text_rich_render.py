@@ -242,7 +242,7 @@ class TestExtractionResultCache(unittest.TestCase):
                     self.assertEqual(hit["line_items"][0]["product_name"], "FRESH V38")
                     self.assertEqual(
                         hit["totals"]["extra"]["extraction_cache_version"],
-                        "ss-extract-v44",
+                        "ss-extract-v45",
                     )
                     self.assertFalse(
                         hit["totals"]["extra"]["others_out_sales_candidate"][
