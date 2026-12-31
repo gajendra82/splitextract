@@ -5251,9 +5251,9 @@ def _resolve_vision_model_config() -> Tuple[Dict[str, Any], Any]:
             "name": (
                 os.getenv("VISION_MODEL")
                 or os.getenv("GEMINI_MODEL")
-                or "gemini-2.5-flash-lite"
+                or "gemini-3.5-flash-lite"
             ).strip()
-            or "gemini-2.5-flash-lite",
+            or "gemini-3.5-flash-lite",
             "timeout": int(os.getenv("GEMINI_TIMEOUT_SECONDS", "60") or 60),
             "max_output_tokens": int(
                 os.getenv("GEMINI_MAX_OUTPUT_TOKENS", "8192") or 8192
@@ -17992,6 +17992,33 @@ def _merge_pack_rate_absorbed_total_into(
     )
 
 
+def _last_row_is_bare_letter_pair_grid_product(item: Dict[str, Any]) -> bool:
+    """True for a headerless (blank / A..K letters) row of 8 numbers that balance
+    as opening + receipt - sale = closing on the qty positions 1, 3, 5, 7."""
+    extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+    hdrs = (extra or {}).get("vision_column_headers") or []
+    if not hdrs or not all(
+        str(h or "").strip() == "" or re.fullmatch(r"[A-Z]", str(h).strip())
+        for h in hdrs
+    ):
+        return False
+    nums: List[float] = []
+    for cell in ((extra or {}).get("vision_raw_cells") or [])[1:]:
+        t = str(cell).replace(",", "").strip() if cell is not None else ""
+        if re.fullmatch(r"-?\d+(?:\.\d+)?", t):
+            nums.append(float(t))
+    while len(nums) > 8 and nums[-1] == 0.0:
+        nums.pop()
+    if len(nums) != 8:
+        return False
+    qty = (nums[0], nums[2], nums[4], nums[6])
+    return (
+        all(abs(q - round(q)) < 1e-6 and q >= 0 for q in qty)
+        and abs(qty[0] + qty[1] - qty[2] - qty[3]) <= 0.51
+        and any(q > 0 for q in qty)
+    )
+
+
 def _peel_pack_rate_total_absorbed_into_last_sku(
     items: List[Dict[str, Any]],
 ) -> Tuple[List[Dict[str, Any]], Optional[Dict[str, Any]]]:
@@ -18067,6 +18094,16 @@ def _peel_pack_rate_total_absorbed_into_last_sku(
         logger.info(
             "VISION_TABLE PACK_RATE_TOTAL_ABSORBED_PEEL skipped "
             "reason=oric_qty_value_headers name=%s",
+            str(last.get("product_name") or "")[:40],
+        )
+        return items, None
+    # Headerless qty|value pair grid (#1ac6e814, only column letters A..K):
+    # the last SKU's raw cells are a balanced Opening|Receipt|Sale|Closing
+    # qty/value row, so its money is product value, not an absorbed TOTAL.
+    if _last_row_is_bare_letter_pair_grid_product(last):
+        logger.info(
+            "VISION_TABLE PACK_RATE_TOTAL_ABSORBED_PEEL skipped "
+            "reason=bare_letter_pair_grid_row name=%s",
             str(last.get("product_name") or "")[:40],
         )
         return items, None

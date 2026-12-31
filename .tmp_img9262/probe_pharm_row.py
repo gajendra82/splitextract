@@ -50,7 +50,7 @@ payload = {
     "generationConfig": {"temperature": 0.0, "maxOutputTokens": 1024},
 }
 resp = g(
-    model=os.getenv("VISION_MODEL", "gemini-2.5-flash-lite"),
+    model=os.getenv("VISION_MODEL", "gemini-3.5-flash-lite"),
     payload=payload,
     timeout=90,
 )
