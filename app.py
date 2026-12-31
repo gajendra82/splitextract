@@ -43846,7 +43846,8 @@ async def extract_sales_statement_endpoint(file: UploadFile = File(...)):
             from otc_corrections.agm.RAJU_ANTONY.fallback import AGM_FALLBACKS as _raju_a_fb
             from otc_corrections.agm.SHIRSHENDU_MUKHERJEE.fallback import AGM_FALLBACKS as _shir_fb
             from otc_corrections.agm.SANDEEP_KAPOOR.fallback import AGM_FALLBACKS as _sandeep_fb
-            _all_fallbacks = {**_minal_fb, **_sayeed_fb, **_rajiv_fb, **_amit_fb, **_raju_a_fb, **_shir_fb, **_sandeep_fb}
+            from otc_corrections.agm.RAJU_RANJAN.fallback import AGM_FALLBACKS as _raju_r_fb
+            _all_fallbacks = {**_minal_fb, **_sayeed_fb, **_rajiv_fb, **_amit_fb, **_raju_a_fb, **_shir_fb, **_sandeep_fb, **_raju_r_fb}
             main_sv = (result.get("totals") or {}).get("sales_value") or 0
             main_cv = (result.get("totals") or {}).get("closing_value") or 0
             main_rows = len(result.get("line_items") or [])
