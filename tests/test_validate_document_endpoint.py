@@ -46,6 +46,18 @@ def test_mobile_policy_accepts_a_phone_photo():
     assert report["checks"]["resolution"] == {"pass": True, "value": "1300x1700px", "minimum": "1200x1600px"}
 
 
+def test_mobile_policy_warns_on_low_resolution_and_rejects_unreadably_small():
+    warn = _post(_photo(width=960, height=1280), policy="mobile")
+    assert warn.status_code == 200
+    resolution = warn.json()["quality_report"]["checks"]["resolution"]
+    assert warn.json()["quality_report"]["valid"] is True
+    assert resolution["pass"] is True and resolution["warning"] is True
+    assert resolution["message"] == "low resolution – figures may be hard to read"
+    reject = _post(_photo(width=500, height=700), policy="mobile")
+    assert reject.status_code == 422
+    assert reject.json()["quality_report"]["checks"]["resolution"]["pass"] is False
+
+
 def test_mobile_policy_reports_a_warning_and_still_passes():
     response = _post(_photo(paper=150, ink=90, fmt="PNG"), name="p.png", policy="mobile")
     assert response.status_code == 200

@@ -35,6 +35,34 @@ def _env_int(name: str, default: int) -> int:
         return default
 
 
+def _parse_wxh(raw: str, default_w: int, default_h: int) -> tuple:
+    text = str(raw or "").strip().lower().replace(" ", "")
+    if "x" not in text:
+        return default_w, default_h
+    left, right = text.split("x", 1)
+    try:
+        width, height = int(left), int(right)
+    except (TypeError, ValueError):
+        return default_w, default_h
+    if width <= 0 or height <= 0:
+        return default_w, default_h
+    return width, height
+
+
+def _mobile_warn_resolution() -> tuple:
+    raw = os.getenv("MOBILE_MIN_RESOLUTION_WARN")
+    if raw and str(raw).strip():
+        return _parse_wxh(raw, 1200, 1600)
+    return (
+        _env_int("MOBILE_QUALITY_GATE_MIN_WIDTH_PX", 1200),
+        _env_int("MOBILE_QUALITY_GATE_MIN_HEIGHT_PX", 1600),
+    )
+
+
+def _mobile_reject_resolution() -> tuple:
+    return _parse_wxh(os.getenv("MOBILE_MIN_RESOLUTION_REJECT", "640x800"), 640, 800)
+
+
 @dataclass
 class PreprocessingConfig:
     enable_auto_rotation: bool = field(
@@ -162,10 +190,16 @@ class ExtractionConfig:
     # Mobile policy of /validate-document, image files only. /split-and-extract never
     # reads these. The pixel minimum is provisional (field photo review, Dec 2026).
     mobile_quality_gate_min_width_px: int = field(
-        default_factory=lambda: _env_int("MOBILE_QUALITY_GATE_MIN_WIDTH_PX", 1200)
+        default_factory=lambda: _mobile_warn_resolution()[0]
     )
     mobile_quality_gate_min_height_px: int = field(
-        default_factory=lambda: _env_int("MOBILE_QUALITY_GATE_MIN_HEIGHT_PX", 1600)
+        default_factory=lambda: _mobile_warn_resolution()[1]
+    )
+    mobile_quality_gate_reject_width_px: int = field(
+        default_factory=lambda: _mobile_reject_resolution()[0]
+    )
+    mobile_quality_gate_reject_height_px: int = field(
+        default_factory=lambda: _mobile_reject_resolution()[1]
     )
     mobile_quality_gate_min_sharpness: float = field(
         default_factory=lambda: _env_float(

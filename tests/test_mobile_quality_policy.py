@@ -69,14 +69,22 @@ def test_dpi_tag_never_rejects_a_large_enough_photo(tmp_path, dpi):
 
 def test_high_dpi_tag_does_not_rescue_a_small_photo(tmp_path):
     report = validate_document(_save(tmp_path, _page(1000, 1400), dpi=300), ".jpg", MOBILE)
-    assert not report.valid
-    assert not _check(report, "resolution").passed
+    resolution = _check(report, "resolution")
+    assert report.valid, report.message
+    assert resolution.passed and resolution.warning
+    assert resolution.message == "low resolution – figures may be hard to read"
 
 
-def test_exact_minimum_passes_and_one_pixel_less_fails(tmp_path):
+def test_below_warn_size_warns_and_below_reject_size_fails(tmp_path):
     assert validate_document(_save(tmp_path, _page(1200, 1600)), ".jpg", MOBILE).valid
-    assert not validate_document(_save(tmp_path, _page(1199, 1600)), ".jpg", MOBILE).valid
-    assert not validate_document(_save(tmp_path, _page(1200, 1599)), ".jpg", MOBILE).valid
+    warn = validate_document(_save(tmp_path, _page(960, 1280)), ".jpg", MOBILE)
+    resolution = _check(warn, "resolution")
+    assert warn.valid, warn.message
+    assert resolution.passed and resolution.warning
+    assert resolution.message == "low resolution – figures may be hard to read"
+    reject = validate_document(_save(tmp_path, _page(500, 700)), ".jpg", MOBILE)
+    assert not reject.valid
+    assert not _check(reject, "resolution").passed
 
 
 def test_landscape_and_exif_rotation(tmp_path):
@@ -248,6 +256,7 @@ def test_mobile_settings_are_configurable_and_separate(monkeypatch):
     before = ExtractionConfig()
     default = gate_config_for_policy("mobile", before, ".jpg")
     assert (default.min_width_px, default.min_height_px, default.reject_contrast_below) == (1200, 1600, 8.0)
+    assert (default.reject_width_px, default.reject_height_px) == (640, 800)
 
     monkeypatch.setenv("MOBILE_QUALITY_GATE_MIN_WIDTH_PX", "1500")
     monkeypatch.setenv("MOBILE_QUALITY_GATE_MIN_HEIGHT_PX", "2000")

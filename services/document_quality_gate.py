@@ -47,6 +47,10 @@ class QualityGateConfig:
     # A4 at 300 DPI = 2480x3508px
     min_width_px: int = 2400
     min_height_px: int = 3400
+    # Mobile photos below the warn size still pass, with a warning. Below the
+    # reject size the photo is too small to read and is refused.
+    reject_width_px: int = 640
+    reject_height_px: int = 800
     # Phone photo rules, for image files only:
     #  - resolution is measured in pixels; the DPI tag is ignored, because phones
     #    write a constant there (usually 72)
@@ -102,6 +106,8 @@ def gate_config_for_policy(policy: str, settings, file_extension: str) -> Qualit
         min_contrast_stddev=settings.mobile_quality_gate_min_contrast,
         min_width_px=settings.mobile_quality_gate_min_width_px,
         min_height_px=settings.mobile_quality_gate_min_height_px,
+        reject_width_px=int(getattr(settings, "mobile_quality_gate_reject_width_px", 640) or 640),
+        reject_height_px=int(getattr(settings, "mobile_quality_gate_reject_height_px", 800) or 800),
         photo_rules=True,
         reject_contrast_below=settings.mobile_quality_gate_reject_contrast_below,
         reject_brightness_below=settings.mobile_quality_gate_reject_brightness_below,
@@ -230,19 +236,41 @@ def _check_resolution(
 
 
 def _check_photo_resolution(image: np.ndarray, cfg: QualityGateConfig) -> CheckResult:
-    """Pixel-only resolution check, for either orientation."""
+    """Pixel-only resolution check, for either orientation.
+
+    Below the warn size the photo still passes, with a warning. Below the
+    reject size it is refused.
+    """
     h, w = image.shape[:2]
-    short_min, long_min = sorted([cfg.min_width_px, cfg.min_height_px])
-    passed = min(w, h) >= short_min and max(w, h) >= long_min
+    short_side, long_side = min(w, h), max(w, h)
+    warn_short, warn_long = sorted([cfg.min_width_px, cfg.min_height_px])
+    reject_short, reject_long = sorted([cfg.reject_width_px, cfg.reject_height_px])
+    value = f"{w}x{h}px"
+    if short_side < reject_short or long_side < reject_long:
+        return CheckResult(
+            name="resolution",
+            passed=False,
+            value=value,
+            minimum=f"{reject_short}x{reject_long}px",
+            message=(
+                f"Image resolution too low for OCR ({w}x{h}px, minimum {reject_short}x{reject_long}px). "
+                "Please use the original photo at full camera resolution."
+            ),
+        )
+    if short_side < warn_short or long_side < warn_long:
+        return CheckResult(
+            name="resolution",
+            passed=True,
+            warning=True,
+            value=value,
+            minimum=f"{warn_short}x{warn_long}px",
+            message="low resolution – figures may be hard to read",
+        )
     return CheckResult(
         name="resolution",
-        passed=passed,
-        value=f"{w}x{h}px",
-        minimum=f"{short_min}x{long_min}px",
-        message=None if passed else (
-            f"Image resolution too low for OCR ({w}x{h}px, minimum {short_min}x{long_min}px). "
-            "Please use the original photo at full camera resolution."
-        ),
+        passed=True,
+        value=value,
+        minimum=f"{warn_short}x{warn_long}px",
     )
 
 
@@ -654,7 +682,8 @@ def _compute_score(checks: List[CheckResult]) -> int:
     for c in checks:
         w = weights.get(c.name, 10)
         total_weight += w
-        if c.passed and not c.warning:
+        # A low-resolution warning still counts: the photo is accepted.
+        if c.passed and (not c.warning or c.name == "resolution"):
             earned += w
     return int(round(earned / max(total_weight, 1) * 100))
 
